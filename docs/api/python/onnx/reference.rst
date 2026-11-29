@@ -6,10 +6,11 @@ Optional graph optimization
 
 ``ReferenceEvaluator(model, optimize=True)`` optimizes a private model in C++
 once during construction before runtime preparation. The default
-``optimize=False`` preserves the supplied graph. Optimization accepts a
+``optimize=None`` preserves the supplied graph. Optimization accepts a
 ``ModelProto``, serialized model bytes, or a model path; standalone
 ``GraphProto`` and ``FunctionProto`` inputs are rejected. Errors propagate
-rather than falling back to the unoptimized graph.
+rather than falling back to the unoptimized graph. ``False`` is not accepted;
+use ``None`` to leave the graph unchanged.
 
 .. code-block:: python
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -332,7 +332,7 @@ class ReferenceEvaluator:
     Parameters
     ----------
     optimize:
-        ``False`` (the default) preserves the input graph. ``True`` uses
+        ``None`` (the default) preserves the input graph. ``True`` uses
         default optimization settings; a ``ModelOptimizationOptions`` instance
         specifies patterns and optimizer parameters. Optimization runs in C++
         once during construction, for a ``ModelProto`` (including serialized
@@ -408,13 +408,13 @@ class ReferenceEvaluator:
         cpu_execution: Any = None,
         cpu_execution_counters: bool = False,
         consume_initializers: bool = False,
-        optimize: bool | ModelOptimizationOptions = False,
+        optimize: Literal[True] | ModelOptimizationOptions | None = None,
     ) -> None:
-        if not isinstance(optimize, bool):
+        if optimize is not None and optimize is not True:
             from ..onnx_core.optimization import ModelOptimizationOptions
 
             if not isinstance(optimize, ModelOptimizationOptions):
-                raise TypeError("optimize must be a bool or ModelOptimizationOptions.")
+                raise TypeError("optimize must be None, True, or ModelOptimizationOptions.")
         if not isinstance(consume_initializers, bool):
             raise TypeError("consume_initializers must be a bool.")
         proto = self._load_proto(proto)
@@ -424,7 +424,7 @@ class ReferenceEvaluator:
             raise TypeError(f"verbose must be an integer, not {type(verbose).__name__}.")
         if verbose < 0:
             raise ValueError(f"verbose must be non-negative, got {verbose}.")
-        if optimize:
+        if optimize is not None:
             if not isinstance(proto, ModelProto):
                 raise TypeError("Optimization requires a ModelProto.")
             from ..onnx_core.optimization import ModelOptimizationOptions, optimize_model

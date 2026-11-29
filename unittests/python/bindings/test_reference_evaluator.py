@@ -88,7 +88,7 @@ class TestReferenceEvaluator(ExtTestCase):
         )
         original = model.SerializeToString()
         baseline = ReferenceEvaluator(model)
-        disabled = ReferenceEvaluator(model, optimize=False)
+        disabled = ReferenceEvaluator(model, optimize=None)
         optimized = ReferenceEvaluator(model, optimize=True)
         self.assertEqual([n.op_type for n in baseline._graph.node], ["Cast", "Abs"])
         self.assertEqual([n.op_type for n in disabled._graph.node], ["Cast", "Abs"])
@@ -125,18 +125,32 @@ class TestReferenceEvaluator(ExtTestCase):
 
     def test_optimize_rejects_invalid_configuration(self):
         model = parser.parse_model(_ABS_MODEL_SRC)
-        for value in (0, 1, "yes", None, []):
-            with self.subTest(value=value), self.assertRaisesRegex(TypeError, "must be a bool"):
+        for value in (False, 0, 1, "yes", []):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(
+                    TypeError, "must be None, True, or ModelOptimizationOptions"
+                ),
+            ):
                 ReferenceEvaluator(model, optimize=value)
         function = parser.parse_function(
             '<opset_import: ["" : 18], domain: "local">\nAbsFunction(x) => (y) { y = Abs(x) }'
         )
         for proto in (model.graph, function):
+            evaluator = ReferenceEvaluator(proto, optimize=None)
+            np.testing.assert_array_equal(
+                evaluator.run(None, {"x": np.array([-1, 2, -3], dtype=np.float32)})[0], [1, 2, 3]
+            )
             with (
                 self.subTest(proto_type=type(proto).__name__),
                 self.assertRaisesRegex(TypeError, "requires a ModelProto"),
             ):
                 ReferenceEvaluator(proto, optimize=True)
+            with (
+                self.subTest(proto_type=type(proto).__name__),
+                self.assertRaisesRegex(TypeError, "requires a ModelProto"),
+            ):
+                ReferenceEvaluator(proto, optimize=ModelOptimizationOptions())
 
     def test_optimize_options_select_patterns_and_iteration_limit(self):
         model = parser.parse_model(

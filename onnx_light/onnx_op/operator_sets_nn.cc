@@ -1586,7 +1586,7 @@ LightOpSchema MakeLinearAttentionSchema(int since_version) {
         "The output has v_num_heads heads, and value, state, decay and beta use this head count.",
         AttributeType::INT, /*required=*/false, int64_t{0});
   }
-  return LightOpSchema(
+  LightOpSchema schema(
       "LinearAttention", kOnnxDomain, since_version, MakeLinearAttentionDoc(since_version),
       std::move(inputs), std::move(outputs),
       {
@@ -1603,6 +1603,10 @@ LightOpSchema MakeLinearAttentionSchema(int since_version) {
       },
       std::move(attrs),
       /*has_function_implementation=*/true);
+  if (expanded_value_heads) {
+    schema.set_min_output(2);
+  }
+  return schema;
 }
 
 // --- LayerNormalization ------------------------------------------------------

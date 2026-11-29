@@ -85,7 +85,7 @@ jobs:
   report_failure:
     name: open issue on failure
     needs: onnx_tests_ubuntu
-    if: ${{ failure() && github.event_name == 'schedule' }}
+    if: ${{ failure() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           title="ci-onnx fails with onnx-weekly"
-          body="The [scheduled ci-onnx run](${RUN_URL}) failed on \`${GITHUB_SHA}\` with the latest onnx-weekly."
+          body="The ci-onnx run ([${GITHUB_EVENT_NAME}](${RUN_URL})) failed on \`${GITHUB_SHA}\` with the latest onnx-weekly."
           existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
             --search "\"${title}\" in:title" --json number,title \
             --jq "[.[] | select(.title == \"${title}\")][0].number // empty")"

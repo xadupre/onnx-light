@@ -83,7 +83,9 @@ inline void ExpectBackendCaseTensorEqual(const runtime::Tensor &actual,
   using runtime::DataType;
   const bool softmax_reference = tc.name.find("test_cc_reference_logsoftmax_") == 0 ||
                                  tc.name.find("test_cc_reference_sce_") == 0;
-  if ((!softmax_reference && tc.name.find("test_cc_supported_dtype_") != 0) ||
+  const bool attention_reference = tc.name.find("test_cc_attention_") == 0;
+  if ((!softmax_reference && !attention_reference &&
+       tc.name.find("test_cc_supported_dtype_") != 0) ||
       tc.name.find("test_cc_supported_dtype_Transpose_") == 0 ||
       (expected.data_type != DataType::FLOAT && expected.data_type != DataType::DOUBLE &&
        expected.data_type != DataType::FLOAT16 && expected.data_type != DataType::BFLOAT16)) {

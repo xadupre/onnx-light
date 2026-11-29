@@ -489,7 +489,6 @@ jobs:
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 60 }}
     permissions:
       contents: read
-      id-token: write
     strategy:
       fail-fast: false
       matrix:

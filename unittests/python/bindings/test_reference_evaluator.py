@@ -72,6 +72,76 @@ def _make_raw_data_constant_model():
 
 
 class TestReferenceEvaluator(ExtTestCase):
+    def test_optimize_removes_redundant_cast_without_mutating_model(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "agraph (float[N] x) => (float[N] y) {\n"
+            "  casted = Cast <to=1> (x)\n"
+            "  y = Abs(casted)\n"
+            "}\n"
+        )
+        original = model.SerializeToString()
+        baseline = ReferenceEvaluator(model)
+        disabled = ReferenceEvaluator(model, optimize=False)
+        optimized = ReferenceEvaluator(model, optimize=True)
+        self.assertEqual([n.op_type for n in baseline._graph.node], ["Cast", "Abs"])
+        self.assertEqual([n.op_type for n in disabled._graph.node], ["Cast", "Abs"])
+        self.assertNotIn("Cast", [n.op_type for n in optimized._graph.node])
+        self.assertEqual(model.SerializeToString(), original)
+        for x in (
+            np.array([-2, 0, 3], dtype=np.float32),
+            np.array([4, -5, -6, 7, -8], dtype=np.float32),
+        ):
+            np.testing.assert_array_equal(
+                optimized.run(None, {"x": x})[0], baseline.run(None, {"x": x})[0]
+            )
+        self.assertEqual(model.SerializeToString(), original)
+
+    def test_optimize_accepts_serialized_model_and_path(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "agraph (float[3] x) => (float[3] y) {\n"
+            "  casted = Cast <to=1> (x)\n"
+            "  y = Abs(casted)\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "model.onnx")
+            onnxl.save(model, path)
+            for proto in (model.SerializeToString(), path):
+                with self.subTest(proto_type=type(proto).__name__):
+                    evaluator = ReferenceEvaluator(proto, optimize=True)
+                    self.assertNotIn("Cast", [n.op_type for n in evaluator._graph.node])
+                    np.testing.assert_array_equal(
+                        evaluator.run(None, {"x": np.array([-1, 2, -3], dtype=np.float32)})[0],
+                        [1, 2, 3],
+                    )
+
+    def test_optimize_rejects_invalid_configuration(self):
+        model = parser.parse_model(_ABS_MODEL_SRC)
+        for value in (0, 1, "yes", None, []):
+            with self.subTest(value=value), self.assertRaisesRegex(TypeError, "must be a bool"):
+                ReferenceEvaluator(model, optimize=value)
+        function = parser.parse_function(
+            '<opset_import: ["" : 18], domain: "local">\nAbsFunction(x) => (y) { y = Abs(x) }'
+        )
+        for proto in (model.graph, function):
+            with (
+                self.subTest(proto_type=type(proto).__name__),
+                self.assertRaisesRegex(TypeError, "requires a ModelProto"),
+            ):
+                ReferenceEvaluator(proto, optimize=True)
+
+    def test_optimize_propagates_invalid_graph_error(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "agraph (float[3] x) => (float[3] y) { y = Add(x, missing) }"
+        )
+        original = model.SerializeToString()
+        with self.assertRaisesRegex(ValueError, "unknown value 'missing'"):
+            ReferenceEvaluator(model, optimize=True)
+        self.assertEqual(model.SerializeToString(), original)
+
     def test_initializer_consumption_ownership_defaults(self):
         model = parser.parse_model(_ABS_MODEL_SRC)
         self.assertFalse(ReferenceEvaluator(model)._session_options.consume_initializers)

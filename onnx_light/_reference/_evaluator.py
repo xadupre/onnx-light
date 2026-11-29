@@ -328,6 +328,14 @@ class ReferenceEvaluator:
 
     Parameters
     ----------
+    optimize:
+        When ``True``, optimizes a private model with ``GraphGraph.optimize``
+        once during construction, before creating the runtime. Defaults to
+        ``False``. Requires a ``ModelProto`` (including bytes or a file path).
+        Uses the default device-independent patterns and cleanup passes.
+        The supplied model is not modified. Removed intermediate values are
+        no longer available through :meth:`run`; custom kernels registered
+        afterward only apply to operators retained in the optimized graph.
     verbose:
         Verbosity level forwarded to the runtime. ``0`` disables progress
         printing; positive values print one line per dispatched node while the
@@ -394,7 +402,10 @@ class ReferenceEvaluator:
         cpu_execution: Any = None,
         cpu_execution_counters: bool = False,
         consume_initializers: bool = False,
+        optimize: bool = False,
     ) -> None:
+        if not isinstance(optimize, bool):
+            raise TypeError("optimize must be a bool.")
         if not isinstance(consume_initializers, bool):
             raise TypeError("consume_initializers must be a bool.")
         proto = self._load_proto(proto)
@@ -404,6 +415,14 @@ class ReferenceEvaluator:
             raise TypeError(f"verbose must be an integer, not {type(verbose).__name__}.")
         if verbose < 0:
             raise ValueError(f"verbose must be non-negative, got {verbose}.")
+        if optimize:
+            if not isinstance(proto, ModelProto):
+                raise TypeError("Optimization requires a ModelProto.")
+            from ..onnx_core.optimization import GraphBuilder, GraphGraph
+
+            builder = GraphBuilder(proto)
+            GraphGraph(builder).optimize()
+            proto = builder.to_onnx()
         self._model: ModelProto | None = None
         self._graph: GraphProto | None = None
         self._function: FunctionProto | None = None

@@ -43,6 +43,14 @@ def _model(op_type, inputs, outputs, **attributes):
 class TestMixedReferenceEvaluator(ExtTestCase):
     """Exercises the automatically registered NumPy overrides."""
 
+    def test_optimize_preserves_numpy_registration(self):
+        model = _model("MatMul", ["a", "b"], ["y"])
+        evaluator = MixedReferenceEvaluator(model, optimize=True)
+        a = np.arange(6, dtype=np.float32).reshape(2, 3)
+        b = np.arange(12, dtype=np.float32).reshape(3, 4)
+        np.testing.assert_array_equal(evaluator.run(None, {"a": a, "b": b})[0], a @ b)
+        self.assertIn("ai.onnx:MatMul", evaluator._custom_kernels)
+
     def test_attention_rejects_incomplete_cache(self):
         node = oh.make_node("Attention", ["q", "k", "v"], ["y"])
         tensor = np.ones((1, 1, 1, 1), dtype=np.float32)

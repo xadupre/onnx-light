@@ -1,6 +1,29 @@
 onnx_light.onnx.reference
 =========================
 
+Optional graph optimization
+---------------------------
+
+``ReferenceEvaluator(model, optimize=True)`` optimizes a private model once
+during construction with ``GraphGraph.optimize()`` before runtime preparation.
+The default ``optimize=False`` preserves the supplied graph. The option accepts
+a ``ModelProto``, serialized model bytes, or a model path; standalone
+``GraphProto`` and ``FunctionProto`` inputs are rejected when it is enabled.
+Optimization uses the default device-independent patterns and cleanup passes,
+and errors propagate rather than falling back to the unoptimized graph.
+
+.. code-block:: python
+
+    from onnx_light.onnx.reference import ReferenceEvaluator
+
+    evaluator = ReferenceEvaluator(model, optimize=True)
+    outputs = evaluator.run(None, feeds)
+
+The caller's model is unchanged. Removed intermediate values cannot be
+requested through ``run``. Custom kernels registered after construction apply
+only to operators that remain; optimization assumes standard ONNX semantics
+for standard operators. ``MixedReferenceEvaluator`` accepts the same option.
+
 Mixed native and NumPy evaluation
 ---------------------------------
 

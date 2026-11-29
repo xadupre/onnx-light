@@ -197,7 +197,12 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
                 if (dtype == DataType::DOUBLE) {
                   return Tensor::FromDouble("", shape, values);
                 }
-                Tensor tensor = Tensor::FromFloat("", shape, {values.begin(), values.end()});
+                std::vector<float> float_values;
+                float_values.reserve(values.size());
+                for (const double value : values) {
+                  float_values.push_back(static_cast<float>(value));
+                }
+                Tensor tensor = Tensor::FromFloat("", shape, float_values);
                 return core::runtime::IsHalfPrecision(dtype)
                            ? core::runtime::DemoteFromFloat32(tensor, dtype)
                            : tensor;

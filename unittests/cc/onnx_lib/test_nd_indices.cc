@@ -12,6 +12,7 @@
 
 #include <limits>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -264,6 +265,28 @@ TEST(NDIndices, DowngradeRejectsMissingIndices) {
     node->clear_input();
     node->add_input("data");
     EXPECT_THROW(version_conversion::ConvertVersion(model, 28), std::runtime_error);
+  }
+}
+
+TEST(NDIndices, DowngradeRejectsMissingRequiredInputs) {
+  RegisterAllOnnxOperatorSchemas();
+  for (const auto &[op, input_count, message] :
+       std::vector<std::tuple<std::string, size_t, std::string>>{
+           {"GatherND", 1, "GatherND requires at least two inputs"},
+           {"ScatterND", 2, "ScatterND requires at least three inputs"}}) {
+    auto model = MakeNDModel(op, TensorProto::INT64, 29);
+    auto *node = model.mutable_graph()->mutable_node(0);
+    const std::vector<std::string> names{node->input().begin(), node->input().end()};
+    node->clear_input();
+    for (size_t i = 0; i < input_count; ++i) {
+      node->add_input(names[i]);
+    }
+    try {
+      version_conversion::ConvertVersion(model, 28);
+      ADD_FAILURE() << op << " conversion should fail.";
+    } catch (const std::runtime_error &error) {
+      EXPECT_NE(std::string(error.what()).find(message), std::string::npos) << error.what();
+    }
   }
 }
 

@@ -1,5 +1,7 @@
 # source: https://github.com/onnx/onnx/blob/main/onnx/test/checker_test.py
+import tempfile
 import unittest
+from pathlib import Path
 
 from onnx_light.ext_test_case import ExtTestCase
 import onnx_light.onnx as onnxl
@@ -348,6 +350,84 @@ class TestChecker(ExtTestCase):
 
         with self.assertRaises(checker.ValidationError):
             checker.check_model(model_def)
+
+    def _save_external_initializer(self, directory: str, location: str, **entries: str) -> Path:
+        tensor = onnxl.TensorProto()
+        tensor.name = "W"
+        tensor.data_type = onnxl.TensorProto.FLOAT
+        tensor.dims.extend([2])
+        tensor.data_location = onnxl.TensorProto.EXTERNAL
+        for key, value in {"location": location, **entries}.items():
+            entry = tensor.external_data.add()
+            entry.key, entry.value = key, value
+        model = oh.make_model(
+            oh.make_graph([], "external_data", [], [], initializer=[tensor]),
+            opset_imports=[oh.make_opsetid("", 21)],
+        )
+        path = Path(directory) / "model.onnx"
+        path.write_bytes(model.SerializeToString())
+        return path
+
+    def test_check_model_without_external_data_files(self) -> None:
+        """Checks external references without requiring the referenced files."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._save_external_initializer(directory, "missing.bin")
+            checker.check_model(str(path), check_external_data_files=False)
+            with self.assertRaises(checker.ValidationError):
+                checker.check_model(str(path))
+
+    def test_check_model_external_data_reference_validation_without_files(self) -> None:
+        """Checks invalid references and byte ranges without accessing files."""
+        with tempfile.TemporaryDirectory() as directory:
+            for location in (
+                "../weights.bin",
+                r"..\weights.bin",
+                "/weights.bin",
+                r"C:\weights.bin",
+                "weights/",
+                ".../weights.bin",
+            ):
+                with self.subTest(location=location):
+                    path = self._save_external_initializer(directory, location)
+                    for check_files in (True, False):
+                        with (
+                            self.subTest(check_external_data_files=check_files),
+                            self.assertRaises(checker.ValidationError),
+                        ):
+                            checker.check_model(str(path), check_external_data_files=check_files)
+
+            path = self._save_external_initializer(
+                directory, "weights.bin", offset="9223372036854775807", length="1"
+            )
+            with self.assertRaises(checker.ValidationError):
+                checker.check_model(str(path), check_external_data_files=False)
+
+            path = self._save_external_initializer(directory, "weights.bin", length="4")
+            with self.assertRaises(checker.ValidationError):
+                checker.check_model(str(path), check_external_data_files=False)
+
+    def test_check_model_external_sparse_indices_without_files(self) -> None:
+        """Checks sparse external indices are not trusted without validation."""
+        with tempfile.TemporaryDirectory() as directory:
+            sparse = onnxl.SparseTensorProto()
+            sparse.dims.extend([2])
+            sparse.values.CopyFrom(oh.make_tensor("values", onnxl.TensorProto.FLOAT, [1], [1.0]))
+            sparse.indices.name = "indices"
+            sparse.indices.data_type = onnxl.TensorProto.INT64
+            sparse.indices.dims.append(1)
+            sparse.indices.data_location = onnxl.TensorProto.EXTERNAL
+            entry = sparse.indices.external_data.add()
+            entry.key, entry.value = "location", "indices.bin"
+            (Path(directory) / "indices.bin").write_bytes(b"\0" * 8)
+            model = oh.make_model(
+                oh.make_graph([], "external_sparse_indices", [], [], sparse_initializer=[sparse]),
+                opset_imports=[oh.make_opsetid("", 21)],
+            )
+            path = Path(directory) / "sparse.onnx"
+            path.write_bytes(model.SerializeToString())
+            with self.assertRaises(checker.ValidationError):
+                checker.check_model(str(path))
+            checker.check_model(str(path), check_external_data_files=False)
 
     def test_check_model_external_data_empty_location_bypass(self) -> None:
         """Checks that an empty external data location can be bypassed on request."""

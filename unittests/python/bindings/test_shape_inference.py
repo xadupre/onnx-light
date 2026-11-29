@@ -15,6 +15,31 @@ class TestShapeInference(TestShapeInferenceHelper):
     def setUpClass(cls):
         defs.register_onnx_operator_set_schema()
 
+    def test_split_negative_axis_across_opsets(self) -> None:
+        """Checks Split's negative-axis inference across schema versions."""
+        for version in (10, 11, 13, 18, 29):
+            with self.subTest(version=version):
+                attributes = {"axis": -1}
+                if version >= 18:
+                    attributes["num_outputs"] = 2
+                model = oh.make_model(
+                    oh.make_graph(
+                        [oh.make_node("Split", ["X"], ["Y0", "Y1"], **attributes)],
+                        "split_negative_axis",
+                        [oh.make_tensor_value_info("X", onnxl.TensorProto.FLOAT, [2, 4])],
+                        [
+                            oh.make_tensor_value_info("Y0", onnxl.TensorProto.FLOAT, None),
+                            oh.make_tensor_value_info("Y1", onnxl.TensorProto.FLOAT, None),
+                        ],
+                    ),
+                    opset_imports=[oh.make_opsetid("", version)],
+                )
+                inferred = shape_inference.infer_shapes(model)
+                for output in inferred.graph.output:
+                    self.assertEqual(
+                        [dim.dim_value for dim in output.type.tensor_type.shape.dim], [2, 2]
+                    )
+
     def test_custom_schema_shape_inference_callback_lifetime(self) -> None:
         """Retains a callback registered from a short-lived Python scope."""
         op_type = "CallbackLifetime"

@@ -2326,10 +2326,12 @@ ONNX_OPERATOR_SET_SCHEMA(
                         {"tensor(float16)", "tensor(float)", "tensor(double)", "tensor(bfloat16)"},
                         "Constrain output Y and scale type to float tensors.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
-          propagateShapeAndTypeFromFirstInput(ctx);
+          // Y has the type of scale and the shape of X.
+          propagateElemTypeFromInputToOutput(ctx, 1, 0);
           if (!hasNInputShapes(ctx, 1)) {
             return;
           }
+          propagateShapeFromInputToOutput(ctx, 0, 0);
           auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
           int64_t input_ndim = input_shape.dim_size();
           int64_t axis = -1;
@@ -2355,7 +2357,10 @@ ONNX_OPERATOR_SET_SCHEMA(
           auto tp = ctx.getInputType(0);
           if ((tp == nullptr) || (!tp->has_tensor_type()))
             return false;
-          int64_t T = tp->tensor_type().elem_type();
+          auto scale_type = ctx.getInputType(1);
+          if ((scale_type == nullptr) || (!scale_type->has_tensor_type()))
+            return false;
+          int64_t V = scale_type->tensor_type().elem_type();
 
           auto type_attr = ctx.getAttribute("stash_type");
           int64_t U = (type_attr != nullptr) ? type_attr->i()
@@ -2386,8 +2391,8 @@ ONNX_OPERATOR_SET_SCHEMA(
               .Add("MeanSquareEpsilon = Add (XSquaredMean, Epsilon)")
               .Add("RMS = Sqrt (MeanSquareEpsilon)")
               .Add("Normalized = Div (XU, RMS)")
-              .Add("NormalizedT = Cast (Normalized)", "to", T);
-          builder.Add("Y = Mul (NormalizedT, scale)");
+              .Add("NormalizedV = Cast (Normalized)", "to", V);
+          builder.Add("Y = Mul (NormalizedV, scale)");
 
           schema.BuildFunction(functionProto);
           return true;

@@ -432,11 +432,17 @@ CheckOverlappingNames(const GraphProto &g1, const GraphProto &g2,
     io_map_inputs.insert(p.second);
   }
 
-  // Collect edge names from a graph (node inputs and outputs), optionally
-  // excluding a set of names from the result.
+  // Collect edge names from a graph (graph inputs, node inputs and outputs),
+  // optionally excluding a set of names from the result.
   auto edge_names = [](const GraphProto &g,
                        const std::unordered_set<std::string> &exclude) -> std::vector<std::string> {
     std::vector<std::string> result;
+    for (size_t i = 0; i < g.input().size(); ++i) {
+      const std::string &s = g.input()[i].name();
+      if (!s.empty() && !exclude.count(s)) {
+        result.push_back(s);
+      }
+    }
     for (size_t i = 0; i < g.node().size(); ++i) {
       const NodeProto &nd = g.node()[i];
       for (size_t j = 0; j < nd.input().size(); ++j) {

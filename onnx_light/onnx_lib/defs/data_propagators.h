@@ -42,7 +42,7 @@ inline bool axisIsZero(DataPropagationContext &ctx, bool defaultZero = false) {
   }
 
   const int rank = static_cast<int>(type->ref_tensor_type().ref_shape().ref_dim().size());
-  if (axis < -rank || axis >= rank) {
+  if (axis < -rank) {
     fail_shape_inference("axis=", axis, " must be in [-rank, rank-1] (rank=", rank, ") (1).");
     return false;
   }

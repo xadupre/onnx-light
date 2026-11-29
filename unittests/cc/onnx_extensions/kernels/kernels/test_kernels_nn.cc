@@ -1496,7 +1496,6 @@ TEST(KernelClass, NormalizationHalfPrecisionRejectsMismatchedTypes) {
   Tensor wrong = Tensor::FromFloat("", {}, {1.0f});
   EXPECT_THROW(LayerNormalization{ctx}(x, wrong, Tensor{}), std::invalid_argument);
   EXPECT_THROW(LayerNormalization{ctx}(x, scale, wrong), std::invalid_argument);
-  EXPECT_THROW(RMSNormalization{ctx}(x, wrong), std::invalid_argument);
   auto [y, mean, inv] = LayerNormalization{ctx}(x, scale, Tensor{});
   EXPECT_THROW(LayerNormalization{ctx}(x, scale, Tensor{}, wrong, mean, inv),
                std::invalid_argument);
@@ -1504,6 +1503,50 @@ TEST(KernelClass, NormalizationHalfPrecisionRejectsMismatchedTypes) {
   EXPECT_THROW(LayerNormalization{ctx}(x, scale, Tensor{}, y, half_mean, inv),
                std::invalid_argument);
   EXPECT_THROW(RMSNormalization{ctx}(x, scale, wrong), std::invalid_argument);
+}
+
+TEST(KernelClass, RMSNormalizationOutputHasScaleType) {
+  const KernelContext ctx{DefaultOpset(23)};
+  const std::vector<float> values{-2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f};
+  const std::vector<float> scales{0.5f, 1.0f, 2.0f};
+  const auto expected = [&](size_t i) {
+    const size_t row = i / 3;
+    float sqsum = 0.0f;
+    for (size_t j = 0; j < 3; ++j) {
+      sqsum += values[row * 3 + j] * values[row * 3 + j];
+    }
+    return values[i] / std::sqrt(sqsum / 3.0f + 1e-5f);
+  };
+
+  // FLOAT X with a FLOAT16 scale produces FLOAT16, also when Y reuses X's buffer.
+  Tensor x = Tensor::FromFloat("", {2, 3}, values);
+  Tensor half_scale = core::runtime::MakeFloat16Tensor("", {3}, scales);
+  Tensor y = RMSNormalization{ctx}(x, half_scale);
+  ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT16));
+  ASSERT_EQ(y.shape, x.shape);
+  Tensor actual = core::runtime::PromoteToFloat32(y);
+  for (size_t i = 0; i < values.size(); ++i) {
+    const float normalized =
+        core::runtime::Float16BitsToFloat(core::runtime::FloatToFloat16Bits(expected(i)));
+    EXPECT_FLOAT_EQ(actual.AsFloat()[i],
+                    core::runtime::Float16BitsToFloat(
+                        core::runtime::FloatToFloat16Bits(normalized * scales[i % 3])));
+  }
+  Tensor aliased = Tensor::Borrow("", static_cast<int32_t>(core::runtime::DataType::FLOAT16),
+                                  x.shape, x.bytes(), values.size() * 2);
+  RMSNormalization{ctx}(x, half_scale, aliased);
+  EXPECT_EQ(std::memcmp(aliased.bytes(), y.bytes(), y.size_bytes()), 0);
+
+  // BFLOAT16 X with a FLOAT scale produces FLOAT.
+  Tensor half_x = core::runtime::MakeBfloat16Tensor("", {2, 3}, values);
+  Tensor float_scale = Tensor::FromFloat("", {3}, scales);
+  y = RMSNormalization{ctx}(half_x, float_scale);
+  ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
+  for (size_t i = 0; i < values.size(); ++i) {
+    EXPECT_NEAR(y.AsFloat()[i], expected(i) * scales[i % 3], 1e-5f);
+  }
+  Tensor wrong = core::runtime::MakeBfloat16Tensor("", {2, 3}, values);
+  EXPECT_THROW(RMSNormalization{ctx}(half_x, float_scale, wrong), std::invalid_argument);
 }
 
 TEST(KernelClass, RMSNormalizationMatchesHandComputed) {

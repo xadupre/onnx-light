@@ -14,13 +14,17 @@ public:
       : Adapter(op_name, OpSetID(29), OpSetID(28)) {}
 
   Node *adapt(std::shared_ptr<Graph> graph, Node *node) const override {
+    const auto &inputs = node->inputs();
+    const bool is_scatter_nd = node->kind() == Symbol("ScatterND");
+    const size_t minimum_input_count = is_scatter_nd ? 3 : 2;
+    ONNX_ASSERTM(inputs.size() >= minimum_input_count,
+                 is_scatter_nd ? "ScatterND requires at least three inputs."
+                               : "GatherND requires at least two inputs.");
     const Symbol reduction{"reduction"};
-    ONNX_ASSERTM(node->kind() != Symbol("ScatterND") || !node->hasAttribute(reduction) ||
-                     node->s(reduction) != "mean",
+    ONNX_ASSERTM(!is_scatter_nd || !node->hasAttribute(reduction) || node->s(reduction) != "mean",
                  "Scatter reduction 'mean' cannot be downgraded to opset 28. "
                  "Keep opset 29 or decompose the mean into scatter sums and counts.");
-    ONNX_ASSERTM(node->inputs().size() >= 2, "ND indexing requires at least two inputs.");
-    Value *indices = node->inputs()[1];
+    Value *indices = inputs[1];
     ONNX_ASSERTM(!indices->uniqueName().empty(), "ND indexing requires an indices input.");
     if (indices->type() != nullptr && indices->type()->has_type()) {
       ONNX_ASSERTM(indices->type()->has_tensor_type(), "ND indexing requires tensor indices.");

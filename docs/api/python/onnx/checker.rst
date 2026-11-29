@@ -28,6 +28,14 @@ are defined in ``onnx_light::checker::error_code``. Rules without a code report
 also default to ``None``. Codes are added over time without changing existing
 codes' names or meanings.
 
+Pass a model path and set ``check_external_data_files=False`` to validate
+external-data locations and byte ranges without opening the referenced files.
+The checker still validates relative-path syntax and tensor-size bounds, but
+cannot verify file existence, file size, links, or the values and ordering of
+externally stored sparse indices. The default ``True`` checks the files. The
+separate ``skip_external_data_location_check=True`` option bypasses location
+validation entirely.
+
 .. list-table::
     :header-rows: 1
     :widths: 35 65

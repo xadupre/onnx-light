@@ -530,8 +530,10 @@ public:
 ///
 /// where ``normalized_axes = [axis, ..., r - 1]``. ``scale`` must be
 /// broadcastable to the normalized shape (i.e. ``X.shape[axis:]``).
-/// Half inputs are promoted to FLOAT before normalization, then rounded back
-/// to the input dtype before multiplying by ``scale``.
+/// ``X`` and ``scale`` may have different dtypes; ``Y`` has the dtype of
+/// ``scale``. Half inputs are promoted to FLOAT before normalization, then the
+/// normalized values are rounded to the dtype of ``scale`` before multiplying
+/// by ``scale``.
 class RMSNormalization : public tuning::ParallelTunableKernel {
 public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:RMSNormalization";

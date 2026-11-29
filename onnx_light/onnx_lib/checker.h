@@ -191,6 +191,12 @@ public:
   /** Returns true when external data location validation is skipped. */
   bool skip_external_data_location_check() const { return skip_external_data_location_check_; }
 
+  /** Returns true when external data files are checked on disk. */
+  bool check_external_data_files() const { return check_external_data_files_; }
+
+  /** Enables or disables checks that access external data files on disk. */
+  void set_check_external_data_files(bool value) { check_external_data_files_ = value; }
+
   /**
    * Enables or disables validation of external tensor data locations.
    *
@@ -218,6 +224,7 @@ private:
   bool skip_opset_compatibility_check_ = false;
   bool check_custom_domain_ = false;
   bool skip_external_data_location_check_ = false;
+  bool check_external_data_files_ = true;
 };
 
 /**
@@ -450,6 +457,22 @@ ONNX_API void check_model(const ModelProto &model, bool full_check = false,
                           bool check_custom_domain = false,
                           bool skip_external_data_location_check = false);
 /**
+ * Validates model structure without requiring external data files when requested.
+ *
+ * @param model Supplies the model to validate.
+ * @param full_check Enables shape-inference validation when true.
+ * @param skip_opset_compatibility_check Skips opset compatibility checks when true.
+ * @param check_custom_domain Enables custom-domain checks when true.
+ * @param skip_external_data_location_check Skips all location validation when true.
+ * @param check_external_data_files Checks file existence and contents when true;
+ * otherwise validates references without accessing files.
+ *
+ * @throws ValidationError Thrown when validation fails.
+ */
+ONNX_API void check_model(const ModelProto &model, bool full_check,
+                          bool skip_opset_compatibility_check, bool check_custom_domain,
+                          bool skip_external_data_location_check, bool check_external_data_files);
+/**
  * Validates a serialized model located at a filesystem path.
  *
  * @param model_path UTF-8 path to a serialized ModelProto.
@@ -467,6 +490,22 @@ ONNX_API void check_model(const std::string &model_path, bool full_check = false
                           bool skip_opset_compatibility_check = false,
                           bool check_custom_domain = false,
                           bool skip_external_data_location_check = false);
+/**
+ * Validates a model path while optionally avoiding access to external data files.
+ *
+ * @param model_path Supplies the serialized model path.
+ * @param full_check Enables shape-inference validation when true.
+ * @param skip_opset_compatibility_check Skips opset compatibility checks when true.
+ * @param check_custom_domain Enables custom-domain checks when true.
+ * @param skip_external_data_location_check Skips all location validation when true.
+ * @param check_external_data_files Checks file existence and contents when true;
+ * otherwise validates references without accessing files.
+ *
+ * @throws ValidationError Thrown when validation fails.
+ */
+ONNX_API void check_model(const std::string &model_path, bool full_check,
+                          bool skip_opset_compatibility_check, bool check_custom_domain,
+                          bool skip_external_data_location_check, bool check_external_data_files);
 
 /**
  * Resolves and validates an external tensor data location relative to a model.

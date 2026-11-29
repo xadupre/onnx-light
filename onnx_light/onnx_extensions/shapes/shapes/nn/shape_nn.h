@@ -575,6 +575,13 @@ void ComputeShapeAttention(ShapesContext &ctx, const NodeProto &node, const char
  * ``q_num_heads`` must be a positive multiple of ``kv_num_heads`` (Grouped
  * Query Attention). Symbolic dimensions propagate symbolically.
  *
+ * In opset 29, positive ``v_num_heads`` requires equal query and key head
+ * counts and must be a multiple of that count. It replaces ``kv_num_heads``
+ * for value, state, decay and beta, and ``q_num_heads`` for output packing.
+ * The optional third output ``states`` has shape ``(batch_size,
+ * sequence_length, state_heads, d_k, d_v)`` and uses the state dtype.
+ * A context without an ONNX opset version uses the legacy shape rules.
+ *
  * @param ctx         In/out context. Must already contain entries for
  *                    ``query``, ``key`` and ``value``; on return it also
  *                    contains an entry for each declared output of ``node``.

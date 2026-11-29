@@ -2783,6 +2783,10 @@ const char kDoc_Mod_ver10[] = R"DOC(
 
   This operator supports **multidirectional (i.e., Numpy-style) broadcasting**; for more details please check [the doc](Broadcasting.md).
 )DOC";
+const char kDoc_LinearAttention_ver29[] =
+#include "onnx_lib/defs/linear_attention_ver29_doc.inc"
+    ;
+
 const char kDoc_LinearAttention_ver27[] = R"DOC(
 Unified linear attention operator for autoregressive decoding (T=1) and prefill (T>1).
 
@@ -7031,6 +7035,7 @@ const char kDoc_Floor_ver6[] = "";
 const char kDoc_Abs_ver6[] = "";
 const char kDoc_Mod_ver10[] = "";
 const char kDoc_LinearAttention_ver27[] = "";
+const char kDoc_LinearAttention_ver29[] = "";
 const char kDoc_CausalConvWithState_ver27[] = "";
 const char kDoc_CausalConvWithState_ver29[] = "";
 const char kDoc_Attention_ver25[] = "";

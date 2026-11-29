@@ -1470,7 +1470,7 @@ LightOpSchema MakeCausalConvWithStateSchema(int since_version) {
 // --- LinearAttention ---------------------------------------------------------
 
 // Input/output descriptions reproduced verbatim from the upstream ONNX
-// LinearAttention schema (v27 in onnx_lib/defs/nn/defs.cc) so the
+// LinearAttention schemas in onnx_lib/defs/nn/defs.cc so the
 // LightOpSchema parity test passes.
 
 const char *const kLinearAttentionQueryDescription =
@@ -1506,6 +1506,7 @@ const char *const kLinearAttentionPresentStateDescription =
     "Updated recurrent state with shape (B, H_kv, d_k, d_v). Always 4D.";
 
 LightOpSchema MakeLinearAttentionSchema(int since_version) {
+  const bool expanded_value_heads = since_version >= 29;
   std::vector<FormalParameter> inputs = {
       {"query", kLinearAttentionQueryDescription, "T"},
       {"key", kLinearAttentionKeyDescription, "T"},
@@ -1536,6 +1537,55 @@ LightOpSchema MakeLinearAttentionSchema(int since_version) {
        "Tuning hint; does not affect output correctness.",
        AttributeType::INT, /*required=*/false, static_cast<int64_t>(64)},
   };
+  if (expanded_value_heads) {
+    inputs[1] = {"key",
+                 "Key vectors with 3D packed shape (B, T, H_kv * d_k). "
+                 "The operator does not normalize these vectors.",
+                 "T"};
+    inputs[2] = {"value",
+                 "Value vectors with 3D packed shape (B, T, H_v * d_v), where H_v is "
+                 "kv_num_heads unless a positive v_num_heads is specified.",
+                 "T"};
+    inputs[3] = {"past_state",
+                 "Recurrent state from previous step with shape (B, H_v, d_k, d_v). "
+                 "Always 4D. If not provided, defaults to zeros.",
+                 "S"};
+    inputs[4] = {"decay",
+                 "Exponential decay gate in log-space, with shape (B, T, H_v * d_k) "
+                 "or (B, T, H_v). Required for 'gated' and 'gated_delta' modes.",
+                 "T"};
+    inputs[5] = {"beta",
+                 "Update rate with shape (B, T, H_v) or (B, T, 1). "
+                 "Required for 'delta' and 'gated_delta' modes.",
+                 "T"};
+    outputs[0] = {"output",
+                  "Attention output with 3D packed shape (B, T, H_o * d_v), where H_o is "
+                  "q_num_heads unless a positive v_num_heads is specified.",
+                  "T"};
+    outputs[1] = {"present_state",
+                  "Updated recurrent state with shape (B, H_v, d_k, d_v). Always 4D.", "S"};
+    outputs.emplace_back(
+        "states",
+        "Optional recurrent state trajectory with shape (B, T, H_v, d_k, d_v), in the same type as "
+        "present_state. "
+        "Entry [:, t] is the state after token t's complete decay/update, before token t+1. "
+        "For T > 0 the last entry equals present_state; for T = 0 the trajectory is empty. "
+        "Omitting this output does not require storing intermediate states.",
+        "S");
+    attrs[3] = {"kv_num_heads", "Number of compact key heads. Always required.", AttributeType::INT,
+                /*required=*/true, std::monostate{}};
+    attrs[4] = {"chunk_size",
+                "Implementation hint for processing sequence chunks. Does not change results.",
+                AttributeType::INT, /*required=*/false, int64_t{64}};
+    attrs.emplace_back(
+        "v_num_heads",
+        "Value/state head count. Zero (default) uses kv_num_heads and preserves query GQA. "
+        "A positive value requires q_num_heads == kv_num_heads and must be a multiple of "
+        "kv_num_heads. "
+        "Q/K head h is repeated adjacently v_num_heads / kv_num_heads times. "
+        "The output has v_num_heads heads, and value, state, decay and beta use this head count.",
+        AttributeType::INT, /*required=*/false, int64_t{0});
+  }
   return LightOpSchema(
       "LinearAttention", kOnnxDomain, since_version, MakeLinearAttentionDoc(since_version),
       std::move(inputs), std::move(outputs),
@@ -1545,8 +1595,11 @@ LightOpSchema MakeLinearAttentionSchema(int since_version) {
            "Constrain activation input and output types to float16, bfloat16, or float32 tensors."},
           {"S",
            {TensorType::kFloat16, TensorType::kBfloat16, TensorType::kFloat},
-           "Constrain state types to float16, bfloat16, or float32 tensors. "
-           "Should be float32 or the same as T for numerical stability on long sequences."},
+           expanded_value_heads
+               ? "State tensors have type float16, bfloat16, or float32. "
+                 "When past_state is omitted, state outputs have the activation type T."
+               : "Constrain state types to float16, bfloat16, or float32 tensors. "
+                 "Should be float32 or the same as T for numerical stability on long sequences."},
       },
       std::move(attrs),
       /*has_function_implementation=*/true);
@@ -2318,6 +2371,7 @@ std::vector<LightOpSchema> GetAllOnnxOpNnSchemasWithHistory(const std::string &o
       {"LinearAttention",
        [] {
          return std::vector<LightOpSchema>{
+             MakeLinearAttentionSchema(29),
              MakeLinearAttentionSchema(27),
          };
        }},

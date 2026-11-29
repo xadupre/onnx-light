@@ -1733,10 +1733,16 @@ but may be implemented using chunk-parallel algorithms for GPU efficiency.
 
 )DOC";
 
+constexpr const char *kLinearAttentionDocOpset29 =
+#include "onnx_lib/defs/linear_attention_ver29_doc.inc"
+    ;
+
 } // namespace
 
 std::string MakeLinearAttentionDoc(int since_version) {
   switch (since_version) {
+  case 29:
+    return kLinearAttentionDocOpset29;
   case 27:
     return kLinearAttentionDocOpset27;
   default:

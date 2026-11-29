@@ -8,6 +8,7 @@
 #include "onnx_extensions/kernels/kernels/nn/include_nn_kernels.h"
 #include "onnx_proto/onnx_helper.h"
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -27,6 +28,82 @@ NodeProto MakeLinearAttentionNode(const std::vector<std::string> &inputs,
     node.add_output(name);
   }
   return node;
+}
+
+void RegisterCompactLinearAttentionCase(std::vector<TestCase> &registry, const std::string &name,
+                                        const std::string &rule, int64_t factor, int64_t tokens,
+                                        bool trajectory) {
+  constexpr int64_t batch = 2, compact_heads = 2, dv = 2;
+  const int64_t heads = compact_heads * factor;
+  const bool gated = rule == "gated" || rule == "gated_delta";
+  const bool delta = rule == "delta" || rule == "gated_delta";
+  std::vector<std::string> outputs{"output", "present_state"};
+  if (trajectory)
+    outputs.emplace_back("states");
+  NodeProto node = MakeLinearAttentionNode(
+      {"query", "key", "value", "past_state", gated ? "decay" : "", delta ? "beta" : ""}, outputs);
+  AddAttribute<std::string>(node, "update_rule", rule);
+  AddAttribute<int64_t>(node, "q_num_heads", compact_heads);
+  AddAttribute<int64_t>(node, "kv_num_heads", compact_heads);
+  AddAttribute<int64_t>(node, "v_num_heads", heads);
+  Expect(registry, std::move(node), name, {DefaultOpset(29)}, [=]() -> IoData {
+    const auto fp16 = [](const Shape &shape, const std::vector<float> &values) {
+      return FloatToFloat16Tensor("", Tensor::FromFloat("", shape, values));
+    };
+    const Shape qk_shape{batch, tokens, compact_heads};
+    const Shape value_shape{batch, tokens, heads * dv};
+    const Shape state_shape{batch, heads, 1, dv};
+    const Shape gate_shape{batch, tokens, heads};
+    std::vector<float> q(qk_shape.product()), k(qk_shape.product()), v(value_shape.product());
+    std::vector<float> g(gate_shape.product()), beta(gate_shape.product());
+    std::vector<float> state(state_shape.product()), y(value_shape.product());
+    std::vector<float> states(trajectory ? value_shape.product() : 0);
+    for (size_t i = 0; i < state.size(); ++i)
+      state[i] = static_cast<float>(i + 1) / 16.0f;
+    const Tensor past = Tensor::FromFloat("", state_shape, state);
+
+    // d_k=1 makes each state entry an independent scalar recurrence.
+    for (int64_t b = 0; b < batch; ++b) {
+      for (int64_t t = 0; t < tokens; ++t) {
+        const int64_t token = b * tokens + t;
+        const int64_t qk = token * compact_heads;
+        q[qk] = 0.5f * static_cast<float>(1 + t);
+        q[qk + 1] = -0.5f * static_cast<float>(1 + b + t);
+        k[qk] = t % 2 == 0 ? 1.0f : -1.0f;
+        k[qk + 1] = -k[qk];
+        for (int64_t h = 0; h < heads; ++h) {
+          const int64_t gate = token * heads + h;
+          const int64_t compact = qk + h / factor;
+          g[gate] = -(h % 3 + 1) * 0.25f;
+          beta[gate] = (h % 3 + 1) * 0.25f;
+          const float keep =
+              (gated ? std::exp(g[gate]) : 1.0f) * (delta ? 1.0f - beta[gate] : 1.0f);
+          const float write = k[compact] * (delta ? beta[gate] : 1.0f);
+          for (int64_t lane = 0; lane < dv; ++lane) {
+            const int64_t s = (b * heads + h) * dv + lane;
+            const int64_t i = gate * dv + lane;
+            v[i] = 0.125f * static_cast<float>((i % 7) - 3);
+            state[s] = keep * state[s] + write * v[i];
+            y[i] = q[compact] * state[s];
+            if (trajectory)
+              states[i] = state[s];
+          }
+        }
+      }
+    }
+
+    IoData io{{fp16(qk_shape, q), fp16(qk_shape, k), fp16(value_shape, v), past},
+              {fp16(value_shape, y), Tensor::FromFloat("", state_shape, state)}};
+    if (gated)
+      io.inputs.push_back(fp16(gate_shape, g));
+    if (delta)
+      io.inputs.push_back(fp16(gate_shape, beta));
+    if (trajectory)
+      io.outputs.push_back(Tensor::FromFloat("", {batch, tokens, heads, 1, dv}, states));
+    return io;
+  });
+  registry.back().atol = 1e-5;
+  registry.back().rtol = 1e-3;
 }
 
 } // namespace
@@ -732,6 +809,20 @@ void RegisterLinearAttentionCases(std::vector<TestCase> &registry, TestMode mode
            });
     registry.back().atol = 5e-3;
     registry.back().rtol = 5e-3;
+  }
+
+  for (int64_t factor : {2, 3, 8}) {
+    RegisterCompactLinearAttentionCase(
+        registry, "test_cc_linear_attention_compact_value_heads_factor_" + std::to_string(factor),
+        "gated_delta", factor, 3, false);
+  }
+  for (const std::string rule : {"linear", "gated", "delta", "gated_delta"}) {
+    for (int64_t length : {0, 3}) {
+      RegisterCompactLinearAttentionCase(registry,
+                                         "test_cc_linear_attention_state_trajectory_" + rule +
+                                             "_length_" + std::to_string(length),
+                                         rule, 2, length, true);
+    }
   }
 }
 

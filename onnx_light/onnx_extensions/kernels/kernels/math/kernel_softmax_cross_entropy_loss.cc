@@ -23,11 +23,12 @@ namespace {
 
 // Compute log-softmax along the class axis (axis=1) of a tensor with shape
 // (N, C, D1, ..., Dk). The output buffer has the same layout as the input.
-void ComputeLogSoftmaxOverClassAxis(const float *scores, float *log_prob, int64_t n_outer,
+template <typename T>
+void ComputeLogSoftmaxOverClassAxis(const T *scores, T *log_prob, int64_t n_outer,
                                     int64_t n_classes, int64_t n_inner) {
   for (int64_t o = 0; o < n_outer; ++o) {
     for (int64_t i = 0; i < n_inner; ++i) {
-      const float *row_scores = scores + (o * n_classes) * n_inner + i;
+      const T *row_scores = scores + (o * n_classes) * n_inner + i;
       const auto [max_v, log_sum] =
           softmax_detail::ComputeMaxAndLogSum(row_scores, n_classes, n_inner);
       for (int64_t c = 0; c < n_classes; ++c) {
@@ -45,8 +46,9 @@ std::pair<Tensor, Tensor> SoftmaxCrossEntropyLoss::operator()(
     const Tensor &scores, const Tensor &labels, const Tensor *weights, const std::string &reduction,
     bool has_ignore_index, int64_t ignore_index, RuntimeContext *rt) const {
   EXT_ENFORCE_INVALID(
-      scores.data_type == DataType::FLOAT || core::runtime::IsHalfPrecision(scores.data_type),
-      "kernel::SoftmaxCrossEntropyLoss only supports FLOAT, FLOAT16 and BFLOAT16 scores.");
+      scores.data_type == DataType::FLOAT || scores.data_type == DataType::DOUBLE ||
+          core::runtime::IsHalfPrecision(scores.data_type),
+      "kernel::SoftmaxCrossEntropyLoss only supports FLOAT, DOUBLE, FLOAT16 and BFLOAT16 scores.");
   EXT_ENFORCE_INVALID(labels.data_type == DataType::INT32 || labels.data_type == DataType::INT64,
                       "kernel::SoftmaxCrossEntropyLoss labels must be INT32 or INT64.");
   EXT_ENFORCE_INVALID(scores.shape.size() >= 2,
@@ -77,30 +79,31 @@ std::pair<Tensor, Tensor> SoftmaxCrossEntropyLoss::operator()(
 
   // Compute log-softmax along the class axis once; reused for the optional
   // ``log_prob`` output and for indexing the loss.
-  const size_t log_prob_n_bytes = static_cast<size_t>(scores.element_count()) * sizeof(float);
   RawBufferAllocator *allocator = rt ? rt->execution_allocator() : nullptr;
   const bool produce_log_prob =
       rt == nullptr || rt->output_slot_io_roles().empty() || rt->output_slot_io_roles().size() > 1;
-  const auto compute_float32 = [&](const Tensor &float_scores, const Tensor *float_weights,
-                                   bool output_tensors) {
+  const auto compute = [&]<typename T>(const Tensor &float_scores, const Tensor *float_weights,
+                                       bool output_tensors) {
+    const int32_t dtype = float_scores.data_type;
+    const size_t log_prob_n_bytes = static_cast<size_t>(float_scores.element_count()) * sizeof(T);
     Tensor log_prob =
         rt ? (output_tensors && produce_log_prob
-                  ? rt->MakeOutputTensor(1, DataType::FLOAT, float_scores.shape, log_prob_n_bytes)
-                  : rt->MakeTemporaryTensor(DataType::FLOAT, float_scores.shape, log_prob_n_bytes))
-           : MakeOutputTensor(DataType::FLOAT, float_scores.shape, log_prob_n_bytes, nullptr);
-    ComputeLogSoftmaxOverClassAxis(float_scores.AsFloat(), log_prob.AsFloat(), n_batch, n_classes,
+                  ? rt->MakeOutputTensor(1, dtype, float_scores.shape, log_prob_n_bytes)
+                  : rt->MakeTemporaryTensor(dtype, float_scores.shape, log_prob_n_bytes))
+           : MakeOutputTensor(dtype, float_scores.shape, log_prob_n_bytes, nullptr);
+    ComputeLogSoftmaxOverClassAxis(float_scores.As<T>(), log_prob.As<T>(), n_batch, n_classes,
                                    n_inner);
 
-    const float *log_prob_ptr = log_prob.AsFloat();
-    const float *weights_ptr = float_weights != nullptr ? float_weights->AsFloat() : nullptr;
+    const T *log_prob_ptr = log_prob.As<T>();
+    const T *weights_ptr = float_weights != nullptr ? float_weights->As<T>() : nullptr;
 
-    detail::TemporaryTypedBuffer<float> per_sample_loss_buf(
+    detail::TemporaryTypedBuffer<T> per_sample_loss_buf(
         static_cast<size_t>(n_loss), allocator, "kernel::SoftmaxCrossEntropyLoss per_sample_loss");
-    detail::TemporaryTypedBuffer<float> per_sample_weight_buf(
+    detail::TemporaryTypedBuffer<T> per_sample_weight_buf(
         static_cast<size_t>(n_loss), allocator,
         "kernel::SoftmaxCrossEntropyLoss per_sample_weight");
-    float *per_sample_loss = per_sample_loss_buf.data();
-    float *per_sample_weight = per_sample_weight_buf.data();
+    T *per_sample_loss = per_sample_loss_buf.data();
+    T *per_sample_weight = per_sample_weight_buf.data();
 
     for (int64_t o = 0; o < n_batch; ++o) {
       for (int64_t i = 0; i < n_inner; ++i) {
@@ -122,9 +125,8 @@ std::pair<Tensor, Tensor> SoftmaxCrossEntropyLoss::operator()(
                             "kernel::SoftmaxCrossEntropyLoss: label is out of range [0, C).");
 
         const int64_t log_prob_offset = (o * n_classes + label_value) * n_inner + i;
-        const float neg_log_prob = -log_prob_ptr[static_cast<size_t>(log_prob_offset)];
-        const float w =
-            weights_ptr != nullptr ? weights_ptr[static_cast<size_t>(label_value)] : 1.0f;
+        const T neg_log_prob = -log_prob_ptr[static_cast<size_t>(log_prob_offset)];
+        const T w = weights_ptr != nullptr ? weights_ptr[static_cast<size_t>(label_value)] : T{1};
         per_sample_loss[static_cast<size_t>(flat)] = w * neg_log_prob;
         per_sample_weight[static_cast<size_t>(flat)] = w;
       }
@@ -132,37 +134,36 @@ std::pair<Tensor, Tensor> SoftmaxCrossEntropyLoss::operator()(
 
     Tensor loss;
     if (reduction == "none") {
-      const size_t loss_n_bytes = static_cast<size_t>(n_loss) * sizeof(float);
-      loss = rt ? (output_tensors
-                       ? rt->MakeOutputTensor(0, DataType::FLOAT, labels.shape, loss_n_bytes)
-                       : rt->MakeTemporaryTensor(DataType::FLOAT, labels.shape, loss_n_bytes))
-                : MakeOutputTensor(DataType::FLOAT, labels.shape, loss_n_bytes, nullptr);
-      float *out = loss.AsFloat();
+      const size_t loss_n_bytes = static_cast<size_t>(n_loss) * sizeof(T);
+      loss = rt ? (output_tensors ? rt->MakeOutputTensor(0, dtype, labels.shape, loss_n_bytes)
+                                  : rt->MakeTemporaryTensor(dtype, labels.shape, loss_n_bytes))
+                : MakeOutputTensor(dtype, labels.shape, loss_n_bytes, nullptr);
+      T *out = loss.As<T>();
       for (int64_t k = 0; k < n_loss; ++k) {
         out[static_cast<size_t>(k)] = per_sample_loss[static_cast<size_t>(k)];
       }
       return std::make_pair(std::move(loss), std::move(log_prob));
     }
 
-    float sum_loss = 0.0f;
-    float sum_weight = 0.0f;
+    T sum_loss = 0;
+    T sum_weight = 0;
     for (int64_t k = 0; k < n_loss; ++k) {
       sum_loss += per_sample_loss[static_cast<size_t>(k)];
       sum_weight += per_sample_weight[static_cast<size_t>(k)];
     }
 
-    float reduced;
+    T reduced;
     if (reduction == "sum") {
       reduced = sum_loss;
     } else {
-      reduced = sum_weight != 0.0f ? sum_loss / sum_weight : 0.0f;
+      reduced = sum_weight != 0 ? sum_loss / sum_weight : T{0};
     }
 
-    const size_t loss_n_bytes = sizeof(float);
-    loss = rt ? (output_tensors ? rt->MakeOutputTensor(0, DataType::FLOAT, Shape{}, loss_n_bytes)
-                                : rt->MakeTemporaryTensor(DataType::FLOAT, Shape{}, loss_n_bytes))
-              : MakeOutputTensor(DataType::FLOAT, Shape{}, loss_n_bytes, nullptr);
-    loss.AsFloat()[0] = reduced;
+    const size_t loss_n_bytes = sizeof(T);
+    loss = rt ? (output_tensors ? rt->MakeOutputTensor(0, dtype, Shape{}, loss_n_bytes)
+                                : rt->MakeTemporaryTensor(dtype, Shape{}, loss_n_bytes))
+              : MakeOutputTensor(dtype, Shape{}, loss_n_bytes, nullptr);
+    loss.As<T>()[0] = reduced;
     return std::make_pair(std::move(loss), std::move(log_prob));
   };
 
@@ -170,8 +171,8 @@ std::pair<Tensor, Tensor> SoftmaxCrossEntropyLoss::operator()(
     const Tensor promoted_scores = core::runtime::PromoteToFloat32(scores, rt);
     const Tensor promoted_weights =
         weights != nullptr ? core::runtime::PromoteToFloat32(*weights, rt) : Tensor{};
-    auto [loss, log_prob] =
-        compute_float32(promoted_scores, weights != nullptr ? &promoted_weights : nullptr, false);
+    auto [loss, log_prob] = compute.template operator()<float>(
+        promoted_scores, weights != nullptr ? &promoted_weights : nullptr, false);
     Tensor demoted_loss = core::runtime::DemoteFromFloat32(loss, scores.data_type, rt);
     Tensor demoted_log_prob;
     if (produce_log_prob) {
@@ -180,7 +181,10 @@ std::pair<Tensor, Tensor> SoftmaxCrossEntropyLoss::operator()(
     }
     return {std::move(demoted_loss), std::move(demoted_log_prob)};
   }
-  return compute_float32(scores, weights, true);
+  if (scores.data_type == DataType::DOUBLE) {
+    return compute.template operator()<double>(scores, weights, true);
+  }
+  return compute.template operator()<float>(scores, weights, true);
 }
 
 void SoftmaxCrossEntropyLoss::Run(RuntimeContext &rt) {

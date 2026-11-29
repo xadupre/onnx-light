@@ -24,6 +24,7 @@
 #include "onnx_extensions/kernels/kernels/tensor/include_tensor_kernels.h"
 #include "onnx_extensions/kernels/kernels/training/include_training_kernels.h"
 #include "onnx_proto/onnx.h"
+#include "onnx_proto/onnx_helper.h"
 
 #include <gtest/gtest.h>
 
@@ -4112,6 +4113,27 @@ TEST(RunNodes, RunNodeLinearAttentionFromDispatchTable) {
   EXPECT_EQ(output.shape, (std::vector<int64_t>{1, 1, 2}));
   const Tensor &present = rt.tensors().at("present_state");
   EXPECT_EQ(present.shape, (std::vector<int64_t>{1, 1, 2, 2}));
+}
+
+TEST(RunNodes, LinearAttention29PublishesTrajectoryInSlotTwo) {
+  RuntimeContext rt(KernelContext(DefaultOpset(29)));
+  rt.tensors()["q"] = Tensor::FromFloat("q", {1, 2, 1}, {1.0f, 1.0f});
+  rt.tensors()["k"] = Tensor::FromFloat("k", {1, 2, 1}, {1.0f, 1.0f});
+  rt.tensors()["v"] = Tensor::FromFloat("v", {1, 2, 2}, {1.0f, 3.0f, 2.0f, 4.0f});
+  NodeProto node = MakeNode("LinearAttention", {"q", "k", "v"}, {"y", "", "states"});
+  AddAttribute<std::string>(node, "update_rule", "linear");
+  AddAttribute<int64_t>(node, "q_num_heads", 1);
+  AddAttribute<int64_t>(node, "kv_num_heads", 1);
+  AddAttribute<int64_t>(node, "v_num_heads", 2);
+
+  RunNode(node, rt);
+  ASSERT_EQ(rt.tensors().count("states"), 1u);
+  EXPECT_EQ(rt.tensors().count(""), 0u);
+  const Tensor &states = rt.tensors().at("states");
+  EXPECT_EQ(states.shape, (std::vector<int64_t>{1, 2, 2, 1, 1}));
+  ASSERT_EQ(states.element_count(), 4);
+  EXPECT_EQ(std::vector<float>(states.AsFloat(), states.AsFloat() + 4),
+            (std::vector<float>{1.0f, 3.0f, 3.0f, 7.0f}));
 }
 
 TEST(RunNodes, RunNodeFlexAttentionFromDispatchTable) {

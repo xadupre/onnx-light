@@ -2313,6 +2313,54 @@ TEST(KernelClass, LinearAttentionRejectsUnknownRuleBeforeForcedParallelDispatch)
   EXPECT_THROW(kernel(input, input, input, attrs), std::invalid_argument);
 }
 
+TEST(KernelClass, LinearAttention29HalfTrajectoryDoesNotRoundLiveState) {
+  const LinearAttention kernel{KernelContext(DefaultOpset(29))};
+  LinearAttention::Attributes attrs;
+  attrs.update_rule = "linear";
+  attrs.q_num_heads = attrs.kv_num_heads = attrs.v_num_heads = 1;
+  const Tensor qk = AttentionTensor({1, 2, 1}, 1.0f, DataType::FLOAT);
+  const Tensor v = AttentionTensor({1, 2, 1}, 0.0004f, DataType::FLOAT);
+  const Tensor past = AttentionTensor({1, 1, 1, 1}, 1.0f, DataType::FLOAT16);
+  SimpleRawBufferAllocator execution_alloc(32), io_alloc(8);
+  RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
+                                                         .io_allocator = &io_alloc});
+  rt.set_output_slot_io_roles({true, true, true});
+
+  const auto result = kernel(qk, qk, v, attrs, &past, nullptr, nullptr, &rt, true);
+  ASSERT_EQ(result.states.shape, (Shape{1, 2, 1, 1, 1}));
+  EXPECT_EQ(result.states.data_type, DataType::FLOAT16);
+  EXPECT_EQ(result.states.allocation_owner(), &io_alloc);
+  EXPECT_EQ(result.present_state.data_type, DataType::FLOAT16);
+  EXPECT_EQ(result.output.data_type, DataType::FLOAT);
+  EXPECT_NEAR(result.output.AsFloat()[1], 1.0008f, 2e-7f);
+  EXPECT_EQ(result.states.bytes()[0], past.bytes()[0]);
+  EXPECT_EQ(result.states.bytes()[1], past.bytes()[1]);
+  EXPECT_EQ(std::memcmp(result.states.bytes() + sizeof(uint16_t), result.present_state.bytes(),
+                        sizeof(uint16_t)),
+            0);
+  EXPECT_NE(std::memcmp(result.states.bytes(), result.present_state.bytes(), sizeof(uint16_t)), 0);
+  EXPECT_EQ(kernel(qk, qk, v, attrs, &past).states.size_bytes(), 0u);
+}
+
+TEST(KernelClass, LinearAttention29ValidatesCompactGeometryAndRuleInputs) {
+  const LinearAttention kernel{KernelContext(DefaultOpset(29))};
+  const LinearAttention legacy{KernelContext(DefaultOpset(27))};
+  LinearAttention::Attributes attrs;
+  attrs.update_rule = "linear";
+  attrs.q_num_heads = attrs.kv_num_heads = 2;
+  const Tensor qk = AttentionTensor({1, 1, 2}, 1.0f, DataType::FLOAT);
+  const Tensor v = AttentionTensor({1, 1, 4}, 1.0f, DataType::FLOAT);
+  attrs.v_num_heads = 3;
+  EXPECT_THROW(kernel(qk, qk, v, attrs), std::invalid_argument);
+  attrs.v_num_heads = 4;
+  EXPECT_THROW(legacy(qk, qk, v, attrs), std::invalid_argument);
+  attrs.v_num_heads = 0;
+  EXPECT_THROW(legacy(qk, qk, v, attrs, nullptr, nullptr, nullptr, nullptr, true),
+               std::invalid_argument);
+  EXPECT_THROW(kernel(qk, qk, v, attrs, nullptr, &qk), std::invalid_argument);
+  EXPECT_NO_THROW(legacy(qk, qk, v, attrs, nullptr, &qk));
+}
+
 TEST(KernelClass, AttentionScratchIsBoundedByAvailableParticipants) {
   class RecordingAllocator : public core::runtime::RawBufferAllocator {
   public:

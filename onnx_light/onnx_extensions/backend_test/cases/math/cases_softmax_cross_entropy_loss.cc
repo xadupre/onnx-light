@@ -163,9 +163,11 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
     return;
   }
 
-  for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16, DataType::FLOAT}) {
+  for (const auto dtype :
+       {DataType::FLOAT16, DataType::BFLOAT16, DataType::FLOAT, DataType::DOUBLE}) {
     const std::string suffix = dtype == DataType::FLOAT16    ? "float16"
                                : dtype == DataType::BFLOAT16 ? "bfloat16"
+                               : dtype == DataType::DOUBLE   ? "float64"
                                                              : "float32";
     for (const std::string reduction : {"none", "sum", "mean"}) {
       for (const bool with_log_prob : {false, true}) {
@@ -176,21 +178,26 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
                 (with_log_prob ? "_log_prob" : ""),
             {opset},
             [dtype, reduction, with_log_prob]() -> IoData {
-              const double margin = dtype == DataType::FLOAT16 ? 10.0 : 18.0;
+              const double margin = dtype == DataType::FLOAT16  ? 10.0
+                                    : dtype == DataType::DOUBLE ? 40.0
+                                                                : 18.0;
               const double normalizer = std::log1p(2 * std::exp(-margin));
-              std::vector<float> scores(18), log_prob(18);
+              std::vector<double> scores(18), log_prob(18);
               for (int64_t n = 0; n < 3; ++n) {
                 for (int64_t c = 0; c < 3; ++c) {
                   for (int64_t i = 0; i < 2; ++i) {
                     const int64_t offset = (n * 3 + c) * 2 + i;
-                    scores[offset] = n == c ? 0.0f : -static_cast<float>(margin);
-                    log_prob[offset] = static_cast<float>(scores[offset] - normalizer);
+                    scores[offset] = n == c ? 0.0 : -margin;
+                    log_prob[offset] = scores[offset] - normalizer;
                   }
                 }
               }
               const auto make_tensor = [dtype](const std::vector<int64_t> &shape,
-                                               const std::vector<float> &values) {
-                Tensor tensor = Tensor::FromFloat("", shape, values);
+                                               const std::vector<double> &values) {
+                if (dtype == DataType::DOUBLE) {
+                  return Tensor::FromDouble("", shape, values);
+                }
+                Tensor tensor = Tensor::FromFloat("", shape, {values.begin(), values.end()});
                 return core::runtime::IsHalfPrecision(dtype)
                            ? core::runtime::DemoteFromFloat32(tensor, dtype)
                            : tensor;
@@ -198,7 +205,7 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
               std::vector<Tensor> inputs{make_tensor({3, 3, 1, 2}, scores),
                                          Tensor::FromInt64("", {3, 1, 2}, {0, 0, 1, 1, -1, -1}),
                                          make_tensor({3}, {1, 2, 3})};
-              const float loss = static_cast<float>(normalizer);
+              const double loss = normalizer;
               std::vector<Tensor> outputs{
                   reduction == "none"
                       ? make_tensor({3, 1, 2}, {loss, loss, 2 * loss, 2 * loss, 0, 0})
@@ -225,6 +232,22 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
                          Tensor::FromFloat("", {2, 3},
                                            {-log_two, -log_two, -200 - log_two, -log_three,
                                             -log_three, -log_three})}};
+        },
+        "backend-test", TestCaseTag::NONE, {}, 1e-3, 0.0);
+  }
+
+  {
+    NodeProto node = BuildSCENode(false, true, "none", false, 0);
+    Expect(
+        registry, std::move(node), "test_cc_reference_sce_tied_maxima_float64", {opset},
+        []() -> IoData {
+          const double log_two = std::log(2.0), log_three = std::log(3.0);
+          return IoData{{Tensor::FromDouble("", {2, 3}, {0, 0, -200, 4, 4, 4}),
+                         Tensor::FromInt64("", {2}, {1, 2})},
+                        {Tensor::FromDouble("", {2}, {log_two, log_three}),
+                         Tensor::FromDouble("", {2, 3},
+                                            {-log_two, -log_two, -200 - log_two, -log_three,
+                                             -log_three, -log_three})}};
         },
         "backend-test", TestCaseTag::NONE, {}, 1e-3, 0.0);
   }

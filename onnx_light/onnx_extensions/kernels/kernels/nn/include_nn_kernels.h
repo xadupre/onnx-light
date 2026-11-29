@@ -1425,14 +1425,16 @@ public:
     bool has_scale = false;                  ///< When true, ``scale`` overrides the default.
     float scale = 0.0f;                      ///< Output scaling factor; 0 means 1/sqrt(d_k).
     int64_t q_num_heads = 0;                 ///< Number of query heads (required).
-    int64_t kv_num_heads = 0;                ///< Number of key/value heads (required).
+    int64_t kv_num_heads = 0;                ///< Number of key heads (required).
     int64_t chunk_size = 64;                 ///< Chunk size hint (not used in reference impl).
+    int64_t v_num_heads = 0;                 ///< Opset 29 value/state heads; 0 uses kv_num_heads.
   };
 
   /// Bundles every output produced by the kernel.
   struct Result {
-    Tensor output;        ///< 3D packed ``(B, T, H_q * d_v)``.
-    Tensor present_state; ///< 4D ``(B, H_kv, d_k, d_v)``.
+    Tensor output;        ///< Packed ``(B, T, H_o * d_v)``; H_o is H_q or explicit H_v.
+    Tensor present_state; ///< Final state ``(B, H_v, d_k, d_v)``.
+    Tensor states;        ///< On request, post-update states ``(B, T, H_v, d_k, d_v)``.
   };
 
   /// Default-attribute overload (update_rule="linear", scale=auto).
@@ -1443,9 +1445,15 @@ public:
   Result operator()(const Tensor &query, const Tensor &key, const Tensor &value,
                     const Attributes &attrs, const Tensor *past_state = nullptr,
                     const Tensor *decay = nullptr, const Tensor *beta = nullptr,
-                    RuntimeContext *rt = nullptr) const;
+                    RuntimeContext *rt = nullptr, bool return_states = false) const;
 
   static constexpr bool CanRunInPlace() noexcept { return false; }
+
+private:
+  Result ComputeFloat(const Tensor &query, const Tensor &key, const Tensor &value,
+                      const Attributes &attrs, const Tensor *past_state, const Tensor *decay,
+                      const Tensor *beta, RuntimeContext *rt,
+                      std::optional<int32_t> trajectory_dtype, RuntimeContext *trajectory_rt) const;
 };
 
 } // namespace kernel

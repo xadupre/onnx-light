@@ -123,6 +123,50 @@ class TestReferenceEvaluator(ExtTestCase):
                         [1, 2, 3],
                     )
 
+    def test_optimize_orders_caller_first_local_functions(self):
+        inner = helper.make_function(
+            "local",
+            "Inner",
+            ["x"],
+            ["y"],
+            [helper.make_node("Identity", ["x"], ["y"])],
+            [helper.make_operatorsetid("", 18), helper.make_operatorsetid("local", 1)],
+        )
+        outer = helper.make_function(
+            "local",
+            "Outer",
+            ["x"],
+            ["y"],
+            [helper.make_node("Inner", ["x"], ["y"], domain="local")],
+            [helper.make_operatorsetid("", 18), helper.make_operatorsetid("local", 1)],
+        )
+        graph = helper.make_graph(
+            [helper.make_node("Outer", ["x"], ["y"], domain="local")],
+            "g",
+            [helper.make_tensor_value_info("x", TensorProto.FLOAT, [3])],
+            [helper.make_tensor_value_info("y", TensorProto.FLOAT, [3])],
+        )
+        model = helper.make_model(
+            graph,
+            functions=[outer, inner],
+            opset_imports=[
+                helper.make_operatorsetid("", 18),
+                helper.make_operatorsetid("local", 1),
+            ],
+        )
+        original_function_order = [function.name for function in model.functions]
+        options = ModelOptimizationOptions(patterns=[], max_iter=0)
+
+        baseline = ReferenceEvaluator(model, optimize=None)
+        optimized = ReferenceEvaluator(model, optimize=options)
+        x = np.array([1, -2, 3], dtype=np.float32)
+        expected = baseline.run(None, {"x": x})[0]
+        np.testing.assert_array_equal(optimized.run(None, {"x": x})[0], expected)
+        self.assertEqual(original_function_order, ["Outer", "Inner"])
+        self.assertEqual(
+            [function.name for function in optimized._model.functions], ["Inner", "Outer"]
+        )
+
     def test_optimize_rejects_invalid_configuration(self):
         model = parser.parse_model(_ABS_MODEL_SRC)
         for value in (False, 0, 1, "yes", []):

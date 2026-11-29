@@ -39,7 +39,11 @@ namespace ONNX_LIGHT_NAMESPACE::core::builder {
 
 ModelProto OptimizeModel(const ModelProto &model, const ModelOptimizationOptions &options,
                          GraphBuilder::SchemaLookupFn schema_lookup, OptimizationReport *report) {
-  GraphBuilder builder(model, std::move(schema_lookup));
+  GraphBuilder function_orderer("function_orderer", schema_lookup);
+  ModelProto ordered_model = utils::CopyWithSharedTensorStorage(model);
+  ordered_model.ref_functions() =
+      function_orderer.DependencyOrderFunctions(std::move(ordered_model.ref_functions()));
+  GraphBuilder builder(ordered_model, std::move(schema_lookup));
   std::unique_ptr<GraphGraph> graph;
   if (options.patterns) {
     for (const auto &pattern : *options.patterns) {

@@ -669,6 +669,13 @@ public:
   /// opsets, value information, and node metadata.
   GraphBuilder &MakeLocalFunction(const FunctionProto &function);
 
+  /// Returns function definitions ordered with callees before their callers.
+  ///
+  /// Uses each function's own opset imports to distinguish local-function calls
+  /// from registered operators. The builder is not modified.
+  utils::RepeatedProtoField<FunctionProto>
+  DependencyOrderFunctions(utils::RepeatedProtoField<FunctionProto> &&functions) const;
+
   /// Returns ``true`` when a local function named ``name`` exists.
   bool HasLocalFunction(const std::string &name) const {
     return FindNamedBuilder(local_functions_, name) != nullptr;
@@ -924,8 +931,6 @@ private:
   static FunctionIdentifier MakeFunctionIdentifier(const std::string &domain,
                                                    const std::string &name,
                                                    const std::string &overload);
-  utils::RepeatedProtoField<FunctionProto>
-  DependencyOrderFunctions(utils::RepeatedProtoField<FunctionProto> &&functions) const;
   std::size_t InlineFunctionCalls(const std::vector<GraphBuilder *> &functions,
                                   std::set<FunctionIdentifier> &expanded_functions);
 

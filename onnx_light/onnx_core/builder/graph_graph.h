@@ -36,6 +36,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -293,5 +294,38 @@ private:
   mutable std::mutex materialized_constants_mutex_;
   mutable std::unordered_map<std::string, TensorProto> materialized_constants_;
 };
+
+/// Configures model optimization through :cpp:func:`OptimizeModel`.
+struct ModelOptimizationOptions {
+  /// Uses the default registered device-independent patterns when absent.
+  std::optional<std::vector<std::shared_ptr<PatternOptimization>>> patterns;
+  /// Maximum pattern iterations; -1 selects the optimizer default.
+  int max_iter = -1;
+  /// Controls constant folding during optimization.
+  ConstantFoldingOptions folding_options;
+  /// Removes unused nodes and initializers during cleanup.
+  bool remove_unused = true;
+  /// Observes or rejects pattern matches.
+  GraphGraph::OptimizationCallback callback;
+  /// Matches eligible native patterns in parallel.
+  bool parallel = false;
+  /// Canonicalizes the graph before optimization.
+  bool canonicalize = false;
+  /// Hoists eligible Shape and Size nodes.
+  bool move_shape_and_size_nodes = true;
+};
+
+/**
+ * Optimizes an independent model using the supplied options.
+ *
+ * Eligible tensor payloads are shared with the source using copy-on-write;
+ * externally borrowed or actively exported payloads follow the normal
+ * :cpp:func:`utils::CopyWithSharedTensorStorage` safety rules. The source must
+ * not be mutated concurrently. The returned model owns its payload references.
+ */
+ONNX_LIGHT_CORE_API ModelProto OptimizeModel(const ModelProto &model,
+                                             const ModelOptimizationOptions &options = {},
+                                             GraphBuilder::SchemaLookupFn schema_lookup = {},
+                                             OptimizationReport *report = nullptr);
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::builder

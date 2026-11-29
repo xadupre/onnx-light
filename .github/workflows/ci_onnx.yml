@@ -1,11 +1,25 @@
 name: ci-onnx
 
-# Runs the tests comparing onnx-light with onnx (onnx is installed only here).
-# These tests only run on Linux. Every other test job installs
+# Runs the tests comparing onnx-light with onnx-weekly (onnx is installed only
+# here). These tests only run on Linux. Every other test job installs
 # onnx-light[dev] and never installs onnx or onnxruntime.
+#
+# onnx-weekly evolves independently of onnx-light, so this workflow runs on a
+# weekly schedule instead of on every pull request. A failed scheduled run
+# opens an issue (or comments on the existing open one).
 
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/ci_onnx.yml"
+  schedule:
+    # Every Monday at 09:00 UTC, after the weekly wheel builds.
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -67,3 +81,29 @@ jobs:
           pytest --durations=10 \
             unittests/onnxl_vs_onnx \
             unittests/python/bindings/test_text_format.py
+
+  report_failure:
+    name: open issue on failure
+    needs: onnx_tests_ubuntu
+    if: ${{ failure() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the onnx-weekly failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="ci-onnx fails with onnx-weekly"
+          body="The ci-onnx run ([${GITHUB_EVENT_NAME}](${RUN_URL})) failed on \`${GITHUB_SHA}\` with the latest onnx-weekly."
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"${title}\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"${title}\")][0].number // empty")"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

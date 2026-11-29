@@ -34,8 +34,14 @@ void FunctionExpandHelper(const NodeProto &node, const FunctionProto &func, Grap
   for (size_t idx = node.ref_input().size(); idx < func.ref_input().size(); ++idx) {
     renamer.BindName(func.ref_input()[idx], "");
   }
-  for (int idx = 0; idx < (int)node.ref_output().size(); ++idx) {
-    if (idx >= (int)func.ref_output().size()) {
+  const size_t formal_output_count = static_cast<size_t>(func.ref_output().size());
+  size_t actual_output_count = static_cast<size_t>(node.ref_output().size());
+  while (actual_output_count > formal_output_count &&
+         node.ref_output()[actual_output_count - 1].empty()) {
+    --actual_output_count;
+  }
+  for (size_t idx = 0; idx < actual_output_count; ++idx) {
+    if (idx >= formal_output_count) {
       ONNX_THROW("Output for function node " + node_name + " is out of bounds");
     }
     // If the node output is missing, the corresponding function output should

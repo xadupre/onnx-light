@@ -2,13 +2,16 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <initializer_list>
 #include <stdexcept>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "onnx_lib/defs/function.h"
 #include "onnx_lib/defs/operator_sets.h"
+#include "onnx_lib/inliner/inliner.h"
 #include "onnx_lib/shape_inference/implementation.h"
 #include "onnx_lib/version_converter/convert.h"
 #include "onnx_op/operator_sets_nn.h"
@@ -164,6 +167,57 @@ TEST_F(LinearAttentionSchemaTest, BuildsGuardedFunctionWithOptionalScanSnapshot)
     ASSERT_NE(scan, nullptr);
     EXPECT_EQ(scan->output_size(), with_states ? 3 : 2);
   }
+}
+
+TEST_F(LinearAttentionSchemaTest, ExpandsFunctionWithOmittedTrailingStateOutput) {
+  auto model = MakeModel(29, 6);
+  NodeProto *node = model.mutable_graph()->mutable_node(0);
+  node->add_output("");
+  std::vector<TypeProto> types;
+  for (const auto &input : model.graph().input())
+    types.push_back(input.type());
+
+  const auto *schema = OpSchemaRegistry::Schema("LinearAttention", 29, ONNX_DOMAIN);
+  ASSERT_NE(schema, nullptr);
+  const FunctionBodyBuildContextImpl context(*node, types);
+  FunctionProto function;
+  ASSERT_TRUE(schema->BuildContextDependentFunction(context, function, 29));
+  ASSERT_EQ(function.output_size(), 2);
+
+  GraphProto expanded = model.graph();
+  expanded.clear_node();
+  EXPECT_NO_THROW(FunctionExpandHelper(*node, function, expanded));
+  EXPECT_GT(expanded.node_size(), 0);
+
+  node->set_domain("local");
+  node->clear_attribute();
+  model.add_opset_import()->set_domain("local");
+  model.mutable_opset_import(model.opset_import_size() - 1)->set_version(1);
+  auto *local_function = model.add_functions();
+  local_function->set_domain("local");
+  local_function->set_name("LinearAttention");
+  local_function->add_opset_import()->set_version(29);
+  for (const char *name : {"query", "key", "value", "past_state"})
+    local_function->add_input(name);
+  local_function->add_output("output");
+  local_function->add_output("present_state");
+  auto *output_node = local_function->add_node();
+  output_node->set_op_type("Identity");
+  output_node->add_input("query");
+  output_node->add_output("output");
+  auto *state_node = local_function->add_node();
+  state_node->set_op_type("Identity");
+  state_node->add_input("past_state");
+  state_node->add_output("present_state");
+
+  const auto selected = inliner::FunctionIdSet::Create({{"local", "LinearAttention"}});
+  ASSERT_NE(selected, nullptr);
+  EXPECT_NO_THROW(inliner::InlineSelectedLocalFunctions(model, *selected));
+  EXPECT_GT(model.graph().node_size(), 1);
+  EXPECT_TRUE(std::none_of(
+      model.graph().node().begin(), model.graph().node().end(), [](const NodeProto &expanded_node) {
+        return expanded_node.domain() == "local" && expanded_node.op_type() == "LinearAttention";
+      }));
 }
 
 TEST_F(LinearAttentionSchemaTest, ConvertsOnlyRepresentableModels) {

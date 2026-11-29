@@ -791,7 +791,7 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   # remain in _onnxpycore so the core extension does not depend on this library.
   nanobind_add_module(_onnxpypatterns ${_onnx_light_nanobind_abi} ${ONNX_PY_PATTERNS_SOURCES})
   target_include_directories(_onnxpypatterns PRIVATE "${ROOT_INCLUDE_PATH}" "${ONNX_PROTO_PATH}")
-  target_link_libraries(_onnxpypatterns PRIVATE lib_onnx_patterns)
+  target_link_libraries(_onnxpypatterns PRIVATE lib_onnx_patterns lib_onnx_op)
 
   # _onnxpykernels: kernel helpers (deterministic pseudo-random helpers backing
   # ``onnx_backend_test``). Links lib_onnx_kernels only and does not depend on

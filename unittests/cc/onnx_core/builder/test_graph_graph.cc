@@ -13,6 +13,7 @@
 #include "onnx_proto/onnx_verify.h"
 
 #include <algorithm>
+#include <cstring>
 #include <gtest/gtest.h>
 #include <map>
 #include <unordered_map>
@@ -612,6 +613,86 @@ TEST(GraphGraph, UnchangedLargePayloadsShareAllocationsThroughCaptureUndoAndRepl
   EXPECT_EQ(restored.graph().initializer(0).ref_raw_data()[0], 0);
   EXPECT_EQ(std::as_const(weight).ref_raw_data().data(), weight_bytes);
   EXPECT_EQ(original.graph().initializer(0).ref_raw_data().data(), weight_bytes);
+}
+
+TEST(GraphGraph, OptimizeModelSharesWeightsAndHonorsOptions) {
+  constexpr int64_t elements = 1024;
+  TensorProto raw = MakeInitializer<float>("raw", {elements}, std::vector<float>(elements, 1));
+  raw.set_raw_data(std::as_const(raw).ref_float_data().data(), elements * sizeof(float));
+  raw.clr_float_data();
+  TensorProto typed = MakeInitializer<float>("typed", {elements}, std::vector<float>(elements, 2));
+  core::builder::GraphBuilder source("g", SchemaLookup(), {{"", 18}});
+  source.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({elements}));
+  source.MakeInitializer(raw);
+  source.MakeInitializer(typed);
+  source.MakeNode("Add", {"x", "raw"}, {"a"});
+  source.MakeNode("Neg", {"a"}, {"b"});
+  source.MakeNode("Add", {"b", "typed"}, {"y"});
+  source.MakeOutput("y");
+  ModelProto model = source.ToModel();
+  const ModelProto &original = model;
+  const auto *raw_data = original.graph().initializer(0).ref_raw_data().data();
+  const auto *typed_data = original.graph().initializer(1).ref_float_data().data();
+  const uint8_t original_first_byte = raw_data[0];
+
+  core::builder::ModelOptimizationOptions options;
+  options.patterns = std::vector<std::shared_ptr<core::builder::PatternOptimization>>{
+      std::make_shared<ReplaceIndependentNeg>()};
+  options.callback = [](const auto &, const auto &) { return false; };
+  const ModelProto rejected = core::builder::OptimizeModel(model, options, SchemaLookup());
+  ASSERT_EQ(rejected.graph().node_size(), 3);
+  EXPECT_EQ(rejected.graph().node(1).op_type(), "Neg");
+
+  options.callback = {};
+  core::builder::OptimizationReport report;
+  ModelProto result = core::builder::OptimizeModel(model, options, SchemaLookup(), &report);
+  const ModelProto &optimized = result;
+  ASSERT_EQ(optimized.graph().node_size(), 3);
+  EXPECT_EQ(optimized.graph().node(1).op_type(), "Abs");
+  EXPECT_GT(report.rewrites, 0u);
+  EXPECT_EQ(original.graph().node(1).op_type(), "Neg");
+  EXPECT_EQ(optimized.graph().initializer(0).ref_raw_data().data(), raw_data);
+  EXPECT_EQ(optimized.graph().initializer(1).ref_float_data().data(), typed_data);
+
+  ModelProto ordinary_copy = model;
+  EXPECT_NE(std::as_const(ordinary_copy).graph().initializer(0).ref_raw_data().data(), raw_data);
+  result.mutable_graph()->mutable_initializer(0)->ref_raw_data()[0] = 7;
+  EXPECT_NE(std::as_const(result).graph().initializer(0).ref_raw_data().data(), raw_data);
+  EXPECT_EQ(original.graph().initializer(0).ref_raw_data().data(), raw_data);
+  EXPECT_EQ(original.graph().initializer(0).ref_raw_data()[0], original_first_byte);
+
+  options.max_iter = -2;
+  EXPECT_THROW(core::builder::OptimizeModel(model, options, SchemaLookup()),
+               core::builder::BuilderError);
+  EXPECT_EQ(original.graph().initializer(0).ref_raw_data().data(), raw_data);
+}
+
+TEST(GraphGraph, OptimizeModelOwnsSharedWeightsAfterSourceDestruction) {
+  const uint8_t *payload = nullptr;
+  ModelProto optimized;
+  {
+    core::builder::GraphBuilder source("g", SchemaLookup(), {{"", 18}});
+    source.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2}));
+    TensorProto weight = MakeInitializer<float>("weight", {2}, {1, 2});
+    weight.set_raw_data(std::as_const(weight).ref_float_data().data(), 2 * sizeof(float));
+    weight.clr_float_data();
+    source.MakeInitializer(weight);
+    source.MakeNode("Add", {"x", "weight"}, {"y"});
+    source.MakeOutput("y");
+    const ModelProto model = source.ToModel();
+    payload = model.graph().initializer(0).ref_raw_data().data();
+    core::builder::ModelOptimizationOptions options;
+    options.patterns = std::vector<std::shared_ptr<core::builder::PatternOptimization>>{};
+    optimized = core::builder::OptimizeModel(model, options, SchemaLookup());
+    EXPECT_EQ(std::as_const(optimized).graph().initializer(0).ref_raw_data().data(), payload);
+  }
+  const auto &weight = std::as_const(optimized).graph().initializer(0).ref_raw_data();
+  EXPECT_EQ(weight.data(), payload);
+  EXPECT_EQ(weight.size(), 2 * sizeof(float));
+  float values[2];
+  std::memcpy(values, weight.data(), sizeof(values));
+  EXPECT_EQ(values[0], 1);
+  EXPECT_EQ(values[1], 2);
 }
 
 TEST(GraphGraph, CanonicalIdentityNamesAndMultipleInverseEdits) {

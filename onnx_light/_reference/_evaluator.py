@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from ..onnx_lib import FunctionProto, GraphProto, ModelProto, TensorProto, load
 import onnx_light.onnx.numpy_helper as onh
+
+if TYPE_CHECKING:
+    from ..onnx_core.optimization import ModelOptimizationOptions
 
 try:
     from ..onnx_py._onnxpykernels import runtime as _runtime  # type: ignore[missing-import]
@@ -329,13 +332,14 @@ class ReferenceEvaluator:
     Parameters
     ----------
     optimize:
-        When ``True``, optimizes a private model with ``GraphGraph.optimize``
-        once during construction, before creating the runtime. Defaults to
-        ``False``. Requires a ``ModelProto`` (including bytes or a file path).
-        Uses the default device-independent patterns and cleanup passes.
-        The supplied model is not modified. Removed intermediate values are
-        no longer available through :meth:`run`; custom kernels registered
-        afterward only apply to operators retained in the optimized graph.
+        ``False`` (the default) preserves the input graph. ``True`` uses
+        default optimization settings; a ``ModelOptimizationOptions`` instance
+        specifies patterns and optimizer parameters. Optimization runs in C++
+        once during construction, for a ``ModelProto`` (including serialized
+        bytes or a path). The supplied model is not modified. Eligible weight
+        payloads are shared with copy-on-write. Removed intermediate values are
+        unavailable through :meth:`run`, and custom kernels registered afterward
+        only apply to operators retained in the optimized graph.
     verbose:
         Verbosity level forwarded to the runtime. ``0`` disables progress
         printing; positive values print one line per dispatched node while the
@@ -367,11 +371,13 @@ class ReferenceEvaluator:
     consume_initializers:
         Allows preparations to replace exclusively consumed initializer payloads.
         Defaults to ``False``. Passing ``True`` transfers the supplied model's
-        payload ownership: do not reuse/share that model or reset
-        its resolved kernels afterward. Shared, overridable, and graph-output
-        initializers remain unchanged. Prepared kernels must support every
-        inference shape without reading the retired representation. Model-based
-        generation requires reusable sources and must leave this option disabled.
+        payload ownership when optimization is disabled; do not reuse/share that
+        model or reset its resolved kernels afterward. With optimization enabled,
+        consumption applies only to the private optimized model. Shared,
+        overridable, and graph-output initializers remain unchanged. Prepared
+        kernels must support every inference shape without reading the retired
+        representation. Model-based generation requires reusable sources and
+        must leave this option disabled.
 
     Example
     -------
@@ -402,10 +408,13 @@ class ReferenceEvaluator:
         cpu_execution: Any = None,
         cpu_execution_counters: bool = False,
         consume_initializers: bool = False,
-        optimize: bool = False,
+        optimize: bool | ModelOptimizationOptions = False,
     ) -> None:
         if not isinstance(optimize, bool):
-            raise TypeError("optimize must be a bool.")
+            from ..onnx_core.optimization import ModelOptimizationOptions
+
+            if not isinstance(optimize, ModelOptimizationOptions):
+                raise TypeError("optimize must be a bool or ModelOptimizationOptions.")
         if not isinstance(consume_initializers, bool):
             raise TypeError("consume_initializers must be a bool.")
         proto = self._load_proto(proto)
@@ -418,11 +427,10 @@ class ReferenceEvaluator:
         if optimize:
             if not isinstance(proto, ModelProto):
                 raise TypeError("Optimization requires a ModelProto.")
-            from ..onnx_core.optimization import GraphBuilder, GraphGraph
+            from ..onnx_core.optimization import ModelOptimizationOptions, optimize_model
 
-            builder = GraphBuilder(proto)
-            GraphGraph(builder).optimize()
-            proto = builder.to_onnx()
+            options = ModelOptimizationOptions() if optimize is True else optimize
+            proto = optimize_model(proto, options)
         self._model: ModelProto | None = None
         self._graph: GraphProto | None = None
         self._function: FunctionProto | None = None

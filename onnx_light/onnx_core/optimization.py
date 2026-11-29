@@ -23,6 +23,8 @@ RepeatedLayerPattern: TypeAlias = _patterns.RepeatedLayerPattern
 PartitionGroupPattern: TypeAlias = _patterns.PartitionGroupPattern
 MatchResult: TypeAlias = _C.MatchResult
 OptimizationReport: TypeAlias = _C.OptimizationReport
+ModelOptimizationOptions: TypeAlias = _patterns.ModelOptimizationOptions
+optimize_model = _patterns.optimize_model
 
 CastPattern: TypeAlias = _patterns.CastPattern
 CastCastPattern: TypeAlias = _patterns.CastCastPattern
@@ -559,6 +561,7 @@ __all__ = [
     "MatMulScaleFusionPattern",
     "MatchResult",
     "MaxReluPattern",
+    "ModelOptimizationOptions",
     "MoveNodeProto",
     "MulMulMatMulPattern",
     "MulMulMulScalarPattern",
@@ -643,6 +646,7 @@ __all__ = [
     "clear_registered_patterns",
     "diff_models",
     "extend_pattern_set",
+    "optimize_model",
     "register_pattern",
     "register_pattern_set",
     "registered_pattern_names",

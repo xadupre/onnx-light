@@ -27,6 +27,12 @@ from onnx_light.ext_test_case import ExtTestCase, import_or_skip
 import onnx_light.onnx as onnxl
 import onnx_light.onnx.numpy_helper as onh
 from onnx_light.onnx_lib import TensorProto, helper, parser
+from onnx_light.onnx_core.optimization import (
+    CastPattern,
+    ConstantFoldingOptions,
+    ModelOptimizationOptions,
+    PatternOptimization,
+)
 
 # The reference runtime is only available in the full build; skip this module on
 # a reduced build (ONNX_LIGHT_BUILD_KERNELS=OFF).
@@ -131,6 +137,153 @@ class TestReferenceEvaluator(ExtTestCase):
                 self.assertRaisesRegex(TypeError, "requires a ModelProto"),
             ):
                 ReferenceEvaluator(proto, optimize=True)
+
+    def test_optimize_options_select_patterns_and_iteration_limit(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "agraph (float[3] x) => (float[3] y) {\n"
+            "  casted = Cast <to=1> (x)\n"
+            "  y = Abs(casted)\n"
+            "}\n"
+        )
+        folding = ConstantFoldingOptions()
+        folding.enabled = False
+        configurations = (
+            (ModelOptimizationOptions(patterns=[], folding_options=folding), True),
+            (ModelOptimizationOptions(patterns=["Cast"], max_iter=0), True),
+            (ModelOptimizationOptions(patterns=["Cast"], max_iter=3), False),
+            (ModelOptimizationOptions(patterns=[CastPattern()]), False),
+        )
+        x = np.array([-1, 2, -3], dtype=np.float32)
+        for options, has_cast in configurations:
+            with self.subTest(has_cast=has_cast, max_iter=options.max_iter):
+                evaluator = ReferenceEvaluator(model, optimize=options)
+                self.assertEqual("Cast" in [n.op_type for n in evaluator._graph.node], has_cast)
+                np.testing.assert_array_equal(evaluator.run(None, {"x": x})[0], np.abs(x))
+
+    def test_optimize_options_callback_and_cleanup(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "agraph (float[3] x) => (float[3] y) {\n"
+            "  unused = Neg(x)\n"
+            "  casted = Cast <to=1> (x)\n"
+            "  y = Abs(casted)\n"
+            "}\n"
+        )
+        seen = []
+
+        def reject(graph, match):
+            seen.append(match.pattern.name)
+            return False
+
+        options = ModelOptimizationOptions(
+            patterns=["Cast"],
+            callback=reject,
+            remove_unused=False,
+            move_shape_and_size_nodes=False,
+        )
+        evaluator = ReferenceEvaluator(model, optimize=options)
+        self.assertIn("Cast", seen)
+        self.assertEqual([n.op_type for n in evaluator._graph.node], ["Neg", "Cast", "Abs"])
+        options.callback = None
+        options.remove_unused = True
+        evaluator = ReferenceEvaluator(model, optimize=options)
+        self.assertNotIn("Cast", [n.op_type for n in evaluator._graph.node])
+        self.assertNotIn("Neg", [n.op_type for n in evaluator._graph.node])
+
+        def fail(graph, match):
+            raise RuntimeError("callback failed")
+
+        options.callback = fail
+        with self.assertRaisesRegex(RuntimeError, "callback failed"):
+            ReferenceEvaluator(model, optimize=options)
+
+    def test_optimize_options_folding(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "g () => (float[3,2] y) <float[2,3] weight = {0, 1, 2, 3, 4, 5}> {\n"
+            "  a = Transpose <perm = [0, 1]> (weight)\n"
+            "  y = Transpose <perm = [1, 0]> (a)\n"
+            "}\n"
+        )
+        folding = ConstantFoldingOptions()
+        folding.enabled = False
+        retained = ReferenceEvaluator(
+            model,
+            optimize=ModelOptimizationOptions(
+                patterns=["TransposeTranspose"], folding_options=folding
+            ),
+        )
+        folded = ReferenceEvaluator(
+            model, optimize=ModelOptimizationOptions(patterns=["TransposeTranspose"])
+        )
+        self.assertEqual([n.op_type for n in retained._graph.node], ["Transpose"])
+        self.assertNotIn("Transpose", [n.op_type for n in folded._graph.node])
+        np.testing.assert_array_equal(retained.run(None, {})[0], folded.run(None, {})[0])
+
+    def test_optimize_options_validation(self):
+        options = ModelOptimizationOptions(patterns=["Cast"])
+        options.patterns = None
+        self.assertIsNone(options.patterns)
+        with self.assertRaisesRegex(TypeError, "patterns must be a sequence"):
+            ModelOptimizationOptions(patterns="Cast")
+        with self.assertRaisesRegex(RuntimeError, "not registered"):
+            ModelOptimizationOptions(patterns=["not_a_pattern"])
+        with self.assertRaisesRegex(TypeError, "callback must be callable"):
+            ModelOptimizationOptions(callback=1)
+        with self.assertRaisesRegex(ValueError, "max_iter must be at least -1"):
+            ReferenceEvaluator(
+                parser.parse_model(_ABS_MODEL_SRC), optimize=ModelOptimizationOptions(max_iter=-2)
+            )
+
+    def test_optimize_accepts_python_pattern_instance(self):
+        class NegNegPattern(PatternOptimization):
+            def __init__(self):
+                super().__init__(priority=1, name="TestNegNeg")
+
+            def fast_op_type(self):
+                return {"Neg"}
+
+            def match(self, graph, node):
+                previous = graph.node_before(node.input[0])
+                if previous is None or previous.op_type != "Neg":
+                    return self.no_match(node, "no preceding Neg")
+                return self.result([previous, node], insert_at=node)
+
+            def apply(self, graph, nodes):
+                return [helper.make_node("Identity", [nodes[0].input[0]], list(nodes[1].output))]
+
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "g (float[3] x) => (float[3] y) { a = Neg(x) y = Neg(a) }"
+        )
+        options = ModelOptimizationOptions(patterns=[NegNegPattern()])
+        gc.collect()
+        evaluator = ReferenceEvaluator(model, optimize=options)
+        self.assertNotIn("Neg", [node.op_type for node in evaluator._graph.node])
+        x = np.array([-1, 2, -3], dtype=np.float32)
+        np.testing.assert_array_equal(evaluator.run(None, {"x": x})[0], x)
+
+    def test_optimize_with_initializer_consumption_preserves_source(self):
+        model = parser.parse_model(_INITIALIZER_MODEL_SRC)
+        original = model.SerializeToString()
+        evaluator = ReferenceEvaluator(model, optimize=True, consume_initializers=True)
+        x = np.array([3, 4, 5], dtype=np.float32)
+        for _ in range(2):
+            np.testing.assert_array_equal(evaluator.run(None, {"x": x})[0], [4, 6, 8])
+        self.assertEqual(model.SerializeToString(), original)
+
+    def test_optimize_detaches_when_source_initializer_changes(self):
+        model = parser.parse_model(_INITIALIZER_MODEL_SRC)
+        evaluator = ReferenceEvaluator(model, optimize=ModelOptimizationOptions(patterns=[]))
+        data = model.graph.initializer[0].float_data
+        data.clear()
+        data.extend([10.0, 20.0, 30.0])
+        x = np.array([3, 4, 5], dtype=np.float32)
+        np.testing.assert_array_equal(evaluator.run(None, {"x": x})[0], [4, 6, 8])
+        np.testing.assert_array_equal(
+            ReferenceEvaluator(model).run(None, {"x": x})[0], [13, 24, 35]
+        )
 
     def test_optimize_propagates_invalid_graph_error(self):
         model = parser.parse_model(

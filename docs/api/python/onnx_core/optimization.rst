@@ -19,6 +19,11 @@ Optimization always operates on a
     rewrites, report = graph.optimize(report=True)
     optimized_model = builder.to_onnx()
 
+``optimize_model(model, options)`` provides the same native optimization
+without an explicit builder. ``ModelOptimizationOptions`` controls pattern
+selection, folding and the optimizer's execution settings. Eligible tensor
+payloads are shared with the source model using copy-on-write.
+
 Independent model deltas
 ++++++++++++++++++++++++
 

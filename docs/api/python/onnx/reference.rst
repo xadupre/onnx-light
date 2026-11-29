@@ -4,25 +4,46 @@ onnx_light.onnx.reference
 Optional graph optimization
 ---------------------------
 
-``ReferenceEvaluator(model, optimize=True)`` optimizes a private model once
-during construction with ``GraphGraph.optimize()`` before runtime preparation.
-The default ``optimize=False`` preserves the supplied graph. The option accepts
-a ``ModelProto``, serialized model bytes, or a model path; standalone
-``GraphProto`` and ``FunctionProto`` inputs are rejected when it is enabled.
-Optimization uses the default device-independent patterns and cleanup passes,
-and errors propagate rather than falling back to the unoptimized graph.
+``ReferenceEvaluator(model, optimize=True)`` optimizes a private model in C++
+once during construction before runtime preparation. The default
+``optimize=False`` preserves the supplied graph. Optimization accepts a
+``ModelProto``, serialized model bytes, or a model path; standalone
+``GraphProto`` and ``FunctionProto`` inputs are rejected. Errors propagate
+rather than falling back to the unoptimized graph.
 
 .. code-block:: python
 
     from onnx_light.onnx.reference import ReferenceEvaluator
+    from onnx_light.onnx_core.optimization import ModelOptimizationOptions
 
-    evaluator = ReferenceEvaluator(model, optimize=True)
+    options = ModelOptimizationOptions(
+        patterns=["Cast", "TransposeTranspose"],
+        max_iter=10,
+        remove_unused=True,
+        parallel=False,
+    )
+    evaluator = ReferenceEvaluator(model, optimize=options)
     outputs = evaluator.run(None, feeds)
 
-The caller's model is unchanged. Removed intermediate values cannot be
-requested through ``run``. Custom kernels registered after construction apply
-only to operators that remain; optimization assumes standard ONNX semantics
-for standard operators. ``MixedReferenceEvaluator`` accepts the same option.
+``ModelOptimizationOptions`` also accepts ``folding_options``
+(:class:`~onnx_light.onnx_core.graph_builder.ConstantFoldingOptions`),
+``callback``, ``canonicalize`` and ``move_shape_and_size_nodes``. ``patterns``
+may contain registered names or pattern instances; ``None`` selects the native
+device-independent defaults and an empty list selects none. Cleanup passes
+still run when patterns are disabled. The callback has the same
+``(graph, match)`` contract as ``GraphGraph.optimize``.
+
+The caller's model is unchanged. Eligible tensor payloads, including typed and
+raw weights, are shared with copy-on-write rather than duplicated. Borrowed
+storage without an owner and actively exported storage are copied for safety.
+The source must not be modified concurrently during optimization; mutable
+payload pointers acquired before sharing must be reacquired afterward.
+With ``consume_initializers=True``, consumption applies to the private
+optimized model, not to the supplied model. Removed intermediate values cannot
+be requested through ``run``. Custom kernels registered after construction
+apply only to operators that remain; optimization assumes standard ONNX
+semantics for standard operators. ``MixedReferenceEvaluator`` accepts the
+same option.
 
 Mixed native and NumPy evaluation
 ---------------------------------

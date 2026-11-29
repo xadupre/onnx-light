@@ -45,11 +45,13 @@
 #include "onnx_extensions/patterns/traditionalml/tree_ensemble_pattern.h"
 #include "onnx_extensions/patterns/transpose/transpose_pattern.h"
 #include "onnx_extensions/patterns/unsqueeze/unsqueeze_pattern.h"
+#include "onnx_op/operator_sets.h"
 
 #include <memory>
 #include <optional>
 #include <string>
 
+#include <nanobind/stl/function.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
@@ -74,6 +76,38 @@ std::shared_ptr<core::builder::PatternOptimization> CreatePattern(const std::str
   return std::shared_ptr<core::builder::PatternOptimization>(std::move(pattern));
 }
 
+using ModelOptimizationOptions = core::builder::ModelOptimizationOptions;
+using PatternList = std::vector<std::shared_ptr<core::builder::PatternOptimization>>;
+
+std::optional<PatternList> ParseModelPatterns(nb::handle value) {
+  if (value.is_none())
+    return std::nullopt;
+  if (nb::isinstance<nb::str>(value))
+    throw nb::type_error(
+        "patterns must be a sequence of names or pattern instances, not a string.");
+  PatternList patterns;
+  for (nb::handle item : nb::borrow<nb::iterable>(value)) {
+    if (nb::isinstance<nb::str>(item))
+      patterns.push_back(CreatePattern(nb::cast<std::string>(item), std::nullopt));
+    else
+      patterns.push_back(nb::cast<std::shared_ptr<core::builder::PatternOptimization>>(item));
+  }
+  return patterns;
+}
+
+core::builder::GraphGraph::OptimizationCallback ParseModelCallback(nb::object callback) {
+  if (callback.is_none())
+    return {};
+  if (!PyCallable_Check(callback.ptr()))
+    throw nb::type_error("callback must be callable or None.");
+  return [callback = std::move(callback)](const core::builder::GraphGraph &graph,
+                                          const core::builder::MatchResult &match) {
+    nb::object decision =
+        callback(nb::cast(&graph, nb::rv_policy::reference), nb::cast(match, nb::rv_policy::copy));
+    return decision.is_none() || nb::cast<bool>(decision);
+  };
+}
+
 } // namespace
 
 NB_MODULE(_onnxpypatterns, m) {
@@ -82,6 +116,62 @@ NB_MODULE(_onnxpypatterns, m) {
   onnx_patterns::RegisterPatterns();
 
   m.doc() = "Concrete ONNX graph-rewriting patterns.";
+
+  nb::class_<ModelOptimizationOptions>(m, "ModelOptimizationOptions",
+                                       "Configures native model graph optimization.")
+      .def(
+          "__init__",
+          [](ModelOptimizationOptions *self, nb::object patterns, int max_iter,
+             const core::builder::ConstantFoldingOptions &folding_options, bool remove_unused,
+             nb::object callback, bool parallel, bool canonicalize,
+             bool move_shape_and_size_nodes) {
+            ModelOptimizationOptions options;
+            options.patterns = ParseModelPatterns(patterns);
+            options.max_iter = max_iter;
+            options.folding_options = folding_options;
+            options.remove_unused = remove_unused;
+            options.callback = ParseModelCallback(std::move(callback));
+            options.parallel = parallel;
+            options.canonicalize = canonicalize;
+            options.move_shape_and_size_nodes = move_shape_and_size_nodes;
+            new (self) ModelOptimizationOptions(std::move(options));
+          },
+          nb::kw_only(), nb::arg("patterns").none() = nb::none(), nb::arg("max_iter") = -1,
+          nb::arg("folding_options") = core::builder::ConstantFoldingOptions{},
+          nb::arg("remove_unused") = true, nb::arg("callback").none() = nb::none(),
+          nb::arg("parallel") = false, nb::arg("canonicalize") = false,
+          nb::arg("move_shape_and_size_nodes") = true)
+      .def_prop_rw(
+          "patterns", [](const ModelOptimizationOptions &self) { return self.patterns; },
+          [](ModelOptimizationOptions &self, nb::handle value) {
+            self.patterns = ParseModelPatterns(value);
+          },
+          nb::for_setter(nb::arg("value").none()))
+      .def_rw("max_iter", &ModelOptimizationOptions::max_iter)
+      .def_rw("folding_options", &ModelOptimizationOptions::folding_options)
+      .def_rw("remove_unused", &ModelOptimizationOptions::remove_unused)
+      .def_prop_rw(
+          "callback",
+          [](const ModelOptimizationOptions &self) -> nb::object {
+            return self.callback ? nb::cast(self.callback) : nb::none();
+          },
+          [](ModelOptimizationOptions &self, nb::object callback) {
+            self.callback = ParseModelCallback(std::move(callback));
+          },
+          nb::for_setter(nb::arg("value").none()))
+      .def_rw("parallel", &ModelOptimizationOptions::parallel)
+      .def_rw("canonicalize", &ModelOptimizationOptions::canonicalize)
+      .def_rw("move_shape_and_size_nodes", &ModelOptimizationOptions::move_shape_and_size_nodes);
+
+  m.def(
+      "optimize_model",
+      [](const ModelProto &model, const ModelOptimizationOptions &options) {
+        return core::builder::OptimizeModel(model, options, [](const std::string &op_type) {
+          return onnx_op::GetAllOnnxOpSchemasWithHistory(op_type, false);
+        });
+      },
+      nb::arg("model"), nb::arg("options") = ModelOptimizationOptions{},
+      "Returns an optimized model, sharing eligible tensor storage with the source.");
 
   nb::class_<onnx_patterns::FunctionPattern, core::builder::PatternOptimization>(
       m, "FunctionPattern",

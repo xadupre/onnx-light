@@ -245,6 +245,14 @@ TEST(BackendRunModel, SupportedDtypeComparisonRetainsExactReferences) {
                           "exceeds");
 }
 
+TEST(BackendRunModel, LinearAttentionComparisonUsesDeclaredTolerance) {
+  TestCase tc("test_cc_linear_attention_compact_value_heads_factor_2");
+  tc.rtol = 1e-3;
+  tc.atol = 1e-5;
+  ExpectBackendCaseTensorEqual(Tensor::FromFloat("", {1}, {-0.0142737534f}),
+                               Tensor::FromFloat("", {1}, {-0.0142737497f}), tc);
+}
+
 TEST(BackendRunModel, SoftmaxReferencesRejectCollapsedSmallResults) {
   auto cases = core::backend_test::CollectTestCasesByName(
       "^test_cc_reference_(logsoftmax_small_log_probability|sce_small_loss)_");

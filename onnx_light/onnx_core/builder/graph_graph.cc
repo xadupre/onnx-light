@@ -37,6 +37,29 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::builder {
 
+ModelProto OptimizeModel(const ModelProto &model, const ModelOptimizationOptions &options,
+                         GraphBuilder::SchemaLookupFn schema_lookup, OptimizationReport *report) {
+  GraphBuilder function_orderer("function_orderer", schema_lookup);
+  ModelProto ordered_model = utils::CopyWithSharedTensorStorage(model);
+  ordered_model.ref_functions() =
+      function_orderer.DependencyOrderFunctions(std::move(ordered_model.ref_functions()));
+  GraphBuilder builder(ordered_model, std::move(schema_lookup));
+  std::unique_ptr<GraphGraph> graph;
+  if (options.patterns) {
+    for (const auto &pattern : *options.patterns) {
+      if (!pattern)
+        throw BuilderError("OptimizeModel: a pattern cannot be null.");
+    }
+    graph = std::make_unique<GraphGraph>(builder, *options.patterns);
+  } else {
+    graph = std::make_unique<GraphGraph>(builder);
+  }
+  graph->Optimize(options.max_iter, report, options.folding_options, options.remove_unused,
+                  options.callback, options.parallel, options.canonicalize,
+                  options.move_shape_and_size_nodes);
+  return builder.ToModel();
+}
+
 namespace detail {
 
 struct RewritingUndoState {

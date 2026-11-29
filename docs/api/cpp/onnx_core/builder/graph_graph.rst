@@ -1,6 +1,14 @@
 graph_graph.h
 =============
 
+``OptimizeModel`` builds and optimizes a separate model using
+``ModelOptimizationOptions``; its eligible tensor payloads share storage with
+the source using copy-on-write. Its optional schema lookup and optimization
+report are passed explicitly. Standard ONNX patterns must be registered before
+using the default pattern selection, as with ``GraphGraph``. External borrowed
+storage and active exports follow the copy-safety rules documented on
+``CopyWithSharedTensorStorage``.
+
 ``GraphGraph::Optimize`` captures ordered edits. Applying them belongs to
 ``GraphBuilder::ApplyRewritings``, which returns a new builder and retains model
 metadata, shared function definitions and new opset imports. Existing imports

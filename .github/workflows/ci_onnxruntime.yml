@@ -1,12 +1,26 @@
 name: ci-onnxruntime
 
 # Runs the tests comparing onnx-light with onnxruntime (onnxruntime and onnx,
-# used by some of these tests, are installed only here).
-# These tests only run on Linux. Every other test job installs
-# onnx-light[dev] and never installs onnx or onnxruntime.
+# used by some of these tests, are installed only here). These tests only run
+# on Linux. Every other test job installs onnx-light[dev] and never installs
+# onnx or onnxruntime.
+#
+# onnxruntime and onnx-weekly evolve independently of onnx-light, so this
+# workflow runs weekly instead of on every pull request. A failed scheduled
+# run opens an issue (or comments on the existing open one).
 
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/ci_onnxruntime.yml"
+  schedule:
+    # Every Monday at 09:00 UTC, alongside the onnx-weekly tests.
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -73,3 +87,29 @@ jobs:
             unittests/python/backend/test_quantized_values.py \
             unittests/python/backend/test_runtime_coverage.py \
             unittests/python/bindings/test_tensor_proto_dlpack.py
+
+  report_failure:
+    name: open issue on failure
+    needs: onnxruntime_tests_ubuntu
+    if: ${{ failure() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the onnxruntime failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="ci-onnxruntime fails with onnx-weekly"
+          body="The ci-onnxruntime run ([${GITHUB_EVENT_NAME}](${RUN_URL})) failed on \`${GITHUB_SHA}\` with the latest onnxruntime and onnx-weekly."
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"${title}\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"${title}\")][0].number // empty")"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

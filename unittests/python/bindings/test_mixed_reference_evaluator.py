@@ -9,6 +9,7 @@ import numpy as np
 import onnx_light.onnx.helper as oh
 from onnx_light.onnx_lib import TensorProto
 from onnx_light.ext_test_case import ExtTestCase, import_or_skip
+from onnx_light.onnx_core.optimization import ModelOptimizationOptions
 
 MixedReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "MixedReferenceEvaluator")
 ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")
@@ -42,6 +43,16 @@ def _model(op_type, inputs, outputs, **attributes):
 
 class TestMixedReferenceEvaluator(ExtTestCase):
     """Exercises the automatically registered NumPy overrides."""
+
+    def test_optimize_preserves_numpy_registration(self):
+        model = _model("MatMul", ["a", "b"], ["y"])
+        a = np.arange(6, dtype=np.float32).reshape(2, 3)
+        b = np.arange(12, dtype=np.float32).reshape(3, 4)
+        for options in (None, True, ModelOptimizationOptions(patterns=[])):
+            with self.subTest(options=options):
+                evaluator = MixedReferenceEvaluator(model, optimize=options)
+                np.testing.assert_array_equal(evaluator.run(None, {"a": a, "b": b})[0], a @ b)
+                self.assertIn("ai.onnx:MatMul", evaluator._custom_kernels)
 
     def test_attention_rejects_incomplete_cache(self):
         node = oh.make_node("Attention", ["q", "k", "v"], ["y"])

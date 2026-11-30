@@ -607,7 +607,7 @@ MakeOperatorGroupTagUpdate(const OperatorGroupProposal &proposal,
 
 std::vector<const NodeProto *>
 OperatorGroupTagUpdate::MatchedNodes(const utils::RepeatedProtoField<NodeProto> &source) const {
-  if (first + nodes.size() > source.size())
+  if (first > source.size() || nodes.size() > source.size() - first)
     throw builder::BuilderError("Operator-group tag update exceeds the source graph.");
   std::vector<const NodeProto *> matched;
   matched.reserve(nodes.size());

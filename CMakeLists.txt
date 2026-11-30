@@ -17,6 +17,8 @@ endif()
 
 project(onnx_light VERSION 0.2.9 LANGUAGES CXX)
 
+# This project has no C++ modules; scanning every translation unit is unnecessary.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(ONNX_LIGHT_BUILD_TESTS "Build C++ unit tests." OFF)

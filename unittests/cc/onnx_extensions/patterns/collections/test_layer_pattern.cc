@@ -9,6 +9,7 @@
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_extensions/patterns/collections/layer_pattern.h"
+#include "onnx_extensions/patterns/collections/partition_group_pattern.h"
 #include "onnx_extensions/patterns/dispatch_table.h"
 #include "onnx_extensions/shapes/dispatch_table.h"
 #include "onnx_lib/checker.h"
@@ -502,6 +503,40 @@ TEST(RepeatedLayerPattern, TagsRepeatedRegionsWithoutChangingNodesOrOpsets) {
                                 });
                           }),
             0);
+  EXPECT_TRUE(graph.Optimize().rewrites().empty());
+  EXPECT_TRUE(builder.LocalFunctions().empty());
+}
+
+TEST(RepeatedLayerPattern, OverlappingTagPatternsConverge) {
+  core::builder::GraphBuilder builder("g", LayerSchemaLookup(), {{"", 28}, {"ai.rt", 2}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, DynamicLayerShape(4));
+  AddLayerWeight(builder, "w0", 4, 4);
+  AddLayerWeight(builder, "w1", 4, 4);
+  AddLayerWeight(builder, "w2", 4, 4);
+  AddMatMulLayer(builder, "x", "w0", "h0");
+  AddMatMulLayer(builder, "h0", "w1", "h1");
+  AddMatMulLayer(builder, "h1", "w2", "h2");
+  builder.MakeOutput("h2");
+  std::vector<std::shared_ptr<core::builder::PatternOptimization>> patterns{
+      std::make_shared<onnx_patterns::RepeatedLayerPattern>(0, 4096, true),
+      std::make_shared<onnx_patterns::PartitionGroupPattern>(0, std::nullopt, 2, 128, std::nullopt,
+                                                             true)};
+  core::builder::GraphGraph graph(builder, patterns);
+  core::builder::OptimizationReport report;
+  EXPECT_FALSE(graph.Optimize(-1, &report).rewrites().empty());
+  EXPECT_LT(report.iterations, 8u);
+  EXPECT_TRUE(builder.LocalFunctions().empty());
+
+  bool overlapping_tags = false;
+  for (const auto &node : builder.Nodes()) {
+    bool repeated = false, partition = false;
+    for (const auto &entry : node.metadata_props()) {
+      repeated = repeated || entry.key() == core::graph::kRepeatedLayerNodeTagMetadataKey;
+      partition = partition || entry.key() == core::graph::kPartitionGroupNodeTagMetadataKey;
+    }
+    overlapping_tags = overlapping_tags || (repeated && partition);
+  }
+  EXPECT_TRUE(overlapping_tags);
   EXPECT_TRUE(graph.Optimize().rewrites().empty());
   EXPECT_TRUE(builder.LocalFunctions().empty());
 }

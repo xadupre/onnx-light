@@ -553,20 +553,30 @@ utils::RepeatedProtoField<NodeProto> MakeOperatorGroupTagReplacements(
   for (std::size_t offset = 0; offset < tagged_nodes.size(); ++offset) {
     NodeProto node = utils::CopyWithSharedTensorStorage(*tagged_nodes[offset]);
     auto &metadata = node.ref_metadata_props();
-    metadata.erase(
-        std::remove_if(metadata.begin(), metadata.end(),
-                       [&](const StringStringEntryProto &entry) { return entry.key() == key; }),
-        metadata.end());
     const auto found = tags_by_node.find(first + offset);
+    std::string value;
     if (found != tags_by_node.end()) {
-      auto *tag = node.add_metadata_props();
-      tag->set_key(key);
-      std::string value;
       for (const auto &membership : found->second) {
         if (!value.empty())
           value += '|';
         value += membership;
       }
+    }
+    bool existing = false;
+    for (auto entry = metadata.begin(); entry != metadata.end();) {
+      if (entry->key() != key) {
+        ++entry;
+      } else if (found != tags_by_node.end() && !existing) {
+        entry->set_value(value);
+        existing = true;
+        ++entry;
+      } else {
+        entry = metadata.erase(entry);
+      }
+    }
+    if (found != tags_by_node.end() && !existing) {
+      auto *tag = node.add_metadata_props();
+      tag->set_key(key);
       tag->set_value(std::move(value));
     }
     replacement.push_back(std::move(node));

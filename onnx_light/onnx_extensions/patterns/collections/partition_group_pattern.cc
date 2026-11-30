@@ -55,7 +55,9 @@ core::builder::MatchResult PartitionGroupPattern::Match(core::builder::GraphGrap
     if (!changed)
       return NoMatch(candidate, "partition-group nodes already carry the current tags");
     application = std::make_shared<core::builder::PatternApplication>(
-        [replacements = std::move(replacements)]() { return replacements; });
+        [replacements = std::move(replacements)]() {
+          return utils::CopyWithSharedTensorStorage(replacements);
+        });
     const NodeProto *insert_at = nodes.front();
     return {this, std::move(nodes), insert_at, std::nullopt, std::move(application)};
   }

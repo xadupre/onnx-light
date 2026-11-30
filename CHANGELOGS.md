@@ -5,9 +5,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.2.9] – Unreleased
 
+### New Features
+
+- Added opset-29 `GeGLU`, `Pack`/`Unpack` (bit and radix/group encodings), `LogCumSumExp`, `reduction="mean"` for `ScatterElements`/`ScatterND`, `CausalConvWithState` dilation, and `LinearAttention` `v_num_heads` with an optional `states` output, across schemas, shape inference, native kernels, function expansion and version conversion. Downgrades that cannot represent the new semantics are rejected ([#6003](https://github.com/xadupre/onnx-light/pull/6003), [#5967](https://github.com/xadupre/onnx-light/pull/5967), [#5958](https://github.com/xadupre/onnx-light/pull/5958), [#5987](https://github.com/xadupre/onnx-light/pull/5987), [#5986](https://github.com/xadupre/onnx-light/pull/5986), [#6018](https://github.com/xadupre/onnx-light/pull/6018)).
+- `Unpack` accepts inline `EncodedValueProto` storage for declared UINT8/UINT32 array and bit-packing layouts, with strict validation; affine layouts, shared parameters, structures and codecs are rejected ([#6005](https://github.com/xadupre/onnx-light/pull/6005)).
+- Added opt-in graph optimization to `ReferenceEvaluator` (`optimize=True` or `ModelOptimizationOptions`), backed by a native `OptimizeModel`/`optimize_model` that leaves the source model unchanged and shares eligible tensor payloads copy-on-write ([#6020](https://github.com/xadupre/onnx-light/pull/6020)).
+- Added a `tag_nodes` mode to `RepeatedLayerPattern` and `PartitionGroupPattern` that records repeated-region family/occurrence memberships in `onnx_light.repeated_layer` and partition groups with transfer estimates in `onnx_light.partition_group` node metadata, instead of extracting local functions. Graph structure and opsets are unchanged; PartitionGroup also tags the Constant/Shape producers extraction would internalize, and retagging clears stale memberships ([#6023](https://github.com/xadupre/onnx-light/pull/6023)).
+- Added stable checker error codes (`ValidationError::code()` in C++, `ValidationError.code` in Python) so callers can classify failures without matching messages ([#5992](https://github.com/xadupre/onnx-light/pull/5992)).
+- Added `--register MODULE[:FUNCTION]` to `partition`, `optimize`, `fillshape`, `show` and `run` to load kernels, shapes or patterns from another library, such as `onnx-light-cpu`, before processing a model ([#5997](https://github.com/xadupre/onnx-light/pull/5997)).
+
+### Improvements
+
+- `RepeatedLayer` detection is now purely structural and independent of node order, recognizes `Attention` operators in every domain, and exposes a per-pattern `max_growth_attempts` search budget in C++ and Python ([#5997](https://github.com/xadupre/onnx-light/pull/5997)).
+- Local-function calls no longer scan and shadow every caller value, so invocation cost no longer grows with unrelated runtime state ([#5976](https://github.com/xadupre/onnx-light/pull/5976)).
+- Partition proposals compute boundary costs incrementally, removing repeated boundary scans from the dynamic program ([#5977](https://github.com/xadupre/onnx-light/pull/5977)).
+- Optimized native Q4_0 and Q8_0 packed-weight decoding by writing results directly to output storage ([#6001](https://github.com/xadupre/onnx-light/pull/6001)).
+- Added BFLOAT16 support to native `Where` and FLOAT16 support to native `AveragePool`, accumulating window sums in double precision to avoid overflow ([#6000](https://github.com/xadupre/onnx-light/pull/6000), [#5990](https://github.com/xadupre/onnx-light/pull/5990)).
+- `make_graph` copies initializers tensor by tensor, matching upstream ONNX ([#5995](https://github.com/xadupre/onnx-light/pull/5995)).
+
+### Bug Fixes
+
+- Native `DequantizeLinear` honors an explicit `block_size` when the final block is shorter, instead of inferring it from the scale shape ([#6022](https://github.com/xadupre/onnx-light/pull/6022)).
+- Integer-to-integer `Cast` preserves values above 2^53 by converting through INT64 rather than `double` ([#5999](https://github.com/xadupre/onnx-light/pull/5999)).
+- Native `Pow` lets size-1 dimensions broadcast to size 0, so scalar exponents over empty tensors produce empty outputs instead of errors ([#5994](https://github.com/xadupre/onnx-light/pull/5994)).
+- `LogSoftmax` and `SoftmaxCrossEntropyLoss` preserve tiny log probabilities and losses instead of rounding them to zero, and FLOAT64 losses no longer downcast ([#5978](https://github.com/xadupre/onnx-light/pull/5978), [#6018](https://github.com/xadupre/onnx-light/pull/6018)).
+- Converting `Hardmax` from opset 12 to 13 preserves the legacy flatten-first semantics ([#6004](https://github.com/xadupre/onnx-light/pull/6004)).
+- Shape inference for ML and text operators no longer crashes when input types are unknown ([#5991](https://github.com/xadupre/onnx-light/pull/5991)).
+- In-memory model checks no longer resolve external-data locations against the working directory, and normalized `#` synthetic references can no longer bypass validation ([#5965](https://github.com/xadupre/onnx-light/pull/5965)).
+- `make_tensor` keeps trailing NUL bytes in string tensors and no longer coerces mixed string/bytes inputs ([#5979](https://github.com/xadupre/onnx-light/pull/5979)).
+- Native PNG decoding returns three channels for RGB/BGR output from grayscale, palette and alpha sources ([#5966](https://github.com/xadupre/onnx-light/pull/5966)).
+- Ported recent ONNX fixes: `RMSNormalization` output type follows the scale, external-data references are validated without opening files, GatherND/ScatterND downgrades with missing inputs are rejected, empty `TypeProto` values are treated as untyped, shape-inference allocations are bounded, and compose collision checks include unused graph inputs ([#6021](https://github.com/xadupre/onnx-light/pull/6021)).
+- Fixed builds with GCC 15 by replacing `OptionalString`'s `std::optional` inheritance with composition ([#6007](https://github.com/xadupre/onnx-light/pull/6007)).
+
 ### Documentation & CI
 
 - Bumped the release version to `0.2.9`.
+- Added finite-range `LpNormalization`, portable `Pack`/`Unpack` empty-row and FLOAT4/FLOAT6 `Cast` conformance coverage from ONNX ([#5996](https://github.com/xadupre/onnx-light/pull/5996), [#6002](https://github.com/xadupre/onnx-light/pull/6002), [#5989](https://github.com/xadupre/onnx-light/pull/5989), [#5980](https://github.com/xadupre/onnx-light/pull/5980)).
+- Fixed ONNX and ONNX Runtime comparison suites, skipping the `GroupedMatMul` schema sync only for ONNX < 1.24, and removed per-operator tests already covered by the all-cases backend runners ([#6013](https://github.com/xadupre/onnx-light/pull/6013), [#5988](https://github.com/xadupre/onnx-light/pull/5988), [#6016](https://github.com/xadupre/onnx-light/pull/6016)).
+- Split upstream ONNX and ONNX Runtime comparisons out of `ci-1-core` into weekly workflows that open an issue on failure, and raised the Ubuntu core job timeout ([#6014](https://github.com/xadupre/onnx-light/pull/6014), [#6019](https://github.com/xadupre/onnx-light/pull/6019), [#6015](https://github.com/xadupre/onnx-light/pull/6015)).
+- Restricted the default `GITHUB_TOKEN` to `contents: read` in every workflow, confined write permissions to dedicated publisher jobs, and removed workflows with unsafe `workflow_run` checkouts ([#6011](https://github.com/xadupre/onnx-light/pull/6011), [#6024](https://github.com/xadupre/onnx-light/pull/6024), [#6010](https://github.com/xadupre/onnx-light/pull/6010)).
+- Scheduled Scorecard weekly and grouped Dependabot updates monthly ([#6012](https://github.com/xadupre/onnx-light/pull/6012), [#5974](https://github.com/xadupre/onnx-light/pull/5974)).
+- Disabled unused CMake C++ module scanning, which added `-fmodules-ts` to every compilation with GCC 14+ and prevented sccache from caching CI builds ([#6025](https://github.com/xadupre/onnx-light/pull/6025)).
 
 ## [0.2.8] – Unreleased
 

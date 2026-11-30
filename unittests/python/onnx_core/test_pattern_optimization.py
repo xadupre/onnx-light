@@ -214,6 +214,12 @@ class TestPatternSelection(ExtTestCase):
                 self.assertEqual(len(result.functions), 0 if budget == 1 else 1)
                 self.assertEqual(result.graph.output[0].name, "y")
 
+    def test_operator_group_patterns_can_tag_nodes(self):
+        repeated = optim.RepeatedLayerPattern(tag_nodes=True)
+        partition = optim.PartitionGroupPattern(tag_nodes=True)
+        self.assertEqual(repeated.name, "RepeatedLayer")
+        self.assertEqual(partition.name, "PartitionGroup")
+
     def setUp(self):
         super().setUp()
         original = optim.registered_patterns()

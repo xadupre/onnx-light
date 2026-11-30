@@ -409,13 +409,19 @@ void OperatorGroupProposal::Validate(std::size_t node_count) const {
   case OperatorGroupStatus::kInsideFunction:
   case OperatorGroupStatus::kIncompatibleOpset:
   case OperatorGroupStatus::kResourceLimit:
-    if (!groups.empty() || !schedule.empty())
+    if (!groups.empty() || !related_node_indices.empty() || !group_family_indices.empty() ||
+        !group_occurrence_indices.empty() || !schedule.empty())
       fail();
     return;
   default:
     fail();
   }
   if (groups.empty() || first > last || last >= node_count)
+    fail();
+  if ((!related_node_indices.empty() && related_node_indices.size() != groups.size()) ||
+      (group_family_indices.empty() != group_occurrence_indices.empty()) ||
+      (!group_family_indices.empty() && (group_family_indices.size() != groups.size() ||
+                                         group_occurrence_indices.size() != groups.size())))
     fail();
   const std::size_t unowned = groups.size();
   std::vector<std::size_t> owners(last - first + 1, unowned);
@@ -433,6 +439,10 @@ void OperatorGroupProposal::Validate(std::size_t node_count) const {
       owner = group;
     }
   }
+  for (const auto &related : related_node_indices)
+    for (const auto position : related)
+      if (position >= node_count)
+        fail();
   std::vector<bool> emitted_groups(groups.size(), false), emitted_nodes(owners.size(), false);
   for (const auto &[is_group, index] : schedule) {
     if (is_group) {
@@ -491,6 +501,77 @@ OperatorGroupProposal MakeIntervalGroupProposal(std::vector<OperatorGroup> group
   }
   proposal.groups = std::move(groups);
   return proposal;
+}
+
+std::vector<const NodeProto *>
+OperatorGroupTagNodes(const OperatorGroupProposal &proposal,
+                      const utils::RepeatedProtoField<NodeProto> &nodes) {
+  proposal.Validate(nodes.size());
+  if (proposal.status != OperatorGroupStatus::kFound)
+    throw builder::BuilderError("Operator-group tagging requires a successful proposal.");
+  std::size_t first = proposal.first;
+  std::size_t last = proposal.last;
+  for (const auto &related : proposal.related_node_indices)
+    for (const auto position : related) {
+      first = std::min(first, position);
+      last = std::max(last, position);
+    }
+  std::vector<const NodeProto *> tagged;
+  tagged.reserve(last - first + 1);
+  for (std::size_t position = first; position <= last; ++position)
+    tagged.push_back(&nodes[position]);
+  return tagged;
+}
+
+utils::RepeatedProtoField<NodeProto> MakeOperatorGroupTagReplacements(
+    const OperatorGroupProposal &proposal, const utils::RepeatedProtoField<NodeProto> &nodes,
+    const std::string &key, const std::vector<std::string> &group_tags) {
+  if (key.empty() || group_tags.size() != proposal.groups.size() ||
+      std::any_of(group_tags.begin(), group_tags.end(),
+                  [](const std::string &tag) { return tag.empty(); }))
+    throw builder::BuilderError("Operator-group tags must have a key and one value per group.");
+  const auto tagged_nodes = OperatorGroupTagNodes(proposal, nodes);
+  std::size_t first = proposal.first;
+  for (const auto &related : proposal.related_node_indices)
+    for (const auto position : related)
+      first = std::min(first, position);
+  std::unordered_map<std::size_t, std::vector<std::string>> tags_by_node;
+  for (std::size_t group_index = 0; group_index < proposal.groups.size(); ++group_index) {
+    const auto &group = proposal.groups[group_index];
+    std::unordered_set<std::size_t> tagged_in_group;
+    for (const auto position : group.node_indices)
+      if (tagged_in_group.insert(position).second)
+        tags_by_node[position].push_back(group_tags[group_index]);
+    if (!proposal.related_node_indices.empty())
+      for (const auto position : proposal.related_node_indices[group_index])
+        if (tagged_in_group.insert(position).second)
+          tags_by_node[position].push_back(group_tags[group_index]);
+  }
+
+  utils::RepeatedProtoField<NodeProto> replacement;
+  replacement.reserve(tagged_nodes.size());
+  for (std::size_t offset = 0; offset < tagged_nodes.size(); ++offset) {
+    NodeProto node = utils::CopyWithSharedTensorStorage(*tagged_nodes[offset]);
+    auto &metadata = node.ref_metadata_props();
+    metadata.erase(
+        std::remove_if(metadata.begin(), metadata.end(),
+                       [&](const StringStringEntryProto &entry) { return entry.key() == key; }),
+        metadata.end());
+    const auto found = tags_by_node.find(first + offset);
+    if (found != tags_by_node.end()) {
+      auto *tag = node.add_metadata_props();
+      tag->set_key(key);
+      std::string value;
+      for (const auto &membership : found->second) {
+        if (!value.empty())
+          value += '|';
+        value += membership;
+      }
+      tag->set_value(std::move(value));
+    }
+    replacement.push_back(std::move(node));
+  }
+  return replacement;
 }
 
 utils::RepeatedProtoField<NodeProto>

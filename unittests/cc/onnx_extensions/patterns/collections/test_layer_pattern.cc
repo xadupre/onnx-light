@@ -452,6 +452,60 @@ TEST(RepeatedLayerPattern, DynamicMatMulLayersKeepDistinctWeightsExternalAndAreI
   EXPECT_TRUE(after.Equals(builder.BuildGraph()));
 }
 
+TEST(RepeatedLayerPattern, TagsRepeatedRegionsWithoutChangingNodesOrOpsets) {
+  core::builder::GraphBuilder builder("g", LayerSchemaLookup(), {{"", 28}, {"ai.rt", 2}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, DynamicLayerShape(4));
+  AddLayerWeight(builder, "w0", 4, 4);
+  AddLayerWeight(builder, "w1", 4, 4);
+  AddLayerWeight(builder, "w2", 4, 4);
+  AddMatMulLayer(builder, "x", "w0", "h0");
+  AddMatMulLayer(builder, "h0", "w1", "h1");
+  AddMatMulLayer(builder, "h1", "w2", "h2");
+  builder.MakeOutput("h2");
+  const GraphProto before = builder.BuildGraph();
+
+  std::vector<std::shared_ptr<core::builder::PatternOptimization>> patterns{
+      std::make_shared<onnx_patterns::RepeatedLayerPattern>(0, 4096, true)};
+  core::builder::GraphGraph graph(builder, patterns);
+  EXPECT_FALSE(graph.Optimize().rewrites().empty());
+  ASSERT_EQ(builder.Nodes().size(), before.node().size());
+  EXPECT_TRUE(builder.LocalFunctions().empty());
+  EXPECT_EQ(builder.OpsetVersion("ai.rt"), 2);
+  for (std::size_t index = 0; index < builder.Nodes().size(); ++index) {
+    EXPECT_EQ(builder.Nodes()[index].op_type(), before.node(index).op_type());
+    EXPECT_EQ(builder.Nodes()[index].domain(), before.node(index).domain());
+    EXPECT_EQ(builder.Nodes()[index].name(), before.node(index).name());
+    EXPECT_EQ(builder.Nodes()[index].input_size(), before.node(index).input_size());
+    EXPECT_EQ(builder.Nodes()[index].output_size(), before.node(index).output_size());
+    for (int input = 0; input < builder.Nodes()[index].input_size(); ++input)
+      EXPECT_EQ(builder.Nodes()[index].input(input), before.node(index).input(input));
+    for (int output = 0; output < builder.Nodes()[index].output_size(); ++output)
+      EXPECT_EQ(builder.Nodes()[index].output(output), before.node(index).output(output));
+    EXPECT_EQ(builder.Nodes()[index].attribute_size(), before.node(index).attribute_size());
+  }
+  const auto tagged =
+      std::count_if(builder.Nodes().begin(), builder.Nodes().end(), [](const NodeProto &node) {
+        return std::any_of(node.metadata_props().begin(), node.metadata_props().end(),
+                           [](const StringStringEntryProto &entry) {
+                             return entry.key() == core::graph::kRepeatedLayerNodeTagMetadataKey;
+                           });
+      });
+  EXPECT_GE(tagged, 4);
+  const ModelProto exported = builder.ToModel();
+  EXPECT_GT(std::count_if(exported.graph().node().begin(), exported.graph().node().end(),
+                          [](const NodeProto &node) {
+                            return std::any_of(
+                                node.metadata_props().begin(), node.metadata_props().end(),
+                                [](const StringStringEntryProto &entry) {
+                                  return entry.key() ==
+                                         core::graph::kRepeatedLayerNodeTagMetadataKey;
+                                });
+                          }),
+            0);
+  EXPECT_TRUE(graph.Optimize().rewrites().empty());
+  EXPECT_TRUE(builder.LocalFunctions().empty());
+}
+
 TEST(RepeatedLayerPattern, NestedExtractionExportsRequiredImportAndPreservesReplayUndo) {
   core::builder::GraphBuilder builder("g", LayerSchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, LayerShape({2, 4}));

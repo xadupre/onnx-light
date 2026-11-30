@@ -11,6 +11,8 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::graph {
 
+constexpr const char *kPartitionGroupNodeTagMetadataKey = "onnx_light.partition_group";
+
 struct OperatorGroupOptions {
   std::optional<uint64_t> max_boundary_bytes;
   uint64_t min_group_nodes = 2;
@@ -42,15 +44,26 @@ ProposeOperatorGroups(const GraphProto &graph, const OperatorGroupOptions &optio
                       const std::set<size_t> &excluded_nodes = {});
 
 /// Proposes extractable groups using the builder's inferred boundary descriptors.
-/// Optionally retains analysis for immediate use by optimizer revalidation.
+/// Optionally retains analysis for immediate use by optimizer revalidation. When ``tag_nodes``
+/// is true, the proposal includes source producers selected for internalization and does not
+/// create a replacement application or require ai.rt opset 1.
 OperatorGroupProposal
 ProposePartitionGroups(builder::GraphGraph &graph, const OperatorGroupOptions &options = {},
-                       std::shared_ptr<const builder::PatternApplication> *application = nullptr);
+                       std::shared_ptr<const builder::PatternApplication> *application = nullptr,
+                       bool tag_nodes = false);
 
 /// Revalidates the interval and builds local-function calls in proposal order.
 utils::RepeatedProtoField<NodeProto>
 MakePartitionGroupReplacements(builder::GraphGraph &graph,
                                const std::vector<const NodeProto *> &nodes,
                                const OperatorGroupOptions &options = {});
+
+/// Revalidates a partition proposal and tags its source nodes without extracting functions.
+/// The metadata value is a ``|``-separated list of ``group=N;transfer_bytes=N`` memberships.
+/// Unknown transfer estimates use ``transfer_bytes=unknown``.
+utils::RepeatedProtoField<NodeProto>
+MakePartitionGroupTagReplacements(builder::GraphGraph &graph,
+                                  const std::vector<const NodeProto *> &nodes,
+                                  const OperatorGroupOptions &options = {});
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::graph

@@ -10,7 +10,8 @@
 namespace ONNX_LIGHT_NAMESPACE::onnx_patterns {
 
 /**
- * Extracts repeated operator regions using core::graph::ProposeRepeatedLayers.
+ * Extracts repeated operator regions using core::graph::ProposeRepeatedLayers, or tags the
+ * source nodes when ``tag_nodes`` is true.
  *
  * Runs detection at the first eligible graph node of each optimizer scan and delegates
  * function construction to core::graph::MakeRepeatedLayerReplacements.
@@ -35,10 +36,11 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_patterns {
  */
 class RepeatedLayerPattern final : public core::builder::PatternOptimization {
 public:
-  /// Creates the pattern with an explicit positive search budget.
+  /// Creates the pattern with an explicit positive search budget and optional node tagging.
   explicit RepeatedLayerPattern(
       int priority = 0,
-      std::size_t max_growth_attempts = core::graph::RepeatedLayerOptions{}.max_growth_attempts);
+      std::size_t max_growth_attempts = core::graph::RepeatedLayerOptions{}.max_growth_attempts,
+      bool tag_nodes = false);
 
   /// Returns an empty filter because local-function names are unrestricted.
   std::set<std::string> FastOpType() const override;
@@ -54,6 +56,7 @@ public:
 
 private:
   const core::graph::RepeatedLayerOptions options_;
+  const bool tag_nodes_;
 };
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_patterns

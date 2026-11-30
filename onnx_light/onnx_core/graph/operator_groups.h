@@ -62,6 +62,11 @@ struct OperatorGroupStep {
 struct OperatorGroupProposal {
   OperatorGroupStatus status = OperatorGroupStatus::kNoMatch;
   std::vector<OperatorGroup> groups;
+  /// Optional per-group source producers retained outside groups but included in tagging.
+  std::vector<std::vector<std::size_t>> related_node_indices;
+  /// Optional repeated-layer family and occurrence indices, parallel to groups.
+  std::vector<std::size_t> group_family_indices;
+  std::vector<std::size_t> group_occurrence_indices;
   std::vector<OperatorGroupStep> schedule;
   std::size_t first = 0;
   std::size_t last = 0;
@@ -114,6 +119,16 @@ FindCommonOperatorGroupInputs(const builder::GraphGraph &graph,
 std::vector<std::string>
 InlineOperatorGroupInputs(GraphProto &body, const OperatorGroup &group,
                           const std::vector<OperatorGroupInput> &producers);
+
+/// Returns the source-order interval covering groups and their related nodes.
+std::vector<const NodeProto *>
+OperatorGroupTagNodes(const OperatorGroupProposal &proposal,
+                      const utils::RepeatedProtoField<NodeProto> &nodes);
+
+/// Copies that interval in source order and replaces the selected nodes' pattern tag.
+utils::RepeatedProtoField<NodeProto> MakeOperatorGroupTagReplacements(
+    const OperatorGroupProposal &proposal, const utils::RepeatedProtoField<NodeProto> &nodes,
+    const std::string &key, const std::vector<std::string> &group_tags);
 
 /// Reports candidate-side work performed by a function index.
 struct OperatorGroupFunctionStats {

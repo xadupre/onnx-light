@@ -195,6 +195,71 @@ TEST(PartitionGroupPattern, CallsCoreSelectionAndPreservesShapeAndNames) {
   EXPECT_EQ(builder.LocalFunctions().size(), 1u);
 }
 
+TEST(PartitionGroupPattern, TagsGroupsAndRetainsShapeNodesWithoutExtraction) {
+  GraphBuilder builder("g", SchemaLookup(), {{"", 18}, {"ai.rt", 2}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3}));
+  builder.MakeInitializer(MakeInitializer<int64_t>("index", {}, {0}));
+  builder.MakeInitializer(MakeInitializer<int64_t>("one", {}, {1}));
+  builder.MakeNode("Shape", {"x"}, {"shape"});
+  builder.MakeNode("Gather", {"shape", "index"}, {"dimension"});
+  builder.MakeNode("Add", {"dimension", "one"}, {"y"});
+  builder.MakeOutput("y");
+
+  auto pattern = std::make_shared<PartitionGroupPattern>(0, 24, 2, 2, std::nullopt, true);
+  GraphGraph graph(builder,
+                   std::vector<std::shared_ptr<core::builder::PatternOptimization>>{pattern});
+  EXPECT_FALSE(graph.Optimize().rewrites().empty());
+  ASSERT_EQ(builder.Nodes().size(), 3u);
+  EXPECT_TRUE(builder.LocalFunctions().empty());
+  EXPECT_EQ(builder.OpsetVersion("ai.rt"), 2);
+  ASSERT_EQ(builder.Nodes()[0].op_type(), "Shape");
+  EXPECT_TRUE(std::any_of(builder.Nodes()[1].metadata_props().begin(),
+                          builder.Nodes()[1].metadata_props().end(),
+                          [](const StringStringEntryProto &entry) {
+                            return entry.key() == core::graph::kPartitionGroupNodeTagMetadataKey;
+                          }));
+  EXPECT_TRUE(graph.Optimize().rewrites().empty());
+  EXPECT_TRUE(builder.LocalFunctions().empty());
+}
+
+TEST(PartitionGroupPattern, TagsSmallConstantProducersSelectedForInternalization) {
+  GraphBuilder builder("g", SchemaLookup(), {{"", 18}, {"ai.rt", 2}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({1}));
+  NodeProto constant = MakeNode("Constant", {}, {"weight"});
+  auto &value = *constant.add_attribute();
+  value.set_name("value");
+  value.set_type(AttributeProto::TENSOR);
+  value.mutable_t()->set_data_type(TensorProto::FLOAT);
+  value.mutable_t()->add_float_data(2.0f);
+  builder.ImportNode(constant);
+  builder.MakeNode("Add", {"x", "weight"}, {"middle"});
+  builder.MakeNode("Neg", {"middle"}, {"y"});
+  builder.MakeOutput("y");
+
+  auto pattern = std::make_shared<PartitionGroupPattern>(0, 8, 2, 2, std::nullopt, true);
+  GraphGraph graph(builder,
+                   std::vector<std::shared_ptr<core::builder::PatternOptimization>>{pattern});
+  core::builder::ConstantFoldingOptions folding;
+  folding.enabled = false;
+  EXPECT_FALSE(graph.Optimize(-1, nullptr, folding).rewrites().empty());
+  ASSERT_EQ(builder.Nodes().size(), 3u);
+  EXPECT_TRUE(builder.LocalFunctions().empty());
+  EXPECT_EQ(builder.OpsetVersion("ai.rt"), 2);
+  ASSERT_EQ(builder.Nodes()[0].op_type(), "Constant");
+  EXPECT_TRUE(std::any_of(builder.Nodes()[0].metadata_props().begin(),
+                          builder.Nodes()[0].metadata_props().end(),
+                          [](const StringStringEntryProto &entry) {
+                            return entry.key() == core::graph::kPartitionGroupNodeTagMetadataKey;
+                          }));
+  const ModelProto exported = builder.ToModel();
+  EXPECT_TRUE(std::any_of(exported.graph().node(0).metadata_props().begin(),
+                          exported.graph().node(0).metadata_props().end(),
+                          [](const StringStringEntryProto &entry) {
+                            return entry.key() == core::graph::kPartitionGroupNodeTagMetadataKey;
+                          }));
+  EXPECT_TRUE(graph.Optimize(-1, nullptr, folding).rewrites().empty());
+}
+
 TEST(PartitionGroupPattern, FusesExtractedFunctionInSamePassAndPreservesReplayAndUndo) {
   onnx_patterns::RegisterPatterns();
   for (const bool all_patterns : {false, true})

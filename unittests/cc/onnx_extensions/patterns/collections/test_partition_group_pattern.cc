@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -258,6 +259,41 @@ TEST(PartitionGroupPattern, TagsSmallConstantProducersSelectedForInternalization
                             return entry.key() == core::graph::kPartitionGroupNodeTagMetadataKey;
                           }));
   EXPECT_TRUE(graph.Optimize(-1, nullptr, folding).rewrites().empty());
+}
+
+TEST(PartitionGroupPattern, RetaggingClearsStaleMemberships) {
+  auto builder = Chain(5);
+  const auto retag = [&](uint64_t min_nodes, uint64_t max_nodes) {
+    auto pattern = std::make_shared<PartitionGroupPattern>(0, std::nullopt, min_nodes, max_nodes,
+                                                           std::nullopt, true);
+    GraphGraph graph(builder,
+                     std::vector<std::shared_ptr<core::builder::PatternOptimization>>{pattern});
+    graph.Optimize();
+    EXPECT_TRUE(graph.Optimize().rewrites().empty());
+    std::map<std::string, size_t> members;
+    for (const auto &node : builder.Nodes())
+      for (const auto &entry : node.metadata_props())
+        if (entry.key() == core::graph::kPartitionGroupNodeTagMetadataKey)
+          ++members[entry.value().value()];
+    return members;
+  };
+
+  const auto wide = retag(2, 5);
+  ASSERT_EQ(wide.size(), 1u);
+  EXPECT_EQ(wide.begin()->second, 5u);
+
+  const auto narrow = retag(2, 2);
+  ASSERT_FALSE(narrow.empty());
+  size_t tagged = 0;
+  for (const auto &[value, count] : narrow) {
+    EXPECT_EQ(count, 2u) << value;
+    tagged += count;
+  }
+  EXPECT_LT(tagged, builder.Nodes().size());
+
+  EXPECT_TRUE(retag(6, 6).empty());
+  ASSERT_EQ(builder.Nodes().size(), 5u);
+  EXPECT_TRUE(builder.LocalFunctions().empty());
 }
 
 TEST(PartitionGroupPattern, FusesExtractedFunctionInSamePassAndPreservesReplayAndUndo) {

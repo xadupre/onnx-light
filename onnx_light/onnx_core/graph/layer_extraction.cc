@@ -2031,15 +2031,14 @@ ProposeRepeatedLayers(GraphGraph &graph,
 
 OperatorGroupProposal
 ProposeRepeatedLayers(GraphGraph &graph, const RepeatedLayerOptions &options,
-                      std::shared_ptr<const builder::PatternApplication> *application,
-                      bool tag_nodes) {
+                      std::shared_ptr<const builder::PatternApplication> *application) {
   if (options.max_growth_attempts == 0)
     throw std::invalid_argument("RepeatedLayer requires max_growth_attempts > 0.");
   if (application != nullptr)
     application->reset();
   if (graph.Builder().Nodes().empty())
     return {};
-  const auto status = Eligibility(graph, tag_nodes);
+  const auto status = Eligibility(graph);
   if (status != OperatorGroupStatus::kFound) {
     OperatorGroupProposal proposal;
     proposal.status = status;
@@ -2058,7 +2057,7 @@ ProposeRepeatedLayers(GraphGraph &graph, const RepeatedLayerOptions &options,
   }
   plan.status = OperatorGroupStatus::kFound;
   auto proposal = static_cast<const OperatorGroupProposal &>(plan);
-  if (application != nullptr && !tag_nodes)
+  if (application != nullptr)
     *application = std::make_shared<builder::PatternApplication>(
         [index = std::move(index), plan = std::move(plan)]() {
           return MakeReplacements(*index, plan);
@@ -2091,31 +2090,49 @@ MakeRepeatedLayerReplacements(GraphGraph &graph, const std::vector<const NodePro
   return MakeReplacements(index, plan);
 }
 
+std::optional<OperatorGroupTagUpdate> ProposeRepeatedLayerTags(GraphGraph &graph,
+                                                               const RepeatedLayerOptions &options,
+                                                               OperatorGroupStatus *status) {
+  if (options.max_growth_attempts == 0)
+    throw std::invalid_argument("RepeatedLayer requires max_growth_attempts > 0.");
+  OperatorGroupStatus found_status =
+      graph.Builder().Nodes().empty() ? OperatorGroupStatus::kNoMatch : Eligibility(graph, true);
+  if (status != nullptr)
+    *status = found_status;
+  if (found_status == OperatorGroupStatus::kInsideFunction || graph.Builder().Nodes().empty())
+    return std::nullopt;
+  Index index(graph, options);
+  Plan plan;
+  OperatorGroupProposal proposal;
+  if (FindPlan(index, plan)) {
+    plan.status = OperatorGroupStatus::kFound;
+    proposal = static_cast<const OperatorGroupProposal &>(plan);
+  } else {
+    found_status = index.last_incomplete_capture != kNoPosition
+                       ? OperatorGroupStatus::kResourceLimit
+                       : OperatorGroupStatus::kNoMatch;
+    if (status != nullptr)
+      *status = found_status;
+  }
+  std::vector<std::string> tags;
+  tags.reserve(proposal.groups.size());
+  for (std::size_t group = 0; group < proposal.groups.size(); ++group)
+    tags.push_back("family=" + std::to_string(proposal.group_family_indices[group]) +
+                   ";occurrence=" + std::to_string(proposal.group_occurrence_indices[group]));
+  return MakeOperatorGroupTagUpdate(proposal, graph.Builder().Nodes(),
+                                    kRepeatedLayerNodeTagMetadataKey, tags);
+}
+
 utils::RepeatedProtoField<NodeProto>
 MakeRepeatedLayerTagReplacements(GraphGraph &graph, const std::vector<const NodeProto *> &nodes,
                                  const RepeatedLayerOptions &options) {
-  if (options.max_growth_attempts == 0)
-    throw std::invalid_argument("RepeatedLayer requires max_growth_attempts > 0.");
   if (nodes.empty() || nodes[0] == nullptr || graph.Builder().Nodes().empty())
     throw core::builder::BuilderError("RepeatedLayer tagging expects a nonempty match.");
   graph.Position(*nodes[0]);
-  if (Eligibility(graph, true) != OperatorGroupStatus::kFound)
-    throw core::builder::BuilderError("RepeatedLayer tagging could not reproduce its regions.");
-  Index index(graph, options);
-  Plan plan;
-  if (!FindPlan(index, plan))
-    throw core::builder::BuilderError("RepeatedLayer tagging could not reproduce its regions.");
-  plan.status = OperatorGroupStatus::kFound;
-  const auto tag_nodes = OperatorGroupTagNodes(plan, graph.Builder().Nodes());
-  if (tag_nodes != nodes)
+  auto update = ProposeRepeatedLayerTags(graph, options);
+  if (!update || update->MatchedNodes(graph.Builder().Nodes()) != nodes)
     throw core::builder::BuilderError("RepeatedLayer tagging received an inconsistent match.");
-  std::vector<std::string> tags;
-  tags.reserve(plan.groups.size());
-  for (std::size_t index = 0; index < plan.groups.size(); ++index)
-    tags.push_back("family=" + std::to_string(plan.group_family_indices[index]) +
-                   ";occurrence=" + std::to_string(plan.group_occurrence_indices[index]));
-  return MakeOperatorGroupTagReplacements(plan, graph.Builder().Nodes(),
-                                          kRepeatedLayerNodeTagMetadataKey, tags);
+  return std::move(update->nodes);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::graph

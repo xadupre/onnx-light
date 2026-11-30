@@ -86,8 +86,7 @@ struct RepeatedLayerOptions {
  *   Gives colliding names a port suffix to avoid lexical SSA shadowing.
  *   Names new functions Layer_<mainop>_<index>, using the first anchor's
  *   operator type in source order and an available nonnegative index.
- * When ``tag_nodes`` is true, the proposal instead carries family/occurrence indices and does
- * not require ai.rt opset 1. The pattern writes these memberships to
+ * ProposeRepeatedLayerTags reuses this detection to write family/occurrence memberships to
  * ``onnx_light.repeated_layer`` node metadata, preserving the original graph and opset.
  *
  * Work limits:
@@ -126,8 +125,7 @@ ProposeRepeatedLayers(builder::GraphGraph &graph,
 /// Uses an explicit per-search budget; throws std::invalid_argument for a zero budget.
 OperatorGroupProposal
 ProposeRepeatedLayers(builder::GraphGraph &graph, const RepeatedLayerOptions &options,
-                      std::shared_ptr<const builder::PatternApplication> *application = nullptr,
-                      bool tag_nodes = false);
+                      std::shared_ptr<const builder::PatternApplication> *application = nullptr);
 
 /// Revalidates the proposed interval and builds its replacement nodes.
 /// Appends or reuses local functions and imports ai.rt opset 1, but does not
@@ -143,8 +141,17 @@ MakeRepeatedLayerReplacements(builder::GraphGraph &graph,
                               const std::vector<const NodeProto *> &nodes,
                               const RepeatedLayerOptions &options);
 
-/// Revalidates a repeated-layer proposal and tags its source nodes without extracting functions.
-/// The metadata value is a ``|``-separated list of ``family=N;occurrence=N`` memberships.
+/// Computes ``onnx_light.repeated_layer`` metadata for the current repeated regions.
+/// Each value is a ``|``-separated list of ``family=N;occurrence=N`` memberships.
+/// Does not require ai.rt opset 1 and clears stale memberships, including when no region
+/// remains. Returns std::nullopt when no metadata changes or inside a Layer function;
+/// ``status`` receives the detection status when non-null.
+std::optional<OperatorGroupTagUpdate>
+ProposeRepeatedLayerTags(builder::GraphGraph &graph, const RepeatedLayerOptions &options,
+                         OperatorGroupStatus *status = nullptr);
+
+/// Recomputes the tag update and returns its nodes when it replaces exactly ``nodes``.
+/// Throws builder::BuilderError for an empty, inconsistent or unchanged match.
 utils::RepeatedProtoField<NodeProto>
 MakeRepeatedLayerTagReplacements(builder::GraphGraph &graph,
                                  const std::vector<const NodeProto *> &nodes,

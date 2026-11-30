@@ -212,8 +212,7 @@ utils::RepeatedProtoField<NodeProto> MakeReplacements(GraphGraph &graph, const G
 
 OperatorGroupProposal
 ProposePartitionGroups(GraphGraph &graph, const OperatorGroupOptions &options,
-                       std::shared_ptr<const builder::PatternApplication> *application,
-                       bool tag_nodes) {
+                       std::shared_ptr<const builder::PatternApplication> *application) {
   if (application != nullptr)
     application->reset();
   if (options.min_group_nodes < 2 || options.max_group_nodes < options.min_group_nodes)
@@ -221,15 +220,15 @@ ProposePartitionGroups(GraphGraph &graph, const OperatorGroupOptions &options,
         "Operator grouping requires 2 <= min_group_nodes <= max_group_nodes.");
   if (graph.Builder().Nodes().empty())
     return {};
-  const auto status = Eligibility(graph, tag_nodes);
+  const auto status = Eligibility(graph);
   if (status != OperatorGroupStatus::kFound) {
     OperatorGroupProposal proposal;
     proposal.status = status;
     return proposal;
   }
   GraphProto snapshot = AnalysisGraph(graph);
-  auto proposal = Groups(graph, snapshot, options, tag_nodes);
-  if (application != nullptr && !tag_nodes && proposal.status == OperatorGroupStatus::kFound)
+  auto proposal = Groups(graph, snapshot, options);
+  if (application != nullptr && proposal.status == OperatorGroupStatus::kFound)
     *application = std::make_shared<builder::PatternApplication>(
         [&graph, snapshot = std::move(snapshot), proposal]() {
           return MakeReplacements(graph, snapshot, proposal);
@@ -253,19 +252,22 @@ MakePartitionGroupReplacements(GraphGraph &graph, const std::vector<const NodePr
   return MakeReplacements(graph, snapshot, proposal);
 }
 
-utils::RepeatedProtoField<NodeProto>
-MakePartitionGroupTagReplacements(GraphGraph &graph, const std::vector<const NodeProto *> &nodes,
-                                  const OperatorGroupOptions &options) {
-  if (nodes.empty() || nodes[0] == nullptr || graph.Builder().Nodes().empty())
-    throw core::builder::BuilderError("PartitionGroup tagging expects a nonempty match.");
-  graph.Position(*nodes[0]);
-  if (Eligibility(graph, true) != OperatorGroupStatus::kFound)
-    throw core::builder::BuilderError("PartitionGroup tagging received an inconsistent match.");
+std::optional<OperatorGroupTagUpdate> ProposePartitionGroupTags(GraphGraph &graph,
+                                                                const OperatorGroupOptions &options,
+                                                                OperatorGroupStatus *status) {
+  if (options.min_group_nodes < 2 || options.max_group_nodes < options.min_group_nodes)
+    throw std::invalid_argument(
+        "Operator grouping requires 2 <= min_group_nodes <= max_group_nodes.");
+  OperatorGroupStatus found_status =
+      graph.Builder().Nodes().empty() ? OperatorGroupStatus::kNoMatch : Eligibility(graph, true);
+  if (status != nullptr)
+    *status = found_status;
+  if (found_status == OperatorGroupStatus::kInsideFunction || graph.Builder().Nodes().empty())
+    return std::nullopt;
   const GraphProto snapshot = AnalysisGraph(graph);
   const auto proposal = Groups(graph, snapshot, options, true);
-  if (proposal.status != OperatorGroupStatus::kFound ||
-      OperatorGroupTagNodes(proposal, graph.Builder().Nodes()) != nodes)
-    throw core::builder::BuilderError("PartitionGroup tagging received an inconsistent match.");
+  if (status != nullptr)
+    *status = proposal.status;
   std::vector<std::string> tags;
   tags.reserve(proposal.groups.size());
   for (std::size_t index = 0; index < proposal.groups.size(); ++index) {
@@ -273,8 +275,20 @@ MakePartitionGroupTagReplacements(GraphGraph &graph, const std::vector<const Nod
     tags.push_back("group=" + std::to_string(index) + ";transfer_bytes=" +
                    (group.transfer_bytes ? std::to_string(*group.transfer_bytes) : "unknown"));
   }
-  return MakeOperatorGroupTagReplacements(proposal, graph.Builder().Nodes(),
-                                          kPartitionGroupNodeTagMetadataKey, tags);
+  return MakeOperatorGroupTagUpdate(proposal, graph.Builder().Nodes(),
+                                    kPartitionGroupNodeTagMetadataKey, tags);
+}
+
+utils::RepeatedProtoField<NodeProto>
+MakePartitionGroupTagReplacements(GraphGraph &graph, const std::vector<const NodeProto *> &nodes,
+                                  const OperatorGroupOptions &options) {
+  if (nodes.empty() || nodes[0] == nullptr || graph.Builder().Nodes().empty())
+    throw core::builder::BuilderError("PartitionGroup tagging expects a nonempty match.");
+  graph.Position(*nodes[0]);
+  auto update = ProposePartitionGroupTags(graph, options);
+  if (!update || update->MatchedNodes(graph.Builder().Nodes()) != nodes)
+    throw core::builder::BuilderError("PartitionGroup tagging received an inconsistent match.");
+  return std::move(update->nodes);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::graph

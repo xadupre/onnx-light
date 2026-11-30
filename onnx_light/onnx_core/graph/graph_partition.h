@@ -44,13 +44,10 @@ ProposeOperatorGroups(const GraphProto &graph, const OperatorGroupOptions &optio
                       const std::set<size_t> &excluded_nodes = {});
 
 /// Proposes extractable groups using the builder's inferred boundary descriptors.
-/// Optionally retains analysis for immediate use by optimizer revalidation. When ``tag_nodes``
-/// is true, the proposal includes source producers selected for internalization and does not
-/// create a replacement application or require ai.rt opset 1.
+/// Optionally retains analysis for immediate use by optimizer revalidation.
 OperatorGroupProposal
 ProposePartitionGroups(builder::GraphGraph &graph, const OperatorGroupOptions &options = {},
-                       std::shared_ptr<const builder::PatternApplication> *application = nullptr,
-                       bool tag_nodes = false);
+                       std::shared_ptr<const builder::PatternApplication> *application = nullptr);
 
 /// Revalidates the interval and builds local-function calls in proposal order.
 utils::RepeatedProtoField<NodeProto>
@@ -58,9 +55,18 @@ MakePartitionGroupReplacements(builder::GraphGraph &graph,
                                const std::vector<const NodeProto *> &nodes,
                                const OperatorGroupOptions &options = {});
 
-/// Revalidates a partition proposal and tags its source nodes without extracting functions.
-/// The metadata value is a ``|``-separated list of ``group=N;transfer_bytes=N`` memberships.
-/// Unknown transfer estimates use ``transfer_bytes=unknown``.
+/// Computes ``onnx_light.partition_group`` metadata for the current partition groups.
+/// Tags group nodes and the Constant/Shape producers that extraction would internalize.
+/// Each value is a ``|``-separated list of ``group=N;transfer_bytes=N`` memberships, with
+/// ``transfer_bytes=unknown`` for unknown estimates. Does not require ai.rt opset 1 and
+/// clears stale memberships, including when no group remains. Returns std::nullopt when no
+/// metadata changes or inside a local function; ``status`` receives the detection status.
+std::optional<OperatorGroupTagUpdate>
+ProposePartitionGroupTags(builder::GraphGraph &graph, const OperatorGroupOptions &options = {},
+                          OperatorGroupStatus *status = nullptr);
+
+/// Recomputes the tag update and returns its nodes when it replaces exactly ``nodes``.
+/// Throws builder::BuilderError for an empty, inconsistent or unchanged match.
 utils::RepeatedProtoField<NodeProto>
 MakePartitionGroupTagReplacements(builder::GraphGraph &graph,
                                   const std::vector<const NodeProto *> &nodes,

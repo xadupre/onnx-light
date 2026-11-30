@@ -120,15 +120,27 @@ std::vector<std::string>
 InlineOperatorGroupInputs(GraphProto &body, const OperatorGroup &group,
                           const std::vector<OperatorGroupInput> &producers);
 
-/// Returns the source-order interval covering groups and their related nodes.
-std::vector<const NodeProto *>
-OperatorGroupTagNodes(const OperatorGroupProposal &proposal,
-                      const utils::RepeatedProtoField<NodeProto> &nodes);
+/// Describes a contiguous metadata-only rewrite of source nodes.
+struct OperatorGroupTagUpdate {
+  /// Source position of the first copied node.
+  std::size_t first = 0;
+  /// Source nodes from ``first`` with only their tag metadata changed.
+  utils::RepeatedProtoField<NodeProto> nodes;
 
-/// Copies that interval in source order and replaces the selected nodes' pattern tag.
-utils::RepeatedProtoField<NodeProto> MakeOperatorGroupTagReplacements(
-    const OperatorGroupProposal &proposal, const utils::RepeatedProtoField<NodeProto> &nodes,
-    const std::string &key, const std::vector<std::string> &group_tags);
+  /// Returns borrowed source nodes replaced by this update.
+  std::vector<const NodeProto *>
+  MatchedNodes(const utils::RepeatedProtoField<NodeProto> &source) const;
+};
+
+/// Rewrites ``key`` so it lists exactly the proposal memberships of each node.
+/// Covers group nodes, related producers and every node still carrying ``key``,
+/// so stale memberships are cleared, including when the proposal has no groups.
+/// Updates an existing entry in place to preserve the order of other metadata.
+/// Returns std::nullopt when no node metadata changes.
+std::optional<OperatorGroupTagUpdate>
+MakeOperatorGroupTagUpdate(const OperatorGroupProposal &proposal,
+                           const utils::RepeatedProtoField<NodeProto> &nodes,
+                           const std::string &key, const std::vector<std::string> &group_tags);
 
 /// Reports candidate-side work performed by a function index.
 struct OperatorGroupFunctionStats {

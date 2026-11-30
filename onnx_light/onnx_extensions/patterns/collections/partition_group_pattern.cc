@@ -29,38 +29,29 @@ core::builder::MatchResult PartitionGroupPattern::Match(core::builder::GraphGrap
                                                         const NodeProto &candidate) const {
   if (graph.Builder().Nodes().empty() || &candidate != &graph.Builder().Nodes()[0])
     return NoMatch(candidate, "operator grouping runs only at the first graph node");
-  std::shared_ptr<const core::builder::PatternApplication> application;
-  auto proposal = core::graph::ProposePartitionGroups(
-      graph, options_, tag_nodes_ ? nullptr : &application, tag_nodes_);
-  if (proposal.status == core::graph::OperatorGroupStatus::kInsideFunction)
-    return NoMatch(candidate, "local-function bodies must not introduce recursive groups");
-  if (!tag_nodes_ && proposal.status == core::graph::OperatorGroupStatus::kIncompatibleOpset)
-    return NoMatch(candidate, "PartitionGroup requires ai.rt opset 1");
-  if (proposal.status != core::graph::OperatorGroupStatus::kFound)
-    return NoMatch(candidate, "no extractable low-transfer operator interval");
   if (tag_nodes_) {
-    auto nodes = core::graph::OperatorGroupTagNodes(proposal, graph.Builder().Nodes());
-    std::vector<std::string> tags;
-    tags.reserve(proposal.groups.size());
-    for (std::size_t index = 0; index < proposal.groups.size(); ++index) {
-      const auto &group = proposal.groups[index];
-      tags.push_back("group=" + std::to_string(index) + ";transfer_bytes=" +
-                     (group.transfer_bytes ? std::to_string(*group.transfer_bytes) : "unknown"));
-    }
-    auto replacements = core::graph::MakeOperatorGroupTagReplacements(
-        proposal, graph.Builder().Nodes(), core::graph::kPartitionGroupNodeTagMetadataKey, tags);
-    bool changed = false;
-    for (std::size_t index = 0; index < replacements.size(); ++index)
-      changed = changed || !replacements[index].Equals(*nodes[index]);
-    if (!changed)
-      return NoMatch(candidate, "partition-group nodes already carry the current tags");
-    application = std::make_shared<core::builder::PatternApplication>(
-        [replacements = std::move(replacements)]() {
+    core::graph::OperatorGroupStatus status;
+    auto update = core::graph::ProposePartitionGroupTags(graph, options_, &status);
+    if (status == core::graph::OperatorGroupStatus::kInsideFunction)
+      return NoMatch(candidate, "local-function bodies must not introduce recursive groups");
+    if (!update)
+      return NoMatch(candidate, "partition-group tags already match the current groups");
+    auto nodes = update->MatchedNodes(graph.Builder().Nodes());
+    auto application = std::make_shared<core::builder::PatternApplication>(
+        [replacements = std::move(update->nodes)]() {
           return utils::CopyWithSharedTensorStorage(replacements);
         });
     const NodeProto *insert_at = nodes.front();
     return {this, std::move(nodes), insert_at, std::nullopt, std::move(application)};
   }
+  std::shared_ptr<const core::builder::PatternApplication> application;
+  auto proposal = core::graph::ProposePartitionGroups(graph, options_, &application);
+  if (proposal.status == core::graph::OperatorGroupStatus::kInsideFunction)
+    return NoMatch(candidate, "local-function bodies must not introduce recursive groups");
+  if (proposal.status == core::graph::OperatorGroupStatus::kIncompatibleOpset)
+    return NoMatch(candidate, "PartitionGroup requires ai.rt opset 1");
+  if (proposal.status != core::graph::OperatorGroupStatus::kFound)
+    return NoMatch(candidate, "no extractable low-transfer operator interval");
   auto nodes = proposal.MatchedNodes(graph.Builder().Nodes());
   return {this, std::move(nodes), &graph.Builder().Nodes()[proposal.first], std::nullopt,
           std::move(application)};

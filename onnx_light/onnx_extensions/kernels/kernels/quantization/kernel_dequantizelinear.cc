@@ -192,36 +192,32 @@ inline int64_t ComputeInnerStride(const onnx_kernels::Shape &shape, int64_t axis
 // zero-point) value that governs it. For per-axis dequantization the scale is a
 // 1-D tensor indexed by the coordinate along ``axis``. For blocked
 // dequantization the scale has the same rank as ``x`` and a coarser ``axis``
-// dimension; the block size is derived per dimension as ``x_shape[d] /
-// scale_shape[d]`` (it is not passed in), so consecutive elements along ``axis``
-// share one scale. This mirrors the upstream ``np.repeat`` expansion of the
-// scale tensor.
-void ComputeScaleIndex(const Tensor &x, const Tensor &x_scale, int64_t axis, int64_t *scale_index) {
+// dimension. Consecutive elements along ``axis`` share one scale according to
+// ``block_size``; legacy callers with no explicit size use the shape ratio.
+void ComputeScaleIndex(const Tensor &x, const Tensor &x_scale, int64_t axis, int64_t block_size,
+                       int64_t *scale_index) {
   const onnx_kernels::Shape &x_shape = x.shape;
   const std::size_t rank = x_shape.size();
   const int64_t n = x.element_count();
 
   if (x_scale.shape.size() == rank) {
-    // Blocked: scale shape matches x rank, divides x element-wise (only ``axis``
-    // is coarser in practice). The scale flat index is obtained by dividing each
-    // coordinate by the per-dimension repeat factor.
+    // Blocked: scale shape matches x rank and only ``axis`` can be coarser.
     const onnx_kernels::Shape &s_shape = x_scale.shape;
-    onnx_kernels::Shape repeats;
-    repeats.assign(rank, 0);
+    const auto a = static_cast<std::size_t>(axis);
+    const int64_t block_extent = block_size > 0 ? block_size : x_shape[a] / s_shape[a];
     onnx_kernels::Shape s_strides;
     s_strides.assign(rank, 0);
     int64_t stride = 1;
     for (std::size_t d = rank; d-- > 0;) {
       s_strides[d] = stride;
       stride *= s_shape[d];
-      repeats[d] = s_shape[d] != 0 ? x_shape[d] / s_shape[d] : 1;
     }
     onnx_kernels::Shape coord;
     coord.assign(rank, 0);
     for (int64_t i = 0; i < n; ++i) {
       int64_t si = 0;
       for (std::size_t d = 0; d < rank; ++d) {
-        si += (coord[d] / repeats[d]) * s_strides[d];
+        si += (d == a ? coord[d] / block_extent : coord[d]) * s_strides[d];
       }
       scale_index[static_cast<std::size_t>(i)] = si;
       for (std::size_t d = rank; d-- > 0;) {
@@ -504,7 +500,29 @@ void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
 Tensor DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
                                     const Tensor &x_zero_point, int64_t axis,
                                     RuntimeContext *rt) const {
-  if (x_scale.element_count() == 1) {
+  return (*this)(x, x_scale, x_zero_point, axis, rt, /*block_size=*/0);
+}
+
+void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
+                                  const Tensor &x_zero_point, int64_t axis, Tensor &output,
+                                  RuntimeContext *rt) const {
+  (*this)(x, x_scale, x_zero_point, axis, output, rt, /*block_size=*/0);
+}
+
+Tensor DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale, int64_t axis,
+                                    RuntimeContext *rt) const {
+  return (*this)(x, x_scale, axis, rt, /*block_size=*/0);
+}
+
+void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale, int64_t axis,
+                                  Tensor &output, RuntimeContext *rt) const {
+  (*this)(x, x_scale, axis, output, rt, /*block_size=*/0);
+}
+
+Tensor DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
+                                    const Tensor &x_zero_point, int64_t axis, RuntimeContext *rt,
+                                    int64_t block_size) const {
+  if (block_size == 0 && x_scale.element_count() == 1) {
     return (*this)(x, x_scale, x_zero_point, rt);
   }
   EXT_ENFORCE_INVALID(IsSupportedScaleDType(x_scale.data_type),
@@ -515,14 +533,14 @@ Tensor DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
   const size_t out_n_bytes = static_cast<size_t>(x.element_count()) * elem_size;
   Tensor out = rt ? rt->MakeOutputTensor(0, x_scale.data_type, x.shape, out_n_bytes)
                   : MakeOutputTensor(x_scale.data_type, x.shape, out_n_bytes, nullptr);
-  (*this)(x, x_scale, x_zero_point, axis, out, rt);
+  (*this)(x, x_scale, x_zero_point, axis, out, rt, block_size);
   return out;
 }
 
 void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
                                   const Tensor &x_zero_point, int64_t axis, Tensor &output,
-                                  RuntimeContext *rt) const {
-  if (x_scale.element_count() == 1) {
+                                  RuntimeContext *rt, int64_t block_size) const {
+  if (block_size == 0 && x_scale.element_count() == 1) {
     return (*this)(x, x_scale, x_zero_point, output);
   }
   EXT_ENFORCE_INVALID(IsSupportedScaleDType(x_scale.data_type),
@@ -538,6 +556,9 @@ void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
       "kernel::DequantizeLinear preallocated output buffer has unexpected size in bytes.");
   EXT_ENFORCE_INVALID(axis >= 0 && axis < static_cast<int64_t>(x.shape.size()),
                       "kernel::DequantizeLinear: axis out of range.");
+  EXT_ENFORCE_INVALID(block_size >= 0, "kernel::DequantizeLinear: block_size must be nonnegative.");
+  EXT_ENFORCE_INVALID(block_size == 0 || x_scale.shape.size() == x.shape.size(),
+                      "kernel::DequantizeLinear: blocked x_scale must have the same rank as x.");
   // Two layouts share this code path: per-axis (1-D scale indexed by the
   // coordinate along ``axis``) and blocked (scale has the same rank as ``x`` and
   // a coarser ``axis`` dimension). ``x_scale`` and ``x_zero_point`` must share
@@ -546,16 +567,23 @@ void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
       x_scale.shape == x_zero_point.shape,
       "kernel::DequantizeLinear: x_scale and x_zero_point must have the same shape.");
   if (x_scale.shape.size() == x.shape.size()) {
-    // Blocked: every scale dimension must divide the matching ``x`` dimension,
-    // and only ``axis`` may differ from the corresponding ``x`` dimension.
     for (std::size_t d = 0; d < x.shape.size(); ++d) {
       const int64_t s_dim = x_scale.shape[d];
-      EXT_ENFORCE_INVALID(s_dim > 0 && x.shape[d] % s_dim == 0,
-                          "kernel::DequantizeLinear: blocked x_scale dimension must divide the "
-                          "matching x dimension.");
-      EXT_ENFORCE_INVALID(static_cast<int64_t>(d) == axis || s_dim == x.shape[d],
-                          "kernel::DequantizeLinear: blocked x_scale may only differ from x along "
-                          "the quantization axis.");
+      const int64_t x_dim = x.shape[d];
+      if (static_cast<int64_t>(d) != axis) {
+        EXT_ENFORCE_INVALID(
+            s_dim == x_dim,
+            "kernel::DequantizeLinear: blocked x_scale may only differ from x along "
+            "the quantization axis.");
+      } else if (block_size > 0) {
+        EXT_ENFORCE_INVALID(
+            s_dim == x_dim / block_size + (x_dim % block_size != 0),
+            "kernel::DequantizeLinear: blocked x_scale dimension must equal ceil(x / block_size).");
+      } else {
+        EXT_ENFORCE_INVALID(s_dim > 0 && x_dim % s_dim == 0,
+                            "kernel::DequantizeLinear: blocked x_scale dimension must divide the "
+                            "matching x dimension.");
+      }
     }
   } else {
     const int64_t axis_size = x.shape[static_cast<std::size_t>(axis)];
@@ -563,13 +591,16 @@ void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
         x_scale.element_count() == axis_size,
         "kernel::DequantizeLinear: x_scale element count must equal axis dimension.");
   }
+  if (x.element_count() == 0) {
+    return;
+  }
   RawBufferAllocator *allocator =
       rt ? rt->execution_allocator()
          : (output.has_allocation() ? output.allocation_owner() : nullptr);
   detail::TemporaryTypedBuffer<int64_t> scale_index_buf(static_cast<std::size_t>(x.element_count()),
                                                         allocator,
                                                         "kernel::DequantizeLinear: scale-index");
-  ComputeScaleIndex(x, x_scale, axis, scale_index_buf.data());
+  ComputeScaleIndex(x, x_scale, axis, block_size, scale_index_buf.data());
   const int64_t *idx = scale_index_buf.data();
   std::vector<float> decoded_scales;
   const float *scales = nullptr;
@@ -651,8 +682,8 @@ void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale,
 }
 
 Tensor DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale, int64_t axis,
-                                    RuntimeContext *rt) const {
-  if (x_scale.element_count() == 1) {
+                                    RuntimeContext *rt, int64_t block_size) const {
+  if (block_size == 0 && x_scale.element_count() == 1) {
     return (*this)(x, x_scale, rt);
   }
   EXT_ENFORCE_INVALID(IsSupportedScaleDType(x_scale.data_type),
@@ -663,13 +694,13 @@ Tensor DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale, int6
   const size_t out_n_bytes = static_cast<size_t>(x.element_count()) * elem_size;
   Tensor out = rt ? rt->MakeOutputTensor(0, x_scale.data_type, x.shape, out_n_bytes)
                   : MakeOutputTensor(x_scale.data_type, x.shape, out_n_bytes, nullptr);
-  (*this)(x, x_scale, axis, out, rt);
+  (*this)(x, x_scale, axis, out, rt, block_size);
   return out;
 }
 
 void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale, int64_t axis,
-                                  Tensor &output, RuntimeContext *rt) const {
-  if (x_scale.element_count() == 1) {
+                                  Tensor &output, RuntimeContext *rt, int64_t block_size) const {
+  if (block_size == 0 && x_scale.element_count() == 1) {
     return (*this)(x, x_scale, output);
   }
   EXT_ENFORCE_INVALID(axis >= 0 && axis < static_cast<int64_t>(x.shape.size()),
@@ -687,9 +718,10 @@ void DequantizeLinear::operator()(const Tensor &x, const Tensor &x_scale, int64_
   // Allocator storage is no longer zero-initialised, so clear the synthetic
   // zero-point buffer explicitly: every supported element type decodes a zero
   // byte pattern to a zero point of 0.
-  std::fill(zero_zero_point.mutable_bytes(),
-            zero_zero_point.mutable_bytes() + zero_zero_point.size_bytes(), uint8_t{0u});
-  (*this)(x, x_scale, zero_zero_point, axis, output, rt);
+  if (zero_zero_point_n_bytes != 0) {
+    std::fill_n(zero_zero_point.mutable_bytes(), zero_zero_point_n_bytes, uint8_t{0u});
+  }
+  (*this)(x, x_scale, zero_zero_point, axis, output, rt, block_size);
 }
 
 void DequantizeLinear::Run(RuntimeContext &rt) {
@@ -702,12 +734,16 @@ void DequantizeLinear::Run(RuntimeContext &rt) {
   const Tensor &x = GetInput(node, 0, rt);
   const Tensor &x_scale = GetInput(node, 1, rt);
   const Tensor *x_zero_point = GetOptionalInput(node, 2, rt);
-  const int64_t axis = GetAttributeIntOrDefault(node, "axis", 1);
+  int64_t axis = GetAttributeIntOrDefault(node, "axis", 1);
+  if (axis < 0) {
+    axis += static_cast<int64_t>(x.shape.size());
+  }
+  const int64_t block_size = GetAttributeIntOrDefault(node, "block_size", 0);
   onnx_kernels::kernel::DequantizeLinear k(rt.kernel_ctx());
   if (x_zero_point != nullptr) {
-    SetOutput(node, 0, k(x, x_scale, *x_zero_point, axis, &rt), rt);
+    SetOutput(node, 0, k(x, x_scale, *x_zero_point, axis, &rt, block_size), rt);
   } else {
-    SetOutput(node, 0, k(x, x_scale, axis, &rt), rt);
+    SetOutput(node, 0, k(x, x_scale, axis, &rt, block_size), rt);
   }
 }
 

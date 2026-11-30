@@ -171,16 +171,13 @@ public:
   void operator()(const Tensor &x, const Tensor &x_scale, const Tensor &x_zero_point,
                   Tensor &output) const;
 
-  /// Per-axis overloads: ``x_scale`` and ``x_zero_point`` have one entry per
-  /// slice along ``axis``.  Delegates to the per-tensor overload when
-  /// ``x_scale`` is scalar.
+  /// Per-axis or blocked overloads that infer the layout from the input shapes.
   Tensor operator()(const Tensor &x, const Tensor &x_scale, const Tensor &x_zero_point,
                     int64_t axis, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &x, const Tensor &x_scale, const Tensor &x_zero_point, int64_t axis,
                   Tensor &output, RuntimeContext *rt = nullptr) const;
 
-  /// Per-axis overloads with the ``x_zero_point`` omitted (defaults to 0).
-  /// Delegates to the per-tensor overload when ``x_scale`` is scalar.
+  /// Per-axis or blocked overloads with the ``x_zero_point`` omitted (defaults to 0).
   Tensor operator()(const Tensor &x, const Tensor &x_scale, int64_t axis,
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &x, const Tensor &x_scale, int64_t axis, Tensor &output,
@@ -189,6 +186,16 @@ public:
   /// Output element type (FLOAT) differs from the integer/float8 input
   /// element type, so storage can never be shared with an input.
   static constexpr bool CanRunInPlace() noexcept { return false; }
+
+private:
+  Tensor operator()(const Tensor &x, const Tensor &x_scale, const Tensor &x_zero_point,
+                    int64_t axis, RuntimeContext *rt, int64_t block_size) const;
+  void operator()(const Tensor &x, const Tensor &x_scale, const Tensor &x_zero_point, int64_t axis,
+                  Tensor &output, RuntimeContext *rt, int64_t block_size) const;
+  Tensor operator()(const Tensor &x, const Tensor &x_scale, int64_t axis, RuntimeContext *rt,
+                    int64_t block_size) const;
+  void operator()(const Tensor &x, const Tensor &x_scale, int64_t axis, Tensor &output,
+                  RuntimeContext *rt, int64_t block_size) const;
 };
 
 /// Per-tensor dynamic linear quantization of a FLOAT input ``x`` to a UINT8

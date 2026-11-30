@@ -31,6 +31,11 @@ constexpr std::array<int32_t, 3> kSupportedElementTypes = {
     static_cast<int32_t>(DataType::FLOAT), static_cast<int32_t>(DataType::FLOAT16),
     static_cast<int32_t>(DataType::BFLOAT16)};
 
+bool IsSupportedType(int32_t dtype) {
+  return std::find(kSupportedElementTypes.begin(), kSupportedElementTypes.end(), dtype) !=
+         kSupportedElementTypes.end();
+}
+
 // Returns ``axis`` normalized to the ``[0, rank)`` range.
 int64_t NormalizeAxis(int64_t axis, int64_t rank) {
   if (axis < 0) {
@@ -68,29 +73,33 @@ ONNX_LIGHT_REGISTER_PARALLEL_TUNING_SCHEMA(RMSNormalization)
 
 Tensor RMSNormalization::operator()(const Tensor &x, const Tensor &scale, int64_t axis,
                                     float epsilon, RuntimeContext *rt) const {
-  EXT_ENFORCE_INVALID(x.data_type == static_cast<int32_t>(DataType::FLOAT) ||
-                          IsHalfPrecision(x.data_type),
+  EXT_ENFORCE_INVALID(IsSupportedType(x.data_type),
                       "kernel::RMSNormalization: X must be FLOAT, FLOAT16 or BFLOAT16.");
-  const size_t out_n_bytes = x.size_bytes();
-  Tensor out = rt ? rt->MakeOutputTensor(0, x.data_type, x.shape, out_n_bytes)
-                  : MakeOutputTensor(x.data_type, x.shape, out_n_bytes, nullptr);
+  EXT_ENFORCE_INVALID(IsSupportedType(scale.data_type),
+                      "kernel::RMSNormalization: scale must be FLOAT, FLOAT16 or BFLOAT16.");
+  // Y has the type of scale and the shape of X.
+  const size_t out_n_bytes = static_cast<size_t>(x.element_count()) * ElementSize(scale.data_type);
+  Tensor out = rt ? rt->MakeOutputTensor(0, scale.data_type, x.shape, out_n_bytes)
+                  : MakeOutputTensor(scale.data_type, x.shape, out_n_bytes, nullptr);
   (*this)(x, scale, out, axis, epsilon, rt);
   return out;
 }
 
 void RMSNormalization::operator()(const Tensor &x, const Tensor &scale, Tensor &output,
                                   int64_t axis, float epsilon, RuntimeContext *rt) const {
-  const bool half = IsHalfPrecision(x.data_type);
-  EXT_ENFORCE_INVALID(x.data_type == static_cast<int32_t>(DataType::FLOAT) || half,
+  EXT_ENFORCE_INVALID(IsSupportedType(x.data_type),
                       "kernel::RMSNormalization: X must be FLOAT, FLOAT16 or BFLOAT16.");
-  EXT_ENFORCE_INVALID(scale.data_type == x.data_type,
-                      "kernel::RMSNormalization: scale must have the same dtype as X.");
-  EXT_ENFORCE_INVALID(output.data_type == x.data_type,
-                      "kernel::RMSNormalization: output must have the same dtype as X.");
+  EXT_ENFORCE_INVALID(IsSupportedType(scale.data_type),
+                      "kernel::RMSNormalization: scale must be FLOAT, FLOAT16 or BFLOAT16.");
+  EXT_ENFORCE_INVALID(output.data_type == scale.data_type,
+                      "kernel::RMSNormalization: output must have the same dtype as scale.");
   EXT_ENFORCE_INVALID(output.shape == x.shape,
                       "kernel::RMSNormalization: output must have the same shape as X.");
-  EXT_ENFORCE_INVALID(output.size_bytes() == x.size_bytes(),
-                      "kernel::RMSNormalization: output buffer must have the same byte size as X.");
+  EXT_ENFORCE_INVALID(output.size_bytes() ==
+                          static_cast<size_t>(x.element_count()) * ElementSize(scale.data_type),
+                      "kernel::RMSNormalization: output buffer has an unexpected byte size.");
+  const bool x_half = IsHalfPrecision(x.data_type);
+  const bool half = IsHalfPrecision(scale.data_type);
 
   const int64_t rank = static_cast<int64_t>(x.shape.size());
   EXT_ENFORCE_INVALID(rank >= 1, "kernel::RMSNormalization: X must have rank >= 1.");
@@ -169,16 +178,32 @@ void RMSNormalization::operator()(const Tensor &x, const Tensor &scale, Tensor &
     }
   }
 
-  const Tensor x_float = half ? PromoteToFloat32(x, rt) : Tensor{};
+  const Tensor x_float = x_half ? PromoteToFloat32(x, rt) : Tensor{};
   const Tensor scale_float = half ? PromoteToFloat32(scale, rt) : Tensor{};
-  const float *px = half ? x_float.AsFloat() : x.AsFloat();
+  // A FLOAT ``X`` written as a half-precision ``Y`` into the same buffer would
+  // let a row overwrite the input of a row processed by another thread.
+  const auto x_begin = reinterpret_cast<std::uintptr_t>(x.bytes());
+  const auto out_begin = reinterpret_cast<std::uintptr_t>(output.bytes());
+  const bool overlaps = x_begin <= out_begin ? out_begin - x_begin < x.size_bytes()
+                                             : x_begin - out_begin < output.size_bytes();
+  const bool copy_x = !x_half && x.data_type != output.data_type && x.size_bytes() > 0 && overlaps;
+  detail::TemporaryTypedBuffer<float> x_copy_buf(
+      copy_x ? static_cast<std::size_t>(x.element_count()) : 1, allocator,
+      "kernel::RMSNormalization x_copy");
+  if (copy_x) {
+    std::memcpy(x_copy_buf.data(), x.AsFloat(), x.size_bytes());
+  }
+  const float *px = x_half ? x_float.AsFloat() : (copy_x ? x_copy_buf.data() : x.AsFloat());
   const float *ps = half ? scale_float.AsFloat() : scale.AsFloat();
   float *py = half ? nullptr : output.AsFloat();
   uint16_t *py_half = half ? reinterpret_cast<uint16_t *>(output.mutable_bytes()) : nullptr;
-  const auto encode = x.data_type == static_cast<int32_t>(DataType::FLOAT16) ? FloatToFloat16Bits
-                                                                             : FloatToBfloat16Bits;
-  const auto decode = x.data_type == static_cast<int32_t>(DataType::FLOAT16) ? Float16BitsToFloat
-                                                                             : Bfloat16BitsToFloat;
+  // ``Normalized`` is cast to the type of scale before the multiplication.
+  const auto encode = scale.data_type == static_cast<int32_t>(DataType::FLOAT16)
+                          ? FloatToFloat16Bits
+                          : FloatToBfloat16Bits;
+  const auto decode = scale.data_type == static_cast<int32_t>(DataType::FLOAT16)
+                          ? Float16BitsToFloat
+                          : Bfloat16BitsToFloat;
 
   // For each outer position, compute the mean of squares over the normalized
   // axes, take the square root and divide ``X`` by it. Then multiply by the
@@ -248,8 +273,8 @@ PeakMemoryEstimate ComputePeakMemoryRMSNormalization(Device, const NodeProto &no
   const SymDim index_count = core::symbolic::FromDimType(
       core::expressions::dim_max(core::symbolic::ToDimType(norm), int64_t{1}));
   // scale_index is at least one INT64. Coordinate/stride buffers and the
-  // half-precision promotions have disjoint lifetimes; summing bounds is safe
-  // without claiming an average for this dtype-independent estimate.
+  // half-precision promotions have disjoint lifetimes. This conservative bound
+  // also covers the FLOAT copy used for mixed-dtype in-place outputs.
   const SymDim indexing = peak_memory_detail::PeakMemoryMultiply(
       SymDim(int64_t{8}),
       peak_memory_detail::PeakMemoryAdd(

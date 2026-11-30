@@ -3353,3 +3353,88 @@ TEST(onnx_shape_inference, InferShapesImpl_FlexAttention_RejectsWrongRank) {
                                             ShapeInferenceOptions(false, 1, false)),
                ONNX_LIGHT_NAMESPACE::InferenceError);
 }
+
+TEST(onnx_shape_inference, UntypedInputIdempotence) {
+  RegisterAllOnnxOperatorSchemas();
+  ModelProto model;
+  model.set_ir_version(IR_VERSION);
+  auto *opset = model.add_opset_import();
+  opset->set_domain("");
+  opset->set_version(13);
+  auto *graph = model.mutable_graph();
+  graph->set_name("untyped_input_graph");
+  graph->add_input()->set_name("X");
+  auto *node = graph->add_node();
+  node->set_op_type("EyeLike");
+  node->add_input("X");
+  node->add_output("Y");
+  auto *attr = node->add_attribute();
+  attr->set_name("dtype");
+  attr->set_type(AttributeProto::INT);
+  attr->set_i(TensorProto_DataType_FLOAT);
+
+  shape_inference::InferShapes(model);
+  // The input now has an empty TypeProto, which must still be treated as untyped.
+  shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                               ShapeInferenceOptions(false, 1, false));
+  EXPECT_FALSE(model.graph().input(0).type().has_tensor_type());
+}
+
+TEST(onnx_shape_inference, SplitNumOutputsFarAboveOutputCount) {
+  RegisterAllOnnxOperatorSchemas();
+  ModelProto model;
+  const auto status = OnnxParser::Parse(model, R"ONNX(
+    <ir_version: 8, opset_import: [ "" : 18 ]>
+    split_graph (float[5] x) => (y, z)
+    {
+      y, z = Split <num_outputs = 1099511627776> (x)
+    }
+  )ONNX");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  ASSERT_NO_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                               ShapeInferenceOptions(false, 1, false)));
+  for (int i = 0; i < 2; ++i) {
+    const auto &shape = model.graph().output(i).type().tensor_type().shape();
+    ASSERT_EQ(shape.dim_size(), 1);
+    EXPECT_EQ(shape.dim(0).dim_value(), 1);
+  }
+}
+
+TEST(onnx_shape_inference, DataPropagationDoesNotMaterializeExcessiveRank) {
+  RegisterAllOnnxOperatorSchemas();
+  ModelProto model;
+  const auto status = OnnxParser::Parse(model, R"ONNX(
+    <ir_version: 8, opset_import: [ "" : 18 ]>
+    cast_graph (float[2147483648] x) => (y)
+    {
+      y = Cast <to = 7> (x)
+    }
+  )ONNX");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  ASSERT_NO_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                               ShapeInferenceOptions(false, 1, true)));
+  const auto &type = model.graph().output(0).type().tensor_type();
+  EXPECT_EQ(type.elem_type(), TensorProto::INT64);
+  ASSERT_EQ(type.shape().dim_size(), 1);
+  EXPECT_EQ(type.shape().dim(0).dim_value(), int64_t{2147483648});
+}
+
+TEST(onnx_shape_inference, RMSNormalizationOutputHasScaleType) {
+  RegisterAllOnnxOperatorSchemas();
+  ModelProto model;
+  const auto status = OnnxParser::Parse(model, R"ONNX(
+    <ir_version: 10, opset_import: [ "" : 23 ]>
+    rms_graph (float[2, 3] x, bfloat16[3] scale) => (y)
+    {
+      y = RMSNormalization (x, scale)
+    }
+  )ONNX");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  ASSERT_NO_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                               ShapeInferenceOptions(true, 1, false)));
+  const auto &type = model.graph().output(0).type().tensor_type();
+  EXPECT_EQ(type.elem_type(), TensorProto::BFLOAT16);
+  ASSERT_EQ(type.shape().dim_size(), 2);
+  EXPECT_EQ(type.shape().dim(0).dim_value(), 2);
+  EXPECT_EQ(type.shape().dim(1).dim_value(), 3);
+}

@@ -10,6 +10,7 @@ import onnx_light.onnx as onnxl
 import onnx_light.onnx.compose as compose
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.checker as checker
+import onnx_light.onnx.parser as parser
 from onnx_light.ext_test_case import ExtTestCase
 
 if TYPE_CHECKING:
@@ -834,6 +835,21 @@ class TestComposeFunctions(ExtTestCase):
     def test_overlapping_input_names(self) -> None:
         """Tests error checking when input names overlap."""
         self._test_overlapping_names(inputs0=["i0", "i1"], inputs1=["i1", "i2"])
+
+    def test_merge_graphs_with_overlapping_unused_inputs(self) -> None:
+        """Tests that unused graph inputs are checked for name collisions."""
+        g1 = parser.parse_graph(
+            "g1 (float[1] x, float[1] unused) => (float[1] y) { y = Identity(x) }"
+        )
+        g2 = parser.parse_graph(
+            "g2 (float[1] z, float[1] unused) => (float[1] w) { w = Identity(z) }"
+        )
+        for io_map in ([], [("y", "z")]):
+            with (
+                self.subTest(io_map=io_map),
+                self.assertRaisesRegex(ValueError, "Found repeated edge names: unused"),
+            ):
+                compose.merge_graphs(g1, g2, io_map=io_map)
 
     @unittest.skipIf(
         sys.platform == "win32",

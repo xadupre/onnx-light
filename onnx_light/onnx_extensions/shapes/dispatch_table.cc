@@ -213,7 +213,8 @@ const std::unordered_map<std::string, ComputeShapeFn> &BuiltinShapeFunctions() {
       {"ai.onnx:RMSNormalization",
        [](ShapesContext &ctx, const NodeProto &node) {
          RequireInputs(node, 2);
-         nn::ComputeShapeRMSNormalization(ctx, node, node.input(0).c_str());
+         nn::ComputeShapeRMSNormalization(ctx, node, node.input(0).c_str(),
+                                          node.input(1).c_str());
        }},
       {"ai.onnx:Bernoulli",
        [](ShapesContext &ctx, const NodeProto &node) {

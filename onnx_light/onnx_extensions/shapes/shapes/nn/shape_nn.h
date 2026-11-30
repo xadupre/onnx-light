@@ -335,8 +335,9 @@ void ComputeShapeMeanVarianceNormalization(ShapesContext &ctx, const NodeProto &
  * Computes the output :cpp:class:`SymTensor` of an ``RMSNormalization``
  * node and stores it in ``ctx``.
  *
- * The output dtype and shape are always inherited from input ``X``. The
- * ``scale`` input is not read for shape inference.
+ * The output shape is inherited from input ``X`` and the output dtype from
+ * input ``scale``. When ``scale`` is not present in ``ctx``, the dtype of
+ * ``X`` is used.
  *
  * @param ctx   In/out context. Must already contain an entry for ``x``; on
  *              return it also contains an entry for ``node.output(0)``.
@@ -344,12 +345,14 @@ void ComputeShapeMeanVarianceNormalization(ShapesContext &ctx, const NodeProto &
  *              must be ``"RMSNormalization"`` and ``node`` must declare at
  *              least one output.
  * @param x     Name of the data input value to read from ``ctx``.
+ * @param scale Name of the scale input value to read from ``ctx``.
  *
  * @throws std::invalid_argument if ``node.op_type()`` is not
  *         ``"RMSNormalization"`` or if ``node`` has no output.
  * @throws std::out_of_range if ``x`` is not present in ``ctx``.
  */
-void ComputeShapeRMSNormalization(ShapesContext &ctx, const NodeProto &node, const char *x);
+void ComputeShapeRMSNormalization(ShapesContext &ctx, const NodeProto &node, const char *x,
+                                  const char *scale);
 
 /**
  * Computes the output :cpp:class:`SymTensor` of a ``LayerNormalization``

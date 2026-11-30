@@ -408,7 +408,7 @@ public:
   }
 
   void UpdateType(ValueInfoProto &valueInfo) {
-    if (valueInfo.has_type()) {
+    if (valueInfo.has_type() && valueInfo.type().value_case() != TypeProto::VALUE_NOT_SET) {
       value_types_by_name[valueInfo.name()] = valueInfo.mutable_type();
     } else {
       undefined_value_types_by_name[valueInfo.name()] = valueInfo.mutable_type();
@@ -925,7 +925,7 @@ void InferShapeForFunctionNode(
 namespace {
 
 // Note: input_types plays a dual role for this context: an entry with
-// value_case() == TypeProto::ValueCase::VALUE_NOT_SET indicates that the corresponding
+// value_case() == TypeProto::VALUE_NOT_SET indicates that the corresponding
 // (optional) input is absent, while any other value indicates that the input is present
 // with that type. Consequently, hasInput() (inherited, unmodified, from the base
 // InferenceContext) cannot distinguish an input that is present but has an unknown type

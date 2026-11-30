@@ -516,6 +516,12 @@ class TestSchemaSyncWithOnnxDefs(ExtTestCase):
                     onnx_doc = onnx_doc.replace(
                         "Y = sqrt(X^2 / sum(X^2)}", "Y = X / sqrt(sum(X^2))"
                     )
+                if key == ("", "RMSNormalization", 23):
+                    # Installed ONNX may predate the type fix in onnx#8750.
+                    onnx_doc = onnx_doc.replace(
+                        "finally cast `Normalized` back to the original type of `X`.",
+                        "finally cast `Normalized` to the type of `scale`.",
+                    )
                 self.assertEqual(onnx_doc, lights.doc)
 
     def test_registered_onnx_ops_match_onnx_match_input_output_doc(self):

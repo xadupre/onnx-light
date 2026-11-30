@@ -12,22 +12,24 @@ ValidationError = _checker.ValidationError
 
 
 def check_model(
-    model: _C.ModelProto,  # type: ignore
+    model: _C.ModelProto | str,  # type: ignore
     *,
     full_check: bool = False,
     skip_opset_compatibility_check: bool = False,
     check_custom_domain: bool = False,
     skip_external_data_location_check: bool = False,
+    check_external_data_files: bool = True,
 ) -> None:
     """Checks a model and raises checker.ValidationError on invalid content.
 
     Validates the model's IR structure, including topological ordering of nodes,
     SSA form, schema compliance, and metadata consistency.
 
-    When ``skip_external_data_location_check`` is True, the validation of
-    external tensor data locations is skipped, bypassing errors such as an empty
-    or unsafe location. This is not recommended and must never be the default:
-    it disables safety checks that guard against unsafe external data paths.
+    A filesystem path may be provided to validate external tensors relative to
+    the model file. When ``check_external_data_files`` is False, the checker
+    validates external data references without accessing their files. When
+    ``skip_external_data_location_check`` is True, location validation is
+    skipped entirely; this is not recommended for untrusted models.
 
     Raises:
         ValidationError: If the model fails validation. Its ``code`` attribute names
@@ -41,6 +43,7 @@ def check_model(
         skip_opset_compatibility_check=skip_opset_compatibility_check,
         check_custom_domain=check_custom_domain,
         skip_external_data_location_check=skip_external_data_location_check,
+        check_external_data_files=check_external_data_files,
     )
 
 

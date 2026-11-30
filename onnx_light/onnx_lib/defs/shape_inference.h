@@ -21,6 +21,9 @@ namespace ONNX_LIGHT_NAMESPACE {
 
 using Dim = TensorShapeProto::Dimension;
 
+// Bound optional rank-only inference to prevent unbounded protobuf materialization.
+constexpr int64_t kMaxMaterializedRank = 1024;
+
 struct ShapeInferenceOptions {
   // Checks the type-equality for input and output
   bool check_type;
@@ -529,6 +532,10 @@ inline void propagateShapeFromInputToOutput(InferenceContext &ctx, size_t inputI
                                             size_t outputIndex) {
   auto *output_type = ctx.getOutputType(outputIndex);
   const auto *input_type = ctx.getInputType(inputIndex);
+  // An input of unknown type has an unknown shape: leave the output shape unset.
+  if (input_type == nullptr) {
+    return;
+  }
 
   propagateShape(input_type, output_type);
 }

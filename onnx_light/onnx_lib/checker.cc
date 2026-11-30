@@ -230,6 +230,69 @@ static int64_t parse_external_data_integer(const StringStringEntryProto &entry,
   return result;
 }
 
+static std::filesystem::path check_external_data_location_syntax(const std::string &base_dir,
+                                                                 const std::string &location,
+                                                                 std::string_view tensor_name) {
+  if (location.empty()) {
+    fail_check_with_code(error_code::kExternalDataLocationInvalid,
+                         "Location of external TensorProto (tensor name: ", tensor_name,
+                         ") should not be empty.");
+  }
+  std::string portable_location = location;
+  std::replace(portable_location.begin(), portable_location.end(), '\\', '/');
+  const auto file_path = utf8_to_path(portable_location);
+  if (file_path.is_absolute()) {
+    fail_check_with_code(error_code::kExternalDataLocationInvalid,
+                         "Location of external TensorProto (tensor name: ", tensor_name,
+                         ") should be a relative path, but it is absolute: ", location);
+  }
+  const auto relative_path = file_path.lexically_normal().make_preferred();
+  const std::string normalized = path_to_utf8(relative_path);
+  if (relative_path == std::filesystem::path(".") || !relative_path.has_filename() ||
+      location.back() == '/' || location.back() == '\\') {
+    fail_check_with_code(error_code::kExternalDataLocationInvalid,
+                         "Location of external TensorProto (tensor name: ", tensor_name,
+                         ") should name a file, but it is: ", location);
+  }
+  if (normalized[0] == '#') {
+    return relative_path;
+  }
+  std::string component;
+  for (const char ch : normalized) {
+    if (ch == '/' || ch == '\\') {
+      if (!component.empty() && component.find_first_not_of(". ") == std::string::npos) {
+        fail_check_with_code(error_code::kExternalDataLocationInvalid,
+                             "Location of external TensorProto (tensor name: ", tensor_name,
+                             ") has a component made only of dots and spaces: ", location);
+      }
+      component.clear();
+    } else {
+      component.push_back(ch);
+    }
+  }
+  if (!component.empty() && component.find_first_not_of(". ") == std::string::npos) {
+    fail_check_with_code(error_code::kExternalDataLocationInvalid,
+                         "Location of external TensorProto (tensor name: ", tensor_name,
+                         ") has a component made only of dots and spaces: ", location);
+  }
+  if (!IsSafeExternalDataLocation(normalized)) {
+    fail_check_with_code(error_code::kExternalDataLocationInvalid,
+                         "Location of external TensorProto (tensor name: ", tensor_name,
+                         ") must be a relative filename with at most one subdirectory: ", location);
+  }
+  const auto has_drive = [](std::string_view path) {
+    return path.size() >= 2 &&
+           ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+           path[1] == ':';
+  };
+  const std::string base = path_to_utf8(utf8_to_path(base_dir));
+  if (has_drive(normalized) && (!has_drive(base) || normalized.substr(0, 2) != base.substr(0, 2))) {
+    fail_check_with_code(error_code::kExternalDataLocationInvalid, "Tensor ", tensor_name,
+                         " external data resolves outside model directory.");
+  }
+  return relative_path;
+}
+
 void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
   enforce_has_field(tensor, data_type);
   if (!TensorProto::DataType_IsValid(tensor.data_type())) {
@@ -294,14 +357,16 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
     bool has_location = false;
     std::filesystem::path data_path;
     std::string location;
+    std::string raw_location;
     const StringStringEntryProto *offset_entry = nullptr;
     const StringStringEntryProto *length_entry = nullptr;
     for (const StringStringEntryProto &entry : tensor.external_data()) {
       if (entry.has_key() && entry.has_value() && entry.key() == "location") {
         has_location = true;
-        location = entry.value();
+        raw_location = entry.value();
+        location = raw_location;
         if (!ctx.skip_external_data_location_check()) {
-          // Classifies synthetic references after the same normalization used by the resolver.
+          std::replace(location.begin(), location.end(), '\\', '/');
           location = path_to_utf8(utf8_to_path(location).lexically_normal().make_preferred());
           if (!ctx.model_dir_from_path() && !location.empty() && location[0] != '#') {
             fail_check(
@@ -312,8 +377,15 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
                 "' cannot be resolved. Pass a model path to check_model to check external data.");
           }
           if (location.empty() || location[0] != '#') {
-            data_path =
-                resolve_external_data_location(ctx.get_model_dir(), entry.value(), tensor.name());
+            const auto relative_path = check_external_data_location_syntax(
+                ctx.get_model_dir(), raw_location, tensor.name());
+            const std::string normalized_location = path_to_utf8(relative_path);
+            if (ctx.check_external_data_files()) {
+              data_path = resolve_external_data_location(ctx.get_model_dir(), normalized_location,
+                                                         tensor.name());
+            } else {
+              data_path = utf8_to_path(ctx.get_model_dir()) / relative_path;
+            }
           }
         }
       } else if (entry.has_key() && entry.key() == "offset") {
@@ -336,19 +408,24 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
       length = parse_external_data_integer(*length_entry, tensor.name());
     }
     if (!ctx.skip_external_data_location_check() && !location.empty() && location[0] != '#') {
-      std::error_code ec;
-      const std::uintmax_t file_size = std::filesystem::file_size(data_path, ec);
-      if (ec) {
-        fail_check("Unable to get the size of external data file ", path_to_utf8(data_path),
-                   " (tensor name: ", tensor.name(), "): ", ec.message());
-      }
+      std::uintmax_t available = 0;
       const auto start = static_cast<std::uintmax_t>(offset.value_or(0));
-      if (start > file_size) {
-        fail_check_with_code(error_code::kExternalDataOutOfRange, "External data offset (", start,
-                             ") exceeds file size (", file_size, ") for tensor ", tensor.name(),
-                             ".");
+      if (ctx.check_external_data_files()) {
+        std::error_code ec;
+        const std::uintmax_t file_size = std::filesystem::file_size(data_path, ec);
+        if (ec) {
+          fail_check("Unable to get the size of external data file ", path_to_utf8(data_path),
+                     " (tensor name: ", tensor.name(), "): ", ec.message());
+        }
+        if (start > file_size) {
+          fail_check_with_code(error_code::kExternalDataOutOfRange, "External data offset (", start,
+                               ") exceeds file size (", file_size, ") for tensor ", tensor.name(),
+                               ".");
+        }
+        available = file_size - start;
+      } else {
+        available = static_cast<std::uintmax_t>(std::numeric_limits<int64_t>::max()) - start;
       }
-      const auto available = file_size - start;
       if (length && static_cast<std::uintmax_t>(*length) > available) {
         fail_check_with_code(error_code::kExternalDataOutOfRange, "External data length (", *length,
                              ") exceeds available data (", available, " bytes from offset ", start,
@@ -722,6 +799,43 @@ void check_sparse_tensor(const SparseTensorProto &sparse_tensor_proto, const Che
     check_tensor(indices, ctx);
     if (indices.data_type() != TensorProto::INT64) {
       fail_check("Sparse tensor indices (", indices.name(), ") must have INT64 type.");
+    }
+    if (indices.has_data_location() && indices.data_location() == TensorProto::EXTERNAL) {
+      if (ctx.check_external_data_files() && !ctx.skip_external_data_location_check()) {
+        fail_check("Sparse tensor indices (", indices.name(),
+                   ") are stored externally, so their order and range cannot be checked.");
+      }
+      if (indices.dims_size() == 1) {
+        if (static_cast<size_t>(indices.dims(0)) != nnz) {
+          fail_check("Sparse tensor indices (", indices.name(), ") has ", indices.dims(0),
+                     " values, but NNZ is ", nnz);
+        }
+      } else if (indices.dims_size() == 2) {
+        if (static_cast<size_t>(indices.dims(0)) != nnz) {
+          fail_check("Sparse tensor indices (", indices.name(),
+                     ") first dimension size does not equal NNZ.");
+        }
+        if (indices.dims(1) != dense_rank) {
+          fail_check("Sparse tensor indices (", indices.name(),
+                     ") second dimension size does not match rank of tensor.");
+        }
+      } else {
+        fail_check("Sparse tensor indices (", indices.name(), ") must have rank 1 or 2.");
+      }
+      uint64_t dense_size = 1;
+      for (int i = 0; i < dense_rank; ++i) {
+        const auto dim = static_cast<uint64_t>(sparse_tensor_proto.dims(i));
+        if (dense_size > std::numeric_limits<uint64_t>::max() / dim) {
+          dense_size = std::numeric_limits<uint64_t>::max();
+          break;
+        }
+        dense_size *= dim;
+      }
+      if (static_cast<uint64_t>(nnz) > dense_size) {
+        fail_check("Sparse tensor (", values.name(), ") has ", nnz,
+                   " values, more than the number of elements of its dense shape.");
+      }
+      return;
     }
     switch (indices.dims().size()) {
     case 1:
@@ -1594,20 +1708,22 @@ static void check_model(const ModelProto &model, CheckerContext &ctx) {
 
 void check_model(const std::string &model_path, bool full_check,
                  bool skip_opset_compatibility_check, bool check_custom_domain,
-                 bool skip_external_data_location_check) {
+                 bool skip_external_data_location_check, bool check_external_data_files) {
   ModelProto model;
   LoadProtoFromPath(model_path, model);
 
   CheckerContext ctx;
-  std::string model_dir;
-  size_t pos = model_path.find_last_of("\\/");
-  if (pos != std::string::npos) {
-    model_dir = model_path.substr(0, pos + 1);
+  std::error_code ec;
+  const auto absolute_model_path =
+      std::filesystem::absolute(ONNX_LIGHT_NAMESPACE::utf8_to_path(model_path), ec);
+  if (ec) {
+    fail_check("Unable to determine the model directory for ", model_path, ": ", ec.message());
   }
-  ctx.set_model_dir(model_dir);
+  ctx.set_model_dir(ONNX_LIGHT_NAMESPACE::path_to_utf8(absolute_model_path.parent_path()));
   ctx.set_skip_opset_compatibility_check(skip_opset_compatibility_check);
   ctx.set_check_custom_domain(check_custom_domain);
   ctx.set_skip_external_data_location_check(skip_external_data_location_check);
+  ctx.set_check_external_data_files(check_external_data_files);
   check_model(model, ctx);
 
   if (full_check) {
@@ -1616,12 +1732,27 @@ void check_model(const std::string &model_path, bool full_check,
   }
 }
 
+void check_model(const std::string &model_path, bool full_check,
+                 bool skip_opset_compatibility_check, bool check_custom_domain,
+                 bool skip_external_data_location_check) {
+  check_model(model_path, full_check, skip_opset_compatibility_check, check_custom_domain,
+              skip_external_data_location_check, true);
+}
+
 void check_model(const ModelProto &model, bool full_check, bool skip_opset_compatibility_check,
                  bool check_custom_domain, bool skip_external_data_location_check) {
+  check_model(model, full_check, skip_opset_compatibility_check, check_custom_domain,
+              skip_external_data_location_check, true);
+}
+
+void check_model(const ModelProto &model, bool full_check, bool skip_opset_compatibility_check,
+                 bool check_custom_domain, bool skip_external_data_location_check,
+                 bool check_external_data_files) {
   CheckerContext ctx;
   ctx.set_skip_opset_compatibility_check(skip_opset_compatibility_check);
   ctx.set_check_custom_domain(check_custom_domain);
   ctx.set_skip_external_data_location_check(skip_external_data_location_check);
+  ctx.set_check_external_data_files(check_external_data_files);
   check_model(model, ctx);
   if (full_check) {
     ShapeInferenceOptions options{true, 1, false};
@@ -1666,34 +1797,8 @@ static std::filesystem::path verify_path_containment(const std::filesystem::path
 std::filesystem::path resolve_external_data_location(const std::string &base_dir,
                                                      const std::string &location,
                                                      const std::string &tensor_name) {
-  auto base_dir_path = utf8_to_path(base_dir);
-  auto file_path = utf8_to_path(location);
-  if (file_path.empty()) {
-    fail_check_with_code(error_code::kExternalDataLocationInvalid,
-                         "Location of external TensorProto ( tensor name: ", tensor_name,
-                         ") should not be empty.");
-  }
-  if (file_path.is_absolute()) {
-    fail_check_with_code(error_code::kExternalDataLocationInvalid,
-                         "Location of external TensorProto ( tensor name: ", tensor_name,
-                         ") should be a relative path, but it is an absolute path: ", location);
-  }
-  auto relative_path = file_path.lexically_normal().make_preferred();
-  if (relative_path.native().find(std::filesystem::path("..").native()) !=
-      std::filesystem::path::string_type::npos) {
-    fail_check_with_code(error_code::kExternalDataLocationInvalid,
-                         "Data of TensorProto ( tensor name: ", tensor_name,
-                         ") should be file inside '", base_dir, "', but '", location,
-                         "' points outside the directory.");
-  }
-  {
-    if (!IsSafeExternalDataLocation(location)) {
-      fail_check_with_code(
-          error_code::kExternalDataLocationInvalid,
-          "Location of external TensorProto ( tensor name: ", tensor_name,
-          ") must be a relative filename with at most one subdirectory, but got: ", location);
-    }
-  }
+  const auto base_dir_path = utf8_to_path(base_dir);
+  const auto relative_path = check_external_data_location_syntax(base_dir, location, tensor_name);
   auto data_path = base_dir_path / relative_path;
   auto data_path_str = path_to_utf8(data_path);
   // Do not allow symlinks or directories.
@@ -1729,26 +1834,8 @@ std::filesystem::path resolve_external_data_location(const std::string &base_dir
 static std::filesystem::path validate_write_location(const std::string &base_dir,
                                                      const std::string &location,
                                                      const std::string &tensor_name) {
-  auto file_path = utf8_to_path(location);
-  if (file_path.empty() || file_path.is_absolute()) {
-    fail_check("External data location for tensor ", tensor_name,
-               " is empty or absolute: ", location);
-  }
-  auto rel = file_path.lexically_normal().make_preferred();
-  if (rel == std::filesystem::path(".")) {
-    fail_check("External data location for tensor ", tensor_name, " is invalid: ", location);
-  }
-  if (rel.native().find(std::filesystem::path("..").native()) !=
-      std::filesystem::path::string_type::npos) { // NOSONAR — C++17, no contains
-    fail_check("External data location for tensor ", tensor_name, " contains '..': ", location);
-  }
-  {
-    if (!IsSafeExternalDataLocation(location)) {
-      fail_check("External data location for tensor ", tensor_name,
-                 " must be a relative filename with at most one subdirectory, but got: ", location);
-    }
-  }
-  return utf8_to_path(base_dir.empty() ? std::string(".") : base_dir) / rel;
+  const auto relative_path = check_external_data_location_syntax(base_dir, location, tensor_name);
+  return utf8_to_path(base_dir.empty() ? std::string(".") : base_dir) / relative_path;
 }
 
 int64_t open_external_data(const std::string &base_dir, const std::string &location,

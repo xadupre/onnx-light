@@ -68,10 +68,13 @@ void ComputeShapeMeanVarianceNormalization(ShapesContext &ctx, const NodeProto &
   ctx.Set(node.output(0), SymTensor(nullptr, input.Dtype(), input.Shape()));
 }
 
-void ComputeShapeRMSNormalization(ShapesContext &ctx, const NodeProto &node, const char *x) {
+void ComputeShapeRMSNormalization(ShapesContext &ctx, const NodeProto &node, const char *x,
+                                  const char *scale) {
   CheckNodeOpAndOutput(node, "RMSNormalization", "ComputeShapeRMSNormalization");
   const SymTensor &input = ctx.Get(x);
-  ctx.Set(node.output(0), SymTensor(nullptr, input.Dtype(), input.Shape()));
+  // Y has the type of scale and the shape of X.
+  const auto dtype = ctx.Has(scale) ? ctx.Get(scale).Dtype() : input.Dtype();
+  ctx.Set(node.output(0), SymTensor(nullptr, dtype, input.Shape()));
 }
 
 void ComputeShapeLayerNormalization(ShapesContext &ctx, const NodeProto &node, const char *x) {

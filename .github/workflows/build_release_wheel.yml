@@ -15,12 +15,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build_wheels_linux:
     name: wheels (linux, ${{ matrix.arch }})
     runs-on: ${{ matrix.runs-on }}
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -74,30 +77,13 @@ jobs:
         with:
           name: wheels-linux-${{ matrix.arch }}
           path: ./wheelhouse/*.whl
-      - name: Attach wheels to GitHub Release
-        if: github.ref_type == 'tag' || inputs.tag != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          tag="${INPUT_TAG}"
-          if [ -z "${tag}" ]; then
-            tag="${GITHUB_REF_NAME}"
-          fi
-          tag="${tag#refs/tags/}"
-          if ! gh release view "${tag}" >/dev/null 2>&1; then
-            gh release create "${tag}" --verify-tag --title "${tag}" --notes "" >/dev/null 2>&1 || \
-              gh release view "${tag}" >/dev/null 2>&1
-          fi
-          gh release upload "${tag}" ./wheelhouse/*.whl --clobber
 
   build_wheels_windows:
     name: wheels (windows, ${{ matrix.arch }})
     needs: build_wheels_linux
     runs-on: ${{ matrix.runs-on }}
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -142,30 +128,13 @@ jobs:
         with:
           name: wheels-windows-${{ matrix.arch }}
           path: ./wheelhouse/*.whl
-      - name: Attach wheels to GitHub Release
-        if: github.ref_type == 'tag' || inputs.tag != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          tag="${INPUT_TAG}"
-          if [ -z "${tag}" ]; then
-            tag="${GITHUB_REF_NAME}"
-          fi
-          tag="${tag#refs/tags/}"
-          if ! gh release view "${tag}" >/dev/null 2>&1; then
-            gh release create "${tag}" --verify-tag --title "${tag}" --notes "" >/dev/null 2>&1 || \
-              gh release view "${tag}" >/dev/null 2>&1
-          fi
-          gh release upload "${tag}" ./wheelhouse/*.whl --clobber
 
   build_wheels_macos:
     name: wheels (macos, universal2)
     needs: build_wheels_linux
     runs-on: macos-latest
     permissions:
-      contents: write
+      contents: read
     env:
       # Floating-point std::to_chars/std::from_chars require macOS >= 13.3 in
       # libc++; a lower target fails to compile with -Wunguarded-availability-new.
@@ -205,11 +174,29 @@ jobs:
         with:
           name: wheels-macos-universal2
           path: ./wheelhouse/*.whl
+
+  publish_wheels:
+    name: Publish wheels to GitHub Release
+    if: github.ref_type == 'tag' || inputs.tag != ''
+    needs:
+      - build_wheels_linux
+      - build_wheels_windows
+      - build_wheels_macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download wheel artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: wheels-*
+          path: wheelhouse
+          merge-multiple: true
       - name: Attach wheels to GitHub Release
-        if: github.ref_type == 'tag' || inputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           tag="${INPUT_TAG}"

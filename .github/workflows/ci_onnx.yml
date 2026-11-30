@@ -24,6 +24,9 @@ concurrency:
 env:
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
 
+permissions:
+  contents: read
+
 jobs:
   onnx_tests_ubuntu:
     name: onnx (ubuntu-latest, py3.13)

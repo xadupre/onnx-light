@@ -62,6 +62,11 @@ struct OperatorGroupStep {
 struct OperatorGroupProposal {
   OperatorGroupStatus status = OperatorGroupStatus::kNoMatch;
   std::vector<OperatorGroup> groups;
+  /// Optional per-group source producers retained outside groups but included in tagging.
+  std::vector<std::vector<std::size_t>> related_node_indices;
+  /// Optional repeated-layer family and occurrence indices, parallel to groups.
+  std::vector<std::size_t> group_family_indices;
+  std::vector<std::size_t> group_occurrence_indices;
   std::vector<OperatorGroupStep> schedule;
   std::size_t first = 0;
   std::size_t last = 0;
@@ -114,6 +119,28 @@ FindCommonOperatorGroupInputs(const builder::GraphGraph &graph,
 std::vector<std::string>
 InlineOperatorGroupInputs(GraphProto &body, const OperatorGroup &group,
                           const std::vector<OperatorGroupInput> &producers);
+
+/// Describes a contiguous metadata-only rewrite of source nodes.
+struct OperatorGroupTagUpdate {
+  /// Source position of the first copied node.
+  std::size_t first = 0;
+  /// Source nodes from ``first`` with only their tag metadata changed.
+  utils::RepeatedProtoField<NodeProto> nodes;
+
+  /// Returns borrowed source nodes replaced by this update.
+  std::vector<const NodeProto *>
+  MatchedNodes(const utils::RepeatedProtoField<NodeProto> &source) const;
+};
+
+/// Rewrites ``key`` so it lists exactly the proposal memberships of each node.
+/// Covers group nodes, related producers and every node still carrying ``key``,
+/// so stale memberships are cleared, including when the proposal has no groups.
+/// Updates an existing entry in place to preserve the order of other metadata.
+/// Returns std::nullopt when no node metadata changes.
+std::optional<OperatorGroupTagUpdate>
+MakeOperatorGroupTagUpdate(const OperatorGroupProposal &proposal,
+                           const utils::RepeatedProtoField<NodeProto> &nodes,
+                           const std::string &key, const std::vector<std::string> &group_tags);
 
 /// Reports candidate-side work performed by a function index.
 struct OperatorGroupFunctionStats {

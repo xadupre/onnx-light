@@ -189,17 +189,22 @@ NB_MODULE(_onnxpypatterns, m) {
   nb::class_<onnx_patterns::RepeatedLayerPattern, core::builder::PatternOptimization>(
       m, "RepeatedLayerPattern",
       "Encapsulates repeated regions (opt-in). max_growth_attempts is a positive per-search "
-      "budget for anchor comparisons and region extensions (default 4096).")
-      .def(nb::init<int, std::size_t>(), nb::arg("priority") = 0,
-           nb::arg("max_growth_attempts") =
-               core::graph::RepeatedLayerOptions{}.max_growth_attempts);
+      "budget for anchor comparisons and region extensions (default 4096). Set tag_nodes=True "
+      "to annotate source nodes with family/occurrence memberships in "
+      "onnx_light.repeated_layer instead of creating local functions.")
+      .def(nb::init<int, std::size_t, bool>(), nb::arg("priority") = 0,
+           nb::arg("max_growth_attempts") = core::graph::RepeatedLayerOptions{}.max_growth_attempts,
+           nb::arg("tag_nodes") = false);
   nb::class_<onnx_patterns::PartitionGroupPattern, core::builder::PatternOptimization>(
       m, "PartitionGroupPattern",
-      "Extracts low-transfer groups selected by the core partition algorithm (opt-in).")
-      .def(nb::init<int, std::optional<uint64_t>, uint64_t, uint64_t, std::optional<uint64_t>>(),
+      "Extracts low-transfer groups selected by the core partition algorithm (opt-in). Set "
+      "tag_nodes=True to annotate groups and selected input producers instead of creating local "
+      "functions; tags are stored in onnx_light.partition_group node metadata.")
+      .def(nb::init<int, std::optional<uint64_t>, uint64_t, uint64_t, std::optional<uint64_t>,
+                    bool>(),
            nb::arg("priority") = 0, nb::arg("max_boundary_bytes") = nb::none(),
            nb::arg("min_group_nodes") = 2, nb::arg("max_group_nodes") = 128,
-           nb::arg("max_constant_inputs") = nb::none());
+           nb::arg("max_constant_inputs") = nb::none(), nb::arg("tag_nodes") = false);
 
   nb::class_<onnx_patterns::CastPattern, core::builder::PatternOptimization>(
       m, "CastPattern",

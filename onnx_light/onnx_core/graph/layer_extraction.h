@@ -8,6 +8,8 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::graph {
 
+constexpr const char *kRepeatedLayerNodeTagMetadataKey = "onnx_light.repeated_layer";
+
 /// Configures the work budget of one repeated-region search.
 struct RepeatedLayerOptions {
   /// Caps seed-family visits and frontier-extension rounds; must be positive.
@@ -84,6 +86,8 @@ struct RepeatedLayerOptions {
  *   Gives colliding names a port suffix to avoid lexical SSA shadowing.
  *   Names new functions Layer_<mainop>_<index>, using the first anchor's
  *   operator type in source order and an available nonnegative index.
+ * ProposeRepeatedLayerTags reuses this detection to write family/occurrence memberships to
+ * ``onnx_light.repeated_layer`` node metadata, preserving the original graph and opset.
  *
  * Work limits:
  *
@@ -136,5 +140,21 @@ utils::RepeatedProtoField<NodeProto>
 MakeRepeatedLayerReplacements(builder::GraphGraph &graph,
                               const std::vector<const NodeProto *> &nodes,
                               const RepeatedLayerOptions &options);
+
+/// Computes ``onnx_light.repeated_layer`` metadata for the current repeated regions.
+/// Each value is a ``|``-separated list of ``family=N;occurrence=N`` memberships.
+/// Does not require ai.rt opset 1 and clears stale memberships, including when no region
+/// remains. Returns std::nullopt when no metadata changes or inside a Layer function;
+/// ``status`` receives the detection status when non-null.
+std::optional<OperatorGroupTagUpdate>
+ProposeRepeatedLayerTags(builder::GraphGraph &graph, const RepeatedLayerOptions &options,
+                         OperatorGroupStatus *status = nullptr);
+
+/// Recomputes the tag update and returns its nodes when it replaces exactly ``nodes``.
+/// Throws builder::BuilderError for an empty, inconsistent or unchanged match.
+utils::RepeatedProtoField<NodeProto>
+MakeRepeatedLayerTagReplacements(builder::GraphGraph &graph,
+                                 const std::vector<const NodeProto *> &nodes,
+                                 const RepeatedLayerOptions &options);
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::graph

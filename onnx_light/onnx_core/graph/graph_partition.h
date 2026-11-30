@@ -11,6 +11,8 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::graph {
 
+constexpr const char *kPartitionGroupNodeTagMetadataKey = "onnx_light.partition_group";
+
 struct OperatorGroupOptions {
   std::optional<uint64_t> max_boundary_bytes;
   uint64_t min_group_nodes = 2;
@@ -52,5 +54,22 @@ utils::RepeatedProtoField<NodeProto>
 MakePartitionGroupReplacements(builder::GraphGraph &graph,
                                const std::vector<const NodeProto *> &nodes,
                                const OperatorGroupOptions &options = {});
+
+/// Computes ``onnx_light.partition_group`` metadata for the current partition groups.
+/// Tags group nodes and the Constant/Shape producers that extraction would internalize.
+/// Each value is a ``|``-separated list of ``group=N;transfer_bytes=N`` memberships, with
+/// ``transfer_bytes=unknown`` for unknown estimates. Does not require ai.rt opset 1 and
+/// clears stale memberships, including when no group remains. Returns std::nullopt when no
+/// metadata changes or inside a local function; ``status`` receives the detection status.
+std::optional<OperatorGroupTagUpdate>
+ProposePartitionGroupTags(builder::GraphGraph &graph, const OperatorGroupOptions &options = {},
+                          OperatorGroupStatus *status = nullptr);
+
+/// Recomputes the tag update and returns its nodes when it replaces exactly ``nodes``.
+/// Throws builder::BuilderError for an empty, inconsistent or unchanged match.
+utils::RepeatedProtoField<NodeProto>
+MakePartitionGroupTagReplacements(builder::GraphGraph &graph,
+                                  const std::vector<const NodeProto *> &nodes,
+                                  const OperatorGroupOptions &options = {});
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::graph

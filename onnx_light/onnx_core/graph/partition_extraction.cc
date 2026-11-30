@@ -118,13 +118,33 @@ GraphProto AnalysisGraph(GraphGraph &graph) {
 }
 
 OperatorGroupProposal Groups(GraphGraph &graph, const GraphProto &snapshot,
-                             const OperatorGroupOptions &options) {
+                             const OperatorGroupOptions &options,
+                             bool include_related_nodes = false) {
   const auto descriptors = Descriptors(snapshot);
   std::set<size_t> excluded;
   for (size_t index = 0; index < snapshot.node().size(); ++index)
     if (!Extractable(snapshot.node()[index], graph.Builder().Shapes(), descriptors))
       excluded.insert(index);
-  return ProposeOperatorGroups(snapshot, options, {}, excluded);
+  auto proposal = ProposeOperatorGroups(snapshot, options, {}, excluded);
+  if (include_related_nodes && proposal.status == OperatorGroupStatus::kFound) {
+    proposal.related_node_indices.resize(proposal.groups.size());
+    for (std::size_t group_index = 0; group_index < proposal.groups.size(); ++group_index) {
+      const auto &group = proposal.groups[group_index];
+      const auto producers = FindCommonOperatorGroupInputs(graph, {&group, 1});
+      for (const auto &producer : producers) {
+        if (producer.input_index >= group.inputs.size())
+          throw builder::BuilderError(
+              "PartitionGroup input producer refers to an invalid group boundary port.");
+        const NodeProto *source = graph.NodeBefore(group.inputs[producer.input_index]);
+        if (source != nullptr)
+          proposal.related_node_indices[group_index].push_back(graph.Position(*source));
+      }
+      auto &related = proposal.related_node_indices[group_index];
+      std::sort(related.begin(), related.end());
+      related.erase(std::unique(related.begin(), related.end()), related.end());
+    }
+  }
+  return proposal;
 }
 
 NodeProto MakeGroup(GraphGraph &graph, const GraphProto &snapshot, const OperatorGroup &group,
@@ -169,11 +189,11 @@ NodeProto MakeGroup(GraphGraph &graph, const GraphProto &snapshot, const Operato
                   source.UniqueName("PartitionGroup").c_str());
 }
 
-OperatorGroupStatus Eligibility(const GraphGraph &graph) {
+OperatorGroupStatus Eligibility(const GraphGraph &graph, bool allow_incompatible_opset = false) {
   if (graph.Builder().IsInsideLocalFunction())
     return OperatorGroupStatus::kInsideFunction;
   const int version = graph.Builder().OpsetVersion("ai.rt");
-  if (version > 0 && version != 1)
+  if (!allow_incompatible_opset && version > 0 && version != 1)
     return OperatorGroupStatus::kIncompatibleOpset;
   return OperatorGroupStatus::kFound;
 }
@@ -230,6 +250,45 @@ MakePartitionGroupReplacements(GraphGraph &graph, const std::vector<const NodePr
       proposal.MatchedNodes(graph.Builder().Nodes()) != nodes)
     throw core::builder::BuilderError("PartitionGroup::Apply received an inconsistent match.");
   return MakeReplacements(graph, snapshot, proposal);
+}
+
+std::optional<OperatorGroupTagUpdate> ProposePartitionGroupTags(GraphGraph &graph,
+                                                                const OperatorGroupOptions &options,
+                                                                OperatorGroupStatus *status) {
+  if (options.min_group_nodes < 2 || options.max_group_nodes < options.min_group_nodes)
+    throw std::invalid_argument(
+        "Operator grouping requires 2 <= min_group_nodes <= max_group_nodes.");
+  OperatorGroupStatus found_status =
+      graph.Builder().Nodes().empty() ? OperatorGroupStatus::kNoMatch : Eligibility(graph, true);
+  if (status != nullptr)
+    *status = found_status;
+  if (found_status == OperatorGroupStatus::kInsideFunction || graph.Builder().Nodes().empty())
+    return std::nullopt;
+  const GraphProto snapshot = AnalysisGraph(graph);
+  const auto proposal = Groups(graph, snapshot, options, true);
+  if (status != nullptr)
+    *status = proposal.status;
+  std::vector<std::string> tags;
+  tags.reserve(proposal.groups.size());
+  for (std::size_t index = 0; index < proposal.groups.size(); ++index) {
+    const auto &group = proposal.groups[index];
+    tags.push_back("group=" + std::to_string(index) + ";transfer_bytes=" +
+                   (group.transfer_bytes ? std::to_string(*group.transfer_bytes) : "unknown"));
+  }
+  return MakeOperatorGroupTagUpdate(proposal, graph.Builder().Nodes(),
+                                    kPartitionGroupNodeTagMetadataKey, tags);
+}
+
+utils::RepeatedProtoField<NodeProto>
+MakePartitionGroupTagReplacements(GraphGraph &graph, const std::vector<const NodeProto *> &nodes,
+                                  const OperatorGroupOptions &options) {
+  if (nodes.empty() || nodes[0] == nullptr || graph.Builder().Nodes().empty())
+    throw core::builder::BuilderError("PartitionGroup tagging expects a nonempty match.");
+  graph.Position(*nodes[0]);
+  auto update = ProposePartitionGroupTags(graph, options);
+  if (!update || update->MatchedNodes(graph.Builder().Nodes()) != nodes)
+    throw core::builder::BuilderError("PartitionGroup tagging received an inconsistent match.");
+  return std::move(update->nodes);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::graph

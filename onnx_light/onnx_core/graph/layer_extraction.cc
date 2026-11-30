@@ -1464,11 +1464,15 @@ void Grow(Index &index, Regions seeds, std::vector<bool> &claimed, Plan &plan,
     if (!MakePlan(index, regions, family))
       continue;
     const std::size_t first = plan.groups.size();
+    const std::size_t family_index = plan.families.size();
     for (std::size_t i = 0; i < regions.size(); ++i) {
       for (const NodeProto *node : regions[i])
         claimed[index.data.at(node).position] = true;
       plan.regions.push_back(std::move(regions[i]));
       plan.groups.push_back(std::move(family.groups[i]));
+      plan.related_node_indices.push_back(family.duplicated[i]);
+      plan.group_family_indices.push_back(family_index);
+      plan.group_occurrence_indices.push_back(i);
       plan.duplicated.push_back(std::move(family.duplicated[i]));
     }
     plan.families.emplace_back(first, plan.groups.size());
@@ -1505,6 +1509,9 @@ bool FindPlan(Index &index, Plan &plan) {
     const std::size_t begin = safe.groups.size();
     for (std::size_t i = first; i < last; ++i) {
       safe.groups.push_back(std::move(plan.groups[i]));
+      safe.related_node_indices.push_back(std::move(plan.related_node_indices[i]));
+      safe.group_family_indices.push_back(plan.group_family_indices[i]);
+      safe.group_occurrence_indices.push_back(plan.group_occurrence_indices[i]);
       safe.regions.push_back(std::move(plan.regions[i]));
       safe.duplicated.push_back(std::move(plan.duplicated[i]));
     }
@@ -1966,7 +1973,7 @@ NodeProto MakeLayer(Index &index, const OperatorGroup &boundary,
   return MakeNode(function_name.c_str(), inputs, boundary.outputs, "ai.rt", name.c_str());
 }
 
-OperatorGroupStatus Eligibility(const GraphGraph &graph) {
+OperatorGroupStatus Eligibility(const GraphGraph &graph, bool allow_incompatible_opset = false) {
   if (IsLayerName("ai.rt", graph.Builder().name()) &&
       graph.Builder().IsLocalFunction(graph.Builder().name(), "ai.rt"))
     return OperatorGroupStatus::kInsideFunction;
@@ -1978,7 +1985,7 @@ OperatorGroupStatus Eligibility(const GraphGraph &graph) {
       return OperatorGroupStatus::kInsideFunction;
   }
   const int version = graph.Builder().OpsetVersion("ai.rt");
-  if (version > 0 && version != 1)
+  if (!allow_incompatible_opset && version > 0 && version != 1)
     return OperatorGroupStatus::kIncompatibleOpset;
   return OperatorGroupStatus::kFound;
 }
@@ -2081,6 +2088,51 @@ MakeRepeatedLayerReplacements(GraphGraph &graph, const std::vector<const NodePro
   if (plan.MatchedNodes(graph.Builder().Nodes()) != nodes)
     throw core::builder::BuilderError("RepeatedLayer::Apply received an inconsistent match.");
   return MakeReplacements(index, plan);
+}
+
+std::optional<OperatorGroupTagUpdate> ProposeRepeatedLayerTags(GraphGraph &graph,
+                                                               const RepeatedLayerOptions &options,
+                                                               OperatorGroupStatus *status) {
+  if (options.max_growth_attempts == 0)
+    throw std::invalid_argument("RepeatedLayer requires max_growth_attempts > 0.");
+  OperatorGroupStatus found_status =
+      graph.Builder().Nodes().empty() ? OperatorGroupStatus::kNoMatch : Eligibility(graph, true);
+  if (status != nullptr)
+    *status = found_status;
+  if (found_status == OperatorGroupStatus::kInsideFunction || graph.Builder().Nodes().empty())
+    return std::nullopt;
+  Index index(graph, options);
+  Plan plan;
+  OperatorGroupProposal proposal;
+  if (FindPlan(index, plan)) {
+    plan.status = OperatorGroupStatus::kFound;
+    proposal = static_cast<const OperatorGroupProposal &>(plan);
+  } else {
+    found_status = index.last_incomplete_capture != kNoPosition
+                       ? OperatorGroupStatus::kResourceLimit
+                       : OperatorGroupStatus::kNoMatch;
+    if (status != nullptr)
+      *status = found_status;
+  }
+  std::vector<std::string> tags;
+  tags.reserve(proposal.groups.size());
+  for (std::size_t group = 0; group < proposal.groups.size(); ++group)
+    tags.push_back("family=" + std::to_string(proposal.group_family_indices[group]) +
+                   ";occurrence=" + std::to_string(proposal.group_occurrence_indices[group]));
+  return MakeOperatorGroupTagUpdate(proposal, graph.Builder().Nodes(),
+                                    kRepeatedLayerNodeTagMetadataKey, tags);
+}
+
+utils::RepeatedProtoField<NodeProto>
+MakeRepeatedLayerTagReplacements(GraphGraph &graph, const std::vector<const NodeProto *> &nodes,
+                                 const RepeatedLayerOptions &options) {
+  if (nodes.empty() || nodes[0] == nullptr || graph.Builder().Nodes().empty())
+    throw core::builder::BuilderError("RepeatedLayer tagging expects a nonempty match.");
+  graph.Position(*nodes[0]);
+  auto update = ProposeRepeatedLayerTags(graph, options);
+  if (!update || update->MatchedNodes(graph.Builder().Nodes()) != nodes)
+    throw core::builder::BuilderError("RepeatedLayer tagging received an inconsistent match.");
+  return std::move(update->nodes);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::graph

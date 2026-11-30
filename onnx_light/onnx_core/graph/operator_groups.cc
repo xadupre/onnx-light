@@ -10,8 +10,11 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::core::graph {
@@ -409,13 +412,19 @@ void OperatorGroupProposal::Validate(std::size_t node_count) const {
   case OperatorGroupStatus::kInsideFunction:
   case OperatorGroupStatus::kIncompatibleOpset:
   case OperatorGroupStatus::kResourceLimit:
-    if (!groups.empty() || !schedule.empty())
+    if (!groups.empty() || !related_node_indices.empty() || !group_family_indices.empty() ||
+        !group_occurrence_indices.empty() || !schedule.empty())
       fail();
     return;
   default:
     fail();
   }
   if (groups.empty() || first > last || last >= node_count)
+    fail();
+  if ((!related_node_indices.empty() && related_node_indices.size() != groups.size()) ||
+      (group_family_indices.empty() != group_occurrence_indices.empty()) ||
+      (!group_family_indices.empty() && (group_family_indices.size() != groups.size() ||
+                                         group_occurrence_indices.size() != groups.size())))
     fail();
   const std::size_t unowned = groups.size();
   std::vector<std::size_t> owners(last - first + 1, unowned);
@@ -433,6 +442,10 @@ void OperatorGroupProposal::Validate(std::size_t node_count) const {
       owner = group;
     }
   }
+  for (const auto &related : related_node_indices)
+    for (const auto position : related)
+      if (position >= node_count)
+        fail();
   std::vector<bool> emitted_groups(groups.size(), false), emitted_nodes(owners.size(), false);
   for (const auto &[is_group, index] : schedule) {
     if (is_group) {
@@ -491,6 +504,116 @@ OperatorGroupProposal MakeIntervalGroupProposal(std::vector<OperatorGroup> group
   }
   proposal.groups = std::move(groups);
   return proposal;
+}
+
+namespace {
+
+bool SameMetadata(const NodeProto &left, const NodeProto &right) {
+  const auto &a = left.metadata_props();
+  const auto &b = right.metadata_props();
+  if (a.size() != b.size())
+    return false;
+  for (std::size_t i = 0; i < a.size(); ++i)
+    if (a[i].key() != b[i].key() || a[i].value() != b[i].value())
+      return false;
+  return true;
+}
+
+bool HasMetadataKey(const NodeProto &node, const std::string &key) {
+  return std::any_of(node.metadata_props().begin(), node.metadata_props().end(),
+                     [&](const StringStringEntryProto &entry) { return entry.key() == key; });
+}
+
+} // namespace
+
+std::optional<OperatorGroupTagUpdate>
+MakeOperatorGroupTagUpdate(const OperatorGroupProposal &proposal,
+                           const utils::RepeatedProtoField<NodeProto> &nodes,
+                           const std::string &key, const std::vector<std::string> &group_tags) {
+  proposal.Validate(nodes.size());
+  if (key.empty() || group_tags.size() != proposal.groups.size() ||
+      std::any_of(group_tags.begin(), group_tags.end(),
+                  [](const std::string &tag) { return tag.empty(); }))
+    throw builder::BuilderError("Operator-group tags must have a key and one value per group.");
+
+  std::map<std::size_t, std::vector<std::string>> tags_by_node;
+  for (std::size_t group_index = 0; group_index < proposal.groups.size(); ++group_index) {
+    std::unordered_set<std::size_t> tagged_in_group;
+    const auto add = [&](std::size_t position) {
+      if (tagged_in_group.insert(position).second)
+        tags_by_node[position].push_back(group_tags[group_index]);
+    };
+    for (const auto position : proposal.groups[group_index].node_indices)
+      add(position);
+    if (!proposal.related_node_indices.empty())
+      for (const auto position : proposal.related_node_indices[group_index])
+        add(position);
+  }
+
+  // Covers new memberships and every stale tag left by a previous proposal.
+  std::optional<std::size_t> first, last;
+  const auto extend = [&](std::size_t position) {
+    first = first ? std::min(*first, position) : position;
+    last = last ? std::max(*last, position) : position;
+  };
+  for (const auto &[position, memberships] : tags_by_node)
+    extend(position);
+  for (std::size_t position = 0; position < nodes.size(); ++position)
+    if (HasMetadataKey(nodes[position], key))
+      extend(position);
+  if (!first)
+    return std::nullopt;
+
+  OperatorGroupTagUpdate update;
+  update.first = *first;
+  update.nodes.reserve(*last - *first + 1);
+  bool changed = false;
+  for (std::size_t position = *first; position <= *last; ++position) {
+    NodeProto node = utils::CopyWithSharedTensorStorage(nodes[position]);
+    auto &metadata = node.ref_metadata_props();
+    const auto found = tags_by_node.find(position);
+    std::string value;
+    if (found != tags_by_node.end())
+      for (const auto &membership : found->second) {
+        if (!value.empty())
+          value += '|';
+        value += membership;
+      }
+    // Updates the entry in place so tags from other patterns keep their order.
+    bool existing = false;
+    for (auto entry = metadata.begin(); entry != metadata.end();) {
+      if (entry->key() != key) {
+        ++entry;
+      } else if (found != tags_by_node.end() && !existing) {
+        entry->set_value(value);
+        existing = true;
+        ++entry;
+      } else {
+        entry = metadata.erase(entry);
+      }
+    }
+    if (found != tags_by_node.end() && !existing) {
+      auto *tag = node.add_metadata_props();
+      tag->set_key(key);
+      tag->set_value(std::move(value));
+    }
+    changed = changed || !SameMetadata(node, nodes[position]);
+    update.nodes.push_back(std::move(node));
+  }
+  if (!changed)
+    return std::nullopt;
+  return update;
+}
+
+std::vector<const NodeProto *>
+OperatorGroupTagUpdate::MatchedNodes(const utils::RepeatedProtoField<NodeProto> &source) const {
+  if (first > source.size() || nodes.size() > source.size() - first)
+    throw builder::BuilderError("Operator-group tag update exceeds the source graph.");
+  std::vector<const NodeProto *> matched;
+  matched.reserve(nodes.size());
+  for (std::size_t offset = 0; offset < nodes.size(); ++offset)
+    matched.push_back(&source[first + offset]);
+  return matched;
 }
 
 utils::RepeatedProtoField<NodeProto>

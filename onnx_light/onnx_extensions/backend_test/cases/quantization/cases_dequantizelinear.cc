@@ -410,6 +410,49 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
            });
   }
 
+  // The final INT4 block has only 16 rows; the first block still spans 32 rows.
+  {
+    NodeProto node;
+    node.set_op_type("DequantizeLinear");
+    node.add_input("x");
+    node.add_input("x_scale");
+    node.add_output("y");
+    AddAttribute<int64_t>(node, "axis", 0);
+    AddAttribute<int64_t>(node, "block_size", 32);
+    Expect(registry, std::move(node), "test_cc_dequantizelinear_blocked_partial_int4",
+           {DefaultOpset(23)}, []() -> IoData {
+             Tensor x = MakeSubByteTensor(DataType::INT4, {48, 2}, std::vector<int8_t>(96, 1), 4);
+             Tensor scale = Tensor::FromFloat("", {2, 2}, {1.f, 2.f, 3.f, 4.f});
+             std::vector<float> expected;
+             for (int row = 0; row < 48; ++row) {
+               expected.push_back(row < 32 ? 1.f : 3.f);
+               expected.push_back(row < 32 ? 2.f : 4.f);
+             }
+             return IoData{{std::move(x), std::move(scale)},
+                           {Tensor::FromFloat("", {48, 2}, expected)}};
+           });
+  }
+
+  // A non-divisible dimension also shares the final block's zero point.
+  {
+    NodeProto node;
+    node.set_op_type("DequantizeLinear");
+    node.add_input("x");
+    node.add_input("x_scale");
+    node.add_input("x_zero_point");
+    node.add_output("y");
+    AddAttribute<int64_t>(node, "axis", -1);
+    AddAttribute<int64_t>(node, "block_size", 3);
+    Expect(registry, std::move(node), "test_cc_dequantizelinear_blocked_partial_zero_point",
+           {DefaultOpset(23)}, []() -> IoData {
+             Tensor x = Tensor::FromUint8("", {2, 5}, {5, 5, 5, 5, 5, 5, 5, 5, 5, 5});
+             Tensor scale = Tensor::FromFloat("", {2, 2}, {1.f, 2.f, 3.f, 4.f});
+             Tensor zero_point = Tensor::FromUint8("", {2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromFloat("", {2, 5}, {4, 4, 4, 6, 6, 6, 6, 6, 4, 4});
+             return IoData{{std::move(x), std::move(scale), std::move(zero_point)}, {std::move(y)}};
+           });
+  }
+
   // FLOAT16 per-axis UINT8 dequantization with an explicit UINT8 zero point.
   {
     NodeProto f16_axis_node;

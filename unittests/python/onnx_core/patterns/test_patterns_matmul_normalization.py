@@ -984,6 +984,49 @@ class TestPatternsMatmulNormalization(ExtTestCase):
             rank_three, {"X": self._range(2, 4, 3), "Y": self._range(2, 4, 5)}, "TransposeMatMul"
         )
 
+    def _make_transpose_matmul_reshape(self, left_shape, *, shared=False):
+        nodes = [
+            oh.make_node("Transpose", ["W"], ["Wt"], perm=[1, 0]),
+            oh.make_node("MatMul", ["X", "Wt"], ["Z"]),
+        ]
+        outputs = [("Z", TensorProto.FLOAT, [*left_shape[:-1], 5])]
+        if shared:
+            nodes.append(oh.make_node("Gather", ["W", "I"], ["G"]))
+            outputs.append(("G", TensorProto.FLOAT, [1, 3]))
+        inputs = [("X", TensorProto.FLOAT, left_shape), ("I", TensorProto.INT64, [1])]
+        initializers = [onh.from_array(self._range(5, 3), name="W")]
+        return self._make_model(nodes, inputs, outputs, initializers, opset=18)
+
+    def test_transpose_matmul_reshape(self):
+        feeds = {"X": self._range(2, 4, 3), "I": np.array([1], dtype=np.int64)}
+        for left_shape, shared, expected_ops in (
+            ([2, 4, 3], False, ["Reshape", "Gemm", "Reshape"]),
+            (["a", "b", 3], False, ["Reshape", "Shape", "Concat", "Gemm", "Reshape"]),
+            ([2, 4, 3], True, ["Reshape", "Gemm", "Reshape", "Gather"]),
+        ):
+            with self.subTest(left_shape=left_shape, shared=shared):
+                model = self._make_transpose_matmul_reshape(left_shape, shared=shared)
+                optimized = self._optimize_and_check(
+                    model,
+                    feeds,
+                    [optimization.TransposeMatMulPattern(allow_reshape=True)],
+                    expected_ops,
+                    required_pattern="TransposeMatMul",
+                    atol=1e-5,
+                )
+                gemm = next(node for node in optimized.graph.node if node.op_type == "Gemm")
+                self.assertEqual("W", gemm.input[1])
+                attributes = {attribute.name: attribute.i for attribute in gemm.attribute}
+                self.assertEqual({"transA": 0, "transB": 1}, attributes)
+
+    def test_transpose_matmul_reshape_is_opt_in(self):
+        model = self._make_transpose_matmul_reshape([2, 4, 3])
+        feeds = {"X": self._range(2, 4, 3), "I": np.array([1], dtype=np.int64)}
+        self._assert_no_match(model, feeds, "TransposeMatMul")
+        self._assert_no_match(
+            model, feeds, optimization.TransposeMatMulPattern(allow_reshape=False)
+        )
+
     def _make_transpose_reshape_matmul(self, side: str, *, shared=False):
         if side == "left":
             nodes = [

@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Optimized native Q4_0 and Q8_0 packed-weight decoding by writing results directly to output storage ([#6001](https://github.com/xadupre/onnx-light/pull/6001)).
 - Added BFLOAT16 support to native `Where` and FLOAT16 support to native `AveragePool`, accumulating window sums in double precision to avoid overflow ([#6000](https://github.com/xadupre/onnx-light/pull/6000), [#5990](https://github.com/xadupre/onnx-light/pull/5990)).
 - `make_graph` copies initializers tensor by tensor, matching upstream ONNX ([#5995](https://github.com/xadupre/onnx-light/pull/5995)).
+- Added opt-in `TransposeMatMulPattern(allow_reshape=True)`, which rewrites a higher-rank `MatMul(x, Transpose(W))` into `Reshape`, `Gemm(transB=1)` and `Reshape`, so tied-embedding heads read the untransposed weight instead of transposing it on every run.
 
 ### Bug Fixes
 

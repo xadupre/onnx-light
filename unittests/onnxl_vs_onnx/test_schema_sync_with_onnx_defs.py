@@ -218,6 +218,9 @@ class TestSchemaSyncWithOnnxDefs(ExtTestCase):
                 "'mul':  reduction using the addition operation. ": (
                     "'mul': reduction using the multiplication operation. "
                 ),
+                "'mul':  reduction using the multiplication operation. ": (
+                    "'mul': reduction using the multiplication operation. "
+                ),
                 "'max': reduction using the maximum operation.'min'": (
                     "'max': reduction using the maximum operation. 'min'"
                 ),

@@ -549,6 +549,22 @@ class TestSchemaSyncWithOnnxCode(ExtTestCase):
                 )
                 self.assertEqual(actual, set(schema.attributes))
 
+    def test_extract_linear_attention_helper_matches_registered_versions(self):
+        source = (
+            Path(__file__).resolve().parents[2]
+            / "onnx_light"
+            / "onnx_lib"
+            / "defs"
+            / "nn"
+            / "defs.cc"
+        ).read_text(encoding="utf-8")
+        for version, argument in ((27, "false"), (29, "true")):
+            with self.subTest(version=version):
+                schema = onnx_light.onnx.defs.get_schema("LinearAttention", version)
+                self.assertEqual(schema.since_version, version)
+                actual = self._extract_attributes(source, f"LinearAttentionSchema({argument})")
+                self.assertEqual(actual, set(schema.attributes))
+
     def test_extract_schema_attributes_rejects_missing_filler(self):
         source = "ONNX_OPERATOR_SET_SCHEMA(Example, 28, OpSchema().FillUsing(Missing()));"
         with self.assertRaisesRegex(ValueError, "Cannot resolve schema helper 'Missing'"):

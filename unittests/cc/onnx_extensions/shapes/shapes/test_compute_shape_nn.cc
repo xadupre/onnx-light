@@ -2103,6 +2103,48 @@ TEST(OnnxOptimShapesNnLinearAttention, GroupedQueryAttention) {
   EXPECT_EQ(ps[3].AsInt(), 6);
 }
 
+TEST(OnnxOptimShapesNnLinearAttention, Opset29ExpandedHeadsAndStateTrajectory) {
+  using core::symbolic::SymDim;
+  using core::symbolic::SymShape;
+  using core::symbolic::SymTensor;
+  using core::symbolic::TensorType;
+  NodeProto node = MakeLinearAttentionNode(2, 2, 4);
+  node.add_input("decay");
+  node.add_input("beta");
+  node.add_output("states");
+  auto *heads = node.add_attribute();
+  heads->set_name("v_num_heads");
+  heads->set_type(AttributeProto::INT);
+  heads->set_i(6);
+
+  core::shapes::ShapesContext ctx;
+  ctx.SetOpsetVersion("ai.onnx", 29);
+  SetLinAttnInputs(ctx, ShapeLin3(2, 0, 8), ShapeLin3(2, 0, 8), ShapeLin3(2, 0, 30));
+  ctx.Set("past_state", SymTensor(nullptr, TensorType::kFloat16,
+                                  SymShape{SymDim(2), SymDim(6), SymDim(4), SymDim(5)}));
+  ctx.Set("decay", SymTensor(nullptr, TensorType::kFloat, ShapeLin3(2, 0, 24)));
+  ctx.Set("beta", SymTensor(nullptr, TensorType::kFloat, ShapeLin3(2, 0, 1)));
+
+  const auto infer = [&] {
+    onnx_shapes::shapes::nn::ComputeShapeLinearAttention(ctx, node, "query", "key", "value",
+                                                         "past_state");
+  };
+  ASSERT_NO_THROW(infer());
+  const auto &states = ctx.Get("states");
+  EXPECT_EQ(ctx.Get("Y").Shape()[2].AsInt(), 30);
+  EXPECT_EQ(ctx.Get("present_state").Shape()[1].AsInt(), 6);
+  EXPECT_EQ(states.Dtype(), TensorType::kFloat16);
+  ASSERT_EQ(states.Shape().Rank(), 5u);
+  EXPECT_EQ(states.Shape()[0].AsInt(), 2);
+  EXPECT_EQ(states.Shape()[1].AsInt(), 0);
+  EXPECT_EQ(states.Shape()[2].AsInt(), 6);
+  EXPECT_EQ(states.Shape()[3].AsInt(), 4);
+  EXPECT_EQ(states.Shape()[4].AsInt(), 5);
+
+  ctx.Set("decay", SymTensor(nullptr, TensorType::kFloat, ShapeLin3(2, 0, 2)));
+  EXPECT_THROW(infer(), std::invalid_argument);
+}
+
 TEST(OnnxOptimShapesNnLinearAttention, WithPastStateRefinesDims) {
   // Symbolic d_v via symbolic value last dim; past_state pins d_v.
   NodeProto node = MakeLinearAttentionNode(/*q_num_heads=*/2, /*kv_num_heads=*/2, /*n_inputs=*/4);

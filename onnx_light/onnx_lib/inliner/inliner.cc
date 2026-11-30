@@ -214,11 +214,18 @@ public:
     // AP. However, if AP is empty, it is a missing optional parameter. This does not make any
     // difference for inputs. However, for outputs we use a unique dummy name to handle the case
     // that it is used in an output-context where it is not optional.
-    ONNX_ASSERTM(actuals.size() <= formals.size(),
+    const size_t formal_count = static_cast<size_t>(formals.size());
+    size_t actual_count = static_cast<size_t>(actuals.size());
+    if constexpr (isOutput) {
+      while (actual_count > formal_count && actuals[actual_count - 1].empty()) {
+        --actual_count;
+      }
+    }
+    ONNX_ASSERTM(actual_count <= formal_count,
                  "Number of actual parameters cannot exceed number of formal parameters")
     auto &current_scope = rename_scopes.back();
     size_t i = 0;
-    for (; i < actuals.size(); ++i) {
+    for (; i < actual_count; ++i) {
       utils::String &formal = formals[i];
       std::string rename_as = actuals[i];
       if (isOutput)

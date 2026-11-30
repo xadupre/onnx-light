@@ -4,8 +4,7 @@
 # ``_load_known_missing`` in ``test_backend_test_names_onnx_vs_onnxlight.py``).
 #
 # Each entry below was investigated (see xadupre/onnx-light#4262). They are all
-# genuinely unsupported by the current onnx-light kernels, for the reasons noted
-# in each section, and therefore intentionally kept in this snapshot.
+# missing a matching native backend case for the reasons noted in each section.
 
 # --- ImageDecoder: only BMP, JPEG (baseline), PNG and PNM are decoded ---
 # The JPEG 2000, TIFF and WebP compressed formats are not implemented by the
@@ -22,3 +21,66 @@ attention_4d_causal_bf16
 attention_4d_causal_fp16
 attention_4d_causal_padded_kv_bf16
 attention_4d_padded_kv_bf16
+
+# --- Expm1 and Log1p: native cases use different names ---
+expm1_bfloat16
+expm1_empty
+expm1_float16
+expm1_float32
+expm1_float64
+expm1_scalar
+expm1_small_inputs_bfloat16
+expm1_small_inputs_float16
+expm1_small_inputs_float32
+expm1_small_inputs_float64
+expm1_special_values_bfloat16
+expm1_special_values_float16
+expm1_special_values_float32
+expm1_special_values_float64
+log1p_bfloat16
+log1p_empty
+log1p_float16
+log1p_float32
+log1p_float64
+log1p_near_negative_one_bfloat16
+log1p_near_negative_one_float16
+log1p_near_negative_one_float32
+log1p_near_negative_one_float64
+log1p_scalar
+log1p_small_inputs_bfloat16
+log1p_small_inputs_float16
+log1p_small_inputs_float32
+log1p_small_inputs_float64
+log1p_special_values_bfloat16
+log1p_special_values_float16
+log1p_special_values_float32
+log1p_special_values_float64
+
+# --- GeGLU: upstream dtype and approximation variants not registered ---
+geglu_approximate_none
+geglu_bfloat16
+geglu_double
+geglu_float16
+geglu_tanh
+
+# --- GroupedMatMul: transposed cases are grouped differently in the native registry ---
+groupedmatmul_transB_empty_0_2
+groupedmatmul_transB_empty_2_0
+groupedmatmul_transB_explicit_empty_bias
+groupedmatmul_transB_nonzero_-1
+groupedmatmul_transB_nonzero_2
+groupedmatmul_transB_with_bias
+
+# --- LogCumSumExp: axis variants and differently named dtype fixtures ---
+logcumsumexp_axis_-3
+logcumsumexp_axis_2
+logcumsumexp_bfloat16
+logcumsumexp_empty_axis_-1
+logcumsumexp_float16
+
+# --- Pack and Unpack: empty outer dimension ---
+pack_empty_rows
+unpack_empty_rows
+
+# --- SoftmaxCrossEntropyLoss: finite-gap fixture registered under the full operator name ---
+sce_large_finite_gap

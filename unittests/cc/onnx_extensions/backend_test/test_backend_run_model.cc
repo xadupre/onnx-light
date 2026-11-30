@@ -245,6 +245,14 @@ TEST(BackendRunModel, SupportedDtypeComparisonRetainsExactReferences) {
                           "exceeds");
 }
 
+TEST(BackendRunModel, LinearAttentionComparisonUsesDeclaredTolerance) {
+  TestCase tc("test_cc_linear_attention_compact_value_heads_factor_2");
+  tc.rtol = 1e-3;
+  tc.atol = 1e-5;
+  ExpectBackendCaseTensorEqual(Tensor::FromFloat("", {1}, {-0.0142737534f}),
+                               Tensor::FromFloat("", {1}, {-0.0142737497f}), tc);
+}
+
 TEST(BackendRunModel, SoftmaxReferencesRejectCollapsedSmallResults) {
   auto cases = core::backend_test::CollectTestCasesByName(
       "^test_cc_reference_(logsoftmax_small_log_probability|sce_small_loss)_");
@@ -284,6 +292,76 @@ TEST(BackendRunModel, GroupedMatMulFunctionDecomposition) {
     const auto &expected = tc.data_sets()[0].outputs[0];
     ExpectTensorBitEqual(rt.Get(expected.name), expected);
   }
+}
+
+TEST(BackendRunModel, LinearAttentionFunctionExpansion) {
+  RegisterAllOnnxOperatorSchemas();
+  const auto *schema = OpSchemaRegistry::Schema("LinearAttention", 29, ONNX_DOMAIN);
+  ASSERT_NE(schema, nullptr);
+  auto cases = CollectTestCases("LinearAttention");
+  size_t checked = 0;
+  for (auto &tc : cases) {
+    if (tc.name.find("test_cc_linear_attention_state_trajectory_") != 0) {
+      continue;
+    }
+    SCOPED_TRACE(tc.name);
+    TestCaseUnloadGuard guard(tc);
+    const ModelProto &model = tc.model();
+    const NodeProto &node = model.graph().node(0);
+    std::vector<TypeProto> input_types;
+    for (const auto &name : node.input()) {
+      if (name.empty()) {
+        input_types.emplace_back();
+        continue;
+      }
+      const auto input =
+          std::find_if(model.graph().input().begin(), model.graph().input().end(),
+                       [&](const ValueInfoProto &value) { return value.name() == name; });
+      ASSERT_NE(input, model.graph().input().end());
+      input_types.push_back(input->type());
+    }
+    FunctionBodyBuildContextImpl context(node, input_types);
+    FunctionProto function;
+    ASSERT_TRUE(schema->BuildContextDependentFunction(context, function, 29));
+
+    ModelProto expanded = model;
+    expanded.mutable_graph()->clear_node();
+    FunctionExpandHelper(node, function, *expanded.mutable_graph());
+    expanded.clear_opset_import();
+    for (const auto &opset : function.opset_import()) {
+      *expanded.add_opset_import() = opset;
+    }
+
+    RuntimeContext rt;
+    for (const Tensor &input : tc.data_sets()[0].inputs) {
+      rt.Set(input.name, input);
+    }
+    ASSERT_NO_THROW(RunModelViaSession(expanded, rt));
+    ASSERT_EQ(tc.data_sets()[0].outputs.size(), 3u);
+    for (const Tensor &expected : tc.data_sets()[0].outputs) {
+      SCOPED_TRACE(expected.name);
+      ASSERT_TRUE(rt.Has(expected.name));
+      const Tensor &actual = rt.Get(expected.name);
+      ASSERT_EQ(actual.data_type, expected.data_type);
+      ASSERT_EQ(actual.shape, expected.shape);
+      ASSERT_TRUE(expected.data_type == DataType::FLOAT || expected.data_type == DataType::FLOAT16);
+      const auto read_float = [](const Tensor &tensor, int64_t index) {
+        if (tensor.data_type == DataType::FLOAT)
+          return static_cast<double>(tensor.AsFloat()[index]);
+        uint16_t bits;
+        std::memcpy(&bits, tensor.bytes() + static_cast<size_t>(index) * sizeof(bits),
+                    sizeof(bits));
+        return static_cast<double>(core::runtime::Float16BitsToFloat(bits));
+      };
+      for (int64_t i = 0; i < expected.element_count(); ++i) {
+        const double reference = read_float(expected, i);
+        EXPECT_NEAR(read_float(actual, i), reference, tc.atol + tc.rtol * std::abs(reference))
+            << "element " << i;
+      }
+    }
+    ++checked;
+  }
+  EXPECT_EQ(checked, 8u);
 }
 
 // Covers onnx/onnx#8489 and independent boolean/float causal-mask backend cases.

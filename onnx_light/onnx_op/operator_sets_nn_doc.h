@@ -203,7 +203,7 @@ std::string MakeConvTransposeDoc(int since_version);
 
 /**
  * Returns the documentation string for the LinearAttention operator at the
- * given opset version (27). Matches the upstream ``LinearAttention_ver27_doc``
+ * given opset version (27 or 29). Matches the upstream documentation
  * string.
  */
 std::string MakeLinearAttentionDoc(int since_version);

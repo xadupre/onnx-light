@@ -2491,11 +2491,15 @@ std::vector<LightOpSchema> BuildGemmSchemas() {
   std::vector<LightOpSchema> schemas;
   schemas.push_back(LightOpSchema(
       "Gemm", kOnnxDomain, 29, MakeGemmDoc(29),
-      {{"A", "Rank >= 1 tensor. After applying transA, its shape is (..., K).", "T"},
-       {"B", "Rank 2 tensor. Its shape is (K, N) if transB is 0, or (N, K) otherwise.", "T"},
+      {{"A", "Input tensor A. Rank >= 1 tensor. After applying transA, its shape is (..., K).",
+        "T"},
+       {"B",
+        "Input tensor B. The shape of B should be (K, N) if transB is 0, or (N, K) if transB "
+        "is non-zero.",
+        "T"},
        {"C",
-        "Optional bias, unidirectionally broadcastable to output shape (..., N). If absent, the "
-        "computation is done as if C is a scalar 0.",
+        "Optional input tensor C. If not specified, the computation is done as if C is a scalar "
+        "0. The shape of C must be unidirectionally broadcastable to the output shape (..., N).",
         "T"}},
       {{"Y", "Output tensor of shape (..., N).", "T"}},
       {{"T", MatMulGemmTypes(29), MatMulGemmTypeDescription(29)}},

@@ -24,7 +24,9 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
         self.assertIsNotNone(match)
         job = match.group(1)
         self.assertIn("- name: Set up x86 MSVC for Ninja", job)
-        self.assertIn("uses: ilammy/msvc-dev-cmd@v1.13.0", job)
+        self.assertIn(
+            "uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0", job
+        )
         self.assertIn("arch: x86", job)
         self.assertIn("-G Ninja", job)
         self.assertNotIn("- name: Set up sccache", job)
@@ -35,7 +37,10 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
     def test_windows_64_build_uses_msvc_ninja_with_sccache(self):
         """Verifies that the 64-bit Windows build uses MSVC-backed Ninja with sccache."""
         self.assertIn("- name: Set up MSVC for Ninja (Windows)", self.content)
-        self.assertIn("uses: ilammy/msvc-dev-cmd@v1.13.0", self.content)
+        self.assertIn(
+            "uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0",
+            self.content,
+        )
         self.assertIn("arch: x64", self.content)
         self.assertRegex(
             self.content,

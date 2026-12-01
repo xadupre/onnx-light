@@ -284,9 +284,13 @@ bool MultiplyScalarConstants(const TensorProto &left, const TensorProto &right,
   if (!ReadScalar(left, left_value) || !ReadScalar(right, right_value)) {
     return false;
   }
-  const double product = type == TensorProto::DataType::DOUBLE
-                             ? left_value * right_value
-                             : static_cast<float>(left_value) * static_cast<float>(right_value);
+  double product;
+  if (type == TensorProto::DataType::DOUBLE) {
+    product = left_value * right_value;
+  } else {
+    const float float_product = static_cast<float>(left_value) * static_cast<float>(right_value);
+    product = float_product;
+  }
   result = MakeScalarProduct(left, right, product);
   return true;
 }

@@ -634,10 +634,11 @@ void EncodeBlock(ByteWriter &payload, const QuantizationBlockLayout &layout,
         long double best_error = std::numeric_limits<long double>::infinity();
         const size_t base = book * layout.entries * layout.vector_size;
         for (uint32_t entry = 0; entry < layout.entries; ++entry) {
+          const size_t entry_offset = Product(entry, layout.vector_size);
           long double error = 0;
           for (size_t j = 0; j < width; ++j) {
-            const long double diff = static_cast<long double>(residual[j]) -
-                                     block.codebook[base + entry * layout.vector_size + j];
+            const long double diff =
+                static_cast<long double>(residual[j]) - block.codebook[base + entry_offset + j];
             error += diff * diff;
           }
           if (error < best_error) {
@@ -647,8 +648,9 @@ void EncodeBlock(ByteWriter &payload, const QuantizationBlockLayout &layout,
         }
         EXT_ENFORCE_INVALID(std::isfinite(best_error), "Codebook distance overflow.");
         codes.push_back(best);
+        const size_t best_offset = Product(best, layout.vector_size);
         for (size_t j = 0; j < width; ++j) {
-          residual[j] -= block.codebook[base + best * layout.vector_size + j];
+          residual[j] -= block.codebook[base + best_offset + j];
           EXT_ENFORCE_INVALID(std::isfinite(residual[j]), "Codebook residual overflow.");
         }
       }

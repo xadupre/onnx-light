@@ -553,6 +553,18 @@ class TestSchemaSyncWithOnnxDefs(ExtTestCase):
                 for index, (onnx_in, light_in) in enumerate(zip(schema.inputs, lights.inputs)):
                     with self.subTest(input=index, name=onnx_in.name):
                         self.assertEqual(onnx_in.name, light_in.name)
+                        if key == ("", "Unpack", 29) and onnx_in.name == "X":
+                            # Unpack adds inline EncodedValueProto storage to ONNX's tensor input.
+                            self.assertTrue(
+                                _normalize(light_in.description).startswith(
+                                    _normalize(onnx_in.description)
+                                )
+                            )
+                            self.assertIn(
+                                "Inline EncodedValueProto storage is also supported.",
+                                light_in.description,
+                            )
+                            continue
                         self.assertEqual(
                             _normalize(
                                 self._normalize_grouped_matmul_input_text(

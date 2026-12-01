@@ -2390,10 +2390,13 @@ The production MUST never overflow. The accumulation may overflow if and only if
 const char kDoc_Gemm_ver29[] = R"DOC(
 Generalized matrix multiplication: `Y = alpha * A' * B' + beta * C`.
 A has rank at least 1 and B has rank 2. A' is A with its last two axes swapped
-when transA is non-zero (a no-op for rank-1 A), and B' is B transposed when
-transB is non-zero. If A' has shape (..., K) and B' has shape (K, N), then
-Y has shape (..., N). C is optional and must be unidirectionally broadcastable
-to Y. If C is absent or beta is zero, its contribution and data read are skipped.
+when transA is non-zero; for rank-1 A, transA has no effect.
+B' is B transposed when transB is non-zero.
+If A' has shape (..., K) and B' has shape (K, N), Y has shape (..., N):
+each vector along A's contraction axis is multiplied by the same matrix B'.
+The leading dimensions of A' are preserved, including when there are none.
+C must be unidirectionally broadcastable to Y. If C is omitted, it is treated
+as scalar zero. When beta is zero, C does not contribute to the result.
 )DOC";
 const char kDoc_Gemm_ver13[] = R"DOC(General Matrix multiplication:
 https://en.wikipedia.org/wiki/Basic_Linear_Algebra_Subprograms#Level_3

@@ -1371,13 +1371,17 @@ ONNX_OPERATOR_SET_SCHEMA(
         .SetDoc(GET_OP_DOC_STR(std::string(kDoc_Gemm_ver29) +
                                GenerateBroadcastingDocUni("tensor C", "tensor A' * B'") + "\n" +
                                GenerateOptionalArgumentsDoc()))
-        .Input(0, "A", "Rank >= 1 tensor. After applying transA, its shape is (..., K).", "T",
-               OpSchema::Single, true, 1, OpSchema::Differentiable)
-        .Input(1, "B", "Rank 2 tensor. Its shape is (K, N) if transB is 0, or (N, K) otherwise.",
+        .Input(0, "A",
+               "Input tensor A. Rank >= 1 tensor. After applying transA, its shape is (..., K).",
+               "T", OpSchema::Single, true, 1, OpSchema::Differentiable)
+        .Input(1, "B",
+               "Input tensor B. The shape of B should be (K, N) if transB is 0, or (N, K) if "
+               "transB is non-zero.",
                "T", OpSchema::Single, true, 1, OpSchema::Differentiable)
         .Input(2, "C",
-               "Optional bias, unidirectionally broadcastable to output shape (..., N). "
-               "If absent, the computation is done as if C is a scalar 0.",
+               "Optional input tensor C. If not specified, the computation is done as if C is a "
+               "scalar 0. The shape of C must be unidirectionally broadcastable to the output "
+               "shape (..., N).",
                "T", OpSchema::Optional, true, 1, OpSchema::Differentiable)
         .Output(0, "Y", "Output tensor of shape (..., N).", "T", OpSchema::Single, true, 1,
                 OpSchema::Differentiable)

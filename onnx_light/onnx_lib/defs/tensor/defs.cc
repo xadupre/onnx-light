@@ -547,7 +547,8 @@ not diagnose invalid indices or incorrect input sizes.
               "Codes per group. Positive; radix^group_size must fit in positive INT64.",
               AttributeProto::INT, false)
         .Input(0, "X",
-               "UINT8 or UINT32 tensor of rank at least 1, or inline EncodedValueProto storage. "
+               "UINT8 or UINT32 tensor of rank at least 1, with the exact packed word count along "
+               "axis. Inline EncodedValueProto storage is also supported. "
                "Encoded layouts support arrays of UINT8/UINT32 tensors with concrete physical "
                "shapes, or one named bit-packing component whose width equals the requested group "
                "width, optionally nested in arrays. Bit-packing dimension is the exact number of "

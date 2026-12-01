@@ -29,18 +29,18 @@ jobs:
       USE_ONNX_LIGHT: "1"
     steps:
       - name: Checkout onnx-light
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: onnx-light
 
       - name: Checkout yet-another-onnx-builder
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: xadupre/yet-another-onnx-builder
           path: yet-another-onnx-builder
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
 

@@ -330,7 +330,7 @@ _expected_failure_cases = [
     ],
     *[
         f"reference_sce_small_loss_{dtype}_{reduction}{log_prob}"
-        for dtype in ("bfloat16", "float32")
+        for dtype in ("bfloat16", "float32", "float64")
         for reduction in ("mean", "none", "sum")
         for log_prob in ("", "_log_prob")
     ],

@@ -537,8 +537,9 @@ NB_MODULE(_onnxpypatterns, m) {
       m, "ShapeBasedMatMulToMulPattern", "Replaces shape-proven scalar MatMul with Mul.");
   BindPattern<onnx_patterns::SwitchReshapeActivationPattern>(
       m, "SwitchReshapeActivationPattern", "Moves compatible activations before Reshape.");
-  BindPattern<onnx_patterns::TransposeMatMulPattern>(m, "TransposeMatMulPattern",
-                                                     "Folds compatible transposes into MatMul.");
+  nb::class_<onnx_patterns::TransposeMatMulPattern, core::builder::PatternOptimization>(
+      m, "TransposeMatMulPattern", "Folds compatible transposes into MatMul.")
+      .def(nb::init<int, bool>(), nb::arg("priority") = 0, nb::arg("allow_reshape") = false);
   BindPattern<onnx_patterns::TransposeReshapeMatMulPattern>(
       m, "TransposeReshapeMatMulPattern", "Simplifies transpose and reshape inputs to MatMul.");
   BindPattern<onnx_patterns::BatchNormalizationPattern>(

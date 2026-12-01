@@ -592,17 +592,29 @@ public:
  * At least one input must be transposed. Existing Gemm flags are toggled for
  * the absorbed sides; shared Transposes are retained, and on GPU a shared side
  * is not absorbed.
+ *
+ * With ``allow_reshape``, a MatMul whose left input has rank three or more and
+ * whose rank-two right input is a ``Transpose [1,0]`` is also rewritten. The
+ * left input is flattened to ``[-1, K]``, multiplied by ``Gemm(transB=1)`` and
+ * the result is reshaped back, so a tied-embedding head such as
+ * ``MatMul(x, Transpose(embedding))`` reads the untransposed weight directly.
+ * Like ``MatMulAddPattern(allow_reshape=true)``, this path is opt-in: the
+ * generated Reshapes use -1 inference, so callers must ensure nonempty
+ * dimensions, and a symbolic left prefix requires opset 15 or newer.
  */
 class TransposeMatMulPattern final : public core::builder::PatternOptimization {
 public:
-  explicit TransposeMatMulPattern(int priority = 1)
-      : PatternOptimization(priority, "TransposeMatMul") {}
+  explicit TransposeMatMulPattern(int priority = 1, bool allow_reshape = false)
+      : PatternOptimization(priority, "TransposeMatMul"), allow_reshape_(allow_reshape) {}
   std::set<std::string> FastOpType() const override;
   core::builder::MatchResult Match(core::builder::GraphGraph &graph,
                                    const NodeProto &candidate) const override;
   utils::RepeatedProtoField<NodeProto>
   Apply(core::builder::GraphGraph &graph,
         const std::vector<const NodeProto *> &nodes) const override;
+
+private:
+  bool allow_reshape_;
 };
 
 /**

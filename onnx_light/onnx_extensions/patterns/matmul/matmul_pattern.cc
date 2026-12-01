@@ -1693,12 +1693,27 @@ core::builder::MatchResult TransposeMatMulPattern::Match(core::builder::GraphGra
     return NoMatch(candidate, "Gemm with two inputs is unavailable before opset 11");
   }
   if (!graph.HasShape(candidate.input()[0].value()) ||
-      !graph.HasShape(candidate.input()[1].value()) ||
-      graph.GetShape(candidate.input()[0].value()).Shape().Rank() != 2 ||
-      graph.GetShape(candidate.input()[1].value()).Shape().Rank() != 2) {
+      !graph.HasShape(candidate.input()[1].value())) {
+    return NoMatch(candidate, "the matrix input ranks are unknown");
+  }
+  const SymShape &left_shape = graph.GetShape(candidate.input()[0].value()).Shape();
+  const SymShape &right_shape = graph.GetShape(candidate.input()[1].value()).Shape();
+  const bool higher_rank = left_shape.Rank() > 2;
+  if (right_shape.Rank() != 2 || (left_shape.Rank() != 2 && !higher_rank)) {
     return NoMatch(candidate, "both matrix inputs are not rank two");
   }
-  const NodeProto *left = graph.NodeBefore(candidate.input()[0].value());
+  if (higher_rank) {
+    if (!allow_reshape_ || !IsDefaultOp(candidate, "MatMul")) {
+      return NoMatch(candidate, "the higher-rank left matrix requires a disabled reshape");
+    }
+    if (!left_shape[left_shape.Rank() - 1].IsInt() && !right_shape[0].IsInt()) {
+      return NoMatch(candidate, "the reduction dimension is symbolic on both inputs");
+    }
+    if (!left_shape.IsFullyKnown() && !MainOpsetAtLeast(graph, 15)) {
+      return NoMatch(candidate, "a symbolic left prefix requires Shape start/end attributes");
+    }
+  }
+  const NodeProto *left = higher_rank ? nullptr : graph.NodeBefore(candidate.input()[0].value());
   const NodeProto *right = graph.NodeBefore(candidate.input()[1].value());
   if (left == nullptr || !IsDefaultOp(*left, "Transpose")) {
     left = nullptr;
@@ -1770,16 +1785,61 @@ TransposeMatMulPattern::Apply(core::builder::GraphGraph &graph,
       throw BuilderError("TransposeMatMulPattern::Apply found an unexpected Gemm attribute.");
     }
   }
-  NodeProto replacement = MakePatternNode("Gemm", inputs, Outputs(matmul), "",
-                                          "TransposeMatMulPattern--" + matmul.name().value());
+  const std::string name = "TransposeMatMulPattern--" + matmul.name().value();
+  const SymShape &left_shape = graph.GetShape(matmul.input()[0].value()).Shape();
+  const bool higher_rank = left_shape.Rank() > 2;
+  utils::RepeatedProtoField<NodeProto> replacements;
+  std::vector<std::string> gemm_outputs = Outputs(matmul);
+  std::string shape_back;
+  if (higher_rank) {
+    core::builder::GraphBuilder &builder = graph.Builder();
+    const SymShape &right_shape = graph.GetShape(matmul.input()[1].value()).Shape();
+    const int64_t reduction = left_shape[left_shape.Rank() - 1].IsInt()
+                                  ? left_shape[left_shape.Rank() - 1].AsInt()
+                                  : right_shape[0].AsInt();
+    const std::string matrix_shape =
+        AddShapeInitializer(graph, "TransposeMatMulPattern.new_shape.1", {-1, reduction});
+    inputs[0] = builder.UniqueName("TransposeMatMulPattern--" + matmul.input()[0].value());
+    replacements.push_back(MakePatternNode("Reshape", {matmul.input()[0].value(), matrix_shape},
+                                           {inputs[0]}, "", name));
+    if (left_shape.IsFullyKnown()) {
+      std::vector<int64_t> final_shape;
+      final_shape.reserve(left_shape.Rank());
+      for (std::size_t i = 0; i + 1 < left_shape.Rank(); ++i) {
+        final_shape.push_back(left_shape[i].AsInt());
+      }
+      final_shape.push_back(-1);
+      shape_back = AddShapeInitializer(graph, "TransposeMatMulPattern.new_shape.2", final_shape);
+    } else {
+      const std::string prefix_shape =
+          builder.UniqueName("TransposeMatMulPattern--" + matmul.input()[0].value());
+      NodeProto shape =
+          MakePatternNode("Shape", {matmul.input()[0].value()}, {prefix_shape}, "", name);
+      AddAttribute<int64_t>(shape, "start", 0);
+      AddAttribute<int64_t>(shape, "end", -1);
+      replacements.push_back(std::move(shape));
+      shape_back = builder.UniqueName("TransposeMatMulPattern--" + matmul.input()[0].value());
+      const std::string minus_one =
+          AddShapeInitializer(graph, "TransposeMatMulPattern.new_shape.3", {-1});
+      NodeProto concat =
+          MakePatternNode("Concat", {prefix_shape, minus_one}, {shape_back}, "", name);
+      AddAttribute<int64_t>(concat, "axis", 0);
+      replacements.push_back(std::move(concat));
+    }
+    gemm_outputs = {builder.UniqueName("TransposeMatMulPattern--" + matmul.output()[0].value())};
+  }
+  NodeProto replacement = MakePatternNode("Gemm", inputs, gemm_outputs, "", name);
   AddAttribute<int64_t>(replacement, "transA", trans_a);
   AddAttribute<int64_t>(replacement, "transB", trans_b);
   replacement.set_doc_string(matmul.doc_string().value());
   for (const AttributeProto &attribute : kept) {
     *replacement.add_attribute() = attribute;
   }
-  utils::RepeatedProtoField<NodeProto> replacements;
   replacements.push_back(std::move(replacement));
+  if (higher_rank) {
+    replacements.push_back(
+        MakePatternNode("Reshape", {gemm_outputs[0], shape_back}, Outputs(matmul), "", name));
+  }
   if (left != nullptr && graph.IsUsedMoreThanOnce(left->output()[0].value())) {
     replacements.push_back(*left);
   }

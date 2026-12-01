@@ -123,3 +123,5 @@ See also
 
 * :ref:`l-howto-use-custom-kernel-cpp` — context-local factories and Python/C++
   callback convenience APIs using the same session-owned kernel lifecycle.
+* :ref:`l-cpp-register-custom-cuda-kernel-example` — registers a kernel for
+  ``GPU0`` and runs ``Abs`` on CUDA.

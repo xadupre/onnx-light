@@ -1088,10 +1088,7 @@ public:
   /// stored sequence's ``name`` field is updated to ``name``.
   /// Leaves other value stores unchanged; callers must use a name that is
   /// absent from those stores. Existing sequences may be overwritten on repeated runs.
-  void PutSequence(const std::string &name, Sequence sequence) {
-    sequence.name = name;
-    sequences_[name] = std::move(sequence);
-  }
+  void PutSequence(const std::string &name, Sequence sequence);
 
   /// Removes the sequence stored under ``name`` if present. Returns
   /// ``true`` if an entry was erased, ``false`` otherwise.
@@ -1129,11 +1126,7 @@ public:
 
   /// Inserts or overwrites the map under ``name``, replacing any previous category.
   /// Only removal of an ordinary tensor is logged.
-  void PutMap(std::string name, Map map) {
-    map.name = name;
-    Remove(name);
-    maps_[name] = std::move(map);
-  }
+  void PutMap(std::string name, Map map);
 
   /// Removes the map stored under ``name`` if present.
   bool RemoveMap(const std::string &name) { return maps_.erase(name) > 0; }
@@ -1187,8 +1180,13 @@ public:
 private:
   Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
   void ValidateTensorDevice(const Tensor &tensor) const;
+  void ValidateValueDevices(const RuntimeValue &value, size_t depth = 0) const;
+  void ValidateSequenceDevices(const Sequence &sequence) const;
+  void ValidateMapDevices(const Map &map) const;
+  void ValidateStoredValueDevices(const std::string &name) const;
   std::shared_ptr<DeviceAllocator> device_allocator_;
   friend class RuntimeSession;
+  friend void RunNode(const NodeProto &node, RuntimeContext &rt);
   size_t persistent_tensor_initial_capacity_ = 0;
   const GraphProto *persistent_graph_ = nullptr;
   struct PersistentTensorBinding {

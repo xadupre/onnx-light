@@ -14,7 +14,7 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 class RuntimeContext;
 
 /**
- * Retains a tensor value and, for internally allocated append buffers, spare capacity.
+ * Retains a host tensor value and, for internally allocated append buffers, spare capacity.
  *
  * Ordinary Tensor views carry lifetime ownership, never capacity or write permissions.
  * Importing such a view retains its payload without certifying it for append.

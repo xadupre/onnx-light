@@ -1639,10 +1639,13 @@ void PrintNodeProgress(const RuntimeContext &rt, const NodeProto &node, const st
 } // namespace detail
 
 void RunNode(const NodeProto &node, RuntimeContext &rt) {
+  const bool validate_device_values = symbolic::IsGPU(rt.device());
   std::vector<std::string> value_names;
   value_names.reserve(node.input_size() + node.output_size());
   for (const auto &name : node.input()) {
     if (!name.empty()) {
+      if (validate_device_values)
+        rt.ValidateStoredValueDevices(name);
       value_names.push_back(name);
     }
   }
@@ -1683,6 +1686,9 @@ void RunNode(const NodeProto &node, RuntimeContext &rt) {
     t0 = std::chrono::steady_clock::now();
   }
   resolved->Run(rt);
+  if (validate_device_values)
+    for (const auto &name : node.output())
+      rt.ValidateStoredValueDevices(name);
 
   if (logging) {
     const int64_t duration_ns =

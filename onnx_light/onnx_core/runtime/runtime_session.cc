@@ -905,6 +905,8 @@ bool RuntimeSession::ProducesDeclaredOutput(const NodeProto &node) const {
 }
 
 void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContext &rt) const {
+  if (session_allocator_ == nullptr && session_io_allocator_ == nullptr)
+    return;
   for (int i = 0; i < node.output_size(); ++i) {
     const std::string &name = node.output(i);
     if (name.empty()) {
@@ -933,13 +935,9 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
         if (item.kind == RuntimeValue::Kind::kTensor) {
           Tensor &tensor = item.tensor;
           if (tensor.is_device_resident()) {
-            EXT_ENFORCE_INVALID(tensor.device() == rt.device(),
-                                "RuntimeSession: structured output is on a different device.");
+            rt.ValidateTensorDevice(tensor);
             return;
           }
-          EXT_ENFORCE_INVALID(
-              !rt.device_allocator(),
-              "RuntimeSession: host structured outputs require an explicit transfer.");
           if (expected == nullptr)
             return;
           if ((!retained_output || rt.OwnsExecutionAllocation(tensor)) && tensor.size_bytes() > 0 &&
@@ -1017,6 +1015,7 @@ void RuntimeSession::VerifyDeclaredShape(const std::string &name, const RuntimeC
 
 void RuntimeSession::Run(RuntimeContext &rt) {
   rt.BindExecutionPlan(plan_);
+  const bool validate_device_values = symbolic::IsGPU(rt.device());
   const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
   if (resolve_value_slots) {
     action_value_slots_.clear();
@@ -1147,6 +1146,9 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       rt.set_current_node_index(static_cast<int64_t>(index));
       rt.SetCurrentNodeValueSlots(&prepared.input_slots, &prepared.output_slots);
       const NodeProto &node = *nodes[index];
+      if (validate_device_values)
+        for (const auto &name : node.input())
+          rt.ValidateStoredValueDevices(name);
       const std::string &domain = ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node);
       const std::string &op_type = node.op_type().value();
       detail::PrintNodeProgress(rt, node, domain, op_type, effective_verbose);
@@ -1191,6 +1193,9 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       }
 
       prepared.instance->Run(rt);
+      if (validate_device_values)
+        for (const auto &name : node.output())
+          rt.ValidateStoredValueDevices(name);
       if (pending_preparation_count_ != 0 || pending_tuning_count_ != 0)
         for (const auto &output : node.output()) {
           available_preparation_outputs.insert(output);
@@ -1260,6 +1265,10 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       break;
     }
   }
+  if (validate_device_values)
+    // The plan also keeps pass-through outputs that no node produces.
+    for (const std::string &name : plan_.keep())
+      rt.ValidateStoredValueDevices(name);
   // Detach any graph output that borrows into the model (e.g. a Constant's
   // raw_data value or a pass-through initializer) so the returned outputs own
   // their bytes and stay valid once the model is released.

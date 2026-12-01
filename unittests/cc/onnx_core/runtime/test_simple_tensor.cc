@@ -7,6 +7,7 @@
 
 #include "onnx_core/compute/raw_buffer_allocator.h"
 #include "onnx_core/runtime/kernels/elementwise_helpers.h"
+#include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_proto/onnx.h"
 #include "onnx_proto/onnx_helper.h"
 
@@ -1143,6 +1144,65 @@ private:
   size_t bytes_;
 };
 
+enum class DeviceValueStore { kStruct, kRetainedSequence, kSequence, kMapKeys, kMapValues };
+
+Tensor MakeTestTensor(core::symbolic::Device device, int32_t dtype = DataType::FLOAT) {
+  if (device == core::symbolic::Device::kCPU)
+    return dtype == DataType::INT64 ? Tensor::FromInt64("", {1}, {1})
+                                    : Tensor::FromFloat("", {1}, {1});
+  return Tensor::FromDeviceStorage("", dtype, {1},
+                                   std::make_shared<TestDeviceStorage>(ElementSize(dtype), device));
+}
+
+void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore store,
+                          core::symbolic::Device device, bool use_mutable_store) {
+  using namespace core::runtime;
+  constexpr auto gpu = core::symbolic::Device::kGPU0;
+  switch (store) {
+  case DeviceValueStore::kStruct:
+  case DeviceValueStore::kRetainedSequence: {
+    RuntimeValue value;
+    value.fields.emplace("nested", RuntimeValue(MakeTestTensor(device)));
+    if (store == DeviceValueStore::kRetainedSequence) {
+      std::vector<RuntimeValue> elements;
+      elements.emplace_back(std::move(value));
+      value = RuntimeValue(std::move(elements)).Retain();
+    }
+    if (use_mutable_store)
+      ctx.values().emplace("out", std::move(value));
+    else
+      ctx.PutValue("out", std::move(value));
+    break;
+  }
+  case DeviceValueStore::kSequence: {
+    Sequence sequence("out", DataType::FLOAT, {});
+    sequence.values.push_back(MakeTestTensor(gpu));
+    sequence.values.push_back(MakeTestTensor(device));
+    if (use_mutable_store)
+      ctx.sequences().emplace("out", std::move(sequence));
+    else
+      ctx.PutSequence("out", std::move(sequence));
+    break;
+  }
+  case DeviceValueStore::kMapKeys:
+  case DeviceValueStore::kMapValues: {
+    Map map("out",
+            MakeTestTensor(store == DeviceValueStore::kMapKeys ? device : gpu, DataType::INT64),
+            MakeTestTensor(store == DeviceValueStore::kMapValues ? device : gpu));
+    if (use_mutable_store)
+      ctx.maps().emplace("out", std::move(map));
+    else
+      ctx.PutMap("out", std::move(map));
+    break;
+  }
+  }
+}
+
+constexpr DeviceValueStore kDeviceValueStores[] = {
+    DeviceValueStore::kStruct,  DeviceValueStore::kRetainedSequence, DeviceValueStore::kSequence,
+    DeviceValueStore::kMapKeys, DeviceValueStore::kMapValues,
+};
+
 } // namespace
 
 TEST(SimpleTensorDevice, OwnsCopiesAndRetainsViewsWithoutHostAccess) {
@@ -1206,6 +1266,15 @@ TEST(SimpleTensorDevice, ValidatesDeviceShapeAndStorageIncludingEmptyTensors) {
   Tensor invalid_clone = Tensor::FromDeviceStorage("empty", DataType::FLOAT, {0},
                                                    std::make_shared<NullDeviceStorage>(0));
   EXPECT_THROW(invalid_clone.ToOwned(), std::invalid_argument);
+}
+
+TEST(SimpleTensorDevice, RejectsPersistentDeviceStorageAndSafelyComparesDeviceViews) {
+  using core::runtime::PersistentTensor;
+  const Tensor device = MakeTestTensor(core::symbolic::Device::kGPU0);
+  const PersistentTensor persistent(Tensor::FromFloat("host", {1}, {1}));
+  EXPECT_THROW(static_cast<void>(PersistentTensor(device.BorrowView())), std::invalid_argument);
+  EXPECT_FALSE(persistent.Matches(device.BorrowView()));
+  EXPECT_TRUE(persistent.Matches(persistent.BorrowView()));
 }
 
 TEST(SimpleTensorDevice, RuntimeAllocatesPublishesAndLogsWithoutHostStaging) {
@@ -1278,33 +1347,84 @@ TEST(SimpleTensorDevice, SessionKeepsIntermediateAndOutputStorageOnDevice) {
   EXPECT_EQ(static_cast<uint8_t *>(output.device_data())[0], 17);
 }
 
-TEST(SimpleTensorDevice, SessionChecksStructuredOutputResidencyWithoutHostMigration) {
+TEST(SimpleTensorDevice, ValidatesContainerResidencyAtPublication) {
   using namespace core::runtime;
-  for (bool on_device : {false, true}) {
-    RuntimeContext ctx(
-        KernelContext(DefaultOpset(18)),
-        RuntimeContextOptions{.device = core::symbolic::Device::kGPU0,
-                              .device_allocator = std::make_shared<TestDeviceAllocator>()});
-    GraphProto graph;
-    graph.add_output()->set_name("out");
-    graph.add_node("Pack", {}, {"out"}, "test.device");
-    ctx.RegisterCustomKernel(
-        "test.device", "Pack", [on_device](const NodeProto &, RuntimeContext &rt) {
-          RuntimeValue value;
-          auto &field = value.fields["nested"];
-          field.kind = RuntimeValue::Kind::kTensor;
-          field.tensor = on_device ? rt.MakeTemporaryTensor(DataType::FLOAT, {1}, 4)
-                                   : Tensor::FromFloat("host", {1}, {1});
-          rt.PutValue("out", std::move(value));
-        });
-    RuntimeSession session(ctx.GetExecutionPlan(graph));
-    if (on_device) {
-      session.Run(ctx);
-      EXPECT_TRUE(ctx.values().at("out").fields.at("nested").tensor.is_device_resident());
-    } else {
-      EXPECT_THROW(session.Run(ctx), std::invalid_argument);
+  using core::symbolic::Device;
+  for (auto store : kDeviceValueStores) {
+    SCOPED_TRACE(static_cast<int>(store));
+    RuntimeContext ctx(RuntimeContextOptions{
+        .device = Device::kGPU0, .device_allocator = std::make_shared<TestDeviceAllocator>()});
+    for (auto device : {Device::kCPU, core::symbolic::MakeGPUDevice(1)}) {
+      SCOPED_TRACE(core::symbolic::DeviceName(device));
+      EXPECT_THROW(PublishTestContainer(ctx, store, device, false), std::invalid_argument);
+      EXPECT_FALSE(ctx.HasValue("out"));
+    }
+    EXPECT_NO_THROW(PublishTestContainer(ctx, store, Device::kGPU0, false));
+    EXPECT_TRUE(ctx.HasValue("out"));
+  }
+}
+
+TEST(SimpleTensorDevice, SessionChecksAllOutputLeavesEvenWithExternalAllocators) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  GraphProto graph;
+  graph.add_output()->set_name("out");
+  graph.add_node("Pack", {}, {"out"}, "test.device");
+  for (bool external_allocators : {false, true}) {
+    SCOPED_TRACE(external_allocators);
+    for (auto store : kDeviceValueStores) {
+      SCOPED_TRACE(static_cast<int>(store));
+      for (auto device : {Device::kCPU, Device::kGPU0, core::symbolic::MakeGPUDevice(1)}) {
+        SCOPED_TRACE(core::symbolic::DeviceName(device));
+        RuntimeContext ctx(
+            KernelContext(DefaultOpset(18)),
+            RuntimeContextOptions{.device = Device::kGPU0,
+                                  .device_allocator = std::make_shared<TestDeviceAllocator>()});
+        ctx.RegisterCustomKernel("test.device", "Pack",
+                                 [store, device](const NodeProto &, RuntimeContext &rt) {
+                                   PublishTestContainer(rt, store, device, true);
+                                 });
+        RuntimeSession session(
+            ctx.GetExecutionPlan(graph),
+            RuntimeSessionOptions{.allow_external_output_allocators = external_allocators});
+        if (device == Device::kGPU0) {
+          EXPECT_NO_THROW(session.Run(ctx));
+          EXPECT_TRUE(ctx.HasValue("out"));
+        } else {
+          EXPECT_THROW(session.Run(ctx), std::invalid_argument);
+        }
+      }
     }
   }
+}
+
+TEST(SimpleTensorDevice, SessionChecksPassThroughOutputsWithoutANode) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  GraphProto graph;
+  graph.add_input()->set_name("out");
+  graph.add_output()->set_name("out");
+  RuntimeContext ctx(RuntimeContextOptions{
+      .device = Device::kGPU0, .device_allocator = std::make_shared<TestDeviceAllocator>()});
+  PublishTestContainer(ctx, DeviceValueStore::kRetainedSequence, Device::kCPU, true);
+  RuntimeSession session(ctx.GetExecutionPlan(graph),
+                         RuntimeSessionOptions{.allow_external_output_allocators = true});
+  EXPECT_THROW(session.Run(ctx), std::invalid_argument);
+}
+
+TEST(SimpleTensorDevice, RunNodeChecksContainerOutputsWrittenThroughMutableStores) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  RuntimeContext ctx(
+      KernelContext(DefaultOpset(18)),
+      RuntimeContextOptions{.device = Device::kGPU0,
+                            .device_allocator = std::make_shared<TestDeviceAllocator>()});
+  ctx.RegisterCustomKernel("test.device", "Pack", [](const NodeProto &, RuntimeContext &rt) {
+    PublishTestContainer(rt, DeviceValueStore::kMapValues, Device::kCPU, true);
+  });
+  GraphProto graph;
+  const NodeProto &node = graph.add_node("Pack", {}, {"out"}, "test.device");
+  EXPECT_THROW(RunNode(node, ctx), std::invalid_argument);
 }
 
 } // namespace Test

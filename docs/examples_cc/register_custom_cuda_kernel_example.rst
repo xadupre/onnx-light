@@ -42,7 +42,9 @@ Pass the allocator in ``RuntimeContextOptions::device_allocator`` together with
 the matching ``device``. ``MakeOutputTensor`` and ``MakeTemporaryTensor`` then
 allocate on that device without creating CPU execution or I/O arenas. Publishing
 a host tensor or a tensor from another device is rejected. Transfers, if needed
-by another application, must be explicit backend operations.
+by another application, must be explicit backend operations. Residency checks
+also cover tensors inside structures, sequences and maps, even when external
+output allocators are allowed.
 
 Owning tensor copies and ``ToOwned()`` perform device-to-device copies.
 ``BorrowView()`` retains the same storage without copying it. Moving a tensor
@@ -55,7 +57,12 @@ can be released safely. An asynchronous backend must provide equivalent stream
 ordering and lifetime guarantees. Existing CPU-only control-flow, serialization
 and host-value inspection do not gain implicit GPU support: unsupported host
 accesses fail. Supporting a graph on a device requires compatible kernels for
-its operators.
+its operators. The append-only ``PersistentTensor`` feedback path is currently
+host-only and rejects device storage.
+
+The Python custom-kernel API in :doc:`../howto/python/use_custom_kernel` uses
+NumPy arrays. It cannot run the equivalent graph without host staging: the
+Python runtime bindings do not yet accept or return device-resident tensors.
 
 Build and run
 -------------

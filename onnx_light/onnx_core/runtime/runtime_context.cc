@@ -392,6 +392,49 @@ void RuntimeContext::ValidateTensorDevice(const Tensor &tensor) const {
   }
 }
 
+void RuntimeContext::ValidateValueDevices(const RuntimeValue &value, size_t depth) const {
+  EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
+                      "RuntimeContext: maximum structured value depth exceeded.");
+  switch (value.kind) {
+  case RuntimeValue::Kind::kTensor:
+    ValidateTensorDevice(value.tensor);
+    break;
+  case RuntimeValue::Kind::kStruct:
+    for (const auto &[name, field] : value.fields)
+      ValidateValueDevices(field, depth + 1);
+    break;
+  case RuntimeValue::Kind::kSequence:
+    for (const RuntimeValue &element : value.elements)
+      ValidateValueDevices(element, depth + 1);
+    break;
+  case RuntimeValue::Kind::kEncoded:
+    break;
+  }
+}
+
+void RuntimeContext::ValidateSequenceDevices(const Sequence &sequence) const {
+  for (const Tensor &tensor : sequence.values)
+    ValidateTensorDevice(tensor);
+}
+
+void RuntimeContext::ValidateMapDevices(const Map &map) const {
+  ValidateTensorDevice(map.keys);
+  ValidateTensorDevice(map.values);
+}
+
+void RuntimeContext::ValidateStoredValueDevices(const std::string &name) const {
+  if (name.empty())
+    return;
+  if (const auto it = tensors_.find(name); it != tensors_.end())
+    ValidateTensorDevice(it->second);
+  if (const auto it = values_.find(name); it != values_.end())
+    ValidateValueDevices(it->second);
+  if (const auto it = sequences_.find(name); it != sequences_.end())
+    ValidateSequenceDevices(it->second);
+  if (const auto it = maps_.find(name); it != maps_.end())
+    ValidateMapDevices(it->second);
+}
+
 void RuntimeContext::set_kernel_usage_enabled(bool enabled) {
   const std::lock_guard<std::mutex> lock(kernel_usage_->mutex);
   kernel_usage_->enabled.store(enabled, std::memory_order_relaxed);
@@ -508,9 +551,26 @@ void RuntimeContext::PutValue(std::string name, RuntimeValue value, RuntimeEvent
   if (value.kind == RuntimeValue::Kind::kTensor) {
     Put(name, std::move(value.tensor), kind);
   } else {
+    if (symbolic::IsGPU(device_))
+      ValidateValueDevices(value);
     Remove(name);
     values_.emplace(std::move(name), std::move(value));
   }
+}
+
+void RuntimeContext::PutSequence(const std::string &name, Sequence sequence) {
+  if (symbolic::IsGPU(device_))
+    ValidateSequenceDevices(sequence);
+  sequence.name = name;
+  sequences_[name] = std::move(sequence);
+}
+
+void RuntimeContext::PutMap(std::string name, Map map) {
+  if (symbolic::IsGPU(device_))
+    ValidateMapDevices(map);
+  map.name = name;
+  Remove(name);
+  maps_[name] = std::move(map);
 }
 
 bool RuntimeContext::Remove(const std::string &value_name) {

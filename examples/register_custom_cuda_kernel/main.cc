@@ -10,15 +10,15 @@
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_proto/onnx.h"
 
-#include <cmath>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace rt = ONNX_LIGHT_NAMESPACE::core::runtime;
 namespace sym = ONNX_LIGHT_NAMESPACE::core::symbolic;
@@ -26,6 +26,57 @@ using ONNX_LIGHT_NAMESPACE::GraphProto;
 using ONNX_LIGHT_NAMESPACE::NodeProto;
 
 namespace {
+
+struct AllocationStats {
+  std::size_t live = 0;
+  std::size_t peak = 0;
+};
+
+class CudaStorage : public rt::DeviceStorage {
+public:
+  CudaStorage(std::size_t bytes, std::shared_ptr<AllocationStats> stats)
+      : bytes_(bytes), stats_(std::move(stats)), data_(nullptr) {
+    if (bytes_ > std::numeric_limits<std::size_t>::max() - stats_->live)
+      throw std::overflow_error("CUDA live allocation size overflow.");
+    data_ = example::AllocateCuda(0, bytes);
+    stats_->live += bytes_;
+    stats_->peak = std::max(stats_->peak, stats_->live);
+  }
+
+  ~CudaStorage() override {
+    example::FreeCuda(0, data_);
+    stats_->live -= bytes_;
+  }
+
+  CudaStorage(const CudaStorage &) = delete;
+  CudaStorage &operator=(const CudaStorage &) = delete;
+  sym::Device device() const noexcept override { return sym::Device::kGPU0; }
+  void *data() const noexcept override { return data_; }
+  std::size_t size_bytes() const noexcept override { return bytes_; }
+  std::shared_ptr<rt::DeviceStorage> Clone() const override {
+    auto storage = std::make_shared<CudaStorage>(bytes_, stats_);
+    example::CopyCuda(0, storage->data(), data_, bytes_);
+    return storage;
+  }
+
+private:
+  std::size_t bytes_;
+  std::shared_ptr<AllocationStats> stats_;
+  void *data_;
+};
+
+class CudaAllocator : public rt::DeviceAllocator {
+public:
+  sym::Device device() const noexcept override { return sym::Device::kGPU0; }
+  std::shared_ptr<rt::DeviceStorage> Allocate(std::size_t bytes) override {
+    return std::make_shared<CudaStorage>(bytes, stats_);
+  }
+  std::size_t TotalAllocatedSize() const noexcept override { return stats_->live; }
+  std::size_t PeakAllocatedSize() const noexcept override { return stats_->peak; }
+
+private:
+  std::shared_ptr<AllocationStats> stats_ = std::make_shared<AllocationStats>();
+};
 
 class CudaAbsKernel : public rt::KernelBase {
 public:
@@ -42,7 +93,10 @@ public:
     rt::RequireInputCount(node, 1);
     rt::RequireOutputCount(node, 1);
     const rt::Tensor &input = rt::GetInput(node, 0, ctx);
-    const float *source = input.AsFloat();
+    if (!input.is_device_resident() || input.device() != ctx.device() ||
+        input.data_type != rt::DataType::FLOAT)
+      throw std::invalid_argument("CudaAbsKernel requires a FLOAT tensor on the selected GPU.");
+    const auto *source = static_cast<const float *>(input.device_data());
     const int64_t count = input.shape.product(0, input.shape.size(), "CUDA Abs input");
     const std::size_t bytes = rt::PackedByteSize(input.data_type, count);
     if (input.size_bytes() != bytes) {
@@ -51,7 +105,9 @@ public:
 
     rt::Tensor output = ctx.MakeOutputTensor(0, input.data_type, input.shape, bytes);
     if (bytes != 0) {
-      example::RunCudaAbs(sym::GPUIndex(ctx.device()), source, output.AsFloat(), bytes);
+      example::RunCudaAbs(sym::GPUIndex(ctx.device()), source,
+                          static_cast<float *>(output.device_data()),
+                          static_cast<std::size_t>(count));
       ++launch_count_;
     }
     rt::SetOutput(node, 0, std::move(output), ctx);
@@ -66,29 +122,24 @@ GraphProto MakeAbsGraph() {
   graph.set_name("cuda_abs");
   graph.add_input()->set_name("x");
   graph.add_output()->set_name("y");
-  NodeProto &node = *graph.add_node();
-  node.set_op_type("Abs");
-  node.add_input("x");
-  node.add_output("y");
+  graph.add_node("Abs", {"x"}, {"intermediate"});
+  graph.add_node("Abs", {"intermediate"}, {"y"});
   return graph;
 }
 
-void RunAndCheckAbs(rt::RuntimeSession &session, rt::RuntimeContext &ctx,
-                    const std::vector<float> &values) {
-  const rt::Shape shape{static_cast<int64_t>(values.size())};
-  ctx.Put("x", rt::Tensor::FromFloat("x", shape, values));
+void RunAndCheckAbs(rt::RuntimeSession &session, rt::RuntimeContext &ctx, std::size_t count) {
+  const rt::Shape shape{static_cast<int64_t>(count)};
+  rt::Tensor input = ctx.MakeTemporaryTensor(rt::DataType::FLOAT, shape, count * sizeof(float));
+  example::InitializeCuda(0, static_cast<float *>(input.device_data()), count);
+  ctx.Put("x", std::move(input));
   session.Run(ctx);
 
   const rt::Tensor &output = ctx.Get("y");
-  if (output.shape != shape || output.size_bytes() != values.size() * sizeof(float)) {
+  if (output.shape != shape || output.size_bytes() != count * sizeof(float) ||
+      output.device() != ctx.device()) {
     throw std::runtime_error("Unexpected CUDA Abs output shape or size.");
   }
-  const float *result = output.AsFloat();
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    if (result[i] != std::fabs(values[i]) || std::signbit(result[i])) {
-      throw std::runtime_error("Incorrect CUDA Abs output at index " + std::to_string(i) + ".");
-    }
-  }
+  example::VerifyCuda(0, static_cast<const float *>(output.device_data()), count);
 }
 
 } // namespace
@@ -99,8 +150,11 @@ int main() {
     const auto device = sym::Device::kGPU0;
     const GraphProto graph = MakeAbsGraph();
     std::size_t launch_count = 0;
+    auto allocator = std::make_shared<CudaAllocator>();
     rt::RuntimeContext ctx(rt::KernelContext(rt::DefaultOpset(18)),
-                           rt::RuntimeContextOptions{.device = device});
+                           rt::RuntimeContextOptions{.events_enabled = true,
+                                                     .device = device,
+                                                     .device_allocator = allocator});
     ctx.RegisterKernelFn("", "Abs", device,
                          [&launch_count](const NodeProto &node, rt::RuntimeContext &,
                                          const rt::KernelContext &kernel_context) {
@@ -109,14 +163,22 @@ int main() {
                          });
     rt::RuntimeSession session(ctx.GetExecutionPlan(graph));
 
-    RunAndCheckAbs(session, ctx, {-1.0f, 2.0f, -3.5f, -0.0f});
-    RunAndCheckAbs(session, ctx, std::vector<float>(32769, -2.0f));
-    RunAndCheckAbs(session, ctx, {});
-    if (launch_count != 2) {
-      throw std::runtime_error("Expected two successful CUDA launches and none for empty input.");
+    RunAndCheckAbs(session, ctx, 4);
+    RunAndCheckAbs(session, ctx, 32769);
+    rt::Tensor retained_output = ctx.Get("y").ToOwned();
+    RunAndCheckAbs(session, ctx, 0);
+    if (launch_count != 4) {
+      throw std::runtime_error("Expected four CUDA launches and none for empty inputs.");
     }
 
-    std::cout << "PASS: " << CudaAbsKernel::name << " produced the expected results.\n";
+    ctx.Clear();
+    if (!retained_output.is_device_resident())
+      throw std::runtime_error("Device output lost its storage.");
+    example::VerifyCuda(0, static_cast<const float *>(retained_output.device_data()), 32769);
+    if (allocator->TotalAllocatedSize() != retained_output.size_bytes())
+      throw std::runtime_error("CUDA storage was not released after clearing the context.");
+    std::cout << "PASS: " << CudaAbsKernel::name
+              << " kept inputs, intermediates and outputs in VRAM without host transfers.\n";
     return 0;
   } catch (const std::runtime_error &error) {
     std::cerr << "ERROR: " << error.what() << '\n';

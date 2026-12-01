@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -22,44 +21,97 @@ void CheckCuda(cudaError_t status, const char *operation) {
   }
 }
 
-struct DeviceFree {
-  void operator()(float *data) const noexcept {
-    const cudaError_t status = cudaFree(data);
-    if (status != cudaSuccess) {
-      std::fprintf(stderr, "cudaFree: %s\n", cudaGetErrorString(status));
-    }
-  }
-};
+unsigned int Blocks(std::size_t count) {
+  return static_cast<unsigned int>(std::min(count / 256 + (count % 256 != 0), std::size_t{128}));
+}
 
-__global__ void AbsInPlace(float *data, std::size_t count) {
+__device__ float InputValue(std::size_t index) {
+  switch (index % 4) {
+  case 0:
+    return -1.0f;
+  case 1:
+    return 2.0f;
+  case 2:
+    return -3.5f;
+  default:
+    return -0.0f;
+  }
+}
+
+__global__ void Abs(const float *input, float *output, std::size_t count) {
   const std::size_t stride = blockDim.x * gridDim.x;
   for (std::size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < count; i += stride) {
-    data[i] = fabsf(data[i]);
+    output[i] = fabsf(input[i]);
+  }
+}
+
+__global__ void Initialize(float *data, std::size_t count) {
+  const std::size_t stride = blockDim.x * gridDim.x;
+  for (std::size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < count; i += stride) {
+    data[i] = InputValue(i);
+  }
+}
+
+__global__ void Verify(const float *data, std::size_t count) {
+  const std::size_t stride = blockDim.x * gridDim.x;
+  for (std::size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < count; i += stride) {
+    if (data[i] != fabsf(InputValue(i)) || signbit(data[i]))
+      __trap();
   }
 }
 
 } // namespace
 
-void RunCudaAbs(int device_index, const float *input, float *output, std::size_t bytes) {
+void *AllocateCuda(int device_index, std::size_t bytes) {
   CheckCuda(cudaSetDevice(device_index), "cudaSetDevice");
+  void *data = nullptr;
+  if (bytes != 0)
+    CheckCuda(cudaMalloc(&data, bytes), "cudaMalloc");
+  return data;
+}
 
-  float *data = nullptr;
-  CheckCuda(cudaMalloc(&data, bytes), "cudaMalloc");
-  const std::unique_ptr<float, DeviceFree> device_data(data);
-  CheckCuda(cudaMemcpy(device_data.get(), input, bytes, cudaMemcpyHostToDevice),
-            "cudaMemcpy host to device");
+void FreeCuda(int device_index, void *data) noexcept {
+  if (data == nullptr)
+    return;
+  cudaError_t status = cudaSetDevice(device_index);
+  if (status == cudaSuccess)
+    status = cudaFree(data);
+  if (status != cudaSuccess)
+    std::fprintf(stderr, "FreeCuda: %s\n", cudaGetErrorString(status));
+}
 
-  constexpr unsigned int threads = 256;
-  constexpr std::size_t max_blocks = 128;
-  const std::size_t count = bytes / sizeof(float);
-  const auto blocks =
-      static_cast<unsigned int>(std::min((count + threads - 1) / threads, max_blocks));
-  AbsInPlace<<<blocks, threads>>>(device_data.get(), count);
-  CheckCuda(cudaGetLastError(), "launch AbsInPlace");
+void CopyCuda(int device_index, void *output, const void *input, std::size_t bytes) {
+  CheckCuda(cudaSetDevice(device_index), "cudaSetDevice");
+  if (bytes != 0)
+    CheckCuda(cudaMemcpy(output, input, bytes, cudaMemcpyDeviceToDevice), "copy device to device");
+}
 
-  // The blocking copy also waits for the kernel before the host tensor is published.
-  CheckCuda(cudaMemcpy(output, device_data.get(), bytes, cudaMemcpyDeviceToHost),
-            "cudaMemcpy device to host");
+void InitializeCuda(int device_index, float *data, std::size_t count) {
+  CheckCuda(cudaSetDevice(device_index), "cudaSetDevice");
+  if (count == 0)
+    return;
+  Initialize<<<Blocks(count), 256>>>(data, count);
+  CheckCuda(cudaGetLastError(), "launch Initialize");
+  CheckCuda(cudaDeviceSynchronize(), "initialize device tensor");
+}
+
+void VerifyCuda(int device_index, const float *data, std::size_t count) {
+  CheckCuda(cudaSetDevice(device_index), "cudaSetDevice");
+  if (count == 0)
+    return;
+  // A mismatch traps on the GPU; only the CUDA status returns to the host.
+  Verify<<<Blocks(count), 256>>>(data, count);
+  CheckCuda(cudaGetLastError(), "launch Verify");
+  CheckCuda(cudaDeviceSynchronize(), "verify device tensor");
+}
+
+void RunCudaAbs(int device_index, const float *input, float *output, std::size_t count) {
+  CheckCuda(cudaSetDevice(device_index), "cudaSetDevice");
+  if (count == 0)
+    return;
+  Abs<<<Blocks(count), 256>>>(input, output, count);
+  CheckCuda(cudaGetLastError(), "launch Abs");
+  CheckCuda(cudaDeviceSynchronize(), "execute Abs");
 }
 
 } // namespace example

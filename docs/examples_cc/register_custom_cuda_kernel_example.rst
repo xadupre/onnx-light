@@ -5,7 +5,7 @@ Standalone C++ example: register a custom CUDA kernel
 
 The project ``examples/register_custom_cuda_kernel``
 (`view on GitHub <https://github.com/xadupre/onnx-light/tree/main/examples/register_custom_cuda_kernel>`_)
-runs a one-node ONNX graph, ``y = Abs(x)``, with a custom CUDA implementation
+runs a two-node ONNX graph, ``y = Abs(Abs(x))``, with a custom CUDA implementation
 of ``Abs`` for ``FLOAT`` tensors.
 
 ``main.cc`` registers a :cpp:class:`onnx_light::core::runtime::KernelBase`
@@ -14,10 +14,48 @@ configured for ``GPU0``. The factory supplies the kernel to
 :cpp:class:`onnx_light::core::runtime::RuntimeSession`. The GPU registration is
 separate from the built-in CPU ``Abs``; there is no CPU fallback.
 
-The runtime tensors remain in host memory. The custom kernel in ``cuda_abs.cu``
-copies the input to device memory, launches a CUDA kernel, then copies the
-result back into the runtime's output tensor. This example does not add
-GPU-resident tensors or transparent device transfers to the runtime.
+Inputs, intermediates and outputs are native runtime ``Tensor`` objects whose
+payloads stay in VRAM. Input initialization and result verification also execute
+on the GPU. There are no host-to-device or device-to-host copies, including in
+the test. Only shape/type metadata and CUDA completion/error statuses live on
+the host.
+
+Device storage in the runtime
+-----------------------------
+
+The core has no CUDA dependency. It provides two extension interfaces in
+``onnx_core/runtime/memory/simple_tensor.h``:
+
+* ``DeviceStorage`` owns an allocation, reports its physical device, pointer and
+  size, and implements ``Clone`` as a device-to-device deep copy.
+* ``DeviceAllocator`` allocates these storage objects and reports live and peak
+  device memory. The example implements both interfaces with CUDA.
+
+``Tensor::FromDeviceStorage`` adopts storage with a shared lifetime and validates
+the dtype, shape, device and byte count. ``Tensor::device_data()`` explicitly
+exposes the opaque device pointer to a backend; ``bytes()``, ``mutable_bytes()``
+and typed host accessors such as ``AsFloat()`` reject device tensors instead of
+dereferencing VRAM or silently copying it. ``Tensor::device()`` reports physical
+residency, not merely the selected kernel's dispatch device.
+
+Pass the allocator in ``RuntimeContextOptions::device_allocator`` together with
+the matching ``device``. ``MakeOutputTensor`` and ``MakeTemporaryTensor`` then
+allocate on that device without creating CPU execution or I/O arenas. Publishing
+a host tensor or a tensor from another device is rejected. Transfers, if needed
+by another application, must be explicit backend operations.
+
+Owning tensor copies and ``ToOwned()`` perform device-to-device copies.
+``BorrowView()`` retains the same storage without copying it. Moving a tensor
+transfers ownership; outputs can outlive the context and allocator object because
+the storage owns its allocation. Profiling records the device and memory counters
+but never reads device tensor values.
+
+The example's backend synchronizes each operation before returning, so buffers
+can be released safely. An asynchronous backend must provide equivalent stream
+ordering and lifetime guarantees. Existing CPU-only control-flow, serialization
+and host-value inspection do not gain implicit GPU support: unsupported host
+accesses fail. Supporting a graph on a device requires compatible kernels for
+its operators.
 
 Build and run
 -------------
@@ -50,6 +88,7 @@ Build and test the standalone example on the GPU:
 Set ``CMAKE_CUDA_ARCHITECTURES`` to the target GPU's compute capability
 (for example, ``86``) instead of ``native`` to build for a different GPU.
 The test itself needs a GPU. It verifies the results for small, multi-block,
-and empty tensors and checks that only the non-empty inputs launch the kernel.
+and empty tensors, checks that only non-empty inputs launch kernels, and checks
+that a deep-copied output remains in VRAM and valid after clearing the context.
 
 For the CPU counterpart, see :ref:`l-cpp-register-custom-kernel-example`.

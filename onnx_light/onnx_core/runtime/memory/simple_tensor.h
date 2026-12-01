@@ -5,6 +5,7 @@
 #pragma once
 
 #include "onnx.h"
+#include "onnx_core/symbolic/sym_tensor.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -438,6 +439,34 @@ class RawBufferAllocator;
 class IOLease;
 
 /**
+ * Owns device-resident bytes without exposing them as host memory.
+ *
+ * Implementations release their allocation on destruction. Clone performs a
+ * deep copy on the same device, without staging through host memory. Operations
+ * must finish before returning, or provide backend-managed stream ordering and
+ * lifetime guarantees for every subsequent use of their buffers. The pointer,
+ * device and size must remain stable for the storage object's lifetime.
+ */
+class DeviceStorage {
+public:
+  virtual ~DeviceStorage() = default;
+  virtual symbolic::Device device() const noexcept = 0;
+  virtual void *data() const noexcept = 0;
+  virtual size_t size_bytes() const noexcept = 0;
+  virtual std::shared_ptr<DeviceStorage> Clone() const = 0;
+};
+
+/** Allocates independently owned storage on one non-CPU device. */
+class DeviceAllocator {
+public:
+  virtual ~DeviceAllocator() = default;
+  virtual symbolic::Device device() const noexcept = 0;
+  virtual std::shared_ptr<DeviceStorage> Allocate(size_t bytes) = 0;
+  virtual size_t TotalAllocatedSize() const noexcept = 0;
+  virtual size_t PeakAllocatedSize() const noexcept = 0;
+};
+
+/**
  * Owns one allocator-backed raw buffer and returns it exactly once.
  *
  * The handle is move-only. Moving it transfers ownership without moving or
@@ -520,8 +549,8 @@ private:
  *
  * This struct is intentionally distinct from ``TensorProto``: it carries no
  * protobuf wire dependency, owns its bytes in row-major little-endian layout,
- * and is meant to be consumed directly by a runtime exercising a single
- * backend test node case.
+ * and is meant to be consumed directly by runtime kernels. Host buffers and
+ * explicitly adopted device storage have distinct access paths.
  */
 struct Tensor {
   /// Optional name of the tensor (input/output name in the test model).
@@ -560,6 +589,23 @@ struct Tensor {
     return tensor;
   }
 
+  /// Adopts device storage, validating its device, shape, dtype and byte size.
+  static Tensor FromDeviceStorage(std::string name, int32_t data_type, Shape shape,
+                                  std::shared_ptr<DeviceStorage> storage);
+
+  /// Returns the physical storage device, independently of the dispatch device.
+  symbolic::Device device() const noexcept {
+    return device_storage_ ? device_storage_->device() : symbolic::Device::kCPU;
+  }
+
+  bool is_device_resident() const noexcept { return device_storage_ != nullptr; }
+
+  /// Returns an opaque device pointer that must never be dereferenced on the host.
+  void *device_data() const {
+    EXT_ENFORCE_INVALID(device_storage_ != nullptr, "Tensor: no device storage.");
+    return device_storage_->data();
+  }
+
   ~Tensor() = default;
 
   /// Deep-copies ``other``. When ``other`` is allocator-backed
@@ -567,7 +613,8 @@ struct Tensor {
   /// allocator and the bytes are duplicated, so the copy never aliases
   /// ``other``'s allocation — the two tensors can be freed independently
   /// without a double free. Borrowed (non-owning) views are copied by
-  /// reference, as before.
+  /// reference, as before. Owned device storage is cloned on the same device;
+  /// explicit device BorrowView copies retain their shared storage instead.
   Tensor(const Tensor &other);
   Tensor &operator=(const Tensor &other);
 
@@ -624,7 +671,8 @@ struct Tensor {
 
   /// Returns a pointer to the raw element bytes.
   /// Works for both owned (``data``) and borrowed (non-owning view) tensors.
-  const uint8_t *bytes() const noexcept {
+  const uint8_t *bytes() const {
+    EXT_ENFORCE_INVALID(!device_storage_, "Tensor::bytes: device memory is not host-accessible.");
     if (allocation_) {
       return allocation_.buffer()->data();
     }
@@ -636,7 +684,9 @@ struct Tensor {
   /// tensors the underlying storage may be read-only; callers must not write
   /// through the returned pointer when the tensor was created via
   /// :cpp:func:`Borrow` with an immutable backing buffer.
-  uint8_t *mutable_bytes() noexcept {
+  uint8_t *mutable_bytes() {
+    EXT_ENFORCE_INVALID(!device_storage_,
+                        "Tensor::mutable_bytes: device memory is not host-accessible.");
     if (allocation_) {
       return allocation_.buffer()->data();
     }
@@ -648,6 +698,8 @@ struct Tensor {
   /// Returns the total number of raw element bytes.
   /// Works for both owned and borrowed tensors.
   size_t size_bytes() const noexcept {
+    if (device_storage_)
+      return device_storage_->size_bytes();
     if (allocation_) {
       return allocation_.logical_size();
     }
@@ -657,6 +709,8 @@ struct Tensor {
   /// Marks the tensor storage as allocator-backed.
   /// Callers must release/clear any existing allocation first.
   void SetAllocation(RawBufferAllocator *allocator_owner, RawBuffer *allocation) {
+    EXT_ENFORCE_INVALID(!device_storage_,
+                        "Tensor::SetAllocation: cannot replace device storage with host storage.");
     EXT_ENFORCE(!allocation_, "Tensor::SetAllocation: allocation is already set.");
     EXT_ENFORCE(allocator_owner != nullptr,
                 "Tensor::SetAllocation: allocator owner must not be null.");
@@ -689,7 +743,8 @@ struct Tensor {
   bool is_initializer_view() const noexcept { return initializer_view_; }
 
   /// Creates an immutable-storage view whose metadata is independent while its
-  /// payload aliases this tensor. This tensor must outlive the returned view.
+  /// payload aliases this tensor. Device views retain their storage; host views
+  /// without an owner token require this tensor to outlive the returned view.
   Tensor BorrowView() const;
 
   /**
@@ -709,7 +764,8 @@ struct Tensor {
   /// borrowed view (see :cpp:func:`is_borrowed`) from its backing buffer — for
   /// example a graph output that borrows into a ``TensorProto``'s ``raw_data``
   /// — so it stays valid once that buffer is released. Allocator-backed and
-  /// already-owned tensors are copied inline as well.
+  /// already-owned host tensors are copied inline as well. Device tensors are
+  /// deep-copied on their original device, never transferred to the host.
   Tensor ToOwned() const;
 
   RawBuffer *allocation() const {
@@ -840,6 +896,8 @@ struct Tensor {
   std::vector<std::string> &AsStrings();
 
 private:
+  std::shared_ptr<DeviceStorage> device_storage_;
+  bool device_view_ = false;
   /// Move-only ownership of allocator-backed bytes.
   AllocationHandle allocation_;
   /// Non-null only for borrowed (non-owning) tensors created via

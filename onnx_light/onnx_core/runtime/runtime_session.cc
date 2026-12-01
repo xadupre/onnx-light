@@ -930,8 +930,18 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
       const auto migrate = [&](auto &&self, RuntimeValue &item, size_t depth) -> void {
         EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                             "RuntimeSession: maximum structured output depth exceeded.");
-        if (item.kind == RuntimeValue::Kind::kTensor && expected != nullptr) {
+        if (item.kind == RuntimeValue::Kind::kTensor) {
           Tensor &tensor = item.tensor;
+          if (tensor.is_device_resident()) {
+            EXT_ENFORCE_INVALID(tensor.device() == rt.device(),
+                                "RuntimeSession: structured output is on a different device.");
+            return;
+          }
+          EXT_ENFORCE_INVALID(
+              !rt.device_allocator(),
+              "RuntimeSession: host structured outputs require an explicit transfer.");
+          if (expected == nullptr)
+            return;
           if ((!retained_output || rt.OwnsExecutionAllocation(tensor)) && tensor.size_bytes() > 0 &&
               tensor.data_type != DataType::STRING && tensor.borrowed_owner().use_count() == 0 &&
               (!tensor.has_allocation() || tensor.allocation_owner() != expected)) {
@@ -956,12 +966,12 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
     }
     if (!rt.Has(name))
       continue;
-    if (expected == nullptr) {
+    Tensor &output = rt.Get(name);
+    if (output.is_device_resident() || expected == nullptr) {
       continue;
     }
     const char *expected_name =
         slot_to_io ? "the session's I/O allocator" : "the session's execution allocator";
-    Tensor &output = rt.Get(name);
     if ((!retained_output || rt.OwnsExecutionAllocation(output)) && output.size_bytes() > 0 &&
         static_cast<DataType>(output.data_type) != DataType::STRING &&
         output.borrowed_owner().use_count() == 0 &&
@@ -1147,7 +1157,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       // kernel's zero-copy MakeOutputTensor call allocate the final result
       // directly from the I/O arena, with no promotion copy afterwards.
       const bool routed_to_io = session_io_allocator_ != nullptr && ProducesDeclaredOutput(node);
-      rt.SetActiveAllocator(routed_to_io ? session_io_allocator_ : session_allocator_);
+      if (!rt.device_allocator())
+        rt.SetActiveAllocator(routed_to_io ? session_io_allocator_ : session_allocator_);
 
       // Record the per-output-slot allocation roles so a slot-aware kernel can
       // materialize each output directly in its final arena (a declared graph

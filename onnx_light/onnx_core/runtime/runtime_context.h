@@ -354,9 +354,8 @@ struct RuntimeEvent {
   /// position (``>= 0``) of the producing / dispatched node in its graph (or
   /// function / subgraph) node list. ``-1`` when no producing node is known.
   int64_t node_index = -1;
-  /// Device the tensor lives on at the moment of the event: ``-1`` for the
-  /// CPU and ``0``–``8192`` for a GPU device index. The CPU reference runtime
-  /// always reports ``-1``.
+  /// Physical tensor device: ``-1`` for host storage, otherwise its GPU index.
+  /// Device tensor events omit payload values rather than copying them to host.
   int32_t device = -1;
   /// Index of the control-flow node in the **parent** graph whose attribute
   /// subgraph produced this event. ``-1`` for events from the top-level graph.
@@ -428,8 +427,7 @@ struct RuntimeContextOptions {
   bool events_enabled = false;
   int verbose = 0;
   bool release_intermediates = false;
-  /// Logical device the graph is evaluated on. The C++ reference runtime
-  /// only ships CPU kernels, so the meaningful values are
+  /// Logical device the graph is evaluated on. The built-in kernels support
   /// :cpp:enumerator:`symbolic::Device::kUndefined` (the default) and
   /// :cpp:enumerator:`symbolic::Device::kCPU`, which both select the plain
   /// host dispatch entry. Any other device selects the device-qualified
@@ -439,6 +437,9 @@ struct RuntimeContextOptions {
   /// Non-owning CPU executor installed when the context is constructed.
   /// The caller must keep its lease alive for the context lifetime.
   CpuExecutor *cpu_executor = nullptr;
+  /// Optional device allocator for resident tensor outputs and temporaries.
+  /// It must match device. No implicit host/device transfers are performed.
+  std::shared_ptr<DeviceAllocator> device_allocator = {};
 };
 
 /**
@@ -741,6 +742,8 @@ public:
   /// slot may keep using the free ``MakeOutputTensor(dtype, shape, bytes,
   /// allocator)`` overload with :cpp:func:`allocator`.
   Tensor MakeOutputTensor(int slot, int32_t data_type, const Shape &shape, size_t n_bytes) {
+    if (device_allocator_)
+      return MakeDeviceTensor(data_type, shape, n_bytes);
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
                                                                  AllocatorForOutput(slot));
   }
@@ -779,12 +782,20 @@ public:
   /// ``MakeOutputTensor(dtype, shape, bytes, allocator())`` would pin it in the
   /// I/O arena for the duration of that node. When no execution allocator was
   /// supplied at construction time the tensor owns its bytes inline.
+  /// With device_allocator configured, storage is allocated on its device instead.
   ///
   /// @returns A tensor of the requested type and shape whose storage is owned by
   ///          the execution arena (or inline when no execution allocator exists).
   Tensor MakeTemporaryTensor(int32_t data_type, const Shape &shape, size_t n_bytes) {
+    if (device_allocator_)
+      return MakeDeviceTensor(data_type, shape, n_bytes);
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
                                                                  allocator_);
+  }
+
+  /// Returns the configured allocator without transferring tensor payloads.
+  const std::shared_ptr<DeviceAllocator> &device_allocator() const noexcept {
+    return device_allocator_;
   }
 
   /// Logical device the graph is evaluated on (see
@@ -1174,6 +1185,9 @@ public:
   }
 
 private:
+  Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
+  void ValidateTensorDevice(const Tensor &tensor) const;
+  std::shared_ptr<DeviceAllocator> device_allocator_;
   friend class RuntimeSession;
   size_t persistent_tensor_initial_capacity_ = 0;
   const GraphProto *persistent_graph_ = nullptr;

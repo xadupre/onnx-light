@@ -23,7 +23,7 @@ class TestReleaseCppWorkflow(unittest.TestCase):
         self.assertIn("if: ${{ github.event_name == 'release' }}", self.publish_job)
         self.assertIn("contents: write", self.publish_job)
         self.assertIn(
-            "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7",
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8",
             self.publish_job,
         )
         self.assertIn('gh release upload "$TAG" release-artifacts/*', self.publish_job)

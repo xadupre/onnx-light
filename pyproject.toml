@@ -23,11 +23,11 @@ onnx-light = "onnx_light.__main__:main"
 style = [
     "black==26.10.1",
     "clang-format==23.1.5",
-    "ruff==0.17.4",
+    "ruff==0.17.6",
 ]
 typing = [
     "mypy==2.4.1",
-    "pyrefly==1.4.1",
+    "pyrefly==1.5.0",
 ]
 dev = [
     "onnx-light[style]",

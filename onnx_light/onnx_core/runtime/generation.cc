@@ -820,6 +820,12 @@ struct GenerationExecution {
   RawBufferAllocator *io_allocator = nullptr;
 };
 
+bool CanReuseGenerationSessions(const GenerationExecution &state) {
+  return !state.failed &&
+         (state.step == 0 || (state.execution_allocator == state.context.execution_allocator() &&
+                              state.io_allocator == state.context.io_allocator()));
+}
+
 Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &options);
 
 } // namespace
@@ -830,12 +836,14 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
                            const RuntimeValueMap &embedding_feeds, const GenerationOptions &options,
                            RuntimeSessionOptions session_options,
                            const RuntimeValueMap &unscoped_feeds,
-                           std::unique_ptr<GenerationExecution> *retained = nullptr);
+                           std::unique_ptr<GenerationExecution> *retained = nullptr,
+                           GenerationExecution *reusable = nullptr, bool prepare_only = false);
 
 static Tensor GeneratePipeline(const GenerationPipelineView &pipeline, RuntimeContext &context,
                                const RuntimeValueMap &feeds, const GenerationOptions &options,
                                RuntimeSessionOptions session_options,
-                               std::unique_ptr<GenerationExecution> *retained = nullptr) {
+                               std::unique_ptr<GenerationExecution> *retained = nullptr,
+                               GenerationExecution *reusable = nullptr, bool prepare_only = false) {
   if (retained && *retained)
     return ContinueGeneration(**retained, options);
   EXT_ENFORCE_INVALID(pipeline.prefill != nullptr, "Generate: prefill model is required.");
@@ -851,7 +859,7 @@ static Tensor GeneratePipeline(const GenerationPipelineView &pipeline, RuntimeCo
                         "Generate: unknown feed '", name, "'.");
   }
   return GenerateImpl(pipeline, context, prefill_feeds, decode_feeds, embedding_feeds, options,
-                      std::move(session_options), feeds, retained);
+                      std::move(session_options), feeds, retained, reusable, prepare_only);
 }
 
 void PrepareGenerationModel(ModelProto &model, const std::string &logits_name) {
@@ -1121,7 +1129,8 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
                            const RuntimeValueMap &embedding_feeds, const GenerationOptions &options,
                            RuntimeSessionOptions session_options,
                            const RuntimeValueMap &unscoped_feeds,
-                           std::unique_ptr<GenerationExecution> *retained) {
+                           std::unique_ptr<GenerationExecution> *retained,
+                           GenerationExecution *reusable, bool prepare_only) {
   EXT_ENFORCE_INVALID(pipeline.prefill != nullptr, "Generate: prefill model is required.");
   const ModelProto &model = *pipeline.prefill;
   const bool split = pipeline.decode != nullptr;
@@ -1390,9 +1399,12 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
       }
     }
   }
-  if (options.max_new_tokens == 0)
+  if (options.max_new_tokens == 0 && !prepare_only)
     return Tensor::From<int64_t>(options.input_ids_name, prompt.shape, tokens);
 
+  // New requests must seed their own initializers, not treat a previous request's
+  // remaining tensors as caller overrides that disable immutable preparations.
+  context.ResetInvocation();
   if (embedded) {
     EXT_ENFORCE_INVALID(context.cpu_executor() != nullptr,
                         "Generate: a context with a CPU executor is required for split models.");
@@ -1423,9 +1435,13 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
   RuntimeValueMap decode_current;
   for (const auto &[name, value] : decode_feeds)
     decode_current.emplace(name, value.BorrowView());
+  if (reusable && !CanReuseGenerationSessions(*reusable))
+    reusable = nullptr;
   std::unique_ptr<RuntimeSession> embedding_session;
   if (embedded) {
-    embedding_session = std::make_unique<RuntimeSession>(*pipeline.embedding, session_options);
+    embedding_session = reusable ? std::move(reusable->embedding_session) : nullptr;
+    if (!embedding_session)
+      embedding_session = std::make_unique<RuntimeSession>(*pipeline.embedding, session_options);
   }
   RuntimeValueMap initial;
   if (persistent) {
@@ -1448,8 +1464,13 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
       decode_current.erase(name);
     }
   }
-  auto session = std::make_unique<RuntimeSession>(model, std::move(initial), session_options);
-  std::unique_ptr<RuntimeSession> decode_session;
+  auto session = reusable ? std::move(reusable->session) : nullptr;
+  if (session) {
+    if (persistent)
+      session->persistent_state().Reset(std::move(initial));
+  } else
+    session = std::make_unique<RuntimeSession>(model, std::move(initial), session_options);
+  auto decode_session = reusable ? std::move(reusable->decode_session) : nullptr;
   std::mt19937_64 random(options.seed ? *options.seed : std::random_device{}());
   std::vector<bool> finished(static_cast<size_t>(batch), false);
   std::vector<int64_t> next(static_cast<size_t>(batch));
@@ -1496,6 +1517,17 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
                                                                 std::move(next),
                                                                 std::move(next_positions),
                                                                 std::move(next_mask)});
+  if (prepare_only) {
+    EXT_ENFORCE_INVALID(retained != nullptr,
+                        "GenerationState: preparation requires retained state.");
+    if (state->embedding_session) {
+      state->embedding_session->Prepare(context);
+      context.ResetInvocation();
+    }
+    state->session->Prepare(context);
+    *retained = std::move(state);
+    return Tensor::From<int64_t>(options.input_ids_name, prompt.shape, (*retained)->tokens);
+  }
   if (retained) {
     *retained = std::move(state);
     return ContinueGeneration(**retained, options);
@@ -1568,10 +1600,14 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
     failed = true;
     if (split && step == 1) {
       if (persistent) {
-        decode_session = std::make_unique<RuntimeSession>(
-            *pipeline.decode, session->persistent_state().Values(), session_options);
+        auto initial = session->persistent_state().Values();
+        if (decode_session)
+          decode_session->persistent_state().Reset(std::move(initial));
+        else
+          decode_session = std::make_unique<RuntimeSession>(*pipeline.decode, std::move(initial),
+                                                            session_options);
         decode_session->persistent_state().TransferFrom(session->persistent_state());
-      } else
+      } else if (!decode_session)
         decode_session = std::make_unique<RuntimeSession>(*pipeline.decode, session_options);
       current.clear();
     }
@@ -1756,6 +1792,7 @@ struct GenerationState::Impl {
   GenerationOptions options;
   RuntimeSessionOptions session_options;
   std::unique_ptr<GenerationExecution> execution;
+  std::unique_ptr<GenerationExecution> reusable;
   const LoadedRuntimePipeline *loaded = nullptr;
   std::atomic_flag busy = ATOMIC_FLAG_INIT;
 
@@ -1800,6 +1837,31 @@ GenerationState::GenerationState(const LoadedRuntimePipeline &pipeline, RuntimeC
   impl_->loaded = &pipeline;
 }
 
+void GenerationState::Prepare() {
+  EXT_ENFORCE_INVALID(!impl_->busy.test_and_set(), "GenerationState: exclusive use required.");
+  const ScopeExit idle([this]() noexcept { impl_->busy.clear(); });
+  if (impl_->execution) {
+    EXT_ENFORCE_INVALID(!impl_->execution->failed,
+                        "GenerationState: failed execution requires Reset.");
+    return;
+  }
+  if (impl_->reusable && CanReuseGenerationSessions(*impl_->reusable))
+    return;
+  impl_->reusable.reset();
+  GenerationOptions options = impl_->options;
+  options.max_new_tokens = 0;
+  options.max_logit_bytes = 0;
+  const auto request = [&]() {
+    return GeneratePipeline(impl_->pipeline, impl_->context, impl_->feeds, options,
+                            impl_->session_options, &impl_->execution, impl_->reusable.get(), true);
+  };
+  if (impl_->loaded)
+    WithPipelineExecutor(*impl_->loaded, impl_->context, request);
+  else
+    request();
+  impl_->reusable = std::move(impl_->execution);
+}
+
 Tensor GenerationState::Generate(int64_t max_new_tokens, GenerationStepCallback on_step,
                                  size_t max_logit_bytes) {
   EXT_ENFORCE_INVALID(!impl_->busy.test_and_set(), "GenerationState: exclusive use required.");
@@ -1810,15 +1872,27 @@ Tensor GenerationState::Generate(int64_t max_new_tokens, GenerationStepCallback 
   options.max_logit_bytes = max_logit_bytes;
   const auto request = [&]() {
     return GeneratePipeline(impl_->pipeline, impl_->context, impl_->feeds, options,
-                            impl_->session_options, &impl_->execution);
+                            impl_->session_options, &impl_->execution, impl_->reusable.get());
   };
-  return impl_->loaded ? WithPipelineExecutor(*impl_->loaded, impl_->context, request) : request();
+  auto result =
+      impl_->loaded ? WithPipelineExecutor(*impl_->loaded, impl_->context, request) : request();
+  if (impl_->execution)
+    impl_->reusable.reset();
+  return result;
 }
 
 void GenerationState::Reset() {
   EXT_ENFORCE_INVALID(!impl_->busy.test_and_set(), "GenerationState: exclusive use required.");
   const ScopeExit idle([this]() noexcept { impl_->busy.clear(); });
-  impl_->execution.reset();
+  if (impl_->execution) {
+    if (CanReuseGenerationSessions(*impl_->execution))
+      impl_->reusable = std::move(impl_->execution);
+    else {
+      impl_->execution.reset();
+      impl_->reusable.reset();
+    }
+  }
+  impl_->context.ResetInvocation();
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::runtime

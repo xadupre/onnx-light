@@ -93,6 +93,8 @@ class TestGeneration(ExtTestCase):
         options.seed = 7
         expected = evaluator.generate(feeds, max_new_tokens=8, temperature=2.0, seed=7)
         state = runtime.GenerationState(model, context, feeds, options)
+        state.prepare()
+        state.prepare()
         numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(0)), feeds["input_ids"])
         state.generate(1)
         state.generate(1)
@@ -101,11 +103,40 @@ class TestGeneration(ExtTestCase):
         with self.assertRaises(TypeError):
             state.generate(1, feeds)
         state.reset()
+        state.prepare()
         numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(8)), expected)
         state.reset()
         feeds["input_ids"][:] = 2
         del model, context, evaluator
         numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(8)), expected)
+
+    def test_loaded_pipeline_generation(self):
+        import os
+        import tempfile
+
+        model = transition_model()
+        context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(23)))
+        feeds = {"input_ids": numpy.array([[0], [1]], dtype=numpy.int64)}
+        expected = numpy.array([[0, 1, 2, 0], [1, 2, 0, 1]], dtype=numpy.int64)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "cycle.pipeline")
+            onnx.save(onnx.PipelineProto(prefill=model, max_new_tokens=3), path)
+            pipeline = runtime.LoadedRuntimePipeline(path, context)
+        numpy.testing.assert_array_equal(
+            numpy.from_dlpack(pipeline.generate(context, feeds)), expected
+        )
+        options = runtime.GenerationOptions()
+        options.max_new_tokens = 1
+        numpy.testing.assert_array_equal(
+            numpy.from_dlpack(pipeline.generate(context, feeds, options)), expected[:, :2]
+        )
+        state = runtime.GenerationState(pipeline, context, feeds)
+        del pipeline
+        for _ in range(2):
+            state.prepare()
+            state.generate(1)
+            numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(2)), expected)
+            state.reset()
 
     def test_sampling_filters(self):
         model = transition_model()

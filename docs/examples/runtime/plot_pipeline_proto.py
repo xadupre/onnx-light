@@ -10,11 +10,11 @@ reloads its binary representation, and generates tokens from the reloaded models
 No tokenizer, external model, or download is needed: the vocabulary is simply
 the integers 0, 1, and 2.
 
-The Python runtime currently accepts individual models, not ``PipelineProto``
-itself. A binding for the C++ ``Generate(PipelineProto, ...)`` overload is still
-needed for direct container execution. Below, we explicitly pass the restored
-models and supported settings to ``ReferenceEvaluator.generate`` instead.
-Serialization alone does not execute a pipeline.
+A saved pipeline file can be executed directly with
+``runtime.LoadedRuntimePipeline``, which prepares its stages once. Below, we
+explicitly pass the restored models and supported settings to
+``ReferenceEvaluator.generate`` instead. Serialization alone does not execute
+a pipeline.
 """
 
 from pathlib import Path

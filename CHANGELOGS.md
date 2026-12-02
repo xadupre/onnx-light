@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Improvements
 
+- `GenerationState.prepare()` initializes native prefill kernels without generating tokens, and successful resets reuse prepared sessions and weights while restarting the original request.
 - `RepeatedLayer` detection is now purely structural and independent of node order, recognizes `Attention` operators in every domain, and exposes a per-pattern `max_growth_attempts` search budget in C++ and Python ([#5997](https://github.com/xadupre/onnx-light/pull/5997)).
 - Local-function calls no longer scan and shadow every caller value, so invocation cost no longer grows with unrelated runtime state ([#5976](https://github.com/xadupre/onnx-light/pull/5976)).
 - Partition proposals compute boundary costs incrementally, removing repeated boundary scans from the dynamic program ([#5977](https://github.com/xadupre/onnx-light/pull/5977)).
@@ -27,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Bug Fixes
 
+- Fresh native generation requests clear stale invocation tensors so retained initializers remain eligible for constant-weight preparation.
 - Native `DequantizeLinear` honors an explicit `block_size` when the final block is shorter, instead of inferring it from the scale shape ([#6022](https://github.com/xadupre/onnx-light/pull/6022)).
 - Integer-to-integer `Cast` preserves values above 2^53 by converting through INT64 rather than `double` ([#5999](https://github.com/xadupre/onnx-light/pull/5999)).
 - Native `Pow` lets size-1 dimensions broadcast to size 0, so scalar exponents over empty tensors produce empty outputs instead of errors ([#5994](https://github.com/xadupre/onnx-light/pull/5994)).

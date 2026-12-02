@@ -2372,6 +2372,9 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::arg("options") = core::runtime::GenerationOptions{},
           nb::arg("session_options") = RuntimeSessionOptions{}, nb::keep_alive<1, 2>(),
           nb::keep_alive<1, 3>())
+      .def("prepare", &core::runtime::GenerationState::Prepare,
+           nb::call_guard<nb::gil_scoped_release>(),
+           "Prepares prefill kernels without generating tokens; repeated calls are idempotent.")
       .def(
           "generate",
           [](core::runtime::GenerationState &self, int64_t max_new_tokens) {
@@ -2382,7 +2385,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "Appends up to this many tokens and returns the complete sequence. Zero performs no "
           "model invocation. RNG and pending tokens continue from the preceding call.")
       .def("reset", &core::runtime::GenerationState::Reset,
-           "Discards progress and restarts the original prompt and seed.");
+           "Restarts the original prompt and seed, retaining successful prepared sessions.");
 
   rt_mod.def(
       "generate",

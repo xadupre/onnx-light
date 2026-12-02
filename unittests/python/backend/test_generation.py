@@ -93,6 +93,8 @@ class TestGeneration(ExtTestCase):
         options.seed = 7
         expected = evaluator.generate(feeds, max_new_tokens=8, temperature=2.0, seed=7)
         state = runtime.GenerationState(model, context, feeds, options)
+        state.prepare()
+        state.prepare()
         numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(0)), feeds["input_ids"])
         state.generate(1)
         state.generate(1)
@@ -101,6 +103,7 @@ class TestGeneration(ExtTestCase):
         with self.assertRaises(TypeError):
             state.generate(1, feeds)
         state.reset()
+        state.prepare()
         numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(8)), expected)
         state.reset()
         feeds["input_ids"][:] = 2

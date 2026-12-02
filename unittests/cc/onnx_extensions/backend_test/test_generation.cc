@@ -1154,6 +1154,7 @@ TEST(Generation, LoadedSeparateDecodeReusesBothStagePreparations) {
     EXPECT_EQ(loaded.session_options().value_store->prepared_bytes(), prepared);
   }
   GenerationState state(loaded, context, feeds);
+  state.Prepare();
   state.Generate(1);
   EXPECT_EQ(Tokens(state.Generate(3)), (std::vector<int64_t>{0, 1, 2, 3, 0, 1}));
   EXPECT_EQ(loaded.session_options().value_store->prepared_bytes(), prepared);
@@ -2737,6 +2738,56 @@ TEST(GenerationState, SplitCallsPreserveCachesPendingTokensAndSampling) {
   }
 }
 
+TEST(GenerationState, PrepareRetainsSessionsAcrossRequestResetsWithoutRunningTheModel) {
+  onnx_kernels::RegisterKernelFunctions();
+  for (bool persistent : {false, true}) {
+    SCOPED_TRACE(persistent);
+    auto model = PreparationModel(persistent);
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
+                          {"attention_mask", RuntimeValue(Tensor::FromInt64("", {1, 2}, {1, 1}))}};
+    if (persistent)
+      feeds.emplace("past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {})));
+    RuntimeContext full, context(RuntimeContextOptions{.events_enabled = true});
+    GenerationOptions options;
+    options.max_new_tokens = 4;
+    const auto expected = Tokens(Generate(model, full, feeds, options));
+    options.max_new_tokens = -1;
+    options.max_logit_bytes = 64;
+    GenerationState state(model, context, feeds, options);
+    state.Prepare();
+    const auto store = context.value_store_owner();
+    for (int request = 0; request < 3; ++request) {
+      state.Prepare();
+      EXPECT_EQ(context.value_store_owner(), store);
+      EXPECT_TRUE(std::none_of(context.events().begin(), context.events().end(),
+                               [](const auto &event) { return event.duration_ns != 0; }));
+      EXPECT_EQ(Tokens(state.Generate(0)), Tokens(feeds.at("input_ids").tensor));
+      EXPECT_EQ(Tokens(state.Generate(4)), expected);
+      state.Reset();
+      context.ClearEvents();
+    }
+  }
+}
+
+TEST(GenerationState, FreshPersistentRequestsReseedTheirInitializers) {
+  onnx_kernels::RegisterKernelFunctions();
+  auto model = PreparationModel(true);
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
+  GenerationOptions options;
+  options.max_new_tokens = 3;
+  for (int request = 0; request < 3; ++request) {
+    context.ClearEvents();
+    EXPECT_EQ(Tokens(Generate(model, context, feeds, options)),
+              (std::vector<int64_t>{0, 1, 2, 3, 0}));
+    EXPECT_TRUE(
+        std::any_of(context.events().begin(), context.events().end(), [](const auto &event) {
+          return event.kind == RuntimeEventKind::kInitializer && event.name == "projection";
+        }));
+  }
+}
+
 TEST(GenerationState, IndependentConversationsRetainRealAttentionCaches) {
   onnx_kernels::RegisterKernelFunctions();
   auto cases =
@@ -2823,6 +2874,7 @@ TEST(GenerationState, ObserverStopsAndExceptionsCommitTheEmittedToken) {
     EXPECT_EQ(step.index, 0);
     EXPECT_THROW(state.Generate(1), std::invalid_argument);
     EXPECT_THROW(state.Reset(), std::invalid_argument);
+    EXPECT_THROW(state.Prepare(), std::invalid_argument);
     return false;
   };
   EXPECT_EQ(state.Generate(10, stop).shape, (Shape{1, 3}));
@@ -2874,6 +2926,14 @@ TEST(GenerationState, SplitPipelineTransfersPendingPrefillStateOnlyOnce) {
   state.Generate(1);
   state.Generate(1);
   EXPECT_EQ(Tokens(state.Generate(3)), expected);
+  const auto decode_store = context.value_store_owner();
+  for (int request = 0; request < 2; ++request) {
+    state.Reset();
+    state.Prepare();
+    state.Generate(1);
+    EXPECT_EQ(Tokens(state.Generate(4)), expected);
+    EXPECT_EQ(context.value_store_owner(), decode_store);
+  }
 }
 
 TEST(GenerationState, RejectsIncompatibleSettingsAndRequiresResetAfterFailure) {
@@ -2890,6 +2950,7 @@ TEST(GenerationState, RejectsIncompatibleSettingsAndRequiresResetAfterFailure) {
   EXPECT_EQ(Tokens(state.Generate(0)), (std::vector<int64_t>{0}));
   EXPECT_THROW(state.Generate(1), std::invalid_argument);
   EXPECT_THROW(state.Generate(0), std::invalid_argument);
+  EXPECT_THROW(state.Prepare(), std::invalid_argument);
   state.Reset();
   EXPECT_EQ(Tokens(state.Generate(0)), (std::vector<int64_t>{0}));
   EXPECT_THROW(state.Generate(1), std::invalid_argument);
@@ -2904,18 +2965,26 @@ TEST(GenerationState, RejectsChangedContextAllocatorsBeforeContinuing) {
                     "extra_" + std::to_string(index));
   RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
                         {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
-  RuntimeContext context;
-  GenerationState state(model, context, feeds);
-  state.Generate(1);
-  EXPECT_THROW(state.Generate(-1), std::invalid_argument);
-  EXPECT_THROW(state.Generate(std::numeric_limits<int64_t>::max()), std::invalid_argument);
-  EXPECT_EQ(Tokens(state.Generate(0)), (std::vector<int64_t>{0, 1, 2}));
-  const auto *allocator = context.execution_allocator();
-  context.BindExecutionPlan(context.GetExecutionPlan(larger));
-  ASSERT_NE(context.execution_allocator(), allocator);
-  EXPECT_THROW(state.Generate(1), std::invalid_argument);
-  state.Reset();
-  EXPECT_EQ(Tokens(state.Generate(2)), (std::vector<int64_t>{0, 1, 2, 3}));
+  for (bool reset_first : {false, true}) {
+    SCOPED_TRACE(reset_first);
+    RuntimeContext context;
+    GenerationState state(model, context, feeds);
+    state.Generate(1);
+    EXPECT_THROW(state.Generate(-1), std::invalid_argument);
+    EXPECT_THROW(state.Generate(std::numeric_limits<int64_t>::max()), std::invalid_argument);
+    EXPECT_EQ(Tokens(state.Generate(0)), (std::vector<int64_t>{0, 1, 2}));
+    if (reset_first)
+      state.Reset();
+    const auto *allocator = context.execution_allocator();
+    context.BindExecutionPlan(context.GetExecutionPlan(larger));
+    ASSERT_NE(context.execution_allocator(), allocator);
+    if (!reset_first) {
+      EXPECT_THROW(state.Generate(1), std::invalid_argument);
+      state.Reset();
+    }
+    state.Prepare();
+    EXPECT_EQ(Tokens(state.Generate(2)), (std::vector<int64_t>{0, 1, 2, 3}));
+  }
 }
 
 TEST(GenerationState, ResumeValidatesConcreteDecodeMaskBeforeExecution) {
@@ -2941,5 +3010,6 @@ TEST(GenerationState, ResumeValidatesConcreteDecodeMaskBeforeExecution) {
   EXPECT_EQ(context.events().size(), events);
   EXPECT_EQ(Tokens(state.Generate(0)), tokens);
   state.Reset();
+  state.Prepare();
   EXPECT_EQ(Tokens(state.Generate(2)), tokens);
 }

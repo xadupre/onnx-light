@@ -238,7 +238,7 @@ ONNX_LIGHT_CORE_API Tensor Generate(const ModelProto &prefill, const ModelProto 
  * Models and context are borrowed and must remain alive until destruction. Models and
  * context registrations/allocator configuration must remain unchanged.
  * Allocator owners must also outlive the state. Initial feeds are copied once; no cache
- * payload is copied merely to pause or resume. Sessions are prepared lazily.
+ * payload is copied merely to pause or resume. Sessions are prepared lazily or by Prepare.
  * Calls on this state (including Reset) are exclusive; reentrant use is rejected.
  * Other execution sharing its context or preparation store must also be serialized.
  *
@@ -252,6 +252,8 @@ ONNX_LIGHT_CORE_API Tensor Generate(const ModelProto &prefill, const ModelProto 
  * leaves the just-emitted token committed and resumable. An execution, sampling or internal
  * bookkeeping failure invalidates continuation until Reset, even though each runtime run
  * still publishes persistent values only on success. Reset discards all such state.
+ * Successful resets retain prepared sessions and immutable weights; the original caches
+ * are restored before the next request.
  * Separate states never share their mutable caches. Without persistent bindings, a single
  * model still evaluates the full prefix; retaining state does not invent a cache contract.
  */
@@ -279,6 +281,12 @@ public:
   GenerationState &operator=(const GenerationState &) = delete;
 
   /**
+   * Validates the request and prepares prefill kernels without generating a token.
+   * Repeated calls are idempotent. Split decode sessions are initialized at their first use.
+   */
+  void Prepare();
+
+  /**
    * Appends at most max_new_tokens and returns the complete prompt and emitted tokens.
    *
    * Zero returns the current sequence without a runtime invocation. Observation indices
@@ -289,7 +297,7 @@ public:
    */
   Tensor Generate(int64_t max_new_tokens, GenerationStepCallback on_step = {},
                   size_t max_logit_bytes = 0);
-  /** Discards progress and restarts the original request on the next Generate call. */
+  /** Restarts the original request, retaining successful, allocator-compatible preparations. */
   void Reset();
 
 private:

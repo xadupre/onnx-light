@@ -81,7 +81,7 @@ struct RuntimeSessionOptions {
   /// session's unique allocator, rejecting a kernel that allocates its output
   /// from a different allocator (or from none at all). When ``true``, that
   /// check is skipped so a kernel may legitimately return an output allocated
-  /// outside the common allocator.
+  /// outside the common allocator. Device residency checks remain enabled.
   bool allow_external_output_allocators = false;
   /// Initial capacity along a kernel's append axis for contiguous persistent tensors.
   /// Zero disables append reservations; kernels use their ordinary allocation path.

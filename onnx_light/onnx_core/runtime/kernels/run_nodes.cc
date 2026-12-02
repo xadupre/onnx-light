@@ -1643,6 +1643,7 @@ void RunNode(const NodeProto &node, RuntimeContext &rt) {
   value_names.reserve(node.input_size() + node.output_size());
   for (const auto &name : node.input()) {
     if (!name.empty()) {
+      rt.ValidateStoredValueDevices(name);
       value_names.push_back(name);
     }
   }
@@ -1683,6 +1684,8 @@ void RunNode(const NodeProto &node, RuntimeContext &rt) {
     t0 = std::chrono::steady_clock::now();
   }
   resolved->Run(rt);
+  for (const auto &name : node.output())
+    rt.ValidateStoredValueDevices(name);
 
   if (logging) {
     const int64_t duration_ns =

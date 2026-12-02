@@ -7,6 +7,7 @@
 
 #include "onnx_core/compute/raw_buffer_allocator.h"
 #include "onnx_core/runtime/kernels/elementwise_helpers.h"
+#include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_proto/onnx.h"
 #include "onnx_proto/onnx_helper.h"
 
@@ -1079,6 +1080,525 @@ TEST(SimpleTensorFromProto, ValidatesRawPayloadAndPreservesOwner) {
     tp.ref_raw_data() = std::vector<uint8_t>(bytes, 0);
     EXPECT_THROW(TensorFromProto(tp), std::invalid_argument);
   }
+}
+
+namespace {
+
+// Exercises adoption of external device storage without requiring a GPU.
+class TestDeviceStorage : public core::runtime::DeviceStorage {
+public:
+  explicit TestDeviceStorage(size_t bytes,
+                             core::symbolic::Device device = core::symbolic::Device::kGPU0)
+      : values(bytes, 17), device_(device) {}
+
+  core::symbolic::Device device() const noexcept override { return device_; }
+  void *data() const noexcept override { return const_cast<uint8_t *>(values.data()); }
+  size_t size_bytes() const noexcept override { return values.size(); }
+
+  std::vector<uint8_t> values;
+
+private:
+  core::symbolic::Device device_;
+};
+
+// Simulates device memory with host blocks so the core-only suite needs no GPU.
+class TestDeviceBlock : public core::runtime::DeviceBlock {
+public:
+  TestDeviceBlock(size_t bytes, std::shared_ptr<size_t> backend_bytes)
+      : values(bytes, 17), backend_bytes_(std::move(backend_bytes)) {
+    *backend_bytes_ += bytes;
+  }
+  ~TestDeviceBlock() override { *backend_bytes_ -= values.size(); }
+  TestDeviceBlock(const TestDeviceBlock &) = delete;
+  TestDeviceBlock &operator=(const TestDeviceBlock &) = delete;
+
+  void *data() const noexcept override { return const_cast<uint8_t *>(values.data()); }
+  size_t size_bytes() const noexcept override { return values.size(); }
+
+  std::vector<uint8_t> values;
+
+private:
+  std::shared_ptr<size_t> backend_bytes_;
+};
+
+class TestDeviceArena : public core::runtime::DeviceArena {
+public:
+  explicit TestDeviceArena(core::symbolic::Device device = core::symbolic::Device::kGPU0,
+                           size_t retention_cap = std::numeric_limits<size_t>::max())
+      : DeviceArena(device, retention_cap) {}
+
+  /// Bytes currently held by the simulated backend, live or retained.
+  std::shared_ptr<size_t> backend_bytes = std::make_shared<size_t>(0);
+  /// Overrides the capacity of the next backend block when nonzero.
+  size_t next_block_size = 0;
+  bool return_null_block = false;
+
+protected:
+  std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+    if (return_null_block)
+      return nullptr;
+    const size_t size = next_block_size != 0 ? next_block_size : bytes;
+    next_block_size = 0;
+    return std::make_unique<TestDeviceBlock>(size, backend_bytes);
+  }
+  void CopyBlock(core::runtime::DeviceBlock &destination, const core::runtime::DeviceBlock &source,
+                 size_t bytes) override {
+    std::memcpy(destination.data(), source.data(), bytes);
+  }
+};
+
+class NullDeviceStorage : public core::runtime::DeviceStorage {
+public:
+  explicit NullDeviceStorage(size_t bytes) : bytes_(bytes) {}
+  core::symbolic::Device device() const noexcept override { return core::symbolic::Device::kGPU0; }
+  void *data() const noexcept override { return nullptr; }
+  size_t size_bytes() const noexcept override { return bytes_; }
+
+private:
+  size_t bytes_;
+};
+
+enum class DeviceValueStore { kStruct, kRetainedSequence, kSequence, kMapKeys, kMapValues };
+
+Tensor MakeTestTensor(core::symbolic::Device device, int32_t dtype = DataType::FLOAT) {
+  if (device == core::symbolic::Device::kCPU)
+    return dtype == DataType::INT64 ? Tensor::FromInt64("", {1}, {1})
+                                    : Tensor::FromFloat("", {1}, {1});
+  // Runtime tensors come from an arena, so retained containers can deep-copy them.
+  auto arena = std::make_shared<TestDeviceArena>(device);
+  return Tensor::FromDeviceStorage("", dtype, {1}, arena->Allocate(ElementSize(dtype)));
+}
+
+// Publishes a container whose leaves live on ``home`` except one on ``device``.
+void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore store,
+                          core::symbolic::Device device, bool use_mutable_store,
+                          core::symbolic::Device home = core::symbolic::Device::kGPU0) {
+  using namespace core::runtime;
+  const auto gpu = home;
+  switch (store) {
+  case DeviceValueStore::kStruct:
+  case DeviceValueStore::kRetainedSequence: {
+    RuntimeValue value;
+    value.fields.emplace("nested", RuntimeValue(MakeTestTensor(device)));
+    if (store == DeviceValueStore::kRetainedSequence) {
+      std::vector<RuntimeValue> elements;
+      elements.emplace_back(std::move(value));
+      value = RuntimeValue(std::move(elements)).Retain();
+    }
+    if (use_mutable_store)
+      ctx.values().emplace("out", std::move(value));
+    else
+      ctx.PutValue("out", std::move(value));
+    break;
+  }
+  case DeviceValueStore::kSequence: {
+    Sequence sequence("out", DataType::FLOAT, {});
+    sequence.values.push_back(MakeTestTensor(gpu));
+    sequence.values.push_back(MakeTestTensor(device));
+    if (use_mutable_store)
+      ctx.sequences().emplace("out", std::move(sequence));
+    else
+      ctx.PutSequence("out", std::move(sequence));
+    break;
+  }
+  case DeviceValueStore::kMapKeys:
+  case DeviceValueStore::kMapValues: {
+    Map map("out",
+            MakeTestTensor(store == DeviceValueStore::kMapKeys ? device : gpu, DataType::INT64),
+            MakeTestTensor(store == DeviceValueStore::kMapValues ? device : gpu));
+    if (use_mutable_store)
+      ctx.maps().emplace("out", std::move(map));
+    else
+      ctx.PutMap("out", std::move(map));
+    break;
+  }
+  }
+}
+
+constexpr DeviceValueStore kDeviceValueStores[] = {
+    DeviceValueStore::kStruct,  DeviceValueStore::kRetainedSequence, DeviceValueStore::kSequence,
+    DeviceValueStore::kMapKeys, DeviceValueStore::kMapValues,
+};
+
+} // namespace
+
+TEST(SimpleTensorDevice, OwnsCopiesAndRetainsViewsWithoutHostAccess) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  std::shared_ptr<core::runtime::DeviceStorage> storage = arena->Allocate(8);
+  Tensor tensor = Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, storage);
+  EXPECT_EQ(tensor.device(), core::symbolic::Device::kGPU0);
+  EXPECT_EQ(tensor.device_data(), storage->data());
+  EXPECT_EQ(tensor.size_bytes(), 8u);
+  EXPECT_THROW(tensor.bytes(), std::invalid_argument);
+  EXPECT_THROW(tensor.mutable_bytes(), std::invalid_argument);
+  EXPECT_THROW(tensor.AsFloat(), std::invalid_argument);
+  EXPECT_THROW(std::as_const(tensor).AsFloat(), std::invalid_argument);
+
+  Tensor copy = tensor;
+  EXPECT_NE(copy.device_data(), tensor.device_data());
+  EXPECT_EQ(static_cast<uint8_t *>(copy.device_data())[0], 17);
+  Tensor detached = tensor.ToOwned();
+  EXPECT_NE(detached.device_data(), tensor.device_data());
+  EXPECT_EQ(detached.device(), tensor.device());
+  Tensor view = tensor.BorrowView();
+  Tensor view_copy = view;
+  EXPECT_EQ(view_copy.device_data(), tensor.device_data());
+  Tensor assigned = Tensor::FromFloat("host", {1}, {1});
+  assigned = tensor;
+  EXPECT_NE(assigned.device_data(), tensor.device_data());
+  EXPECT_EQ(arena->allocated_count(), 4u);
+  Tensor moved = std::move(assigned);
+  EXPECT_TRUE(moved.is_device_resident());
+  EXPECT_FALSE(assigned.is_device_resident());
+  assigned = Tensor::FromFloat("host", {1}, {1});
+  EXPECT_FLOAT_EQ(assigned.AsFloat()[0], 1);
+  tensor = Tensor{};
+  storage.reset();
+  EXPECT_EQ(static_cast<uint8_t *>(view_copy.device_data())[0], 17);
+}
+
+TEST(SimpleTensorDevice, RejectsCopiesOfStorageAdoptedOutsideAnArena) {
+  Tensor tensor =
+      Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, std::make_shared<TestDeviceStorage>(8));
+  EXPECT_THROW(Tensor{tensor}, std::invalid_argument);
+  EXPECT_THROW(tensor.ToOwned(), std::invalid_argument);
+  Tensor view = tensor.BorrowView();
+  EXPECT_EQ(Tensor{view}.device_data(), tensor.device_data());
+  auto arena = std::make_shared<TestDeviceArena>();
+  EXPECT_THROW(arena->Clone(*tensor.device_storage()), std::invalid_argument);
+  EXPECT_EQ(arena->block_allocation_count(), 0u);
+}
+
+class NoCopyDeviceArena : public core::runtime::DeviceArena {
+public:
+  NoCopyDeviceArena() : DeviceArena(core::symbolic::Device::kGPU0) {}
+
+protected:
+  std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+    return std::make_unique<TestDeviceBlock>(bytes, std::make_shared<size_t>(0));
+  }
+};
+
+TEST(DeviceArena, RejectsCopiesWithoutCopyBlock) {
+  auto arena = std::make_shared<NoCopyDeviceArena>();
+  Tensor tensor = Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, arena->Allocate(8));
+  EXPECT_THROW(Tensor{tensor}, std::invalid_argument);
+  EXPECT_THROW(tensor.ToOwned(), std::invalid_argument);
+  EXPECT_EQ(Tensor{tensor.BorrowView()}.device_data(), tensor.device_data());
+  EXPECT_EQ(arena->allocated_count(), 1u);
+}
+
+TEST(DeviceArena, ReusesBestFittingRetainedBlocks) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  void *large = nullptr;
+  void *small = nullptr;
+  {
+    auto a = arena->Allocate(64);
+    auto b = arena->Allocate(16);
+    large = a->data();
+    small = b->data();
+    EXPECT_EQ(arena->TotalAllocatedSize(), 80u);
+    EXPECT_EQ(arena->allocated_count(), 2u);
+  }
+  EXPECT_EQ(arena->TotalAllocatedSize(), 0u);
+  EXPECT_EQ(arena->RetainedSize(), 80u);
+  EXPECT_EQ(arena->retained_count(), 2u);
+  EXPECT_EQ(arena->ReservedSize(), 80u);
+  EXPECT_EQ(*arena->backend_bytes, 80u);
+
+  auto fits_small = arena->Allocate(12);
+  EXPECT_EQ(fits_small->data(), small);
+  EXPECT_EQ(fits_small->size_bytes(), 12u);
+  auto fits_large = arena->Allocate(17);
+  EXPECT_EQ(fits_large->data(), large);
+  EXPECT_EQ(arena->block_allocation_count(), 2u);
+  auto fresh = arena->Allocate(8);
+  EXPECT_EQ(arena->block_allocation_count(), 3u);
+  EXPECT_EQ(arena->PeakAllocatedSize(), 80u);
+  arena->ResetPeak();
+  EXPECT_EQ(arena->PeakAllocatedSize(), 37u);
+
+  auto empty = arena->Allocate(0);
+  EXPECT_EQ(empty->data(), nullptr);
+  EXPECT_EQ(arena->block_allocation_count(), 3u);
+}
+
+TEST(DeviceArena, EvictsLeastRecentlyFreedBlocksAboveTheRetentionCap) {
+  auto arena = std::make_shared<TestDeviceArena>(core::symbolic::Device::kGPU0, 48);
+  auto first = arena->Allocate(32);
+  auto second = arena->Allocate(16);
+  auto third = arena->Allocate(32);
+  first.reset();
+  second.reset();
+  EXPECT_EQ(arena->RetainedSize(), 48u);
+  third.reset();
+  // Retaining 80 bytes exceeds the cap: the oldest free block (32 bytes) goes back.
+  EXPECT_EQ(arena->RetainedSize(), 48u);
+  EXPECT_EQ(arena->retained_count(), 2u);
+  EXPECT_EQ(*arena->backend_bytes, 48u);
+  // Lowering the cap evicts the 16-byte block, the least recently freed one left.
+  arena->SetRetentionCap(40);
+  EXPECT_EQ(arena->RetainedSize(), 32u);
+  EXPECT_EQ(arena->retained_count(), 1u);
+  EXPECT_EQ(*arena->backend_bytes, 32u);
+  EXPECT_EQ(arena->Trim(), 32u);
+  EXPECT_EQ(arena->ReservedSize(), 0u);
+  EXPECT_EQ(*arena->backend_bytes, 0u);
+}
+
+TEST(DeviceArena, StoragesKeepTheArenaAliveAndRejectInvalidBackends) {
+  std::shared_ptr<size_t> backend_bytes;
+  std::shared_ptr<core::runtime::DeviceStorage> storage;
+  {
+    auto arena = std::make_shared<TestDeviceArena>();
+    backend_bytes = arena->backend_bytes;
+    storage = arena->Allocate(4);
+  }
+  EXPECT_EQ(storage->arena()->TotalAllocatedSize(), 4u);
+  storage.reset();
+  EXPECT_EQ(*backend_bytes, 0u);
+
+  TestDeviceArena unshared;
+  EXPECT_THROW(unshared.Allocate(4), std::invalid_argument);
+  EXPECT_THROW(TestDeviceArena{core::symbolic::Device::kCPU}, std::invalid_argument);
+  auto arena = std::make_shared<TestDeviceArena>();
+  arena->return_null_block = true;
+  EXPECT_THROW(arena->Allocate(4), std::invalid_argument);
+  arena->return_null_block = false;
+  arena->next_block_size = 2;
+  EXPECT_THROW(arena->Allocate(4), std::invalid_argument);
+  EXPECT_EQ(arena->allocated_count(), 0u);
+  EXPECT_EQ(arena->ReservedSize(), 0u);
+  EXPECT_EQ(*arena->backend_bytes, 0u);
+}
+
+TEST(SimpleTensorDevice, ValidatesDeviceShapeAndStorageIncludingEmptyTensors) {
+  auto storage = std::make_shared<TestDeviceStorage>(4);
+  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, storage),
+               std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT, {-1}, storage),
+               std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT,
+                                         {std::numeric_limits<int64_t>::max(), 2}, storage),
+               std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::STRING, {1}, storage),
+               std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT, {1}, nullptr),
+               std::invalid_argument);
+  EXPECT_THROW(
+      Tensor::FromDeviceStorage("x", DataType::FLOAT, {1}, std::make_shared<NullDeviceStorage>(4)),
+      std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage(
+                   "x", DataType::FLOAT, {1},
+                   std::make_shared<TestDeviceStorage>(4, core::symbolic::Device::kCPU)),
+               std::invalid_argument);
+  auto arena = std::make_shared<TestDeviceArena>();
+  Tensor empty = Tensor::FromDeviceStorage("empty", DataType::FLOAT, {0}, arena->Allocate(0));
+  EXPECT_EQ(empty.size_bytes(), 0u);
+  EXPECT_TRUE(empty.ToOwned().is_device_resident());
+  EXPECT_THROW(empty.bytes(), std::invalid_argument);
+  Tensor invalid_clone = Tensor::FromDeviceStorage("empty", DataType::FLOAT, {0},
+                                                   std::make_shared<NullDeviceStorage>(0));
+  EXPECT_THROW(invalid_clone.ToOwned(), std::invalid_argument);
+}
+
+TEST(SimpleTensorDevice, RejectsPersistentDeviceStorageAndSafelyComparesDeviceViews) {
+  using core::runtime::PersistentTensor;
+  const Tensor device = MakeTestTensor(core::symbolic::Device::kGPU0);
+  const PersistentTensor persistent(Tensor::FromFloat("host", {1}, {1}));
+  EXPECT_THROW(static_cast<void>(PersistentTensor(device.BorrowView())), std::invalid_argument);
+  EXPECT_FALSE(persistent.Matches(device.BorrowView()));
+  EXPECT_TRUE(persistent.Matches(persistent.BorrowView()));
+}
+
+TEST(SimpleTensorDevice, RuntimeAllocatesPublishesAndLogsWithoutHostStaging) {
+  using namespace core::runtime;
+  auto arena = std::make_shared<TestDeviceArena>();
+  RuntimeContext ctx(KernelContext(DefaultOpset(18)),
+                     RuntimeContextOptions{.events_enabled = true,
+                                           .device = core::symbolic::Device::kGPU0,
+                                           .device_arena = arena});
+  Tensor input = ctx.MakeTemporaryTensor(DataType::FLOAT, {2}, 8);
+  void *pointer = input.device_data();
+  ctx.Set("x", std::move(input));
+  EXPECT_EQ(ctx.Get("x").device_data(), pointer);
+  EXPECT_THROW(ctx.Set("host", Tensor::FromFloat("host", {1}, {1})), std::invalid_argument);
+  EXPECT_THROW(ctx.MakeOutputTensor(0, DataType::FLOAT, {2}, 4), std::invalid_argument);
+  EXPECT_THROW(ctx.MakeOutputTensor(0, DataType::STRING, {0}, 0), std::invalid_argument);
+  EXPECT_EQ(arena->block_allocation_count(), 1u);
+  auto child = ctx.MakeFunctionContext();
+  EXPECT_EQ(child.MakeOutputTensor(0, DataType::FLOAT, {1}, 4).device(),
+            core::symbolic::Device::kGPU0);
+  EXPECT_EQ(arena->block_allocation_count(), 2u);
+  const auto events = ctx.TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].device, 0);
+  EXPECT_EQ(events[0].value_count, 0);
+  EXPECT_EQ(events[0].shape, (Shape{2}));
+  EXPECT_EQ(events[0].allocated_bytes, 8);
+  EXPECT_EQ(events[0].peak_bytes, 8);
+  RuntimeContext cpu;
+  EXPECT_THROW(cpu.Put("device", ctx.Get("x").BorrowView()), std::invalid_argument);
+  EXPECT_THROW((RuntimeContext(RuntimeContextOptions{.device_arena = arena})),
+               std::invalid_argument);
+  EXPECT_THROW(
+      ctx.Put("wrong-device", Tensor::FromDeviceStorage("wrong-device", DataType::FLOAT, {1},
+                                                        std::make_shared<TestDeviceStorage>(
+                                                            4, core::symbolic::MakeGPUDevice(1)))),
+      std::invalid_argument);
+  ctx.tensors()["bypassed"] = Tensor::FromFloat("bypassed", {1}, {1});
+  EXPECT_THROW(ctx.Get("bypassed"), std::invalid_argument);
+}
+
+TEST(SimpleTensorDevice, SessionKeepsIntermediateAndOutputStorageOnDevice) {
+  using namespace core::runtime;
+  auto arena = std::make_shared<TestDeviceArena>();
+  const auto device = core::symbolic::Device::kGPU0;
+  RuntimeContext ctx(KernelContext(DefaultOpset(18)),
+                     RuntimeContextOptions{.device = device, .device_arena = arena});
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Copy", {"x"}, {"middle"}, "test.device");
+  graph.add_node("Copy", {"middle"}, {"y"}, "test.device");
+  ctx.RegisterCustomKernel("test.device", "Copy", [](const NodeProto &node, RuntimeContext &rt) {
+    const Tensor &input = rt.Get(node.input(0));
+    Tensor output = rt.MakeOutputTensor(0, input.data_type, input.shape, input.size_bytes());
+    // The test backend's device copy is explicit; the runtime must never read these bytes.
+    std::memcpy(output.device_data(), input.device_data(), input.size_bytes());
+    rt.Put(node.output(0), std::move(output));
+  });
+  ctx.Set("x", ctx.MakeTemporaryTensor(DataType::FLOAT, {2}, 8));
+  RuntimeSession session(ctx.GetExecutionPlan(graph));
+  session.Run(ctx);
+  EXPECT_EQ(ctx.execution_allocator(), nullptr);
+  EXPECT_EQ(ctx.io_allocator(), nullptr);
+  EXPECT_TRUE(ctx.Get("middle").is_device_resident());
+  EXPECT_TRUE(ctx.Get("y").is_device_resident());
+  EXPECT_EQ(arena->block_allocation_count(), 3u);
+  Tensor output = ctx.Get("y").ToOwned();
+  ctx.Clear();
+  EXPECT_EQ(static_cast<uint8_t *>(output.device_data())[0], 17);
+  EXPECT_EQ(arena->retained_count(), 3u);
+
+  // A second run reuses the retained blocks instead of reaching the backend.
+  ctx.Set("x", ctx.MakeTemporaryTensor(DataType::FLOAT, {2}, 8));
+  session.Run(ctx);
+  EXPECT_EQ(arena->block_allocation_count(), 4u);
+  EXPECT_EQ(arena->retained_count(), 0u);
+  EXPECT_EQ(ctx.Get("y").device(), device);
+}
+
+TEST(SimpleTensorDevice, ValidatesContainerResidencyAtPublication) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  for (auto store : kDeviceValueStores) {
+    SCOPED_TRACE(static_cast<int>(store));
+    RuntimeContext ctx(RuntimeContextOptions{.device = Device::kGPU0,
+                                             .device_arena = std::make_shared<TestDeviceArena>()});
+    for (auto device : {Device::kCPU, core::symbolic::MakeGPUDevice(1)}) {
+      SCOPED_TRACE(core::symbolic::DeviceName(device));
+      EXPECT_THROW(PublishTestContainer(ctx, store, device, false), std::invalid_argument);
+      EXPECT_FALSE(ctx.HasValue("out"));
+    }
+    EXPECT_NO_THROW(PublishTestContainer(ctx, store, Device::kGPU0, false));
+    EXPECT_TRUE(ctx.HasValue("out"));
+  }
+}
+
+TEST(SimpleTensorDevice, SessionChecksAllOutputLeavesEvenWithExternalAllocators) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  GraphProto graph;
+  graph.add_output()->set_name("out");
+  graph.add_node("Pack", {}, {"out"}, "test.device");
+  for (bool external_allocators : {false, true}) {
+    SCOPED_TRACE(external_allocators);
+    for (auto store : kDeviceValueStores) {
+      SCOPED_TRACE(static_cast<int>(store));
+      for (auto device : {Device::kCPU, Device::kGPU0, core::symbolic::MakeGPUDevice(1)}) {
+        SCOPED_TRACE(core::symbolic::DeviceName(device));
+        RuntimeContext ctx(
+            KernelContext(DefaultOpset(18)),
+            RuntimeContextOptions{.device = Device::kGPU0,
+                                  .device_arena = std::make_shared<TestDeviceArena>()});
+        ctx.RegisterCustomKernel("test.device", "Pack",
+                                 [store, device](const NodeProto &, RuntimeContext &rt) {
+                                   PublishTestContainer(rt, store, device, true);
+                                 });
+        RuntimeSession session(
+            ctx.GetExecutionPlan(graph),
+            RuntimeSessionOptions{.allow_external_output_allocators = external_allocators});
+        if (device == Device::kGPU0) {
+          EXPECT_NO_THROW(session.Run(ctx));
+          EXPECT_TRUE(ctx.HasValue("out"));
+        } else {
+          EXPECT_THROW(session.Run(ctx), std::invalid_argument);
+        }
+      }
+    }
+  }
+}
+
+TEST(SimpleTensorDevice, SessionChecksPassThroughOutputsWithoutANode) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  GraphProto graph;
+  graph.add_input()->set_name("out");
+  graph.add_output()->set_name("out");
+  RuntimeContext ctx(RuntimeContextOptions{.device = Device::kGPU0,
+                                           .device_arena = std::make_shared<TestDeviceArena>()});
+  PublishTestContainer(ctx, DeviceValueStore::kRetainedSequence, Device::kCPU, true);
+  RuntimeSession session(ctx.GetExecutionPlan(graph),
+                         RuntimeSessionOptions{.allow_external_output_allocators = true});
+  EXPECT_THROW(session.Run(ctx), std::invalid_argument);
+}
+
+TEST(SimpleTensorDevice, HostContextsRejectDeviceLeavesInContainers) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  for (auto store : kDeviceValueStores) {
+    SCOPED_TRACE(static_cast<int>(store));
+    RuntimeContext ctx(KernelContext(DefaultOpset(18)));
+    EXPECT_THROW(PublishTestContainer(ctx, store, Device::kGPU0, false, Device::kCPU),
+                 std::invalid_argument);
+    EXPECT_FALSE(ctx.HasValue("out"));
+    EXPECT_NO_THROW(PublishTestContainer(ctx, store, Device::kCPU, false, Device::kCPU));
+
+    RuntimeContext pass_through(KernelContext(DefaultOpset(18)));
+    PublishTestContainer(pass_through, store, Device::kGPU0, true, Device::kCPU);
+    GraphProto graph;
+    graph.add_input()->set_name("out");
+    graph.add_output()->set_name("out");
+    RuntimeSession session(pass_through.GetExecutionPlan(graph));
+    EXPECT_THROW(session.Run(pass_through), std::invalid_argument);
+
+    RuntimeContext produced(KernelContext(DefaultOpset(18)));
+    produced.RegisterCustomKernel(
+        "test.device", "Pack", [store](const NodeProto &, RuntimeContext &rt) {
+          PublishTestContainer(rt, store, Device::kGPU0, true, Device::kCPU);
+        });
+    GraphProto node_graph;
+    node_graph.add_output()->set_name("out");
+    const NodeProto &node = node_graph.add_node("Pack", {}, {"out"}, "test.device");
+    EXPECT_THROW(RuntimeSession(produced.GetExecutionPlan(node_graph)).Run(produced),
+                 std::invalid_argument);
+    EXPECT_THROW(RunNode(node, produced), std::invalid_argument);
+  }
+}
+
+TEST(SimpleTensorDevice, RunNodeChecksContainerOutputsWrittenThroughMutableStores) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  RuntimeContext ctx(KernelContext(DefaultOpset(18)),
+                     RuntimeContextOptions{.device = Device::kGPU0,
+                                           .device_arena = std::make_shared<TestDeviceArena>()});
+  ctx.RegisterCustomKernel("test.device", "Pack", [](const NodeProto &, RuntimeContext &rt) {
+    PublishTestContainer(rt, DeviceValueStore::kMapValues, Device::kCPU, true);
+  });
+  GraphProto graph;
+  const NodeProto &node = graph.add_node("Pack", {}, {"out"}, "test.device");
+  EXPECT_THROW(RunNode(node, ctx), std::invalid_argument);
 }
 
 } // namespace Test

@@ -9,11 +9,23 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
-PersistentTensor::PersistentTensor(Tensor value) : value_(std::move(value).RetainStorage()) {}
+namespace {
+
+Tensor RetainPersistentHostStorage(Tensor &&value) {
+  EXT_ENFORCE_INVALID(!value.is_device_resident(),
+                      "PersistentTensor: device-resident storage is not supported.");
+  return std::move(value).RetainStorage();
+}
+
+} // namespace
+
+PersistentTensor::PersistentTensor(Tensor value)
+    : value_(RetainPersistentHostStorage(std::move(value))) {}
 
 bool PersistentTensor::Matches(const Tensor &view) const noexcept {
-  return view.bytes() == value_.bytes() && view.size_bytes() == value_.size_bytes() &&
-         view.data_type == value_.data_type && view.shape == value_.shape &&
+  return !view.is_device_resident() && view.bytes() == value_.bytes() &&
+         view.size_bytes() == value_.size_bytes() && view.data_type == value_.data_type &&
+         view.shape == value_.shape &&
          !view.borrowed_owner().owner_before(value_.borrowed_owner()) &&
          !value_.borrowed_owner().owner_before(view.borrowed_owner());
 }

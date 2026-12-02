@@ -4,6 +4,7 @@
 
 #include <nanobind/nanobind.h>
 
+#include "_onnxpy_device.h"
 #include "_onnxpy_dlpack.h"
 #include "onnx_core/backend_test/test_case.h"
 #include "onnx_core/runtime/kernels/random.h"
@@ -102,9 +103,23 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
           "string_data", [](const Tensor &t) { return t.string_data; },
           "Returns the string element values (only populated when "
           "``data_type == TensorProto::DataType::STRING``).")
+      .def_static(
+          "from_dlpack",
+          [](nb::handle array, const std::string &name) {
+            ImportedCudaTensor imported = ImportCudaDLPack(array, "Tensor.from_dlpack");
+            return Tensor::FromDeviceStorage(name, imported.data_type, std::move(imported.shape),
+                                             std::move(imported.storage));
+          },
+          nb::arg("array"), nb::arg("name") = "",
+          "Wraps a dense, C-contiguous CUDA DLPack tensor, such as a PyTorch CUDA tensor, "
+          "without copying it. The tensor keeps the producer alive and stays in device memory; "
+          "host accessors such as :meth:`raw_data` raise. Host arrays are rejected.")
+      .def_prop_ro(
+          "device", [](const Tensor &t) { return core::symbolic::DeviceName(t.device()); },
+          "Physical storage device, such as ``\"CPU\"`` or ``\"GPU0\"``.")
       .def(
           "__dlpack__",
-          [](nb::handle self, nb::kwargs /*kwargs*/) {
+          [](nb::handle self, nb::kwargs kwargs) {
             // Export a zero-copy DLPack capsule so consumers such as NumPy or
             // PyTorch can adopt the tensor's buffer via ``from_dlpack``. The
             // nanobind ndarray view (built with the framework-agnostic export
@@ -112,22 +127,47 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
             // alive through its owner handle. The standard keyword arguments
             // (``stream``/``max_version``/``dl_device``/``copy``) are accepted
             // for protocol compatibility; the buffer is always returned as-is
-            // on the CPU device.
+            // on its own device. Device storage is retained by the capsule.
+            const Tensor &t = nb::cast<const Tensor &>(self);
+            if (t.is_device_resident()) {
+              // The export never copies and cannot synchronize CUDA streams:
+              // the runtime orders device tensors on the legacy default stream.
+              if (kwargs.contains("copy") && !kwargs["copy"].is_none() &&
+                  nb::cast<bool>(kwargs["copy"]))
+                throw nb::buffer_error("Tensor.__dlpack__: copy=True is not supported for "
+                                       "device tensors, the export is zero-copy.");
+              if (kwargs.contains("stream") && !kwargs["stream"].is_none()) {
+                const nb::object stream = kwargs["stream"];
+                const bool ordered =
+                    nb::isinstance<nb::int_>(stream) && nb::cast<int64_t>(stream) == 1;
+                if (!ordered)
+                  throw nb::buffer_error(
+                      "Tensor.__dlpack__: device tensors are ordered on the legacy default "
+                      "CUDA stream; only stream=None or 1 is supported.");
+              }
+              return ExportCudaDLPack(t);
+            }
             return MakeTensorNdarray(self);
           },
           "Returns a DLPack capsule sharing the tensor's element buffer (zero-copy). "
-          "Implements the ``__dlpack__`` exchange protocol. Raises ``ValueError`` for "
+          "Implements the ``__dlpack__`` exchange protocol. CUDA tensors are exported "
+          "writable on their GPU; they are ordered on the legacy default CUDA stream, so "
+          "``stream`` must be ``None`` or ``1``, and ``copy=True`` raises "
+          "``BufferError``. Raises ``ValueError`` for "
           "``STRING`` and sub-byte packed data types.")
       .def(
           "__dlpack_device__",
           [](const Tensor &t) {
             // Validate the data type so unsupported tensors fail consistently
-            // with ``__dlpack__``; the buffer always lives on the CPU device.
+            // with ``__dlpack__``.
             DLPackDtypeFromOnnx(t.data_type);
+            if (t.is_device_resident())
+              return std::make_pair(static_cast<int>(nb::device::cuda::value),
+                                    core::symbolic::GPUIndex(t.device()));
             return std::make_pair(static_cast<int>(nb::device::cpu::value), 0);
           },
-          "Returns the ``(device_type, device_id)`` pair for the DLPack protocol. "
-          "The tensor always resides on the CPU device (``kDLCPU``).")
+          "Returns the ``(device_type, device_id)`` pair for the DLPack protocol: "
+          "``kDLCPU`` for host tensors and ``kDLCUDA`` for GPU tensors.")
       .def(
           "has_borrowed_data", [](const Tensor &t) { return t.is_borrowed(); },
           "Returns whether the tensor is a non-owning (borrowed) view over external "
@@ -145,7 +185,10 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
             r += ", ";
           r += std::to_string(t.shape[i]);
         }
-        r += "])";
+        r += "]";
+        if (t.is_device_resident())
+          r += ", device=" + core::symbolic::DeviceName(t.device());
+        r += ")";
         return r;
       });
 
@@ -163,11 +206,15 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
                       "A single (inputs, expected outputs) data set of a TestCase.")
       .def_prop_rw(
           "inputs", [](DataSet &ds) -> std::vector<Tensor> & { return ds.inputs; },
-          [](DataSet &ds, std::vector<Tensor> v) { ds.inputs = std::move(v); },
+          [](DataSet &ds, std::vector<const Tensor *> v) {
+            ds.inputs = CopyTensorList(v, "DataSet.inputs");
+          },
           nb::rv_policy::reference_internal)
       .def_prop_rw(
           "outputs", [](DataSet &ds) -> std::vector<Tensor> & { return ds.outputs; },
-          [](DataSet &ds, std::vector<Tensor> v) { ds.outputs = std::move(v); },
+          [](DataSet &ds, std::vector<const Tensor *> v) {
+            ds.outputs = CopyTensorList(v, "DataSet.outputs");
+          },
           nb::rv_policy::reference_internal)
       .def_ro("expected_outputs_generated", &DataSet::expected_outputs_generated,
               "Whether expected outputs were generated for this data set.")

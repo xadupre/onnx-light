@@ -7,6 +7,7 @@
 #include "onnx_core/compute/execution_plan.h"
 #include "onnx_core/compute/raw_buffer_allocator.h"
 #include "onnx_core/runtime/kernels/kernel_context.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/runtime/memory/simple_map.h"
 #include "onnx_core/runtime/memory/simple_sequence.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
@@ -354,9 +355,8 @@ struct RuntimeEvent {
   /// position (``>= 0``) of the producing / dispatched node in its graph (or
   /// function / subgraph) node list. ``-1`` when no producing node is known.
   int64_t node_index = -1;
-  /// Device the tensor lives on at the moment of the event: ``-1`` for the
-  /// CPU and ``0``–``8192`` for a GPU device index. The CPU reference runtime
-  /// always reports ``-1``.
+  /// Physical tensor device: ``-1`` for host storage, otherwise its GPU index.
+  /// Device tensor events omit payload values rather than copying them to host.
   int32_t device = -1;
   /// Index of the control-flow node in the **parent** graph whose attribute
   /// subgraph produced this event. ``-1`` for events from the top-level graph.
@@ -428,8 +428,7 @@ struct RuntimeContextOptions {
   bool events_enabled = false;
   int verbose = 0;
   bool release_intermediates = false;
-  /// Logical device the graph is evaluated on. The C++ reference runtime
-  /// only ships CPU kernels, so the meaningful values are
+  /// Logical device the graph is evaluated on. The built-in kernels support
   /// :cpp:enumerator:`symbolic::Device::kUndefined` (the default) and
   /// :cpp:enumerator:`symbolic::Device::kCPU`, which both select the plain
   /// host dispatch entry. Any other device selects the device-qualified
@@ -439,6 +438,10 @@ struct RuntimeContextOptions {
   /// Non-owning CPU executor installed when the context is constructed.
   /// The caller must keep its lease alive for the context lifetime.
   CpuExecutor *cpu_executor = nullptr;
+  /// Optional arena for resident tensor outputs and temporaries. Every device
+  /// allocation of the context reuses its retained blocks. It must match
+  /// device. No implicit host/device transfers are performed.
+  std::shared_ptr<DeviceArena> device_arena = {};
 };
 
 /**
@@ -741,6 +744,8 @@ public:
   /// slot may keep using the free ``MakeOutputTensor(dtype, shape, bytes,
   /// allocator)`` overload with :cpp:func:`allocator`.
   Tensor MakeOutputTensor(int slot, int32_t data_type, const Shape &shape, size_t n_bytes) {
+    if (device_arena_)
+      return MakeDeviceTensor(data_type, shape, n_bytes);
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
                                                                  AllocatorForOutput(slot));
   }
@@ -779,13 +784,19 @@ public:
   /// ``MakeOutputTensor(dtype, shape, bytes, allocator())`` would pin it in the
   /// I/O arena for the duration of that node. When no execution allocator was
   /// supplied at construction time the tensor owns its bytes inline.
+  /// With device_arena configured, storage is allocated from that arena instead.
   ///
   /// @returns A tensor of the requested type and shape whose storage is owned by
   ///          the execution arena (or inline when no execution allocator exists).
   Tensor MakeTemporaryTensor(int32_t data_type, const Shape &shape, size_t n_bytes) {
+    if (device_arena_)
+      return MakeDeviceTensor(data_type, shape, n_bytes);
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
                                                                  allocator_);
   }
+
+  /// Returns the configured device arena, or ``nullptr`` for host execution.
+  const std::shared_ptr<DeviceArena> &device_arena() const noexcept { return device_arena_; }
 
   /// Logical device the graph is evaluated on (see
   /// :cpp:member:`RuntimeContextOptions::device`). The C++ reference runtime
@@ -1077,10 +1088,7 @@ public:
   /// stored sequence's ``name`` field is updated to ``name``.
   /// Leaves other value stores unchanged; callers must use a name that is
   /// absent from those stores. Existing sequences may be overwritten on repeated runs.
-  void PutSequence(const std::string &name, Sequence sequence) {
-    sequence.name = name;
-    sequences_[name] = std::move(sequence);
-  }
+  void PutSequence(const std::string &name, Sequence sequence);
 
   /// Removes the sequence stored under ``name`` if present. Returns
   /// ``true`` if an entry was erased, ``false`` otherwise.
@@ -1118,11 +1126,7 @@ public:
 
   /// Inserts or overwrites the map under ``name``, replacing any previous category.
   /// Only removal of an ordinary tensor is logged.
-  void PutMap(std::string name, Map map) {
-    map.name = name;
-    Remove(name);
-    maps_[name] = std::move(map);
-  }
+  void PutMap(std::string name, Map map);
 
   /// Removes the map stored under ``name`` if present.
   bool RemoveMap(const std::string &name) { return maps_.erase(name) > 0; }
@@ -1174,7 +1178,15 @@ public:
   }
 
 private:
+  Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
+  void ValidateTensorDevice(const Tensor &tensor) const;
+  void ValidateValueDevices(const RuntimeValue &value, size_t depth = 0) const;
+  void ValidateSequenceDevices(const Sequence &sequence) const;
+  void ValidateMapDevices(const Map &map) const;
+  void ValidateStoredValueDevices(const std::string &name) const;
+  std::shared_ptr<DeviceArena> device_arena_;
   friend class RuntimeSession;
+  friend void RunNode(const NodeProto &node, RuntimeContext &rt);
   size_t persistent_tensor_initial_capacity_ = 0;
   const GraphProto *persistent_graph_ = nullptr;
   struct PersistentTensorBinding {

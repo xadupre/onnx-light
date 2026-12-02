@@ -68,6 +68,7 @@ class TestDocumentationSources(unittest.TestCase):
             "load_onnx_light_time",
             "load_onnx_time",
             "print_proto_debug",
+            "register_custom_cuda_kernel",
             "register_custom_kernel",
             "run_backend_test_ort",
         ):

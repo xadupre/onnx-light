@@ -5,6 +5,7 @@
 #include "onnx_core/runtime/memory/simple_tensor.h"
 
 #include "onnx_core/compute/raw_buffer_allocator.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 
 #include <cstring>
 #include <limits>
@@ -89,6 +90,25 @@ Tensor::Tensor(const Tensor &other)
       string_data(other.string_data), borrow_ptr_(other.borrow_ptr_),
       borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
       borrow_owner_(other.borrow_owner_), initializer_view_(other.initializer_view_) {
+  if (other.device_storage_) {
+    if (other.device_view_) {
+      device_storage_ = other.device_storage_;
+    } else {
+      DeviceArena *arena = other.device_storage_->arena();
+      EXT_ENFORCE_INVALID(arena != nullptr,
+                          "Tensor: device storage adopted from outside a DeviceArena cannot be "
+                          "copied.");
+      device_storage_ = arena->Clone(*other.device_storage_);
+    }
+    device_view_ = other.device_view_;
+    EXT_ENFORCE_INVALID(device_storage_ && device_storage_->device() == other.device() &&
+                            device_storage_->size_bytes() == other.size_bytes() &&
+                            (other.size_bytes() == 0 ||
+                             (device_storage_->data() != nullptr &&
+                              device_storage_->data() != other.device_storage_->data()) ||
+                             other.device_view_),
+                        "Tensor: invalid cloned device storage.");
+  }
   if (other.allocation_) {
     RawBuffer *allocated = other.allocation_.owner()->Allocate(other.allocation_.logical_size());
     EXT_ENFORCE(allocated != nullptr,
@@ -101,6 +121,11 @@ Tensor::Tensor(const Tensor &other)
 
 Tensor &Tensor::operator=(const Tensor &other) {
   if (this == &other) {
+    return *this;
+  }
+  if (device_storage_ || other.device_storage_) {
+    Tensor copy(other);
+    *this = std::move(copy);
     return *this;
   }
   allocation_.Reset();
@@ -128,6 +153,7 @@ Tensor &Tensor::operator=(const Tensor &other) {
 Tensor::Tensor(Tensor &&other) noexcept
     : name(std::move(other.name)), data_type(other.data_type), shape(std::move(other.shape)),
       data(std::move(other.data)), string_data(std::move(other.string_data)),
+      device_storage_(std::move(other.device_storage_)), device_view_(other.device_view_),
       allocation_(std::move(other.allocation_)), borrow_ptr_(other.borrow_ptr_),
       borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
       borrow_owner_(std::move(other.borrow_owner_)), initializer_view_(other.initializer_view_) {
@@ -147,6 +173,8 @@ Tensor &Tensor::operator=(Tensor &&other) noexcept {
   shape = std::move(other.shape);
   data = std::move(other.data);
   string_data = std::move(other.string_data);
+  device_storage_ = std::move(other.device_storage_);
+  device_view_ = other.device_view_;
   allocation_ = std::move(other.allocation_);
   borrow_ptr_ = other.borrow_ptr_;
   borrow_size_ = other.borrow_size_;
@@ -437,6 +465,8 @@ Tensor Tensor::BorrowInitializer(const TensorProto &proto) {
 Tensor Tensor::RetainStorage() && {
   EXT_ENFORCE_INVALID(data_type != DataType::STRING,
                       "Tensor::RetainStorage: string tensors cannot be persistent.");
+  if (device_storage_)
+    return std::move(*this);
   if (borrow_owner_.use_count() != 0 || initializer_view_)
     return std::move(*this);
   EXT_ENFORCE_INVALID(!is_borrowed(),
@@ -454,6 +484,11 @@ Tensor Tensor::RetainStorage() && {
 }
 
 Tensor Tensor::BorrowView() const {
+  if (device_storage_) {
+    Tensor view = FromDeviceStorage(name, data_type, shape, device_storage_);
+    view.device_view_ = true;
+    return view;
+  }
   if (static_cast<DataType>(data_type) == DataType::STRING) {
     return Tensor::BorrowStrings(name, shape, AsStrings());
   }
@@ -463,6 +498,11 @@ Tensor Tensor::BorrowView() const {
 }
 
 Tensor Tensor::ToOwned() const {
+  if (device_storage_) {
+    Tensor view = BorrowView();
+    view.device_view_ = false;
+    return Tensor(view);
+  }
   if (static_cast<DataType>(data_type) == DataType::STRING) {
     return Tensor::MakeString(name, shape, AsStrings());
   }
@@ -472,6 +512,24 @@ Tensor Tensor::ToOwned() const {
     std::memcpy(owned.mutable_bytes(), bytes(), size_bytes());
   }
   return owned;
+}
+
+Tensor Tensor::FromDeviceStorage(std::string name, int32_t dtype, Shape shape,
+                                 std::shared_ptr<DeviceStorage> storage) {
+  EXT_ENFORCE_INVALID(storage != nullptr && symbolic::IsGPU(storage->device()),
+                      "Tensor::FromDeviceStorage: storage must name a GPU device.");
+  EXT_ENFORCE_INVALID(dtype != DataType::STRING,
+                      "Tensor::FromDeviceStorage: strings require host storage.");
+  const int64_t count = shape.product(0, shape.size(), "device tensor");
+  const size_t bytes = PackedByteSize(dtype, count);
+  EXT_ENFORCE_INVALID(storage->size_bytes() == bytes && (bytes == 0 || storage->data() != nullptr),
+                      "Tensor::FromDeviceStorage: invalid storage size or null pointer.");
+  Tensor tensor;
+  tensor.name = std::move(name);
+  tensor.data_type = dtype;
+  tensor.shape = shape;
+  tensor.device_storage_ = std::move(storage);
+  return tensor;
 }
 
 Tensor TensorFromProto(const TensorProto &tp, RawBufferAllocator *allocator) {

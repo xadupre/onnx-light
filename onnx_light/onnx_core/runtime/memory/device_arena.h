@@ -1,0 +1,183 @@
+// Copyright (c) ONNX Project Contributors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include "onnx_core/runtime/memory/simple_tensor.h"
+
+#include <cstddef>
+#include <limits>
+#include <list>
+#include <map>
+#include <memory>
+#include <mutex>
+
+namespace ONNX_LIGHT_NAMESPACE::core::runtime {
+
+/**
+ * One backend allocation owned by a :cpp:class:`DeviceArena`.
+ *
+ * Destruction returns the memory to the backend. The pointer and size must
+ * remain stable for the block's lifetime, and the destructor must not throw.
+ */
+class DeviceBlock {
+public:
+  virtual ~DeviceBlock() = default;
+  /// Returns an opaque device pointer that must never be dereferenced on the host.
+  virtual void *data() const noexcept = 0;
+  /// Returns the usable capacity of the block in bytes.
+  virtual size_t size_bytes() const noexcept = 0;
+};
+
+/**
+ * Reusing arena for the memory of one non-CPU device.
+ *
+ * Every runtime device allocation goes through :cpp:func:`Allocate`, which
+ * reuses the smallest retained block large enough for the request and only
+ * asks the backend for a new block through :cpp:func:`AllocateBlock` when no
+ * retained block fits. Releasing a tensor returns its block to the arena
+ * instead of to the backend. Backends customize the arena by implementing
+ * :cpp:func:`AllocateBlock` and, if device tensors must be copyable,
+ * :cpp:func:`CopyBlock`; the reuse policy cannot be bypassed.
+ *
+ * A retention cap bounds the total capacity kept on the free lists. When a
+ * release pushes the retained capacity above the cap, the least-recently-freed
+ * blocks are returned to the backend. Live blocks are never evicted. The cap
+ * defaults to unbounded.
+ *
+ * Storages keep their arena alive, so an arena must be owned by
+ * ``std::shared_ptr``. The arena is thread-safe; backend callbacks run without
+ * holding its lock.
+ */
+class DeviceArena : public std::enable_shared_from_this<DeviceArena> {
+public:
+  /**
+   * Constructs an arena for ``device``.
+   *
+   * @param device         GPU device whose memory the backend allocates.
+   * @param retention_cap  Maximum total capacity kept on the retained free
+   *                       lists. Defaults to unbounded, disabling eviction.
+   */
+  explicit DeviceArena(symbolic::Device device,
+                       size_t retention_cap = std::numeric_limits<size_t>::max());
+  virtual ~DeviceArena();
+
+  DeviceArena(const DeviceArena &) = delete;
+  DeviceArena &operator=(const DeviceArena &) = delete;
+
+  /// Returns the device whose memory this arena manages.
+  symbolic::Device device() const noexcept { return device_; }
+
+  /**
+   * Allocates ``bytes`` from the smallest sufficient retained block, or from a
+   * new backend block when none fits.
+   *
+   * The returned storage reports exactly ``bytes`` and returns its block to
+   * this arena when destroyed. Zero-byte requests do not reach the backend.
+   *
+   * @throws std::invalid_argument if the arena is not owned by ``std::shared_ptr``
+   *         or the backend returns an invalid block.
+   */
+  std::shared_ptr<DeviceStorage> Allocate(size_t bytes);
+
+  /**
+   * Copies storage owned by this arena into a new allocation from this arena.
+   *
+   * @throws std::invalid_argument if ``source`` is not owned by this arena or
+   *         if the arena does not implement :cpp:func:`CopyBlock`.
+   */
+  std::shared_ptr<DeviceStorage> Clone(const DeviceStorage &source);
+
+  /// Returns the logical bytes held by live storages.
+  size_t TotalAllocatedSize() const noexcept;
+
+  /// Returns the peak logical live-byte count.
+  size_t PeakAllocatedSize() const noexcept;
+
+  /// Resets the live-byte peak to the current live-byte count.
+  void ResetPeak() noexcept;
+
+  /// Returns the capacity of every backend block held, live or retained.
+  size_t ReservedSize() const noexcept;
+
+  /// Returns the total capacity of free retained blocks.
+  size_t RetainedSize() const noexcept;
+
+  /// Returns the number of free retained blocks.
+  size_t retained_count() const noexcept;
+
+  /// Returns the number of live storages.
+  size_t allocated_count() const noexcept;
+
+  /// Returns how many blocks were requested from the backend since construction.
+  size_t block_allocation_count() const noexcept;
+
+  /// Returns the maximum total capacity kept on the retained free lists.
+  size_t retention_cap() const noexcept;
+
+  /// Sets the retention cap and evicts least-recently-freed blocks if needed.
+  void SetRetentionCap(size_t retention_cap) noexcept;
+
+  /**
+   * Returns every free retained block to the backend.
+   *
+   * @returns The number of retained bytes released.
+   */
+  size_t Trim() noexcept;
+
+protected:
+  /**
+   * Allocates a new backend block of at least ``bytes`` bytes on
+   * :cpp:func:`device`. Called only by :cpp:func:`Allocate` when no retained
+   * block fits, never with zero bytes.
+   */
+  virtual std::unique_ptr<DeviceBlock> AllocateBlock(size_t bytes) = 0;
+
+  /**
+   * Copies the first ``bytes`` bytes of ``source`` into ``destination`` on
+   * :cpp:func:`device` without staging through host memory. The copy must be
+   * complete, or ordered before any later use of either block, on return.
+   * Only :cpp:func:`Clone` calls it, that is when a device tensor is copied,
+   * for example into a retained sequence; plain tensor outputs are never
+   * copied. The default implementation throws ``std::invalid_argument``, so
+   * tensors of an arena that does not override it cannot be copied.
+   */
+  virtual void CopyBlock(DeviceBlock &destination, const DeviceBlock &source, size_t bytes);
+
+private:
+  class Storage;
+
+  struct FreeBlock;
+  using FreeList = std::list<FreeBlock>;
+  using CapacityIndex = std::multimap<size_t, FreeList::iterator>;
+  struct FreeBlock {
+    std::unique_ptr<DeviceBlock> block;
+    CapacityIndex::iterator by_capacity;
+  };
+
+  /// Returns a released block to the retained free lists. ``slot`` and ``index``
+  /// are the pre-allocated bookkeeping nodes of that block, so releasing never
+  /// allocates. ``counted`` tells whether the storage was counted as live.
+  void Release(FreeList slot, CapacityIndex::node_type index, size_t bytes, bool counted) noexcept;
+  /// Removes the least-recently-freed block when the retained capacity exceeds
+  /// ``cap``; returns ``nullptr`` when nothing must be evicted.
+  std::unique_ptr<DeviceBlock> PopEvictable(size_t cap) noexcept;
+  /// Evicts least-recently-freed blocks until the retained capacity fits ``cap``.
+  size_t EvictUntil(size_t cap) noexcept;
+
+  const symbolic::Device device_;
+  mutable std::mutex mutex_;
+  /// Free blocks in least-recently-freed order; front is the eviction candidate.
+  FreeList free_blocks_;
+  CapacityIndex free_by_capacity_;
+  size_t retention_cap_;
+  size_t total_allocated_size_ = 0;
+  size_t peak_allocated_size_ = 0;
+  size_t reserved_size_ = 0;
+  size_t retained_size_ = 0;
+  size_t allocated_count_ = 0;
+  size_t block_allocation_count_ = 0;
+};
+
+} // namespace ONNX_LIGHT_NAMESPACE::core::runtime

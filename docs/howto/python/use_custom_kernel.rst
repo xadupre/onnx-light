@@ -238,9 +238,64 @@ The low-level binding and native implementation share the same
 point, which is also how C++ extension modules ship additional kernels
 without rebuilding ``lib_onnx_kernels``.
 
+Keep tensors on a CUDA GPU with PyTorch
+---------------------------------------
+
+The numpy wrapper above copies tensors to host arrays. To keep every tensor in
+GPU memory, give the low-level context a device and a PyTorch-backed
+:class:`DeviceArena`, and exchange tensors with PyTorch through DLPack. The
+runtime allocates GPU memory only from that arena: it reuses released blocks
+and calls ``allocate_block`` only when no retained block fits.
+
+.. code-block:: python
+
+    import torch
+    from onnx_light.onnx_py._onnxpybackend.backend_test import Tensor
+    from onnx_light.onnx_py._onnxpykernels import runtime as rt
+
+    class TorchCudaArena(rt.DeviceArena):
+        def allocate_block(self, nbytes):
+            return torch.empty(nbytes, dtype=torch.uint8, device="cuda:0")
+
+        # Optional, only needed when device tensors are copied.
+        def copy_block(self, destination, source, nbytes):
+            destination[:nbytes].copy_(source[:nbytes])
+
+    ctx = rt.RuntimeContext(
+        rt.KernelContext(rt.default_opset(18)),
+        device="GPU0",
+        device_arena=TorchCudaArena("GPU0"),
+    )
+
+    def cuda_abs(node, c):
+        source = c.get(str(node.input[0]))
+        output = c.allocate_device_tensor(source.data_type, source.shape)
+        torch.abs(torch.from_dlpack(source), out=torch.from_dlpack(output))
+        c.put(str(node.output[0]), output)
+
+    ctx.register_custom_kernel("", "Abs", cuda_abs)
+    ctx.set("x", Tensor.from_dlpack(torch.randn(8, device="cuda:0"), "x"))
+    rt.RuntimeSession(model).run(ctx)
+    y = torch.from_dlpack(ctx.get("y"))  # a CUDA tensor; nothing was copied
+
+``Tensor.from_dlpack`` wraps a dense, C-contiguous CUDA tensor and keeps the
+producer alive; host arrays and non-contiguous views are rejected.
+``torch.from_dlpack`` returns a writable view retaining the runtime storage.
+Host accessors such as ``raw_data`` raise for device tensors, and a context with
+a ``device_arena`` rejects host tensors instead of transferring them.
+``set`` and ``put`` share device storage. Copying a device tensor, for example
+through ``put_sequence``, allocates the copy from the owning arena and calls
+``copy_block``, which raises :class:`ValueError` when the arena does not
+implement it; tensors imported with ``Tensor.from_dlpack`` do not belong to an
+arena and cannot be copied.
+Imported tensors are ordered on the legacy default CUDA stream; kernels using
+other streams must synchronize before publishing their results.
+
 See also
 --------
 
 * :ref:`l-example-plot-custom-kernel` - end-to-end example that builds a
   model, registers a numpy kernel, and overrides a built-in op.
+* :ref:`l-example-torch-cuda-custom-kernel` - runs a PyTorch kernel whose
+  tensors stay in GPU memory.
 * :ref:`l-how-to` - other onnx-light how-to recipes.

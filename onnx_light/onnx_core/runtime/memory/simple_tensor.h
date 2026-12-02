@@ -438,6 +438,8 @@ private:
 class RawBufferAllocator;
 class IOLease;
 
+class DeviceArena;
+
 /**
  * Owns device-resident bytes without exposing them as host memory.
  *
@@ -454,6 +456,9 @@ public:
   virtual symbolic::Device device() const noexcept = 0;
   virtual void *data() const noexcept = 0;
   virtual size_t size_bytes() const noexcept = 0;
+  /// Returns the arena that allocated this storage, which copies of it are
+  /// allocated from, or ``nullptr`` for storage adopted from outside an arena.
+  virtual DeviceArena *arena() const noexcept { return nullptr; }
 };
 
 /**

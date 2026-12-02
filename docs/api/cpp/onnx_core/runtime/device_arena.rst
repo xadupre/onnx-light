@@ -5,8 +5,8 @@ device_arena
 released blocks on free lists, hands the smallest retained block that fits to
 the next request and only asks its backend for a new block when none does. A
 retention cap bounds the retained capacity by evicting the least-recently-freed
-blocks. Backends derive from ``DeviceArena`` and implement ``AllocateBlock`` and
-``CopyBlock``; the non-virtual ``Allocate`` keeps the reuse policy out of their
+blocks. Backends derive from ``DeviceArena`` and implement ``AllocateBlock`` and,
+when device tensors must be copyable, ``CopyBlock``; the non-virtual ``Allocate`` keeps the reuse policy out of their
 reach. See :ref:`l-cpp-register-custom-cuda-kernel-example` for a CUDA arena.
 
 .. doxygenfile:: onnx_core/runtime/memory/device_arena.h

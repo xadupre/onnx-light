@@ -94,7 +94,7 @@ Tensor::Tensor(const Tensor &other)
     if (other.device_view_) {
       device_storage_ = other.device_storage_;
     } else {
-      DeviceArena *arena = DeviceArena::Owner(*other.device_storage_);
+      DeviceArena *arena = other.device_storage_->arena();
       EXT_ENFORCE_INVALID(arena != nullptr,
                           "Tensor: device storage adopted from outside a DeviceArena cannot be "
                           "copied.");

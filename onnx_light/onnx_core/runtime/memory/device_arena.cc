@@ -5,6 +5,7 @@
 #include "onnx_core/runtime/memory/device_arena.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
@@ -26,7 +27,7 @@ public:
   void *data() const noexcept override { return slot_.empty() ? nullptr : block()->data(); }
   size_t size_bytes() const noexcept override { return bytes_; }
 
-  DeviceArena *arena() const noexcept { return arena_.get(); }
+  DeviceArena *arena() const noexcept override { return arena_.get(); }
   DeviceBlock *block() const noexcept {
     return slot_.empty() ? nullptr : slot_.front().block.get();
   }
@@ -108,9 +109,9 @@ std::shared_ptr<DeviceStorage> DeviceArena::Clone(const DeviceStorage &source) {
   return copy;
 }
 
-DeviceArena *DeviceArena::Owner(const DeviceStorage &storage) noexcept {
-  const auto *owned = dynamic_cast<const Storage *>(&storage);
-  return owned != nullptr ? owned->arena() : nullptr;
+void DeviceArena::CopyBlock(DeviceBlock &, const DeviceBlock &, size_t) {
+  throw std::invalid_argument(
+      "DeviceArena::CopyBlock is not implemented by this arena, its tensors cannot be copied.");
 }
 
 void DeviceArena::Release(FreeList slot, CapacityIndex::node_type index, size_t bytes,

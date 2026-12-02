@@ -1169,10 +1169,12 @@ Tensor MakeTestTensor(core::symbolic::Device device, int32_t dtype = DataType::F
   return Tensor::FromDeviceStorage("", dtype, {1}, arena->Allocate(ElementSize(dtype)));
 }
 
+// Publishes a container whose leaves live on ``home`` except one on ``device``.
 void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore store,
-                          core::symbolic::Device device, bool use_mutable_store) {
+                          core::symbolic::Device device, bool use_mutable_store,
+                          core::symbolic::Device home = core::symbolic::Device::kGPU0) {
   using namespace core::runtime;
-  constexpr auto gpu = core::symbolic::Device::kGPU0;
+  const auto gpu = home;
   switch (store) {
   case DeviceValueStore::kStruct:
   case DeviceValueStore::kRetainedSequence: {
@@ -1267,6 +1269,25 @@ TEST(SimpleTensorDevice, RejectsCopiesOfStorageAdoptedOutsideAnArena) {
   EXPECT_EQ(arena->block_allocation_count(), 0u);
 }
 
+class NoCopyDeviceArena : public core::runtime::DeviceArena {
+public:
+  NoCopyDeviceArena() : DeviceArena(core::symbolic::Device::kGPU0) {}
+
+protected:
+  std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+    return std::make_unique<TestDeviceBlock>(bytes, std::make_shared<size_t>(0));
+  }
+};
+
+TEST(DeviceArena, RejectsCopiesWithoutCopyBlock) {
+  auto arena = std::make_shared<NoCopyDeviceArena>();
+  Tensor tensor = Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, arena->Allocate(8));
+  EXPECT_THROW(Tensor{tensor}, std::invalid_argument);
+  EXPECT_THROW(tensor.ToOwned(), std::invalid_argument);
+  EXPECT_EQ(Tensor{tensor.BorrowView()}.device_data(), tensor.device_data());
+  EXPECT_EQ(arena->allocated_count(), 1u);
+}
+
 TEST(DeviceArena, ReusesBestFittingRetainedBlocks) {
   auto arena = std::make_shared<TestDeviceArena>();
   void *large = nullptr;
@@ -1333,7 +1354,7 @@ TEST(DeviceArena, StoragesKeepTheArenaAliveAndRejectInvalidBackends) {
     backend_bytes = arena->backend_bytes;
     storage = arena->Allocate(4);
   }
-  EXPECT_EQ(core::runtime::DeviceArena::Owner(*storage)->TotalAllocatedSize(), 4u);
+  EXPECT_EQ(storage->arena()->TotalAllocatedSize(), 4u);
   storage.reset();
   EXPECT_EQ(*backend_bytes, 0u);
 
@@ -1531,6 +1552,39 @@ TEST(SimpleTensorDevice, SessionChecksPassThroughOutputsWithoutANode) {
   RuntimeSession session(ctx.GetExecutionPlan(graph),
                          RuntimeSessionOptions{.allow_external_output_allocators = true});
   EXPECT_THROW(session.Run(ctx), std::invalid_argument);
+}
+
+TEST(SimpleTensorDevice, HostContextsRejectDeviceLeavesInContainers) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  for (auto store : kDeviceValueStores) {
+    SCOPED_TRACE(static_cast<int>(store));
+    RuntimeContext ctx(KernelContext(DefaultOpset(18)));
+    EXPECT_THROW(PublishTestContainer(ctx, store, Device::kGPU0, false, Device::kCPU),
+                 std::invalid_argument);
+    EXPECT_FALSE(ctx.HasValue("out"));
+    EXPECT_NO_THROW(PublishTestContainer(ctx, store, Device::kCPU, false, Device::kCPU));
+
+    RuntimeContext pass_through(KernelContext(DefaultOpset(18)));
+    PublishTestContainer(pass_through, store, Device::kGPU0, true, Device::kCPU);
+    GraphProto graph;
+    graph.add_input()->set_name("out");
+    graph.add_output()->set_name("out");
+    RuntimeSession session(pass_through.GetExecutionPlan(graph));
+    EXPECT_THROW(session.Run(pass_through), std::invalid_argument);
+
+    RuntimeContext produced(KernelContext(DefaultOpset(18)));
+    produced.RegisterCustomKernel(
+        "test.device", "Pack", [store](const NodeProto &, RuntimeContext &rt) {
+          PublishTestContainer(rt, store, Device::kGPU0, true, Device::kCPU);
+        });
+    GraphProto node_graph;
+    node_graph.add_output()->set_name("out");
+    const NodeProto &node = node_graph.add_node("Pack", {}, {"out"}, "test.device");
+    EXPECT_THROW(RuntimeSession(produced.GetExecutionPlan(node_graph)).Run(produced),
+                 std::invalid_argument);
+    EXPECT_THROW(RunNode(node, produced), std::invalid_argument);
+  }
 }
 
 TEST(SimpleTensorDevice, RunNodeChecksContainerOutputsWrittenThroughMutableStores) {

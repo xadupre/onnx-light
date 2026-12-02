@@ -116,6 +116,27 @@ class TestDeviceTensorTorch(ExtTestCase):
         gc.collect()
         self.assertTrue(torch.equal(view, expected))
 
+    def test_export_rejects_unsafe_requests(self):
+        x = torch.arange(4, dtype=torch.float32, device=self.device)
+        tensor = backend_test.Tensor.from_dlpack(x)
+        with self.assertRaises(BufferError):
+            tensor.__dlpack__(copy=True)
+        with self.assertRaises(BufferError):
+            tensor.__dlpack__(stream=2)
+        for stream in (None, 1):
+            self.assertEqual(
+                torch.from_dlpack(tensor.__dlpack__(stream=stream)).data_ptr(), x.data_ptr()
+            )
+        with self.assertRaises(BufferError):
+            tensor.__dlpack__(stream=-1)
+        tensor.shape = [1024]
+        with self.assertRaises(ValueError):
+            torch.from_dlpack(tensor)
+        tensor.shape = [4]
+        tensor.data_type = 11  # DOUBLE needs 32 bytes, the storage holds 16.
+        with self.assertRaises(ValueError):
+            torch.from_dlpack(tensor)
+
     def test_import_validates_layout_and_device(self):
         x = torch.arange(6, dtype=torch.float32, device=self.device).reshape(2, 3)
         with self.assertRaises(ValueError):
@@ -159,6 +180,16 @@ class TestDeviceTensorTorch(ExtTestCase):
         self.assertTrue(torch.equal(view, x))
         # One allocation for the tensor, one per copy: put_sequence and get_sequence.
         self.assertEqual(arena.allocations, [12, 12, 12])
+
+    def test_copies_require_copy_block(self):
+        class NoCopyArena(runtime.DeviceArena):
+            def allocate_block(self, nbytes):
+                return torch.empty(nbytes, dtype=torch.uint8, device="cuda:0")
+
+        context = self.context(NoCopyArena("GPU0"))
+        allocated = context.allocate_device_tensor(1, [3])
+        with self.assertRaises(ValueError):
+            context.put_sequence("s", [allocated])
 
     def test_arena_reuses_blocks(self):
         arena = TorchArena(extra=4)

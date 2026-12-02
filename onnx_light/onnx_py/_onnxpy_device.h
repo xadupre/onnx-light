@@ -17,6 +17,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -173,9 +174,13 @@ inline ImportedCudaTensor ImportCudaDLPack(nanobind::handle producer, const std:
   }
   void *data = nullptr;
   if (bytes != 0) {
-    if (source->data == nullptr)
+    const uintptr_t base = reinterpret_cast<uintptr_t>(source->data);
+    if (base == 0)
       throw nb::value_error((where + ": non-empty tensor has a null data pointer.").c_str());
-    data = static_cast<uint8_t *>(source->data) + source->byte_offset;
+    if (source->byte_offset > std::numeric_limits<uintptr_t>::max() - base ||
+        bytes > std::numeric_limits<uintptr_t>::max() - (base + source->byte_offset))
+      throw nb::buffer_error((where + ": invalid data pointer or byte offset.").c_str());
+    data = reinterpret_cast<void *>(base + source->byte_offset);
   }
   auto storage = std::make_shared<PythonDLPackStorage>(
       producer, managed, versioned, data, bytes,
@@ -199,6 +204,12 @@ inline nanobind::object ExportCudaDLPack(const core::runtime::Tensor &tensor) {
                         "Tensor.__dlpack__: invalid shape dimension ", dim, ".");
     shape.push_back(static_cast<size_t>(dim));
   }
+  // ``shape`` and ``data_type`` are writable from Python, so the exported view
+  // is checked against the storage again.
+  const size_t bytes = core::runtime::PackedByteSize(
+      tensor.data_type, tensor.shape.product(0, tensor.shape.size(), "Tensor.__dlpack__"));
+  EXT_ENFORCE_INVALID(bytes <= tensor.size_bytes(), "Tensor.__dlpack__: shape and data type need ",
+                      bytes, " bytes but the device storage holds ", tensor.size_bytes(), ".");
   auto *retained = new std::shared_ptr<core::runtime::DeviceStorage>(tensor.device_storage());
   nb::capsule owner(retained, [](void *pointer) noexcept {
     delete static_cast<std::shared_ptr<core::runtime::DeviceStorage> *>(pointer);
@@ -234,9 +245,10 @@ private:
 /**
  * Device arena whose backend is implemented in Python. Subclasses implement
  * ``allocate_block(nbytes)``, returning a dense CUDA DLPack producer of at
- * least ``nbytes`` bytes on the arena device, and
+ * least ``nbytes`` bytes on the arena device. They may implement
  * ``copy_block(destination, source, nbytes)``, copying between two producers
- * previously returned by ``allocate_block``. Reuse is handled by the base
+ * previously returned by ``allocate_block``; without it, device tensors of the
+ * arena cannot be copied. Reuse is handled by the base
  * arena, which only calls ``allocate_block`` when no retained block fits.
  */
 class PythonDeviceArena : public core::runtime::DeviceArena {
@@ -246,7 +258,11 @@ public:
   /// Returns a CUDA DLPack producer of at least ``bytes`` bytes.
   virtual nanobind::object allocate_block(size_t bytes) = 0;
   /// Copies ``bytes`` bytes between two producers returned by ``allocate_block``.
-  virtual void copy_block(nanobind::object destination, nanobind::object source, size_t bytes) = 0;
+  /// The default implementation throws, so the arena's tensors cannot be copied.
+  virtual void copy_block(nanobind::object, nanobind::object, size_t) {
+    throw std::invalid_argument(
+        "DeviceArena.copy_block is not implemented by this arena, its tensors cannot be copied.");
+  }
 
 protected:
   std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
@@ -278,7 +294,7 @@ public:
   }
 
   void copy_block(nanobind::object destination, nanobind::object source, size_t bytes) override {
-    NB_OVERRIDE_PURE_NAME("copy_block", copy_block, destination, source, bytes);
+    NB_OVERRIDE_NAME("copy_block", copy_block, destination, source, bytes);
   }
 };
 

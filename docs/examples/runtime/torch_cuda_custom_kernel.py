@@ -45,10 +45,9 @@ model = parser.parse_model(
 #
 # The runtime cannot allocate GPU memory outside an arena. A subclass of
 # :class:`DeviceArena` only provides the backend: ``allocate_block`` returns a
-# CUDA buffer of at least the requested size and ``copy_block`` copies between
-# two such buffers. The arena keeps released blocks and hands the smallest one
-# that fits to the next request, so ``allocate_block`` is only called when no
-# retained block is large enough.
+# CUDA buffer of at least the requested size. The arena keeps released blocks
+# and hands the smallest one that fits to the next request, so
+# ``allocate_block`` is only called when no retained block is large enough.
 
 device = torch.device("cuda", 0)
 
@@ -57,13 +56,20 @@ class TorchCudaArena(runtime.DeviceArena):
     def __init__(self):
         super().__init__("GPU0")
         self.allocations = []
+        self.copies = 0
 
     def allocate_block(self, nbytes):
         print(f"  allocate_block: new CUDA block of {nbytes} bytes")
         self.allocations.append(nbytes)
         return torch.empty(nbytes, dtype=torch.uint8, device=device)
 
+    # copy_block is optional and only called when a device tensor is copied,
+    # for example into a sequence. It is implemented here only for this
+    # example, to print and count copies and show that running this model
+    # never copies a device tensor.
     def copy_block(self, destination, source, nbytes):
+        print(f"  copy_block: copy of {nbytes} bytes")
+        self.copies += 1
         destination[:nbytes].copy_(source[:nbytes])
 
 
@@ -123,10 +129,11 @@ y = torch.from_dlpack(context.get("y"))
 assert y.device == device, y.device
 assert torch.equal(y, x.abs())
 assert launches == 6, launches
+assert arena.copies == 0, arena.copies
 allocations = arena.allocations
 print(
     f"y: {tuple(y.shape)} on {y.device}, blocks allocated: {allocations}, "
-    f"retained for reuse: {arena.retained_count}"
+    f"device copies: {arena.copies}, retained for reuse: {arena.retained_count}"
 )
 
 #####################################

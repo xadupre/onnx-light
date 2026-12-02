@@ -119,7 +119,7 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
           "Physical storage device, such as ``\"CPU\"`` or ``\"GPU0\"``.")
       .def(
           "__dlpack__",
-          [](nb::handle self, nb::kwargs /*kwargs*/) {
+          [](nb::handle self, nb::kwargs kwargs) {
             // Export a zero-copy DLPack capsule so consumers such as NumPy or
             // PyTorch can adopt the tensor's buffer via ``from_dlpack``. The
             // nanobind ndarray view (built with the framework-agnostic export
@@ -127,16 +127,33 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
             // alive through its owner handle. The standard keyword arguments
             // (``stream``/``max_version``/``dl_device``/``copy``) are accepted
             // for protocol compatibility; the buffer is always returned as-is
-            // on its own device. Device storage is retained by the capsule and
-            // the producing backend is responsible for stream ordering.
+            // on its own device. Device storage is retained by the capsule.
             const Tensor &t = nb::cast<const Tensor &>(self);
-            if (t.is_device_resident())
+            if (t.is_device_resident()) {
+              // The export never copies and cannot synchronize CUDA streams:
+              // the runtime orders device tensors on the legacy default stream.
+              if (kwargs.contains("copy") && !kwargs["copy"].is_none() &&
+                  nb::cast<bool>(kwargs["copy"]))
+                throw nb::buffer_error("Tensor.__dlpack__: copy=True is not supported for "
+                                       "device tensors, the export is zero-copy.");
+              if (kwargs.contains("stream") && !kwargs["stream"].is_none()) {
+                const nb::object stream = kwargs["stream"];
+                const bool ordered =
+                    nb::isinstance<nb::int_>(stream) && nb::cast<int64_t>(stream) == 1;
+                if (!ordered)
+                  throw nb::buffer_error(
+                      "Tensor.__dlpack__: device tensors are ordered on the legacy default "
+                      "CUDA stream; only stream=None or 1 is supported.");
+              }
               return ExportCudaDLPack(t);
+            }
             return MakeTensorNdarray(self);
           },
           "Returns a DLPack capsule sharing the tensor's element buffer (zero-copy). "
           "Implements the ``__dlpack__`` exchange protocol. CUDA tensors are exported "
-          "writable on their GPU. Raises ``ValueError`` for "
+          "writable on their GPU; they are ordered on the legacy default CUDA stream, so "
+          "``stream`` must be ``None`` or ``1``, and ``copy=True`` raises "
+          "``BufferError``. Raises ``ValueError`` for "
           "``STRING`` and sub-byte packed data types.")
       .def(
           "__dlpack_device__",

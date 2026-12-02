@@ -38,8 +38,8 @@ public:
  * asks the backend for a new block through :cpp:func:`AllocateBlock` when no
  * retained block fits. Releasing a tensor returns its block to the arena
  * instead of to the backend. Backends customize the arena by implementing
- * :cpp:func:`AllocateBlock` and :cpp:func:`CopyBlock`; the reuse policy cannot
- * be bypassed.
+ * :cpp:func:`AllocateBlock` and, if device tensors must be copyable,
+ * :cpp:func:`CopyBlock`; the reuse policy cannot be bypassed.
  *
  * A retention cap bounds the total capacity kept on the free lists. When a
  * release pushes the retained capacity above the cap, the least-recently-freed
@@ -84,13 +84,10 @@ public:
   /**
    * Copies storage owned by this arena into a new allocation from this arena.
    *
-   * @throws std::invalid_argument if ``source`` is not owned by this arena.
+   * @throws std::invalid_argument if ``source`` is not owned by this arena or
+   *         if the arena does not implement :cpp:func:`CopyBlock`.
    */
   std::shared_ptr<DeviceStorage> Clone(const DeviceStorage &source);
-
-  /// Returns the arena that allocated ``storage``, or ``nullptr`` for storage
-  /// adopted from outside the runtime.
-  static DeviceArena *Owner(const DeviceStorage &storage) noexcept;
 
   /// Returns the logical bytes held by live storages.
   size_t TotalAllocatedSize() const noexcept;
@@ -141,8 +138,12 @@ protected:
    * Copies the first ``bytes`` bytes of ``source`` into ``destination`` on
    * :cpp:func:`device` without staging through host memory. The copy must be
    * complete, or ordered before any later use of either block, on return.
+   * Only :cpp:func:`Clone` calls it, that is when a device tensor is copied,
+   * for example into a retained sequence; plain tensor outputs are never
+   * copied. The default implementation throws ``std::invalid_argument``, so
+   * tensors of an arena that does not override it cannot be copied.
    */
-  virtual void CopyBlock(DeviceBlock &destination, const DeviceBlock &source, size_t bytes) = 0;
+  virtual void CopyBlock(DeviceBlock &destination, const DeviceBlock &source, size_t bytes);
 
 private:
   class Storage;

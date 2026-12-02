@@ -32,10 +32,13 @@ cannot allocate outside an arena:
   backend, so steady-state runs do not call ``cudaMalloc`` or ``cudaFree``.
   A retention cap and ``Trim()`` bound the retained memory.
 * A backend derives from ``DeviceArena`` and implements ``AllocateBlock``,
-  returning a ``DeviceBlock`` that frees its memory when destroyed, and
-  ``CopyBlock``, a device-to-device copy. The example's ``CudaArena`` implements
-  them with ``cudaMalloc``/``cudaFree`` and ``cudaMemcpy``, and checks that a
-  steady-state run with the same shapes requests no new block.
+  returning a ``DeviceBlock`` that frees its memory when destroyed. It may also
+  implement ``CopyBlock``, a device-to-device copy only used when a device
+  tensor is copied; by default, copying such a tensor throws. The example's
+  ``CudaArena`` implements ``AllocateBlock`` with ``cudaMalloc``/``cudaFree``,
+  leaves ``CopyBlock`` out to stay short because the model never copies a
+  device tensor, and checks that a steady-state run with the same shapes
+  requests no new block.
 
 ``Tensor::FromDeviceStorage`` adopts storage with a shared lifetime and validates
 the dtype, shape, device and byte count. ``Tensor::device_data()`` explicitly

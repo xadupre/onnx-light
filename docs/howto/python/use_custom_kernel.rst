@@ -257,6 +257,7 @@ and calls ``allocate_block`` only when no retained block fits.
         def allocate_block(self, nbytes):
             return torch.empty(nbytes, dtype=torch.uint8, device="cuda:0")
 
+        # Optional, only needed when device tensors are copied.
         def copy_block(self, destination, source, nbytes):
             destination[:nbytes].copy_(source[:nbytes])
 
@@ -284,7 +285,8 @@ Host accessors such as ``raw_data`` raise for device tensors, and a context with
 a ``device_arena`` rejects host tensors instead of transferring them.
 ``set`` and ``put`` share device storage. Copying a device tensor, for example
 through ``put_sequence``, allocates the copy from the owning arena and calls
-``copy_block``; tensors imported with ``Tensor.from_dlpack`` do not belong to an
+``copy_block``, which raises :class:`ValueError` when the arena does not
+implement it; tensors imported with ``Tensor.from_dlpack`` do not belong to an
 arena and cannot be copied.
 Imported tensors are ordered on the legacy default CUDA stream; kernels using
 other streams must synchronize before publishing their results.

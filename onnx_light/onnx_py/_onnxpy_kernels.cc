@@ -2653,9 +2653,10 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       rt_mod, "DeviceArena",
       "Reusing arena for the memory of one GPU. Subclass it and implement "
       "``allocate_block(nbytes)``, returning a dense CUDA DLPack object of at least "
-      "``nbytes`` bytes on the arena device, and ``copy_block(destination, source, nbytes)``, "
-      "copying the first ``nbytes`` bytes between two objects returned by "
-      "``allocate_block``. The arena reuses the smallest retained block that fits and only "
+      "``nbytes`` bytes on the arena device. Implement ``copy_block(destination, source, "
+      "nbytes)``, copying the first ``nbytes`` bytes between two objects returned by "
+      "``allocate_block``, only if device tensors must be copied. The arena reuses the smallest "
+      "retained block that fits and only "
       "calls ``allocate_block`` when none does; released tensors return their block to the "
       "arena. Pass it to :class:`RuntimeContext` as ``device_arena``.")
       .def(
@@ -2675,7 +2676,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       .def("copy_block", &PythonDeviceArena::copy_block, nb::arg("destination"), nb::arg("source"),
            nb::arg("nbytes"),
            "Copies ``nbytes`` bytes between two blocks returned by :meth:`allocate_block`. "
-           "Implemented by subclasses and called by the arena only.")
+           "Optionally implemented by subclasses and called by the arena only when a device "
+           "tensor is copied. The default implementation raises :class:`ValueError`.")
       .def_prop_ro(
           "device",
           [](const PythonDeviceArena &arena) { return core::symbolic::DeviceName(arena.device()); },

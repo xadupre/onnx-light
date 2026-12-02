@@ -551,23 +551,20 @@ void RuntimeContext::PutValue(std::string name, RuntimeValue value, RuntimeEvent
   if (value.kind == RuntimeValue::Kind::kTensor) {
     Put(name, std::move(value.tensor), kind);
   } else {
-    if (symbolic::IsGPU(device_))
-      ValidateValueDevices(value);
+    ValidateValueDevices(value);
     Remove(name);
     values_.emplace(std::move(name), std::move(value));
   }
 }
 
 void RuntimeContext::PutSequence(const std::string &name, Sequence sequence) {
-  if (symbolic::IsGPU(device_))
-    ValidateSequenceDevices(sequence);
+  ValidateSequenceDevices(sequence);
   sequence.name = name;
   sequences_[name] = std::move(sequence);
 }
 
 void RuntimeContext::PutMap(std::string name, Map map) {
-  if (symbolic::IsGPU(device_))
-    ValidateMapDevices(map);
+  ValidateMapDevices(map);
   map.name = name;
   Remove(name);
   maps_[name] = std::move(map);

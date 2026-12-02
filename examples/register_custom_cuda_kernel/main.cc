@@ -52,10 +52,9 @@ protected:
   std::unique_ptr<rt::DeviceBlock> AllocateBlock(std::size_t bytes) override {
     return std::make_unique<CudaBlock>(bytes);
   }
-  void CopyBlock(rt::DeviceBlock &destination, const rt::DeviceBlock &source,
-                 std::size_t bytes) override {
-    example::CopyCuda(0, destination.data(), source.data(), bytes);
-  }
+  // CopyBlock is deliberately not implemented, only to keep this example short:
+  // running this model never copies a device tensor. A real backend would
+  // implement it with cudaMemcpy so that device tensors can be copied.
 };
 
 class CudaAbsKernel : public rt::KernelBase {

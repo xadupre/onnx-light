@@ -1360,7 +1360,7 @@ TEST(DeviceArena, StoragesKeepTheArenaAliveAndRejectInvalidBackends) {
 
   TestDeviceArena unshared;
   EXPECT_THROW(unshared.Allocate(4), std::invalid_argument);
-  EXPECT_THROW(TestDeviceArena(core::symbolic::Device::kCPU), std::invalid_argument);
+  EXPECT_THROW(TestDeviceArena{core::symbolic::Device::kCPU}, std::invalid_argument);
   auto arena = std::make_shared<TestDeviceArena>();
   arena->return_null_block = true;
   EXPECT_THROW(arena->Allocate(4), std::invalid_argument);

@@ -80,6 +80,12 @@ void FreeCuda(int device_index, void *data) noexcept {
     std::fprintf(stderr, "FreeCuda: %s\n", cudaGetErrorString(status));
 }
 
+void CopyCuda(int device_index, void *output, const void *input, std::size_t bytes) {
+  CheckCuda(cudaSetDevice(device_index), "cudaSetDevice");
+  if (bytes != 0)
+    CheckCuda(cudaMemcpy(output, input, bytes, cudaMemcpyDeviceToDevice), "copy device to device");
+}
+
 void InitializeCuda(int device_index, float *data, std::size_t count) {
   CheckCuda(cudaSetDevice(device_index), "cudaSetDevice");
   if (count == 0)

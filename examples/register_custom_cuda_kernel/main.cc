@@ -11,6 +11,7 @@
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_proto/onnx.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -48,13 +49,20 @@ class CudaArena : public rt::DeviceArena {
 public:
   CudaArena() : rt::DeviceArena(sym::Device::kGPU0) {}
 
+  std::size_t copy_count() const noexcept { return copy_count_.load(std::memory_order_relaxed); }
+
 protected:
   std::unique_ptr<rt::DeviceBlock> AllocateBlock(std::size_t bytes) override {
     return std::make_unique<CudaBlock>(bytes);
   }
-  // CopyBlock is deliberately not implemented, only to keep this example short:
-  // running this model never copies a device tensor. A real backend would
-  // implement it with cudaMemcpy so that device tensors can be copied.
+  void CopyBlock(rt::DeviceBlock &destination, const rt::DeviceBlock &source,
+                 std::size_t bytes) override {
+    example::CopyCuda(0, destination.data(), source.data(), bytes);
+    copy_count_.fetch_add(1, std::memory_order_relaxed);
+  }
+
+private:
+  std::atomic<std::size_t> copy_count_ = 0;
 };
 
 class CudaAbsKernel : public rt::KernelBase {
@@ -150,7 +158,13 @@ int main() {
     RunAndCheckAbs(session, ctx, 32769);
     if (arena->block_allocation_count() != blocks_after_warmup)
       throw std::runtime_error("A steady-state run requested new CUDA blocks.");
+    if (arena->copy_count() != 0)
+      throw std::runtime_error("Running the model unexpectedly copied a device tensor.");
+    // This explicit copy is only for the example: it checks that ToOwned
+    // produces independent device storage which survives clearing the context.
     rt::Tensor retained_output = ctx.Get("y").ToOwned();
+    if (arena->copy_count() != 1 || retained_output.device_data() == ctx.Get("y").device_data())
+      throw std::runtime_error("ToOwned did not copy into independent CUDA storage.");
     RunAndCheckAbs(session, ctx, 0);
     if (launch_count != 8) {
       throw std::runtime_error("Expected eight CUDA launches and none for empty inputs.");

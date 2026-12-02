@@ -35,10 +35,10 @@ cannot allocate outside an arena:
   returning a ``DeviceBlock`` that frees its memory when destroyed. It may also
   implement ``CopyBlock``, a device-to-device copy only used when a device
   tensor is copied; by default, copying such a tensor throws. The example's
-  ``CudaArena`` implements ``AllocateBlock`` with ``cudaMalloc``/``cudaFree``,
-  leaves ``CopyBlock`` out to stay short because the model never copies a
-  device tensor, and checks that a steady-state run with the same shapes
-  requests no new block.
+  ``CudaArena`` implements ``AllocateBlock`` with ``cudaMalloc``/``cudaFree``
+  and ``CopyBlock`` with ``cudaMemcpy``. The model runs without device copies;
+  the example explicitly copies one output afterward to test ``ToOwned()``.
+  A steady-state run with the same shapes requests no new block.
 
 ``Tensor::FromDeviceStorage`` adopts storage with a shared lifetime and validates
 the dtype, shape, device and byte count. ``Tensor::device_data()`` explicitly

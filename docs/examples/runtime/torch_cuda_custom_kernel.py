@@ -59,6 +59,7 @@ class TorchCudaArena(runtime.DeviceArena):
         self.allocations = []
 
     def allocate_block(self, nbytes):
+        print(f"  allocate_block: new CUDA block of {nbytes} bytes")
         self.allocations.append(nbytes)
         return torch.empty(nbytes, dtype=torch.uint8, device=device)
 
@@ -76,7 +77,10 @@ context = runtime.RuntimeContext(
 # +++++++++++++++++++++++++++++++++
 #
 # The registration applies to the context's device, so it does not replace the
-# built-in CPU ``Abs`` kernel.
+# built-in CPU ``Abs`` kernel. The kernel requests its output from the runtime
+# with ``allocate_device_tensor``. This call never allocates GPU memory itself:
+# it takes a block from the context's arena, which only calls
+# ``allocate_block`` when no released block fits.
 
 launches = 0
 
@@ -84,7 +88,9 @@ launches = 0
 def cuda_abs(node, rt):
     global launches
     source = rt.get(str(node.input[0]))
+    # Served by the arena: allocate_block prints a line only for a new block.
     output = rt.allocate_device_tensor(source.data_type, source.shape)
+    print(f"  {node.output[0]}: output taken from the arena")
     torch.abs(torch.from_dlpack(source), out=torch.from_dlpack(output))
     rt.put(str(node.output[0]), output)
     launches += 1
@@ -97,12 +103,15 @@ context.register_custom_kernel("", "Abs", cuda_abs)
 # +++++++++++++
 #
 # The input is generated on the GPU, so its values never exist on the host.
-# The model runs twice: the second run reuses the blocks released by the
-# first one and does not call ``allocate_block``.
+# The model runs three times. The second run still needs one new block because
+# the previous ``y`` stays in the context until the new one replaces it. From
+# the third run on, every output reuses a released block and
+# ``allocate_block`` is no longer called.
 
 x = torch.linspace(-4.0, 4.0, 32769, device=device)
 session = runtime.RuntimeSession(model)
-for _ in range(2):
+for run in range(3):
+    print(f"run {run}")
     context.put("x", Tensor.from_dlpack(x, "x"), "input")
     session.run(context)
 y = torch.from_dlpack(context.get("y"))
@@ -113,7 +122,7 @@ y = torch.from_dlpack(context.get("y"))
 
 assert y.device == device, y.device
 assert torch.equal(y, x.abs())
-assert launches == 4, launches
+assert launches == 6, launches
 allocations = arena.allocations
 print(
     f"y: {tuple(y.shape)} on {y.device}, blocks allocated: {allocations}, "

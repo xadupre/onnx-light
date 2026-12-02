@@ -220,7 +220,7 @@ class TestDeviceTensorTorch(ExtTestCase):
 
     def test_example(self):
         namespace = runpy.run_path(EXAMPLE, run_name="__main__")
-        self.assertEqual(namespace["launches"], 4)
+        self.assertEqual(namespace["launches"], 6)
         self.assertEqual(namespace["allocations"], [32769 * 4] * 3)
 
 

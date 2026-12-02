@@ -2371,7 +2371,9 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "generate",
           [](const core::runtime::LoadedRuntimePipeline &self, RuntimeContext &context,
              nb::dict feeds, std::optional<core::runtime::GenerationOptions> options) {
-            auto inputs = FeedbackValuesFromPython(feeds, &self.pipeline().prefill());
+            auto inputs = GenerationValuesFromPython(
+                feeds, self.pipeline().prefill(),
+                self.pipeline().has_embedding() ? &self.pipeline().embedding() : nullptr);
             nb::gil_scoped_release release;
             return options ? core::runtime::Generate(self, context, inputs, *options)
                            : core::runtime::Generate(self, context, inputs);

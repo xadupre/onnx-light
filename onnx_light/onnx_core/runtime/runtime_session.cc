@@ -1159,7 +1159,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       // kernel's zero-copy MakeOutputTensor call allocate the final result
       // directly from the I/O arena, with no promotion copy afterwards.
       const bool routed_to_io = session_io_allocator_ != nullptr && ProducesDeclaredOutput(node);
-      if (!rt.device_allocator())
+      if (!rt.device_arena())
         rt.SetActiveAllocator(routed_to_io ? session_io_allocator_ : session_allocator_);
 
       // Record the per-output-slot allocation roles so a slot-aware kernel can

@@ -23,13 +23,19 @@ the host.
 Device storage in the runtime
 -----------------------------
 
-The core has no CUDA dependency. It provides two extension interfaces in
-``onnx_core/runtime/memory/simple_tensor.h``:
+The core has no CUDA dependency. The runtime allocates device memory only
+through a ``DeviceArena`` (``onnx_core/runtime/memory/device_arena.h``); it
+cannot allocate outside an arena:
 
-* ``DeviceStorage`` owns an allocation, reports its physical device, pointer and
-  size, and implements ``Clone`` as a device-to-device deep copy.
-* ``DeviceAllocator`` allocates these storage objects and reports live and peak
-  device memory. The example implements both interfaces with CUDA.
+* ``DeviceArena::Allocate`` is not virtual. It reuses the smallest retained
+  block that fits and returns released blocks to its free lists instead of the
+  backend, so steady-state runs do not call ``cudaMalloc`` or ``cudaFree``.
+  A retention cap and ``Trim()`` bound the retained memory.
+* A backend derives from ``DeviceArena`` and implements ``AllocateBlock``,
+  returning a ``DeviceBlock`` that frees its memory when destroyed, and
+  ``CopyBlock``, a device-to-device copy. The example's ``CudaArena`` implements
+  them with ``cudaMalloc``/``cudaFree`` and ``cudaMemcpy``, and checks that a
+  steady-state run with the same shapes requests no new block.
 
 ``Tensor::FromDeviceStorage`` adopts storage with a shared lifetime and validates
 the dtype, shape, device and byte count. ``Tensor::device_data()`` explicitly
@@ -38,7 +44,7 @@ and typed host accessors such as ``AsFloat()`` reject device tensors instead of
 dereferencing VRAM or silently copying it. ``Tensor::device()`` reports physical
 residency, not merely the selected kernel's dispatch device.
 
-Pass the allocator in ``RuntimeContextOptions::device_allocator`` together with
+Pass the arena in ``RuntimeContextOptions::device_arena`` together with
 the matching ``device``. ``MakeOutputTensor`` and ``MakeTemporaryTensor`` then
 allocate on that device without creating CPU execution or I/O arenas. Publishing
 a host tensor or a tensor from another device is rejected. Transfers, if needed
@@ -46,10 +52,12 @@ by another application, must be explicit backend operations. Residency checks
 also cover tensors inside structures, sequences and maps, even when external
 output allocators are allowed.
 
-Owning tensor copies and ``ToOwned()`` perform device-to-device copies.
+Owning tensor copies and ``ToOwned()`` perform device-to-device copies through
+the arena that owns the storage. Storage adopted from outside an arena cannot be
+copied.
 ``BorrowView()`` retains the same storage without copying it. Moving a tensor
 transfers ownership; outputs can outlive the context and allocator object because
-the storage owns its allocation. Profiling records the device and memory counters
+the storage keeps its block and arena alive. Profiling records the device and memory counters
 but never reads device tensor values.
 
 The example's backend synchronizes each operation before returning, so buffers
@@ -63,7 +71,7 @@ host-only and rejects device storage.
 The Python counterpart, :ref:`l-example-torch-cuda-custom-kernel`, implements
 the kernel with PyTorch. ``Tensor.from_dlpack`` and ``Tensor.__dlpack__`` share
 CUDA memory with PyTorch without copying, and ``RuntimeContext`` accepts a
-PyTorch-backed ``device_allocator``.
+PyTorch-backed ``DeviceArena`` subclass.
 
 Build and run
 -------------

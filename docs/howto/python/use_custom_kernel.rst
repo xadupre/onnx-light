@@ -243,7 +243,9 @@ Keep tensors on a CUDA GPU with PyTorch
 
 The numpy wrapper above copies tensors to host arrays. To keep every tensor in
 GPU memory, give the low-level context a device and a PyTorch-backed
-allocator, and exchange tensors with PyTorch through DLPack:
+:class:`DeviceArena`, and exchange tensors with PyTorch through DLPack. The
+runtime allocates GPU memory only from that arena: it reuses released blocks
+and calls ``allocate_block`` only when no retained block fits.
 
 .. code-block:: python
 
@@ -251,10 +253,17 @@ allocator, and exchange tensors with PyTorch through DLPack:
     from onnx_light.onnx_py._onnxpybackend.backend_test import Tensor
     from onnx_light.onnx_py._onnxpykernels import runtime as rt
 
+    class TorchCudaArena(rt.DeviceArena):
+        def allocate_block(self, nbytes):
+            return torch.empty(nbytes, dtype=torch.uint8, device="cuda:0")
+
+        def copy_block(self, destination, source, nbytes):
+            destination[:nbytes].copy_(source[:nbytes])
+
     ctx = rt.RuntimeContext(
         rt.KernelContext(rt.default_opset(18)),
         device="GPU0",
-        device_allocator=lambda n: torch.empty(n, dtype=torch.uint8, device="cuda:0"),
+        device_arena=TorchCudaArena("GPU0"),
     )
 
     def cuda_abs(node, c):
@@ -272,9 +281,11 @@ allocator, and exchange tensors with PyTorch through DLPack:
 producer alive; host arrays and non-contiguous views are rejected.
 ``torch.from_dlpack`` returns a writable view retaining the runtime storage.
 Host accessors such as ``raw_data`` raise for device tensors, and a context with
-a ``device_allocator`` rejects host tensors instead of transferring them.
-``set`` and ``put`` share device storage; copying a device tensor, for example
-through ``put_sequence``, calls the producer's ``clone()`` on the GPU.
+a ``device_arena`` rejects host tensors instead of transferring them.
+``set`` and ``put`` share device storage. Copying a device tensor, for example
+through ``put_sequence``, allocates the copy from the owning arena and calls
+``copy_block``; tensors imported with ``Tensor.from_dlpack`` do not belong to an
+arena and cannot be copied.
 Imported tensors are ordered on the legacy default CUDA stream; kernels using
 other streams must synchronize before publishing their results.
 

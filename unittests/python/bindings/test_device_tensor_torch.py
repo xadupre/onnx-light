@@ -31,16 +31,41 @@ EXAMPLE = os.path.join(
 )
 
 
+class NoneArena(runtime.DeviceArena):
+    def allocate_block(self, nbytes):
+        return None
+
+    def copy_block(self, destination, source, nbytes):
+        pass
+
+
+class HostArena(runtime.DeviceArena):
+    def __init__(self):
+        super().__init__("GPU0")
+
+    def allocate_block(self, nbytes):
+        return torch.empty(nbytes, dtype=torch.uint8)
+
+    def copy_block(self, destination, source, nbytes):
+        pass
+
+
 class TestDeviceTensorArguments(ExtTestCase):
     def test_rejects_invalid_device_configuration(self):
         with self.assertRaises(ValueError):
             runtime.RuntimeContext(device="GPU-1")
         with self.assertRaises(ValueError):
-            runtime.RuntimeContext(device="CPU", device_allocator=lambda nbytes: None)
+            NoneArena("CPU")
+        with self.assertRaises(ValueError):
+            runtime.RuntimeContext(device="CPU", device_arena=NoneArena("GPU0"))
+        with self.assertRaises(ValueError):
+            runtime.RuntimeContext(device="GPU0", device_arena=NoneArena("GPU1"))
         with self.assertRaises(ValueError):
             runtime.RuntimeContext().allocate_device_tensor(1, [1])
-        context = runtime.RuntimeContext(device="GPU1", device_allocator=lambda nbytes: None)
+        context = runtime.RuntimeContext(device="GPU1", device_arena=NoneArena("GPU1"))
         self.assertEqual(context.device, "GPU1")
+        with self.assertRaises(TypeError):
+            context.allocate_device_tensor(1, [1])
 
     def test_from_dlpack_rejects_host_memory(self):
         with self.assertRaises(BufferError):
@@ -49,21 +74,30 @@ class TestDeviceTensorArguments(ExtTestCase):
             backend_test.Tensor.from_dlpack([1.0])
 
 
+class TorchArena(runtime.DeviceArena):
+    def __init__(self, extra=0):
+        super().__init__("GPU0")
+        self.allocations = []
+        self.extra = extra
+
+    def allocate_block(self, nbytes):
+        self.allocations.append(nbytes)
+        return torch.empty(nbytes + self.extra, dtype=torch.uint8, device="cuda:0")
+
+    def copy_block(self, destination, source, nbytes):
+        destination[:nbytes].copy_(source[:nbytes])
+
+
 @unittest.skipUnless(HAS_CUDA, "PyTorch with CUDA is required")
 class TestDeviceTensorTorch(ExtTestCase):
     def setUp(self):
         self.device = torch.device("cuda", 0)
 
-    def context(self, allocations=None):
-        def allocate(nbytes):
-            if allocations is not None:
-                allocations.append(nbytes)
-            return torch.empty(nbytes, dtype=torch.uint8, device=self.device)
-
+    def context(self, arena=None):
         return runtime.RuntimeContext(
             runtime.KernelContext(runtime.default_opset(18)),
             device="GPU0",
-            device_allocator=allocate,
+            device_arena=arena or TorchArena(),
         )
 
     def test_import_and_export_share_cuda_storage(self):
@@ -96,36 +130,72 @@ class TestDeviceTensorTorch(ExtTestCase):
         )
 
     def test_context_shares_inputs_and_rejects_host_tensors(self):
-        allocations = []
-        context = self.context(allocations)
+        arena = TorchArena()
+        context = self.context(arena)
         x = torch.ones(4, device=self.device)
         context.set("x", backend_test.Tensor.from_dlpack(x))
         self.assertEqual(torch.from_dlpack(context.get("x")).data_ptr(), x.data_ptr())
         with self.assertRaises(ValueError):
             context.set("host", backend_test.Tensor())
         allocated = context.allocate_device_tensor(1, [3])
-        self.assertEqual(allocations, [12])
+        self.assertEqual(arena.allocations, [12])
         self.assertEqual(allocated.device, "GPU0")
         with self.assertRaises(ValueError):
             context.allocate_device_tensor(1, [-1])
 
-    def test_copies_stay_on_the_gpu(self):
-        context = self.context()
+    def test_copies_stay_in_the_arena(self):
+        arena = TorchArena()
+        context = self.context(arena)
         x = torch.arange(3, dtype=torch.float32, device=self.device)
-        context.put_sequence("s", [backend_test.Tensor.from_dlpack(x)])
+        with self.assertRaises(ValueError):
+            context.put_sequence("s", [backend_test.Tensor.from_dlpack(x)])
+        allocated = context.allocate_device_tensor(1, [3])
+        torch.from_dlpack(allocated).copy_(x)
+        context.put_sequence("s", [allocated])
         (copy,) = context.get_sequence("s")
         view = torch.from_dlpack(copy)
         self.assertEqual(view.device, self.device)
-        self.assertNotEqual(view.data_ptr(), x.data_ptr())
+        self.assertNotEqual(view.data_ptr(), torch.from_dlpack(allocated).data_ptr())
         self.assertTrue(torch.equal(view, x))
+        # One allocation for the tensor, one per copy: put_sequence and get_sequence.
+        self.assertEqual(arena.allocations, [12, 12, 12])
+
+    def test_arena_reuses_blocks(self):
+        arena = TorchArena(extra=4)
+        context = self.context(arena)
+        first = context.allocate_device_tensor(1, [3])
+        pointer = torch.from_dlpack(first).data_ptr()
+        del first
+        gc.collect()
+        self.assertEqual(arena.retained_count, 1)
+        self.assertEqual(arena.retained_size, 16)
+        second = context.allocate_device_tensor(1, [4])
+        self.assertEqual(torch.from_dlpack(second).data_ptr(), pointer)
+        self.assertEqual(arena.allocations, [12])
+        self.assertEqual(arena.block_allocation_count, 1)
+        self.assertEqual(arena.total_allocated_size, 16)
+        del second
+        gc.collect()
+        self.assertEqual(arena.trim(), 16)
+        self.assertEqual(arena.reserved_size, 0)
+
+    def test_arena_rejects_invalid_blocks(self):
+        class SmallArena(TorchArena):
+            def allocate_block(self, nbytes):
+                return torch.empty(nbytes - 1, dtype=torch.uint8, device="cuda:0")
+
+        with self.assertRaises(ValueError):
+            self.context(SmallArena()).allocate_device_tensor(1, [3])
+        with self.assertRaises(BufferError):
+            self.context(HostArena()).allocate_device_tensor(1, [3])
 
     def test_session_keeps_outputs_in_vram(self):
         model = parser.parse_model(
             '<ir_version: 10, opset_import: ["" : 18]>'
             "agraph (float[N] x) => (float[N] y) { t = Neg(x) y = Neg(t) }"
         )
-        allocations = []
-        context = self.context(allocations)
+        arena = TorchArena()
+        context = self.context(arena)
 
         def neg(node, rt):
             source = rt.get(str(node.input[0]))
@@ -138,7 +208,11 @@ class TestDeviceTensorTorch(ExtTestCase):
         context.set("x", backend_test.Tensor.from_dlpack(x))
         runtime.RuntimeSession(model).run(context)
         y = torch.from_dlpack(context.get("y"))
-        self.assertEqual(allocations, [20, 20])
+        self.assertEqual(arena.allocations, [20, 20])
+        context.put("x", backend_test.Tensor.from_dlpack(x), "input")
+        runtime.RuntimeSession(model).run(context)
+        self.assertEqual(arena.allocations, [20, 20, 20])
+        y = torch.from_dlpack(context.get("y"))
         del context
         gc.collect()
         self.assertEqual(y.device, self.device)
@@ -146,8 +220,8 @@ class TestDeviceTensorTorch(ExtTestCase):
 
     def test_example(self):
         namespace = runpy.run_path(EXAMPLE, run_name="__main__")
-        self.assertEqual(namespace["launches"], 2)
-        self.assertEqual(namespace["allocations"], [32769 * 4, 32769 * 4])
+        self.assertEqual(namespace["launches"], 4)
+        self.assertEqual(namespace["allocations"], [32769 * 4] * 3)
 
 
 if __name__ == "__main__":

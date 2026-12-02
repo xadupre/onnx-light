@@ -7,6 +7,7 @@
 #include "onnx_core/compute/execution_plan.h"
 #include "onnx_core/compute/raw_buffer_allocator.h"
 #include "onnx_core/runtime/kernels/kernel_context.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/runtime/memory/simple_map.h"
 #include "onnx_core/runtime/memory/simple_sequence.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
@@ -437,9 +438,10 @@ struct RuntimeContextOptions {
   /// Non-owning CPU executor installed when the context is constructed.
   /// The caller must keep its lease alive for the context lifetime.
   CpuExecutor *cpu_executor = nullptr;
-  /// Optional device allocator for resident tensor outputs and temporaries.
-  /// It must match device. No implicit host/device transfers are performed.
-  std::shared_ptr<DeviceAllocator> device_allocator = {};
+  /// Optional arena for resident tensor outputs and temporaries. Every device
+  /// allocation of the context reuses its retained blocks. It must match
+  /// device. No implicit host/device transfers are performed.
+  std::shared_ptr<DeviceArena> device_arena = {};
 };
 
 /**
@@ -742,7 +744,7 @@ public:
   /// slot may keep using the free ``MakeOutputTensor(dtype, shape, bytes,
   /// allocator)`` overload with :cpp:func:`allocator`.
   Tensor MakeOutputTensor(int slot, int32_t data_type, const Shape &shape, size_t n_bytes) {
-    if (device_allocator_)
+    if (device_arena_)
       return MakeDeviceTensor(data_type, shape, n_bytes);
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
                                                                  AllocatorForOutput(slot));
@@ -782,21 +784,19 @@ public:
   /// ``MakeOutputTensor(dtype, shape, bytes, allocator())`` would pin it in the
   /// I/O arena for the duration of that node. When no execution allocator was
   /// supplied at construction time the tensor owns its bytes inline.
-  /// With device_allocator configured, storage is allocated on its device instead.
+  /// With device_arena configured, storage is allocated from that arena instead.
   ///
   /// @returns A tensor of the requested type and shape whose storage is owned by
   ///          the execution arena (or inline when no execution allocator exists).
   Tensor MakeTemporaryTensor(int32_t data_type, const Shape &shape, size_t n_bytes) {
-    if (device_allocator_)
+    if (device_arena_)
       return MakeDeviceTensor(data_type, shape, n_bytes);
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
                                                                  allocator_);
   }
 
-  /// Returns the configured allocator without transferring tensor payloads.
-  const std::shared_ptr<DeviceAllocator> &device_allocator() const noexcept {
-    return device_allocator_;
-  }
+  /// Returns the configured device arena, or ``nullptr`` for host execution.
+  const std::shared_ptr<DeviceArena> &device_arena() const noexcept { return device_arena_; }
 
   /// Logical device the graph is evaluated on (see
   /// :cpp:member:`RuntimeContextOptions::device`). The C++ reference runtime
@@ -1184,7 +1184,7 @@ private:
   void ValidateSequenceDevices(const Sequence &sequence) const;
   void ValidateMapDevices(const Map &map) const;
   void ValidateStoredValueDevices(const std::string &name) const;
-  std::shared_ptr<DeviceAllocator> device_allocator_;
+  std::shared_ptr<DeviceArena> device_arena_;
   friend class RuntimeSession;
   friend void RunNode(const NodeProto &node, RuntimeContext &rt);
   size_t persistent_tensor_initial_capacity_ = 0;

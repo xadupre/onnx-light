@@ -4,17 +4,16 @@
 
 #include "cuda_abs.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_proto/onnx.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -27,55 +26,36 @@ using ONNX_LIGHT_NAMESPACE::NodeProto;
 
 namespace {
 
-struct AllocationStats {
-  std::size_t live = 0;
-  std::size_t peak = 0;
-};
-
-class CudaStorage : public rt::DeviceStorage {
+class CudaBlock : public rt::DeviceBlock {
 public:
-  CudaStorage(std::size_t bytes, std::shared_ptr<AllocationStats> stats)
-      : bytes_(bytes), stats_(std::move(stats)), data_(nullptr) {
-    if (bytes_ > std::numeric_limits<std::size_t>::max() - stats_->live)
-      throw std::overflow_error("CUDA live allocation size overflow.");
-    data_ = example::AllocateCuda(0, bytes);
-    stats_->live += bytes_;
-    stats_->peak = std::max(stats_->peak, stats_->live);
-  }
+  explicit CudaBlock(std::size_t bytes) : bytes_(bytes), data_(example::AllocateCuda(0, bytes)) {}
+  ~CudaBlock() override { example::FreeCuda(0, data_); }
 
-  ~CudaStorage() override {
-    example::FreeCuda(0, data_);
-    stats_->live -= bytes_;
-  }
-
-  CudaStorage(const CudaStorage &) = delete;
-  CudaStorage &operator=(const CudaStorage &) = delete;
-  sym::Device device() const noexcept override { return sym::Device::kGPU0; }
+  CudaBlock(const CudaBlock &) = delete;
+  CudaBlock &operator=(const CudaBlock &) = delete;
   void *data() const noexcept override { return data_; }
   std::size_t size_bytes() const noexcept override { return bytes_; }
-  std::shared_ptr<rt::DeviceStorage> Clone() const override {
-    auto storage = std::make_shared<CudaStorage>(bytes_, stats_);
-    example::CopyCuda(0, storage->data(), data_, bytes_);
-    return storage;
-  }
 
 private:
   std::size_t bytes_;
-  std::shared_ptr<AllocationStats> stats_;
   void *data_;
 };
 
-class CudaAllocator : public rt::DeviceAllocator {
+// The runtime allocates device memory only through a DeviceArena. The arena
+// reuses released blocks and calls AllocateBlock only when none fits, so a
+// steady-state run does not call cudaMalloc or cudaFree.
+class CudaArena : public rt::DeviceArena {
 public:
-  sym::Device device() const noexcept override { return sym::Device::kGPU0; }
-  std::shared_ptr<rt::DeviceStorage> Allocate(std::size_t bytes) override {
-    return std::make_shared<CudaStorage>(bytes, stats_);
-  }
-  std::size_t TotalAllocatedSize() const noexcept override { return stats_->live; }
-  std::size_t PeakAllocatedSize() const noexcept override { return stats_->peak; }
+  CudaArena() : rt::DeviceArena(sym::Device::kGPU0) {}
 
-private:
-  std::shared_ptr<AllocationStats> stats_ = std::make_shared<AllocationStats>();
+protected:
+  std::unique_ptr<rt::DeviceBlock> AllocateBlock(std::size_t bytes) override {
+    return std::make_unique<CudaBlock>(bytes);
+  }
+  void CopyBlock(rt::DeviceBlock &destination, const rt::DeviceBlock &source,
+                 std::size_t bytes) override {
+    example::CopyCuda(0, destination.data(), source.data(), bytes);
+  }
 };
 
 class CudaAbsKernel : public rt::KernelBase {
@@ -150,11 +130,10 @@ int main() {
     const auto device = sym::Device::kGPU0;
     const GraphProto graph = MakeAbsGraph();
     std::size_t launch_count = 0;
-    auto allocator = std::make_shared<CudaAllocator>();
-    rt::RuntimeContext ctx(rt::KernelContext(rt::DefaultOpset(18)),
-                           rt::RuntimeContextOptions{.events_enabled = true,
-                                                     .device = device,
-                                                     .device_allocator = allocator});
+    auto arena = std::make_shared<CudaArena>();
+    rt::RuntimeContext ctx(
+        rt::KernelContext(rt::DefaultOpset(18)),
+        rt::RuntimeContextOptions{.events_enabled = true, .device = device, .device_arena = arena});
     ctx.RegisterKernelFn("", "Abs", device,
                          [&launch_count](const NodeProto &node, rt::RuntimeContext &,
                                          const rt::KernelContext &kernel_context) {
@@ -164,19 +143,29 @@ int main() {
     rt::RuntimeSession session(ctx.GetExecutionPlan(graph));
 
     RunAndCheckAbs(session, ctx, 4);
+    // The previous output stays in the context while the next run allocates its
+    // own, so the second run with this shape still needs one more block.
     RunAndCheckAbs(session, ctx, 32769);
+    RunAndCheckAbs(session, ctx, 32769);
+    const std::size_t blocks_after_warmup = arena->block_allocation_count();
+    RunAndCheckAbs(session, ctx, 32769);
+    if (arena->block_allocation_count() != blocks_after_warmup)
+      throw std::runtime_error("A steady-state run requested new CUDA blocks.");
     rt::Tensor retained_output = ctx.Get("y").ToOwned();
     RunAndCheckAbs(session, ctx, 0);
-    if (launch_count != 4) {
-      throw std::runtime_error("Expected four CUDA launches and none for empty inputs.");
+    if (launch_count != 8) {
+      throw std::runtime_error("Expected eight CUDA launches and none for empty inputs.");
     }
 
     ctx.Clear();
     if (!retained_output.is_device_resident())
       throw std::runtime_error("Device output lost its storage.");
     example::VerifyCuda(0, static_cast<const float *>(retained_output.device_data()), 32769);
-    if (allocator->TotalAllocatedSize() != retained_output.size_bytes())
+    if (arena->TotalAllocatedSize() != retained_output.size_bytes())
       throw std::runtime_error("CUDA storage was not released after clearing the context.");
+    std::cout << "CUDA blocks requested: " << arena->block_allocation_count()
+              << ", retained for reuse: " << arena->retained_count() << '\n';
+    arena->Trim();
     std::cout << "PASS: " << CudaAbsKernel::name
               << " kept inputs, intermediates and outputs in VRAM without host transfers.\n";
     return 0;

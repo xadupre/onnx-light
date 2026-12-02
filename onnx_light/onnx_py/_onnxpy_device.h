@@ -5,13 +5,14 @@
 #pragma once
 
 #include "_onnxpy_dlpack.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/trampoline.h>
 
-#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -22,44 +23,20 @@
 
 namespace ONNX_LIGHT_NAMESPACE {
 
-/// Counts the live and peak bytes retained by one Python device allocator.
-struct PythonDeviceAllocationStats {
-  std::atomic<size_t> live{0};
-  std::atomic<size_t> peak{0};
-
-  void Add(size_t bytes) {
-    size_t current = live.load();
-    do {
-      EXT_ENFORCE_INVALID(bytes <= std::numeric_limits<size_t>::max() - current,
-                          "Python device allocator: live byte count overflows.");
-    } while (!live.compare_exchange_weak(current, current + bytes));
-    const size_t updated = current + bytes;
-    size_t previous = peak.load();
-    while (previous < updated && !peak.compare_exchange_weak(previous, updated)) {
-    }
-  }
-};
-
 /**
  * Retains CUDA memory exported through DLPack by a Python producer such as a
  * PyTorch tensor. The runtime never dereferences the pointer on the host.
- * Clone delegates the device-to-device copy to the producer's ``clone()``.
  */
 class PythonDLPackStorage final : public core::runtime::DeviceStorage {
 public:
   PythonDLPackStorage(nanobind::handle producer, void *managed, bool versioned, void *data,
-                      size_t bytes, core::symbolic::Device device,
-                      std::shared_ptr<PythonDeviceAllocationStats> stats)
+                      size_t bytes, core::symbolic::Device device)
       : producer_(producer.ptr()), managed_(managed), versioned_(versioned), data_(data),
-        bytes_(bytes), device_(device), stats_(std::move(stats)) {
-    if (stats_)
-      stats_->Add(bytes_);
+        bytes_(bytes), device_(device) {
     Py_INCREF(producer_);
   }
 
   ~PythonDLPackStorage() override {
-    if (stats_)
-      stats_->live.fetch_sub(bytes_);
     // Python objects cannot be released once the interpreter is finalizing.
     if (!nanobind::is_alive())
       return;
@@ -74,7 +51,8 @@ public:
   core::symbolic::Device device() const noexcept override { return device_; }
   void *data() const noexcept override { return data_; }
   size_t size_bytes() const noexcept override { return bytes_; }
-  std::shared_ptr<core::runtime::DeviceStorage> Clone() const override;
+  /// Returns the Python object that exported the memory.
+  nanobind::handle producer() const noexcept { return producer_; }
 
   static void DeleteManaged(void *managed, bool versioned) noexcept {
     if (managed == nullptr)
@@ -97,7 +75,6 @@ private:
   void *data_;
   size_t bytes_;
   core::symbolic::Device device_;
-  std::shared_ptr<PythonDeviceAllocationStats> stats_;
 };
 
 /// Describes a dense CUDA tensor imported from a DLPack producer without copying.
@@ -113,9 +90,7 @@ struct ImportedCudaTensor {
  * Rejects host memory, copied or read-only exports, unsupported dtypes and
  * non-contiguous strides.
  */
-inline ImportedCudaTensor
-ImportCudaDLPack(nanobind::handle producer, const std::string &where,
-                 std::shared_ptr<PythonDeviceAllocationStats> stats = {}) {
+inline ImportedCudaTensor ImportCudaDLPack(nanobind::handle producer, const std::string &where) {
   namespace nb = nanobind;
   if (!nb::hasattr(producer, "__dlpack__") || !nb::hasattr(producer, "__dlpack_device__"))
     throw nb::type_error((where + " requires an object implementing the DLPack protocol.").c_str());
@@ -204,22 +179,9 @@ ImportCudaDLPack(nanobind::handle producer, const std::string &where,
   }
   auto storage = std::make_shared<PythonDLPackStorage>(
       producer, managed, versioned, data, bytes,
-      core::symbolic::MakeGPUDevice(source->device.device_id), std::move(stats));
+      core::symbolic::MakeGPUDevice(source->device.device_id));
   guard.managed = nullptr;
   return {std::move(storage), data_type, std::move(shape)};
-}
-
-inline std::shared_ptr<core::runtime::DeviceStorage> PythonDLPackStorage::Clone() const {
-  namespace nb = nanobind;
-  nb::gil_scoped_acquire gil;
-  nb::handle producer(producer_);
-  if (!nb::hasattr(producer, "clone"))
-    throw nb::type_error("Tensor copy: the CUDA producer does not implement clone().");
-  ImportedCudaTensor copy = ImportCudaDLPack(producer.attr("clone")(), "Tensor copy", stats_);
-  EXT_ENFORCE_INVALID(copy.storage->device() == device_ && copy.storage->size_bytes() == bytes_ &&
-                          (bytes_ == 0 || copy.storage->data() != data_),
-                      "Tensor copy: clone() did not return an independent copy on the same GPU.");
-  return copy.storage;
 }
 
 /**
@@ -246,46 +208,95 @@ inline nanobind::object ExportCudaDLPack(const core::runtime::Tensor &tensor) {
   return nb::cast(std::move(array));
 }
 
-/**
- * Allocates runtime device storage through a Python callable returning a CUDA
- * DLPack producer of exactly the requested byte size, for example
- * ``lambda n: torch.empty(n, dtype=torch.uint8, device="cuda")``.
- */
-class PythonDeviceAllocator final : public core::runtime::DeviceAllocator {
+/// Backend block holding a CUDA DLPack producer returned by a Python arena.
+class PythonDeviceBlock final : public core::runtime::DeviceBlock {
 public:
-  PythonDeviceAllocator(nanobind::callable allocate, core::symbolic::Device device)
-      : allocate_(new nanobind::callable(std::move(allocate)),
-                  [](nanobind::callable *value) {
-                    if (!nanobind::is_alive()) {
-                      value->release();
-                      delete value;
-                      return;
-                    }
-                    nanobind::gil_scoped_acquire gil;
-                    delete value;
-                  }),
-        device_(device) {}
+  explicit PythonDeviceBlock(std::shared_ptr<PythonDLPackStorage> storage)
+      : storage_(std::move(storage)) {}
 
-  core::symbolic::Device device() const noexcept override { return device_; }
-
-  std::shared_ptr<core::runtime::DeviceStorage> Allocate(size_t bytes) override {
+  ~PythonDeviceBlock() override {
+    // Dropping the storage may release Python objects, which requires the GIL.
+    if (!nanobind::is_alive())
+      return;
     nanobind::gil_scoped_acquire gil;
-    ImportedCudaTensor buffer = ImportCudaDLPack((*allocate_)(bytes), "device_allocator", stats_);
-    EXT_ENFORCE_INVALID(buffer.storage->device() == device_ &&
-                            buffer.storage->size_bytes() == bytes,
-                        "device_allocator must return ", bytes, " bytes on ",
-                        core::symbolic::DeviceName(device_), ".");
-    return buffer.storage;
+    storage_.reset();
   }
 
-  size_t TotalAllocatedSize() const noexcept override { return stats_->live.load(); }
-  size_t PeakAllocatedSize() const noexcept override { return stats_->peak.load(); }
+  void *data() const noexcept override { return storage_->data(); }
+  size_t size_bytes() const noexcept override { return storage_->size_bytes(); }
+  /// Returns the Python object passed to ``copy_block``.
+  nanobind::handle producer() const noexcept { return storage_->producer(); }
 
 private:
-  std::shared_ptr<nanobind::callable> allocate_;
-  core::symbolic::Device device_;
-  std::shared_ptr<PythonDeviceAllocationStats> stats_ =
-      std::make_shared<PythonDeviceAllocationStats>();
+  std::shared_ptr<PythonDLPackStorage> storage_;
 };
+
+/**
+ * Device arena whose backend is implemented in Python. Subclasses implement
+ * ``allocate_block(nbytes)``, returning a dense CUDA DLPack producer of at
+ * least ``nbytes`` bytes on the arena device, and
+ * ``copy_block(destination, source, nbytes)``, copying between two producers
+ * previously returned by ``allocate_block``. Reuse is handled by the base
+ * arena, which only calls ``allocate_block`` when no retained block fits.
+ */
+class PythonDeviceArena : public core::runtime::DeviceArena {
+public:
+  using core::runtime::DeviceArena::DeviceArena;
+
+  /// Returns a CUDA DLPack producer of at least ``bytes`` bytes.
+  virtual nanobind::object allocate_block(size_t bytes) = 0;
+  /// Copies ``bytes`` bytes between two producers returned by ``allocate_block``.
+  virtual void copy_block(nanobind::object destination, nanobind::object source, size_t bytes) = 0;
+
+protected:
+  std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+    nanobind::gil_scoped_acquire gil;
+    ImportedCudaTensor buffer =
+        ImportCudaDLPack(allocate_block(bytes), "DeviceArena.allocate_block");
+    EXT_ENFORCE_INVALID(buffer.storage->device() == device() &&
+                            buffer.storage->size_bytes() >= bytes,
+                        "DeviceArena.allocate_block must return at least ", bytes, " bytes on ",
+                        core::symbolic::DeviceName(device()), ".");
+    return std::make_unique<PythonDeviceBlock>(std::move(buffer.storage));
+  }
+
+  void CopyBlock(core::runtime::DeviceBlock &destination, const core::runtime::DeviceBlock &source,
+                 size_t bytes) override {
+    nanobind::gil_scoped_acquire gil;
+    copy_block(nanobind::borrow(static_cast<PythonDeviceBlock &>(destination).producer()),
+               nanobind::borrow(static_cast<const PythonDeviceBlock &>(source).producer()), bytes);
+  }
+};
+
+/// Forwards the pure virtual methods of PythonDeviceArena to a Python subclass.
+class PyDeviceArena final : public PythonDeviceArena {
+public:
+  NB_TRAMPOLINE(PythonDeviceArena);
+
+  nanobind::object allocate_block(size_t bytes) override {
+    NB_OVERRIDE_PURE_NAME("allocate_block", allocate_block, bytes);
+  }
+
+  void copy_block(nanobind::object destination, nanobind::object source, size_t bytes) override {
+    NB_OVERRIDE_PURE_NAME("copy_block", copy_block, destination, source, bytes);
+  }
+};
+
+/**
+ * Copies tensors received as a Python list. Bindings take ``const Tensor *``
+ * elements so that copies, which may throw for device tensors, run outside
+ * nanobind's noexcept argument conversion.
+ */
+inline std::vector<core::runtime::Tensor>
+CopyTensorList(const std::vector<const core::runtime::Tensor *> &elements, const char *where) {
+  std::vector<core::runtime::Tensor> values;
+  values.reserve(elements.size());
+  for (const core::runtime::Tensor *element : elements) {
+    if (element == nullptr)
+      throw nanobind::type_error((std::string(where) + ": None is not a Tensor.").c_str());
+    values.push_back(*element);
+  }
+  return values;
+}
 
 } // namespace ONNX_LIGHT_NAMESPACE

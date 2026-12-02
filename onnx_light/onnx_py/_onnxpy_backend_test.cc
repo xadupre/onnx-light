@@ -189,11 +189,15 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
                       "A single (inputs, expected outputs) data set of a TestCase.")
       .def_prop_rw(
           "inputs", [](DataSet &ds) -> std::vector<Tensor> & { return ds.inputs; },
-          [](DataSet &ds, std::vector<Tensor> v) { ds.inputs = std::move(v); },
+          [](DataSet &ds, std::vector<const Tensor *> v) {
+            ds.inputs = CopyTensorList(v, "DataSet.inputs");
+          },
           nb::rv_policy::reference_internal)
       .def_prop_rw(
           "outputs", [](DataSet &ds) -> std::vector<Tensor> & { return ds.outputs; },
-          [](DataSet &ds, std::vector<Tensor> v) { ds.outputs = std::move(v); },
+          [](DataSet &ds, std::vector<const Tensor *> v) {
+            ds.outputs = CopyTensorList(v, "DataSet.outputs");
+          },
           nb::rv_policy::reference_internal)
       .def_ro("expected_outputs_generated", &DataSet::expected_outputs_generated,
               "Whether expected outputs were generated for this data set.")

@@ -5,6 +5,7 @@
 #include "onnx_core/runtime/memory/simple_tensor.h"
 
 #include "onnx_core/compute/raw_buffer_allocator.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 
 #include <cstring>
 #include <limits>
@@ -90,7 +91,15 @@ Tensor::Tensor(const Tensor &other)
       borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
       borrow_owner_(other.borrow_owner_), initializer_view_(other.initializer_view_) {
   if (other.device_storage_) {
-    device_storage_ = other.device_view_ ? other.device_storage_ : other.device_storage_->Clone();
+    if (other.device_view_) {
+      device_storage_ = other.device_storage_;
+    } else {
+      DeviceArena *arena = DeviceArena::Owner(*other.device_storage_);
+      EXT_ENFORCE_INVALID(arena != nullptr,
+                          "Tensor: device storage adopted from outside a DeviceArena cannot be "
+                          "copied.");
+      device_storage_ = arena->Clone(*other.device_storage_);
+    }
     device_view_ = other.device_view_;
     EXT_ENFORCE_INVALID(device_storage_ && device_storage_->device() == other.device() &&
                             device_storage_->size_bytes() == other.size_bytes() &&

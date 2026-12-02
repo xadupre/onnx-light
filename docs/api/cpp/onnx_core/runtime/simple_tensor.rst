@@ -19,14 +19,16 @@ These APIs never move storage out of a const tensor.
 Device-resident tensors
 -----------------------
 
-``DeviceStorage`` and ``DeviceAllocator`` allow a backend to own and allocate
-VRAM without introducing a CUDA dependency into the core. ``FromDeviceStorage``
-validates and adopts the allocation; ``device()`` reports its physical device
-and ``device_data()`` exposes an opaque backend pointer. Host byte and typed
-accessors reject device memory. Owning copies and ``ToOwned()`` clone on the
-same device; device ``BorrowView()`` objects retain the shared allocation.
+``DeviceStorage`` describes VRAM without introducing a CUDA dependency into the
+core. The runtime allocates it only from a :doc:`device_arena`, which reuses
+released blocks. ``FromDeviceStorage`` validates and adopts the allocation;
+``device()`` reports its physical device and ``device_data()`` exposes an opaque
+backend pointer. Host byte and typed accessors reject device memory. Owning
+copies and ``ToOwned()`` copy on the same device through the owning arena;
+storage adopted from outside an arena cannot be copied. Device ``BorrowView()``
+objects retain the shared allocation.
 
-``RuntimeContextOptions::device_allocator`` routes output and temporary
+``RuntimeContextOptions::device_arena`` routes output and temporary
 allocations to that device without CPU staging. See
 :ref:`l-cpp-register-custom-cuda-kernel-example` for a complete CUDA backend
 and a graph whose inputs, intermediates, outputs and verification remain on GPU.

@@ -441,10 +441,11 @@ class IOLease;
 /**
  * Owns device-resident bytes without exposing them as host memory.
  *
- * Implementations release their allocation on destruction. Clone performs a
- * deep copy on the same device, without staging through host memory. Operations
- * must finish before returning, or provide backend-managed stream ordering and
- * lifetime guarantees for every subsequent use of their buffers. The pointer,
+ * Runtime allocations always come from a :cpp:class:`DeviceArena`, whose
+ * storages return their block to the arena on destruction. Other
+ * implementations adopt memory allocated outside the runtime, such as a
+ * tensor imported through DLPack, without copying it; such storage cannot be
+ * deep-copied because that would allocate outside an arena. The pointer,
  * device and size must remain stable for the storage object's lifetime.
  */
 class DeviceStorage {
@@ -453,17 +454,6 @@ public:
   virtual symbolic::Device device() const noexcept = 0;
   virtual void *data() const noexcept = 0;
   virtual size_t size_bytes() const noexcept = 0;
-  virtual std::shared_ptr<DeviceStorage> Clone() const = 0;
-};
-
-/** Allocates independently owned storage on one non-CPU device. */
-class DeviceAllocator {
-public:
-  virtual ~DeviceAllocator() = default;
-  virtual symbolic::Device device() const noexcept = 0;
-  virtual std::shared_ptr<DeviceStorage> Allocate(size_t bytes) = 0;
-  virtual size_t TotalAllocatedSize() const noexcept = 0;
-  virtual size_t PeakAllocatedSize() const noexcept = 0;
 };
 
 /**
@@ -616,8 +606,10 @@ struct Tensor {
   /// allocator and the bytes are duplicated, so the copy never aliases
   /// ``other``'s allocation — the two tensors can be freed independently
   /// without a double free. Borrowed (non-owning) views are copied by
-  /// reference, as before. Owned device storage is cloned on the same device;
-  /// explicit device BorrowView copies retain their shared storage instead.
+  /// reference, as before. Owned device storage is cloned by the
+  /// :cpp:class:`DeviceArena` that allocated it; storage adopted from outside
+  /// an arena cannot be copied. Explicit device BorrowView copies retain their
+  /// shared storage instead.
   Tensor(const Tensor &other);
   Tensor &operator=(const Tensor &other);
 

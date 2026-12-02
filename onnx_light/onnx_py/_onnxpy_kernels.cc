@@ -2649,6 +2649,61 @@ void AddOnnxPyRuntime(nb::module_ &m) {
            "Releases the storage retained by every free buffer and returns the "
            "number of bytes released. Live and leased buffers are left untouched.");
 
+  nb::class_<PythonDeviceArena, PyDeviceArena>(
+      rt_mod, "DeviceArena",
+      "Reusing arena for the memory of one GPU. Subclass it and implement "
+      "``allocate_block(nbytes)``, returning a dense CUDA DLPack object of at least "
+      "``nbytes`` bytes on the arena device, and ``copy_block(destination, source, nbytes)``, "
+      "copying the first ``nbytes`` bytes between two objects returned by "
+      "``allocate_block``. The arena reuses the smallest retained block that fits and only "
+      "calls ``allocate_block`` when none does; released tensors return their block to the "
+      "arena. Pass it to :class:`RuntimeContext` as ``device_arena``.")
+      .def(
+          "__init__",
+          [](PythonDeviceArena *self, const std::string &device, size_t retention_cap) {
+            const auto resolved = core::symbolic::DeviceFromName(device);
+            EXT_ENFORCE_INVALID(core::symbolic::IsGPU(resolved), "DeviceArena: '", device,
+                                "' is not a GPU device (expected 'GPU<index>').");
+            new (static_cast<PyDeviceArena *>(self)) PyDeviceArena(resolved, retention_cap);
+          },
+          nb::arg("device"), nb::arg("retention_cap") = std::numeric_limits<size_t>::max(),
+          "Creates an arena for ``device``, for example ``\"GPU0\"``. ``retention_cap`` bounds "
+          "the total capacity kept on the free lists.")
+      .def("allocate_block", &PythonDeviceArena::allocate_block, nb::arg("nbytes"),
+           "Returns a CUDA DLPack object of at least ``nbytes`` bytes. Implemented by "
+           "subclasses and called by the arena only.")
+      .def("copy_block", &PythonDeviceArena::copy_block, nb::arg("destination"), nb::arg("source"),
+           nb::arg("nbytes"),
+           "Copies ``nbytes`` bytes between two blocks returned by :meth:`allocate_block`. "
+           "Implemented by subclasses and called by the arena only.")
+      .def_prop_ro(
+          "device",
+          [](const PythonDeviceArena &arena) { return core::symbolic::DeviceName(arena.device()); },
+          "Device whose memory the arena manages.")
+      .def_prop_ro("total_allocated_size", &PythonDeviceArena::TotalAllocatedSize,
+                   "Logical bytes held by currently live tensors.")
+      .def_prop_ro("peak_allocated_size", &PythonDeviceArena::PeakAllocatedSize,
+                   "Peak logical live-byte count since construction or reset.")
+      .def_prop_ro("reserved_size", &PythonDeviceArena::ReservedSize,
+                   "Capacity of every block held by the arena, live or retained.")
+      .def_prop_ro("retained_size", &PythonDeviceArena::RetainedSize,
+                   "Total capacity of free retained blocks.")
+      .def_prop_ro("retained_count", &PythonDeviceArena::retained_count,
+                   "Number of free retained blocks.")
+      .def_prop_ro("allocated_count", &PythonDeviceArena::allocated_count,
+                   "Number of live allocations.")
+      .def_prop_ro("block_allocation_count", &PythonDeviceArena::block_allocation_count,
+                   "Number of calls to :meth:`allocate_block` since construction.")
+      .def_prop_rw("retention_cap", &PythonDeviceArena::retention_cap,
+                   &PythonDeviceArena::SetRetentionCap,
+                   "Maximum total capacity kept on the retained free lists. Lowering it "
+                   "evicts the least-recently-freed blocks until the retained capacity fits.")
+      .def("reset_peak", &PythonDeviceArena::ResetPeak,
+           "Resets the memory peak to the current :attr:`total_allocated_size`.")
+      .def("trim", &PythonDeviceArena::Trim,
+           "Returns every free retained block to the backend and returns the number of "
+           "bytes released.");
+
   // RuntimeContext — name-keyed tensor map + kernel context + function registry.
   nb::class_<RuntimeContext>(
       rt_mod, "RuntimeContext",
@@ -2662,7 +2717,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           [](RuntimeContext *self, KernelContext kernel_ctx, bool events_enabled, int verbose,
              bool release_intermediates, RawBufferAllocator *allocator,
              RawBufferAllocator *io_allocator, std::optional<std::string> device,
-             std::optional<nb::callable> device_allocator) {
+             std::shared_ptr<PythonDeviceArena> device_arena) {
             auto resolved_device = core::symbolic::Device::kUndefined;
             if (device) {
               resolved_device = core::symbolic::DeviceFromName(*device);
@@ -2671,13 +2726,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                                   "RuntimeContext: unknown device '", *device,
                                   "' (expected 'CPU' or 'GPU<index>').");
             }
-            std::shared_ptr<core::runtime::DeviceAllocator> resolved_allocator;
-            if (device_allocator) {
-              EXT_ENFORCE_INVALID(core::symbolic::IsGPU(resolved_device),
-                                  "RuntimeContext: device_allocator requires a GPU device.");
-              resolved_allocator = std::make_shared<PythonDeviceAllocator>(
-                  std::move(*device_allocator), resolved_device);
-            }
+            EXT_ENFORCE_INVALID(!device_arena || core::symbolic::IsGPU(resolved_device),
+                                "RuntimeContext: device_arena requires a GPU device.");
             new (self) RuntimeContext(std::move(kernel_ctx),
                                       core::runtime::RuntimeContextOptions{
                                           .allocator = allocator,
@@ -2686,19 +2736,18 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                                           .verbose = verbose,
                                           .release_intermediates = release_intermediates,
                                           .device = resolved_device,
-                                          .device_allocator = std::move(resolved_allocator),
+                                          .device_arena = std::move(device_arena),
                                       });
           },
           nb::arg("kernel_ctx") = KernelContext{}, nb::kw_only(), nb::arg("events_enabled") = false,
           nb::arg("verbose") = 0, nb::arg("release_intermediates") = false,
           nb::arg("allocator").none() = nullptr, nb::arg("io_allocator").none() = nullptr,
-          nb::arg("device").none() = nb::none(), nb::arg("device_allocator").none() = nb::none(),
+          nb::arg("device").none() = nb::none(), nb::arg("device_arena").none() = nullptr,
           nb::keep_alive<1, 6>(), nb::keep_alive<1, 7>(),
           "Creates a runtime context. ``device`` selects device-qualified kernels, for example "
-          "``\"GPU0\"``. ``device_allocator`` keeps every tensor on that GPU: it is called "
-          "with a byte count and must return a CUDA DLPack object of exactly that size, such "
-          "as ``torch.empty(n, dtype=torch.uint8, device=\"cuda:0\")``. Host tensors are then "
-          "rejected rather than transferred.")
+          "``\"GPU0\"``. ``device_arena``, a :class:`DeviceArena` for that GPU, keeps every "
+          "tensor on the device: outputs and temporaries are allocated from the arena, which "
+          "reuses released blocks. Host tensors are then rejected rather than transferred.")
       .def_prop_ro(
           "device",
           [](const RuntimeContext &rt) { return core::symbolic::DeviceName(rt.device()); },
@@ -2706,16 +2755,16 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       .def(
           "allocate_device_tensor",
           [](RuntimeContext &rt, int32_t data_type, std::vector<int64_t> dims) {
-            EXT_ENFORCE_INVALID(rt.device_allocator() != nullptr,
+            EXT_ENFORCE_INVALID(rt.device_arena() != nullptr,
                                 "RuntimeContext.allocate_device_tensor requires a device "
-                                "allocator.");
+                                "arena.");
             const Shape shape(dims);
             const int64_t count = shape.product(0, shape.size(), "allocate_device_tensor");
             return rt.MakeTemporaryTensor(data_type, shape,
                                           core::runtime::PackedByteSize(data_type, count));
           },
           nb::arg("data_type"), nb::arg("shape"),
-          "Allocates an uninitialized tensor through the context's device allocator. Export it "
+          "Allocates an uninitialized tensor from the context's device arena. Export it "
           "with ``torch.from_dlpack`` to write a kernel result in place.")
       .def_prop_ro(
           "execution_allocator",
@@ -2831,7 +2880,10 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           ":class:`Tensor` objects. Raises ``std::out_of_range`` if absent.")
       .def(
           "put_sequence",
-          [](RuntimeContext &rt, const std::string &name, std::vector<Tensor> values) {
+          [](RuntimeContext &rt, const std::string &name, std::vector<const Tensor *> elements) {
+            // Copies happen here rather than in nanobind's noexcept list conversion
+            // because a device tensor copy may throw.
+            std::vector<Tensor> values = CopyTensorList(elements, "put_sequence");
             // The element type is shared by every tensor of a sequence; infer it
             // from the first element and fall back to ``UNDEFINED`` (``0``) for an
             // empty sequence.
@@ -3097,10 +3149,10 @@ void AddOnnxPyRuntime(nb::module_ &m) {
 
   rt_mod.def(
       "run_model",
-      [](const ModelProto &model, std::vector<Tensor> inputs, int verbose) {
+      [](const ModelProto &model, std::vector<const Tensor *> inputs, int verbose) {
         Tensors tensors;
         tensors.reserve(inputs.size());
-        for (Tensor &t : inputs)
+        for (Tensor &t : CopyTensorList(inputs, "run_model"))
           tensors.push_back(std::move(t));
         Tensors outputs = core::runtime::RunModel(model, std::move(tensors), verbose);
         std::vector<Tensor> results;

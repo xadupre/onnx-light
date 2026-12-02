@@ -39,6 +39,10 @@ The two arenas
   I/O binding holds it. It returns to the I/O arena only when the last external
   owner releases it.
 
+These arenas manage host memory. A context running on a GPU replaces both with
+one :cpp:class:`DeviceArena` (see :doc:`../../api/cpp/onnx_core/runtime/device_arena`):
+outputs and temporaries are allocated from it, released blocks return to its
+free lists, and the runtime has no path to allocate device memory outside it.
 Both arenas belong to one root runtime-context hierarchy and are shared by its
 functions and subgraphs. Their retained storage survives
 :cpp:func:`RuntimeContext::Clear` and repeated calls to ``Run`` on that context,

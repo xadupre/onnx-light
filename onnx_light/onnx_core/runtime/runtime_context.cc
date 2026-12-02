@@ -237,9 +237,9 @@ std::string RuntimeEvent::summary() const {
 }
 
 void RuntimeContext::StampAllocatorMemory(RuntimeEvent &ev) const noexcept {
-  if (device_allocator_) {
-    ev.allocated_bytes = static_cast<int64_t>(device_allocator_->TotalAllocatedSize());
-    ev.peak_bytes = static_cast<int64_t>(device_allocator_->PeakAllocatedSize());
+  if (device_arena_) {
+    ev.allocated_bytes = static_cast<int64_t>(device_arena_->TotalAllocatedSize());
+    ev.peak_bytes = static_cast<int64_t>(device_arena_->PeakAllocatedSize());
     return;
   }
   if (allocator_ == nullptr) {
@@ -299,16 +299,16 @@ void RuntimeContext::RecordEvent(RuntimeEvent event) {
 RuntimeContext::RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions options,
                                std::shared_ptr<KernelUsageState> kernel_usage,
                                std::shared_ptr<EventState> events)
-    : device_allocator_(std::move(options.device_allocator)), kernel_ctx_(std::move(kernel_ctx)),
+    : device_arena_(std::move(options.device_arena)), kernel_ctx_(std::move(kernel_ctx)),
       kernel_usage_(std::move(kernel_usage)), events_(std::move(events)),
       events_enabled_(options.events_enabled), verbose_(options.verbose),
       cpu_executor_(options.cpu_executor), release_intermediates_(options.release_intermediates),
       io_allocator_(options.io_allocator), value_store_(std::make_shared<ValueStore>()),
       device_(options.device) {
   value_directory_identity_ = NextValueDirectoryIdentity();
-  EXT_ENFORCE_INVALID(!device_allocator_ ||
-                          (symbolic::IsGPU(device_) && device_allocator_->device() == device_),
-                      "RuntimeContext: device allocator does not match the execution device.");
+  EXT_ENFORCE_INVALID(!device_arena_ ||
+                          (symbolic::IsGPU(device_) && device_arena_->device() == device_),
+                      "RuntimeContext: device arena does not match the execution device.");
   allocator_ = options.allocator;
   active_allocator_ = allocator_;
   kernel_ctx_.allocator = active_allocator_;
@@ -352,7 +352,7 @@ void RuntimeContext::SetValueStore(std::shared_ptr<ValueStore> value_store) {
 
 void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan) {
   RegisterValueNames(plan.value_names());
-  if (device_allocator_)
+  if (device_arena_)
     return;
   const size_t capacity = plan.arena_capacity();
   if (io_allocator_ == nullptr) {
@@ -377,7 +377,7 @@ Tensor RuntimeContext::MakeDeviceTensor(int32_t dtype, const Shape &shape, size_
   const int64_t count = shape.product(0, shape.size(), "device allocation");
   EXT_ENFORCE_INVALID(dtype != DataType::STRING && PackedByteSize(dtype, count) == bytes,
                       "RuntimeContext: device allocation byte size does not match the tensor.");
-  Tensor tensor = Tensor::FromDeviceStorage("", dtype, shape, device_allocator_->Allocate(bytes));
+  Tensor tensor = Tensor::FromDeviceStorage("", dtype, shape, device_arena_->Allocate(bytes));
   ValidateTensorDevice(tensor);
   return tensor;
 }
@@ -387,7 +387,7 @@ void RuntimeContext::ValidateTensorDevice(const Tensor &tensor) const {
     EXT_ENFORCE_INVALID(tensor.device() == device_,
                         "RuntimeContext: tensor storage is on a different execution device.");
   } else {
-    EXT_ENFORCE_INVALID(!device_allocator_,
+    EXT_ENFORCE_INVALID(!device_arena_,
                         "RuntimeContext: host tensors require an explicit device transfer.");
   }
 }
@@ -767,7 +767,7 @@ RuntimeContext RuntimeContext::MakeSubgraphContext(const std::string &attr_name)
                            .release_intermediates = release_intermediates_,
                            .device = device_,
                            .cpu_executor = cpu_executor_,
-                           .device_allocator = device_allocator_,
+                           .device_arena = device_arena_,
                        },
                        kernel_usage_, events_);
   child.execution_arena_owner_ = execution_arena_owner_;
@@ -841,7 +841,7 @@ RuntimeContext RuntimeContext::MakeFunctionContext() const {
                            .release_intermediates = release_intermediates_,
                            .device = device_,
                            .cpu_executor = cpu_executor_,
-                           .device_allocator = device_allocator_,
+                           .device_arena = device_arena_,
                        },
                        kernel_usage_, events_);
   child.execution_arena_owner_ = execution_arena_owner_;
@@ -866,7 +866,7 @@ RuntimeContext RuntimeContext::MakeIsolatedContext() const {
                                      .release_intermediates = release_intermediates_,
                                      .device = device_,
                                      .cpu_executor = cpu_executor_,
-                                     .device_allocator = device_allocator_,
+                                     .device_arena = device_arena_,
                                  });
   isolated.events_ = std::make_shared<EventState>();
   return isolated;

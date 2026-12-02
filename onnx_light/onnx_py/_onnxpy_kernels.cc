@@ -23,6 +23,7 @@
 #include "onnx_core/runtime/quantization.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_session.h"
+#include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_core/runtime/tuning/kernel_tuning_cache.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 
@@ -2353,6 +2354,32 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       .def_rw("position_axes", &core::runtime::GenerationOptions::position_axes)
       .def_rw("prefill_only_inputs", &core::runtime::GenerationOptions::prefill_only_inputs);
 
+  nb::class_<core::runtime::LoadedRuntimePipeline>(
+      rt_mod, "LoadedRuntimePipeline",
+      "Loads a PipelineProto file and prepares its stage sessions once. Generation requests "
+      "reuse its static preparation store and create fresh request-local state.")
+      .def(
+          "__init__",
+          [](core::runtime::LoadedRuntimePipeline *self, const std::string &path,
+             RuntimeContext &context, RuntimeSessionOptions session_options) {
+            nb::gil_scoped_release release;
+            new (self)
+                core::runtime::LoadedRuntimePipeline(path, context, std::move(session_options));
+          },
+          nb::arg("path"), nb::arg("context"), nb::arg("session_options") = RuntimeSessionOptions{})
+      .def(
+          "generate",
+          [](const core::runtime::LoadedRuntimePipeline &self, RuntimeContext &context,
+             nb::dict feeds, std::optional<core::runtime::GenerationOptions> options) {
+            auto inputs = FeedbackValuesFromPython(feeds, &self.pipeline().prefill());
+            nb::gil_scoped_release release;
+            return options ? core::runtime::Generate(self, context, inputs, *options)
+                           : core::runtime::Generate(self, context, inputs);
+          },
+          nb::arg("context"), nb::arg("feeds"), nb::arg("options") = nb::none(),
+          "Generates INT64 token IDs including the prompt, using the stored pipeline settings "
+          "unless options are given.");
+
   nb::class_<core::runtime::GenerationState>(
       rt_mod, "GenerationState",
       "Retains an exclusive generation request. Models, context and allocator owners must "
@@ -2372,6 +2399,20 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::arg("options") = core::runtime::GenerationOptions{},
           nb::arg("session_options") = RuntimeSessionOptions{}, nb::keep_alive<1, 2>(),
           nb::keep_alive<1, 3>())
+      .def(
+          "__init__",
+          [](core::runtime::GenerationState *self,
+             const core::runtime::LoadedRuntimePipeline &pipeline, RuntimeContext &context,
+             nb::dict feeds, std::optional<core::runtime::GenerationOptions> options) {
+            auto inputs = FeedbackValuesFromPython(feeds, &pipeline.pipeline().prefill());
+            nb::gil_scoped_release release;
+            if (options)
+              new (self) core::runtime::GenerationState(pipeline, context, inputs, *options);
+            else
+              new (self) core::runtime::GenerationState(pipeline, context, inputs);
+          },
+          nb::arg("pipeline"), nb::arg("context"), nb::arg("feeds"),
+          nb::arg("options") = nb::none(), nb::keep_alive<1, 2>(), nb::keep_alive<1, 3>())
       .def("prepare", &core::runtime::GenerationState::Prepare,
            nb::call_guard<nb::gil_scoped_release>(),
            "Prepares prefill kernels without generating tokens; repeated calls are idempotent.")

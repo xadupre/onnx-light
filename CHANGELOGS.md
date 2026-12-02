@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Improvements
 
 - `GenerationState.prepare()` initializes native prefill kernels without generating tokens, and successful resets reuse prepared sessions and weights while restarting the original request.
+- Python exposes `runtime.LoadedRuntimePipeline`, loading a `PipelineProto` file once and generating through `generate()` or `GenerationState` while reusing its prepared weights.
 - `RepeatedLayer` detection is now purely structural and independent of node order, recognizes `Attention` operators in every domain, and exposes a per-pattern `max_growth_attempts` search budget in C++ and Python ([#5997](https://github.com/xadupre/onnx-light/pull/5997)).
 - Local-function calls no longer scan and shadow every caller value, so invocation cost no longer grows with unrelated runtime state ([#5976](https://github.com/xadupre/onnx-light/pull/5976)).
 - Partition proposals compute boundary costs incrementally, removing repeated boundary scans from the dynamic program ([#5977](https://github.com/xadupre/onnx-light/pull/5977)).

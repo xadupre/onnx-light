@@ -4,6 +4,7 @@
 
 #include <nanobind/nanobind.h>
 
+#include "_onnxpy_device.h"
 #include "_onnxpy_dlpack.h"
 #include "onnx_core/backend_test/test_case.h"
 #include "onnx_core/runtime/kernels/random.h"
@@ -102,6 +103,20 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
           "string_data", [](const Tensor &t) { return t.string_data; },
           "Returns the string element values (only populated when "
           "``data_type == TensorProto::DataType::STRING``).")
+      .def_static(
+          "from_dlpack",
+          [](nb::handle array, const std::string &name) {
+            ImportedCudaTensor imported = ImportCudaDLPack(array, "Tensor.from_dlpack");
+            return Tensor::FromDeviceStorage(name, imported.data_type, std::move(imported.shape),
+                                             std::move(imported.storage));
+          },
+          nb::arg("array"), nb::arg("name") = "",
+          "Wraps a dense, C-contiguous CUDA DLPack tensor, such as a PyTorch CUDA tensor, "
+          "without copying it. The tensor keeps the producer alive and stays in device memory; "
+          "host accessors such as :meth:`raw_data` raise. Host arrays are rejected.")
+      .def_prop_ro(
+          "device", [](const Tensor &t) { return core::symbolic::DeviceName(t.device()); },
+          "Physical storage device, such as ``\"CPU\"`` or ``\"GPU0\"``.")
       .def(
           "__dlpack__",
           [](nb::handle self, nb::kwargs /*kwargs*/) {
@@ -112,22 +127,30 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
             // alive through its owner handle. The standard keyword arguments
             // (``stream``/``max_version``/``dl_device``/``copy``) are accepted
             // for protocol compatibility; the buffer is always returned as-is
-            // on the CPU device.
+            // on its own device. Device storage is retained by the capsule and
+            // the producing backend is responsible for stream ordering.
+            const Tensor &t = nb::cast<const Tensor &>(self);
+            if (t.is_device_resident())
+              return ExportCudaDLPack(t);
             return MakeTensorNdarray(self);
           },
           "Returns a DLPack capsule sharing the tensor's element buffer (zero-copy). "
-          "Implements the ``__dlpack__`` exchange protocol. Raises ``ValueError`` for "
+          "Implements the ``__dlpack__`` exchange protocol. CUDA tensors are exported "
+          "writable on their GPU. Raises ``ValueError`` for "
           "``STRING`` and sub-byte packed data types.")
       .def(
           "__dlpack_device__",
           [](const Tensor &t) {
             // Validate the data type so unsupported tensors fail consistently
-            // with ``__dlpack__``; the buffer always lives on the CPU device.
+            // with ``__dlpack__``.
             DLPackDtypeFromOnnx(t.data_type);
+            if (t.is_device_resident())
+              return std::make_pair(static_cast<int>(nb::device::cuda::value),
+                                    core::symbolic::GPUIndex(t.device()));
             return std::make_pair(static_cast<int>(nb::device::cpu::value), 0);
           },
-          "Returns the ``(device_type, device_id)`` pair for the DLPack protocol. "
-          "The tensor always resides on the CPU device (``kDLCPU``).")
+          "Returns the ``(device_type, device_id)`` pair for the DLPack protocol: "
+          "``kDLCPU`` for host tensors and ``kDLCUDA`` for GPU tensors.")
       .def(
           "has_borrowed_data", [](const Tensor &t) { return t.is_borrowed(); },
           "Returns whether the tensor is a non-owning (borrowed) view over external "
@@ -145,7 +168,10 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
             r += ", ";
           r += std::to_string(t.shape[i]);
         }
-        r += "])";
+        r += "]";
+        if (t.is_device_resident())
+          r += ", device=" + core::symbolic::DeviceName(t.device());
+        r += ")";
         return r;
       });
 

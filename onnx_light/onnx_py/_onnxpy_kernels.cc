@@ -4,6 +4,7 @@
 
 #include <nanobind/nanobind.h>
 
+#include "_onnxpy_device.h"
 #include "_onnxpy_node_list.h"
 #include "_onnxpy_numpy_api.h"
 #include "onnx_core/backend_test/test_case.h"
@@ -2660,7 +2661,23 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "__init__",
           [](RuntimeContext *self, KernelContext kernel_ctx, bool events_enabled, int verbose,
              bool release_intermediates, RawBufferAllocator *allocator,
-             RawBufferAllocator *io_allocator) {
+             RawBufferAllocator *io_allocator, std::optional<std::string> device,
+             std::optional<nb::callable> device_allocator) {
+            auto resolved_device = core::symbolic::Device::kUndefined;
+            if (device) {
+              resolved_device = core::symbolic::DeviceFromName(*device);
+              EXT_ENFORCE_INVALID(resolved_device != core::symbolic::Device::kUndefined ||
+                                      *device == "Undefined",
+                                  "RuntimeContext: unknown device '", *device,
+                                  "' (expected 'CPU' or 'GPU<index>').");
+            }
+            std::shared_ptr<core::runtime::DeviceAllocator> resolved_allocator;
+            if (device_allocator) {
+              EXT_ENFORCE_INVALID(core::symbolic::IsGPU(resolved_device),
+                                  "RuntimeContext: device_allocator requires a GPU device.");
+              resolved_allocator = std::make_shared<PythonDeviceAllocator>(
+                  std::move(*device_allocator), resolved_device);
+            }
             new (self) RuntimeContext(std::move(kernel_ctx),
                                       core::runtime::RuntimeContextOptions{
                                           .allocator = allocator,
@@ -2668,12 +2685,38 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                                           .events_enabled = events_enabled,
                                           .verbose = verbose,
                                           .release_intermediates = release_intermediates,
+                                          .device = resolved_device,
+                                          .device_allocator = std::move(resolved_allocator),
                                       });
           },
           nb::arg("kernel_ctx") = KernelContext{}, nb::kw_only(), nb::arg("events_enabled") = false,
           nb::arg("verbose") = 0, nb::arg("release_intermediates") = false,
           nb::arg("allocator").none() = nullptr, nb::arg("io_allocator").none() = nullptr,
-          nb::keep_alive<1, 6>(), nb::keep_alive<1, 7>())
+          nb::arg("device").none() = nb::none(), nb::arg("device_allocator").none() = nb::none(),
+          nb::keep_alive<1, 6>(), nb::keep_alive<1, 7>(),
+          "Creates a runtime context. ``device`` selects device-qualified kernels, for example "
+          "``\"GPU0\"``. ``device_allocator`` keeps every tensor on that GPU: it is called "
+          "with a byte count and must return a CUDA DLPack object of exactly that size, such "
+          "as ``torch.empty(n, dtype=torch.uint8, device=\"cuda:0\")``. Host tensors are then "
+          "rejected rather than transferred.")
+      .def_prop_ro(
+          "device",
+          [](const RuntimeContext &rt) { return core::symbolic::DeviceName(rt.device()); },
+          "Execution device name, such as ``\"CPU\"`` or ``\"GPU0\"``.")
+      .def(
+          "allocate_device_tensor",
+          [](RuntimeContext &rt, int32_t data_type, std::vector<int64_t> dims) {
+            EXT_ENFORCE_INVALID(rt.device_allocator() != nullptr,
+                                "RuntimeContext.allocate_device_tensor requires a device "
+                                "allocator.");
+            const Shape shape(dims);
+            const int64_t count = shape.product(0, shape.size(), "allocate_device_tensor");
+            return rt.MakeTemporaryTensor(data_type, shape,
+                                          core::runtime::PackedByteSize(data_type, count));
+          },
+          nb::arg("data_type"), nb::arg("shape"),
+          "Allocates an uninitialized tensor through the context's device allocator. Export it "
+          "with ``torch.from_dlpack`` to write a kernel result in place.")
       .def_prop_ro(
           "execution_allocator",
           [](RuntimeContext &rt) -> RawBufferAllocator * { return rt.execution_allocator(); },
@@ -2727,22 +2770,27 @@ void AddOnnxPyRuntime(nb::module_ &m) {
            "an entry was erased.")
       .def(
           "set",
-          [](RuntimeContext &rt, const std::string &name, Tensor tensor, const std::string &kind) {
-            rt.Set(name, std::move(tensor), ParseRuntimeEventKind(kind));
+          [](RuntimeContext &rt, const std::string &name, const Tensor &tensor,
+             const std::string &kind) {
+            // Device tensors share their storage with the Python object instead of copying VRAM.
+            rt.Set(name, tensor.is_device_resident() ? tensor.BorrowView() : Tensor(tensor),
+                   ParseRuntimeEventKind(kind));
           },
           nb::arg("name"), nb::arg("tensor"), nb::arg("kind") = "input",
           "Inserts ``tensor`` under ``name``. Raises if any value category already uses the name. "
           "Records an ``add`` event in :func:`events` with the supplied ``kind`` "
-          "(default ``\"input\"``).")
+          "(default ``\"input\"``). Device tensors are shared without copying.")
       .def(
           "put",
-          [](RuntimeContext &rt, const std::string &name, Tensor tensor, const std::string &kind) {
-            rt.Put(name, std::move(tensor), ParseRuntimeEventKind(kind));
+          [](RuntimeContext &rt, const std::string &name, const Tensor &tensor,
+             const std::string &kind) {
+            rt.Put(name, tensor.is_device_resident() ? tensor.BorrowView() : Tensor(tensor),
+                   ParseRuntimeEventKind(kind));
           },
           nb::arg("name"), nb::arg("tensor"), nb::arg("kind") = "intermediate",
           "Stores a tensor under ``name``, replacing any previous category. Records an ``add`` "
           "or ``replace`` event in :func:`events` with the supplied ``kind`` "
-          "(default ``\"intermediate\"``).")
+          "(default ``\"intermediate\"``). Device tensors are shared without copying.")
       .def(
           "get",
           [](RuntimeContext &rt, const std::string &name) -> Tensor & { return rt.Get(name); },

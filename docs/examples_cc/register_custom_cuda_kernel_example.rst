@@ -60,9 +60,10 @@ accesses fail. Supporting a graph on a device requires compatible kernels for
 its operators. The append-only ``PersistentTensor`` feedback path is currently
 host-only and rejects device storage.
 
-The Python custom-kernel API in :doc:`../howto/python/use_custom_kernel` uses
-NumPy arrays. It cannot run the equivalent graph without host staging: the
-Python runtime bindings do not yet accept or return device-resident tensors.
+The Python counterpart, :ref:`l-example-torch-cuda-custom-kernel`, implements
+the kernel with PyTorch. ``Tensor.from_dlpack`` and ``Tensor.__dlpack__`` share
+CUDA memory with PyTorch without copying, and ``RuntimeContext`` accepts a
+PyTorch-backed ``device_allocator``.
 
 Build and run
 -------------

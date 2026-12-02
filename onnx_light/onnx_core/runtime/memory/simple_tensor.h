@@ -600,6 +600,9 @@ struct Tensor {
 
   bool is_device_resident() const noexcept { return device_storage_ != nullptr; }
 
+  /// Returns the shared device storage, or ``nullptr`` for host tensors.
+  const std::shared_ptr<DeviceStorage> &device_storage() const noexcept { return device_storage_; }
+
   /// Returns an opaque device pointer that must never be dereferenced on the host.
   void *device_data() const {
     EXT_ENFORCE_INVALID(device_storage_ != nullptr, "Tensor: no device storage.");

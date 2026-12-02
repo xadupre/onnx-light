@@ -545,24 +545,38 @@ RuntimeValueMap FeedbackValuesFromPython(nb::dict values, const ModelProto *mode
 }
 
 RuntimeValueMap GenerationValuesFromPython(nb::dict values, const ModelProto &prefill,
-                                           const ModelProto *embedding) {
+                                           const ModelProto *embedding,
+                                           const ModelProto *decode = nullptr) {
   RuntimeValueMap result;
   std::shared_ptr<const core::runtime::QuantizationParameterCatalogue> prefill_parameters;
   std::shared_ptr<const core::runtime::QuantizationParameterCatalogue> embedding_parameters;
+  std::shared_ptr<const core::runtime::QuantizationParameterCatalogue> decode_parameters;
   const auto has_input = [](const ModelProto &model, const std::string &name) {
     return std::any_of(model.graph().input().begin(), model.graph().input().end(),
                        [&](const ValueInfoProto &input) { return input.name() == name; });
   };
   for (auto [key, value] : values) {
     std::string name = nb::cast<std::string>(key);
-    const ModelProto *model =
-        has_input(prefill, name) || embedding == nullptr || !has_input(*embedding, name)
-            ? &prefill
-            : embedding;
-    auto *parameters = model == &prefill ? &prefill_parameters : &embedding_parameters;
+    const ModelProto *model = &prefill;
+    auto *parameters = &prefill_parameters;
+    if (!has_input(prefill, name)) {
+      if (embedding && has_input(*embedding, name)) {
+        model = embedding;
+        parameters = &embedding_parameters;
+      } else if (decode && has_input(*decode, name)) {
+        model = decode;
+        parameters = &decode_parameters;
+      }
+    }
     result.emplace(name, FeedbackValueFromPython(name, value, 0, model, parameters));
   }
   return result;
+}
+
+RuntimeValueMap GenerationValuesFromPython(nb::dict values, const PipelineProto &pipeline) {
+  return GenerationValuesFromPython(values, pipeline.prefill(),
+                                    pipeline.has_embedding() ? &pipeline.embedding() : nullptr,
+                                    pipeline.has_decode() ? &pipeline.decode() : nullptr);
 }
 
 nb::object FeedbackValueToPython(RuntimeValue value, const StructTypeCatalogue &catalogue = {},
@@ -2371,9 +2385,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "generate",
           [](const core::runtime::LoadedRuntimePipeline &self, RuntimeContext &context,
              nb::dict feeds, std::optional<core::runtime::GenerationOptions> options) {
-            auto inputs = GenerationValuesFromPython(
-                feeds, self.pipeline().prefill(),
-                self.pipeline().has_embedding() ? &self.pipeline().embedding() : nullptr);
+            auto inputs = GenerationValuesFromPython(feeds, self.pipeline());
             nb::gil_scoped_release release;
             return options ? core::runtime::Generate(self, context, inputs, *options)
                            : core::runtime::Generate(self, context, inputs);
@@ -2406,7 +2418,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           [](core::runtime::GenerationState *self,
              const core::runtime::LoadedRuntimePipeline &pipeline, RuntimeContext &context,
              nb::dict feeds, std::optional<core::runtime::GenerationOptions> options) {
-            auto inputs = FeedbackValuesFromPython(feeds, &pipeline.pipeline().prefill());
+            auto inputs = GenerationValuesFromPython(feeds, pipeline.pipeline());
             nb::gil_scoped_release release;
             if (options)
               new (self) core::runtime::GenerationState(pipeline, context, inputs, *options);

@@ -76,6 +76,10 @@ void assert_numpy_multibroadcastable(const std::vector<Dimension> &input1_sizes,
  */
 void assertNotParams(const std::vector<Dimension> &sizes);
 
+/// Reads an int64 axis without narrowing. Checks [-rank, rank) when rank is
+/// known, or the representable range of int when rank is unknown.
+int64_t getValidatedAxis(const Node *node, const Value *input, int64_t default_axis);
+
 /**
  * @brief Asserts that the given @p inputs collection has exactly
  *        @p num_inputs elements and that each input has a known shape.

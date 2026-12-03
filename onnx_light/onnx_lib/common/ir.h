@@ -397,11 +397,11 @@ private:
     return This();
   }
   template <typename T> typename T::ValueType &get(Symbol name) const {
-    auto it = find(name, true);
-    ONNX_ASSERTM((*it)->kind() == T::attribute_kind,
-                 "Cannot read an unresolved or differently typed attribute: %s", name.toString());
-    T *child = static_cast<T *>(it->get());
-    return child->value();
+    auto *attribute = find(name, true)->get();
+    ONNX_ASSERTM(attribute->kind() == T::attribute_kind, "attribute '", name.toString(),
+                 "' expected kind ", toString(T::attribute_kind), " but found ",
+                 toString(attribute->kind()))
+    return static_cast<T *>(attribute)->value();
   }
   using AVPtr = AttributeValue::Ptr;
   // NB: For determinism, we use a vector rather than a hash map.  This does

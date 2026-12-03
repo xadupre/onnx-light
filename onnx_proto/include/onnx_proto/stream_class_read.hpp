@@ -223,6 +223,14 @@ void read_optional_proto_field(utils::BinaryStream &stream, int wire_type,
   read_next_field_in_shortended_stream(stream, name, options, *field);
 }
 
+inline void read_owning_string(utils::BinaryStream &stream, std::string &field) {
+  const uint64_t length = stream.next_uint64();
+  stream.CanRead(length, "[read_owning_string]");
+  field.resize(static_cast<size_t>(length));
+  stream.read_bytes(static_cast<utils::offset_t>(length),
+                    reinterpret_cast<uint8_t *>(field.data()));
+}
+
 template <>
 void read_field(utils::BinaryStream &stream, int wire_type, utils::RefString &field,
                 const char *name, ParseOptions &) {
@@ -234,18 +242,14 @@ template <>
 void read_field(utils::BinaryStream &stream, int wire_type, utils::String &field, const char *name,
                 ParseOptions &) {
   SKIP_IF_WRONG_WIRE_TYPE(wire_type == FIELD_FIXED_SIZE, stream, wire_type, name);
-  field = stream.next_string();
+  read_owning_string(stream, field);
 }
 
 template <>
 void read_field(utils::BinaryStream &stream, int wire_type, utils::OptionalString &field,
                 const char *name, ParseOptions &) {
   SKIP_IF_WRONG_WIRE_TYPE(wire_type == FIELD_FIXED_SIZE, stream, wire_type, name);
-  utils::RefString ref = stream.next_string();
-  if (ref.data() == nullptr)
-    field.emplace();
-  else
-    field.emplace(ref.data(), ref.size());
+  read_owning_string(stream, field.mutable_ref());
 }
 
 template <>
@@ -513,7 +517,8 @@ void read_repeated_field(utils::BinaryStream &stream, int wire_type,
                          ParseOptions &) {
   EXT_ENFORCE(!is_packed, "option is_packed is not implemented for field name '", name, "'");
   SKIP_IF_WRONG_WIRE_TYPE(wire_type == FIELD_FIXED_SIZE, stream, wire_type, name);
-  field.emplace_back(utils::String(stream.next_string()));
+  field.emplace_back();
+  read_owning_string(stream, field.back());
 }
 
 // unpacked numbers
@@ -598,10 +603,10 @@ void read_repeated_field_packed_numerical_int(utils::BinaryStream &stream, int w
   // indices, etc.).
   field.reserve(field.size() + static_cast<size_t>(length));
   stream.LimitToNext(length);
+  StreamLimitGuard limit_guard(stream);
   while (stream.NotEnd()) {
     field.push_back(static_cast<T>(stream.next_uint64()));
   }
-  stream.Restore();
 }
 
 template <typename T>

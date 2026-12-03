@@ -1,4 +1,6 @@
 # source: https://github.com/onnx/onnx/blob/main/onnx/test/checker_test.py
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -215,6 +217,43 @@ class TestChecker(ExtTestCase):
     def test_maximum_protobuf_matches_cpp_parser_limit(self) -> None:
         """Checks that the exported protobuf size limit matches the C++ parser boundary."""
         self.assertEqual(checker.MAXIMUM_PROTOBUF, 2147483647)
+
+    def test_check_model_path_streaming(self) -> None:
+        model = self.make_code_model()
+        model.doc_string = "x" * 131072
+        serialized = model.SerializeToString()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "模型.onnx"
+            path.write_bytes(serialized)
+            checker.check_model(str(path))
+            for trailer in (
+                b"\x00" * 16,
+                b"\x0c\xff",
+                b"\x80",
+                b"\x32\x80\x80\x04" + b"x" * 32767,
+                b"\x3a\x05\x2a\x03\x3a\x01\x80",  # Truncated varint in packed int64_data.
+            ):
+                with self.subTest(trailer=trailer[:4]):
+                    path.write_bytes(serialized + trailer)
+                    with self.assertRaisesRegex(RuntimeError, "Unable to parse proto"):
+                        checker.check_model(str(path))
+
+    @unittest.skipIf(os.name == "nt", "Extending a file may allocate disk space on Windows")
+    def test_check_model_path_size_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "large.onnx"
+            with path.open("wb") as file:
+                file.truncate(checker.MAXIMUM_PROTOBUF + 1)
+            with self.assertRaisesRegex(RuntimeError, "Unable to parse proto"):
+                checker.check_model(str(path))
+
+    @unittest.skipUnless(sys.platform == "linux", "Opening a directory as a file varies by OS")
+    def test_check_model_path_read_error(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            self.assertRaisesRegex(RuntimeError, "Unable to read proto"),
+        ):
+            checker.check_model(directory)
 
     def make_sparse(
         self,

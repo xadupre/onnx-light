@@ -138,6 +138,40 @@ class TestGeneration(ExtTestCase):
             numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(2)), expected)
             state.reset()
 
+    def test_loaded_pipeline_decode_only_parameter_reference(self):
+        import os
+        import tempfile
+
+        prefill = transition_model()
+        decode = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 23, "ai.rt" : 1]>'
+            "decode (int64[B, S] input_ids) => (float[B, S, 3] logits)"
+            "{ table = ai.rt.Dequantize <dtype: int = 1> (encoded_table)"
+            " logits = Gather(table, input_ids) }"
+        )
+        compact = _add_shared_parameters(decode, "decode_table", [3, 3], numpy.ones(9), "decode")
+        decode.graph.input.append(
+            oh.make_value_info("encoded_table", onnx.TypeProto(struct_type=compact))
+        )
+        encoded = _shared_encoded(decode, "decode_table", [[0, 0, 4], [4, 0, 0], [0, 4, 0]])
+        self.assertEqual(encoded.parameter_ref, "decode_table")
+        feeds = {"input_ids": numpy.array([[0]], dtype=numpy.int64), "encoded_table": encoded}
+        context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(23)))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "decode.pipeline")
+            onnx.save(onnx.PipelineProto(prefill=prefill, decode=decode, max_new_tokens=3), path)
+            pipeline = runtime.LoadedRuntimePipeline(path, context)
+
+        expected = [[0, 1, 0, 2]]
+        with self.subTest(binding="generate"):
+            numpy.testing.assert_array_equal(
+                numpy.from_dlpack(pipeline.generate(context, feeds)), expected
+            )
+        with self.subTest(binding="GenerationState"):
+            state = runtime.GenerationState(pipeline, context, feeds)
+            state.prepare()
+            numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(3)), expected)
+
     def test_sampling_filters(self):
         model = transition_model()
         evaluator = ReferenceEvaluator(model)

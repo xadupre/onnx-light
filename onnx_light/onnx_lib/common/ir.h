@@ -398,7 +398,8 @@ private:
   }
   template <typename T> typename T::ValueType &get(Symbol name) const {
     auto *attribute = find(name, true)->get();
-    ONNX_ASSERTM(attribute->kind() == T::attribute_kind, "attribute '", name.toString(),
+    ONNX_ASSERTM(attribute->kind() == T::attribute_kind,
+                 "Cannot read an unresolved or differently typed attribute: '", name.toString(),
                  "' expected kind ", toString(T::attribute_kind), " but found ",
                  toString(attribute->kind()))
     return static_cast<T *>(attribute)->value();

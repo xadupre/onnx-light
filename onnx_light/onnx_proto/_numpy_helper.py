@@ -308,7 +308,7 @@ def _load_external_data_for_tensor(tensor: TensorProto, base_dir: str) -> None:
     tensor.external_data.clear()
 
 
-def to_array(tensor: TensorProto, base_dir: str = "") -> np.ndarray:  # noqa: PLR0911
+def to_array(tensor: TensorProto, base_dir: str | None = None) -> np.ndarray:  # noqa: PLR0911
     """Converts a TensorProto object to a numpy array.
 
     This function uses ml_dtypes if the dtype is not a native numpy dtype.
@@ -317,7 +317,9 @@ def to_array(tensor: TensorProto, base_dir: str = "") -> np.ndarray:  # noqa: PL
 
     Args:
         tensor: a TensorProto object.
-        base_dir: if external tensor exists, base_dir can help to find the path to it.
+        base_dir: directory containing external tensor data. Required when reading
+            external data from disk. Pass an empty string to use the current
+            working directory intentionally.
 
     Returns:
         The converted numpy array.
@@ -346,6 +348,11 @@ def to_array(tensor: TensorProto, base_dir: str = "") -> np.ndarray:  # noqa: PL
             f"Deferred tensor {tensor.name!r} is not loaded; call ModelProto.load_weight first."
         )
     if not deferred and int(tensor.data_location) == int(TensorProto.EXTERNAL):
+        if base_dir is None:
+            raise ValueError(
+                "External tensor data requires an explicit base_dir; "
+                "pass an empty string to use the current working directory."
+            )
         external_raw_data = _read_external_data_bytes(tensor, base_dir)
 
     if external_raw_data is not None or len(tensor.raw_data) > 0:
@@ -492,24 +499,25 @@ def from_array(array: np.ndarray, /, name: str | None = None) -> TensorProto:
     return tensor
 
 
-def to_list(sequence: SequenceProto) -> list[Any]:
+def to_list(sequence: SequenceProto, base_dir: str | None = None) -> list[Any]:
     """Converts a SequenceProto to a Python list.
 
     Args:
         sequence: a SequenceProto object.
+        base_dir: directory containing external tensor data.
 
     Returns:
         The converted list.
     """
     elem_type = sequence.elem_type
     if elem_type == SequenceProto.TENSOR:
-        return [to_array(v) for v in sequence.tensor_values]
+        return [to_array(v, base_dir) for v in sequence.tensor_values]
     if elem_type == SequenceProto.SPARSE_TENSOR:
-        return [to_array(v) for v in sequence.sparse_tensor_values]  # type: ignore[arg-type]
+        return [to_array(v, base_dir) for v in sequence.sparse_tensor_values]  # type: ignore[arg-type]
     if elem_type == SequenceProto.SEQUENCE:
-        return [to_list(v) for v in sequence.sequence_values]
+        return [to_list(v, base_dir) for v in sequence.sequence_values]
     if elem_type == SequenceProto.MAP:
-        return [to_dict(v) for v in sequence.map_values]
+        return [to_dict(v, base_dir) for v in sequence.map_values]
     raise TypeError("The element type in the input sequence is not supported.")
 
 
@@ -568,11 +576,12 @@ def from_list(lst: list[Any], name: str | None = None, dtype: int | None = None)
     return sequence
 
 
-def to_dict(map_proto: MapProto) -> dict[Any, Any]:
+def to_dict(map_proto: MapProto, base_dir: str | None = None) -> dict[Any, Any]:
     """Converts a MapProto to a Python dictionary.
 
     Args:
         map_proto: a MapProto object.
+        base_dir: directory containing external tensor data.
 
     Returns:
         The converted dictionary.
@@ -583,7 +592,7 @@ def to_dict(map_proto: MapProto) -> dict[Any, Any]:
     else:
         key_list = list(map_proto.keys)
 
-    value_list = to_list(map_proto.values)
+    value_list = to_list(map_proto.values, base_dir)
     if len(key_list) != len(value_list):
         raise IndexError(
             f"Length of keys and values for MapProto (map name: {map_proto.name}) are not the "
@@ -662,11 +671,12 @@ def from_dict(dict_: dict[Any, Any], name: str | None = None) -> MapProto:
     return map_proto
 
 
-def to_optional(optional: OptionalProto) -> Any | None:
+def to_optional(optional: OptionalProto, base_dir: str | None = None) -> Any | None:
     """Converts an OptionalProto to a Python optional.
 
     Args:
         optional: an OptionalProto object.
+        base_dir: directory containing external tensor data.
 
     Returns:
         The converted optional value, or None when the value is absent.
@@ -675,20 +685,30 @@ def to_optional(optional: OptionalProto) -> Any | None:
     if elem_type == OptionalProto.UNDEFINED:
         return None
     if elem_type == OptionalProto.TENSOR:
-        return to_array(optional.tensor_value) if optional.HasField("tensor_value") else None
+        return (
+            to_array(optional.tensor_value, base_dir)
+            if optional.HasField("tensor_value")
+            else None
+        )
     if elem_type == OptionalProto.SPARSE_TENSOR:
         return (
-            to_array(optional.sparse_tensor_value)  # type: ignore[arg-type]
+            to_array(optional.sparse_tensor_value, base_dir)  # type: ignore[arg-type]
             if optional.HasField("sparse_tensor_value")
             else None
         )
     if elem_type == OptionalProto.SEQUENCE:
-        return to_list(optional.sequence_value) if optional.HasField("sequence_value") else None
+        return (
+            to_list(optional.sequence_value, base_dir)
+            if optional.HasField("sequence_value")
+            else None
+        )
     if elem_type == OptionalProto.MAP:
-        return to_dict(optional.map_value) if optional.HasField("map_value") else None
+        return to_dict(optional.map_value, base_dir) if optional.HasField("map_value") else None
     if elem_type == OptionalProto.OPTIONAL:
         return (
-            to_optional(optional.optional_value) if optional.HasField("optional_value") else None
+            to_optional(optional.optional_value, base_dir)
+            if optional.HasField("optional_value")
+            else None
         )
     raise TypeError("The element type in the input optional is not supported.")
 

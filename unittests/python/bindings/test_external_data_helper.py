@@ -1,19 +1,26 @@
+import contextlib
 import os
 import tempfile
 import unittest
 import warnings
+from pathlib import Path
 
 import numpy as np
 
 from onnx_light.ext_test_case import ExtTestCase
 import onnx_light.onnx as onnxl
 import onnx_light.onnx.helper as oh
+import onnx_light.onnx.numpy_helper as onh
 from onnx_light.onnx_lib.external_data_helper import (
     convert_model_to_external_data,
     load_external_data_for_model,
     uses_external_data,
 )
-from onnx_light.onnx.external_data_helper import ExternalDataInfo, load_external_data_for_tensor
+from onnx_light.onnx.external_data_helper import (
+    ExternalDataInfo,
+    load_external_data_for_tensor,
+    set_external_data,
+)
 from onnx_light.onnx.numpy_helper import to_array
 
 
@@ -30,6 +37,34 @@ def _make_model(values: np.ndarray) -> onnxl.ModelProto:
 
 
 class TestExternalDataHelper(ExtTestCase):
+    def test_to_array_requires_explicit_external_base_dir(self):
+        values = np.array([3.0, 4.0], dtype=np.float32)
+        tensor = onh.from_array(values)
+        set_external_data(tensor, "data.bin")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "data.bin").write_bytes(bytes(tensor.raw_data))
+            tensor.ClearField("raw_data")
+            with contextlib.chdir(tmp):
+                with self.assertRaisesRegex(ValueError, "explicit base_dir"):
+                    onh.to_array(tensor)
+                np.testing.assert_array_equal(onh.to_array(tensor, ""), values)
+
+    def test_external_base_dir_propagates_through_nested_containers(self):
+        values = np.array([3.0, 4.0], dtype=np.float32)
+        tensor = onh.from_array(values)
+        set_external_data(tensor, "data.bin")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "data.bin").write_bytes(bytes(tensor.raw_data))
+            tensor.ClearField("raw_data")
+            tensors = oh.make_sequence("tensors", onnxl.SequenceProto.TENSOR, [tensor])
+            mapping = oh.make_map("map", onnxl.TensorProto.INT64, [7], tensors)
+            optional = oh.make_optional("map", onnxl.OptionalProto.MAP, mapping)
+            nested = oh.make_optional("nested", onnxl.OptionalProto.OPTIONAL, optional)
+
+            with self.assertRaisesRegex(ValueError, "explicit base_dir"):
+                onh.to_optional(nested)
+            np.testing.assert_array_equal(onh.to_optional(nested, tmp)[7], values)
+
     @unittest.skipIf(os.name == "nt", "Symlinks require elevated privileges on Windows")
     def test_auto_load_linked_models(self):
         values = np.arange(64, dtype=np.float32)

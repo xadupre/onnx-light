@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
@@ -413,7 +413,7 @@ class ReferenceEvaluator:
         if optimize is not None and optimize is not True:
             from ..onnx_core.optimization import ModelOptimizationOptions
 
-            if not isinstance(optimize, ModelOptimizationOptions):
+            if not isinstance(optimize, cast(type, ModelOptimizationOptions)):
                 raise TypeError("optimize must be None, True, or ModelOptimizationOptions.")
         if not isinstance(consume_initializers, bool):
             raise TypeError("consume_initializers must be a bool.")

@@ -127,22 +127,6 @@ static void check_type_ir_version(const TypeProto &type, std::string_view name,
   }
 }
 
-static void check_attribute_tensors_ir_version(const AttributeProto &attr,
-                                               const CheckerContext &ctx) {
-  if (attr.has_t()) {
-    check_data_type_ir_version(attr.t().data_type(), attr.name(), ctx);
-  }
-  for (const auto &tensor : attr.tensors()) {
-    check_data_type_ir_version(tensor.data_type(), attr.name(), ctx);
-  }
-  if (attr.has_sparse_tensor()) {
-    check_data_type_ir_version(attr.sparse_tensor().values().data_type(), attr.name(), ctx);
-  }
-  for (const auto &sparse_tensor : attr.sparse_tensors()) {
-    check_data_type_ir_version(sparse_tensor.values().data_type(), attr.name(), ctx);
-  }
-}
-
 void check_value_info(const ValueInfoProto &value_info, const CheckerContext &ctx) {
   enforce_non_empty_field(value_info, name);
   check_type_ir_version(value_info.type(), value_info.name(), ctx);
@@ -696,16 +680,25 @@ void check_map(const MapProto &map, const CheckerContext &ctx) {
   }
 }
 
+static size_t sparse_index_value_count(const TensorProto &indices) {
+  return indices.is_raw_data() ? indices.raw_data().size() / sizeof(int64_t)
+                               : indices.int64_data().size();
+}
+
 // Check that the index data stored in a SparseTensorProto is valid.
 // indices: a 1-dimensional tensor; indices[i] represents the
 // linearized index value for the i-th nonzero value.
 static void check_sparse_tensor_indices_1(const TensorProto &indices,
                                           const SparseTensorProto &sparse_tensor_proto,
                                           size_t nnz) {
-  int dense_rank = sparse_tensor_proto.dims_size();
   int64_t dense_size = 1;
-  for (int i = 0; i < dense_rank; ++i)
-    dense_size *= sparse_tensor_proto.dims(i);
+  bool dense_size_overflowed = false;
+  for (const auto dim : sparse_tensor_proto.dims()) {
+    if (checked_mul_overflow(dense_size, dim, &dense_size)) {
+      dense_size_overflowed = true;
+      break;
+    }
+  }
   if (static_cast<size_t>(indices.dims(0)) != nnz) {
     fail_check("Sparse tensor indices (", indices.name(), ") has ", indices.dims(0),
                " values, but NNZ is ", nnz);
@@ -714,12 +707,21 @@ static void check_sparse_tensor_indices_1(const TensorProto &indices,
   // Check if indices appear in ascending order, and if they have valid
   // values. The i-th value in index_data is the linear index of the i-th
   // non-zero value.
+  if (sparse_index_value_count(indices) < nnz) {
+    fail_check("Sparse tensor indices (", indices.name(), ") do not contain all index values.");
+  }
   const std::vector<int64_t> index_data = ParseData<int64_t>(&indices);
 
   int64_t prev_index = -1;
   for (size_t i = 0; i < nnz; ++i) {
     int64_t curr_index = index_data[i]; // linearized index of i-th value
-    if (curr_index < 0 || curr_index >= dense_size) {
+    if (curr_index < 0) {
+      fail_check("Sparse tensor (", indices.name(), ") index value at position [", i,
+                 "] must be non-negative.");
+    }
+    // When the positive shape product exceeds INT64_MAX, every non-negative
+    // INT64 index is within the dense shape.
+    if (!dense_size_overflowed && curr_index >= dense_size) {
       fail_check("Sparse tensor (", indices.name(), ") index value at position [", i,
                  "] out of range [0, ", dense_size - 1, "]");
     }
@@ -749,23 +751,24 @@ static void check_sparse_tensor_indices_2(const TensorProto &indices,
 
   // Check if indices appear in ascending order, and if they have valid
   // values.
+  const auto row_width = static_cast<size_t>(dense_rank);
+  if (sparse_index_value_count(indices) / row_width < nnz) {
+    fail_check("Sparse tensor indices (", indices.name(), ") do not contain all index values.");
+  }
   const std::vector<int64_t> index_data = ParseData<int64_t>(&indices);
-  int64_t prev_index = -1;
   for (size_t i = 0; i < nnz; ++i) {
-    int64_t curr_index = 0; // linearized index of i-th value
+    const auto row = index_data.cbegin() + i * row_width;
     for (int j = 0; j < dense_rank; ++j) {
-      auto index_ij = index_data[(i * dense_rank) + j];
+      auto index_ij = row[j];
       if ((index_ij < 0) || (index_ij >= sparse_tensor_proto.dims(j))) {
         fail_check("Sparse tensor (", indices.name(), ") index value at position [", i, ",", j,
                    "] out of range.");
       }
-      curr_index = (curr_index * sparse_tensor_proto.dims(j)) + index_ij;
     }
-    if (curr_index <= prev_index) {
+    if (i > 0 && !std::lexicographical_compare(row - row_width, row, row, row + row_width)) {
       fail_check("Sparse tensor (", indices.name(), ") index value at position [", i,
                  "] not in lexicographic sorted order.");
     }
-    prev_index = curr_index;
   }
 }
 
@@ -854,10 +857,27 @@ void check_sparse_tensor(const SparseTensorProto &sparse_tensor_proto, const Che
   }
 }
 
-// NB: This is a generic "attribute well-formedness" check, it doesn't
-// actually test if an attribute is valid per a schema
-void check_attribute(const AttributeProto &attr, const CheckerContext &ctx,
-                     const LexicalScopeContext &lex_ctx) {
+namespace {
+
+struct FunctionAttribute {
+  const AttributeProto *default_value = nullptr;
+  bool checked = false;
+};
+using FunctionAttributes = std::unordered_map<std::string, FunctionAttribute>;
+
+struct AttributeScope {
+  FunctionAttributes *function_attributes = nullptr;
+  bool in_function_default = false;
+};
+
+} // namespace
+
+static void check_graph_impl(const GraphProto &graph, const CheckerContext &ctx,
+                             const LexicalScopeContext &parent_lex, AttributeScope scope);
+
+// Checks attribute well-formedness, independently of any operator schema.
+static void check_attribute_impl(const AttributeProto &attr, const CheckerContext &ctx,
+                                 const LexicalScopeContext &lex_ctx, AttributeScope scope) {
   enforce_non_empty_field(attr, name);
 
   if (ctx.get_ir_version() >= 0x00000002) {
@@ -909,12 +929,34 @@ void check_attribute(const AttributeProto &attr, const CheckerContext &ctx,
     fail_check("Attribute (name: ", attr.name(), ") should not contain more than one value field.");
   }
 
-  if (!ctx.is_main_graph()) {
+  const bool is_reference = !attr.ref_attr_name().empty();
+  if ((!ctx.is_main_graph() || scope.function_attributes) && is_reference && used_fields != 0) {
     // It's an attribute of a node in function body.
-    if (attr.has_ref_attr_name() && used_fields != 0) {
-      // The attribute proto is supposed to refer to data outside and does not
-      // have its own value field set.
-      fail_check("Attribute (name: ", attr.name(), ") should refer to attribute in parent node.");
+    fail_check("Attribute (name: ", attr.name(), ") should refer to attribute in parent node.");
+  }
+  if (is_reference && scope.in_function_default) {
+    fail_check("Attribute (name: ", attr.name(),
+               ") in a function default must not use ref_attr_name.");
+  }
+  if (is_reference && scope.function_attributes) {
+    auto it = scope.function_attributes->find(attr.ref_attr_name());
+    if (it == scope.function_attributes->end()) {
+      fail_check("Attribute (name: ", attr.name(), ") refers to undeclared function attribute '",
+                 attr.ref_attr_name(), "'.");
+    }
+    auto &declaration = it->second;
+    if (const auto *value = declaration.default_value) {
+      // Graph defaults can capture values at the point of substitution. Check
+      // them at every use; other defaults are independent of lexical scope.
+      if (!declaration.checked || value->has_g() || value->graphs_size() > 0) {
+        check_attribute_impl(*value, ctx, lex_ctx, {.in_function_default = true});
+        declaration.checked = true;
+      }
+      if (attr.type() != AttributeProto::UNDEFINED && value->type() != AttributeProto::UNDEFINED &&
+          attr.type() != value->type()) {
+        fail_check("Attribute (name: ", attr.name(),
+                   ") has a different type from function default '", value->name(), "'.");
+      }
     }
   }
 
@@ -936,7 +978,7 @@ void check_attribute(const AttributeProto &attr, const CheckerContext &ctx,
   if (attr.has_g()) {
     CheckerContext subgraph_ctx(ctx);
     subgraph_ctx.set_is_main_graph(false);
-    check_graph(attr.g(), subgraph_ctx, lex_ctx);
+    check_graph_impl(attr.g(), subgraph_ctx, lex_ctx, scope);
   }
 
   for (const auto &tensor : attr.tensors()) {
@@ -949,9 +991,14 @@ void check_attribute(const AttributeProto &attr, const CheckerContext &ctx,
     CheckerContext subgraph_ctx(ctx);
     subgraph_ctx.set_is_main_graph(false);
     for (const auto &graph : attr.graphs()) {
-      check_graph(graph, subgraph_ctx, lex_ctx);
+      check_graph_impl(graph, subgraph_ctx, lex_ctx, scope);
     }
   }
+}
+
+void check_attribute(const AttributeProto &attr, const CheckerContext &ctx,
+                     const LexicalScopeContext &lex_ctx) {
+  check_attribute_impl(attr, ctx, lex_ctx, {});
 }
 
 static void
@@ -967,8 +1014,8 @@ print_warning_if_has_experimental(const std::unordered_set<std::string> &used_ex
   }
 }
 
-void check_node(const NodeProto &node, const CheckerContext &ctx,
-                const LexicalScopeContext &lex_ctx) {
+static void check_node_impl(const NodeProto &node, const CheckerContext &ctx,
+                            const LexicalScopeContext &lex_ctx, AttributeScope scope) {
   enforce_non_empty_field(node, op_type);
 
   if (node.input().empty() && node.output().empty()) {
@@ -1010,7 +1057,7 @@ void check_node(const NodeProto &node, const CheckerContext &ctx,
                            "' appeared multiple times.");
     }
 
-    check_attribute(attr, ctx, lex_ctx);
+    check_attribute_impl(attr, ctx, lex_ctx, scope);
   }
   if (is_local_function && schema == nullptr)
     return;
@@ -1049,8 +1096,13 @@ void check_node(const NodeProto &node, const CheckerContext &ctx,
   }
 }
 
-void check_graph(const GraphProto &graph, const CheckerContext &ctx,
-                 const LexicalScopeContext &parent_lex) {
+void check_node(const NodeProto &node, const CheckerContext &ctx,
+                const LexicalScopeContext &lex_ctx) {
+  check_node_impl(node, ctx, lex_ctx, {});
+}
+
+static void check_graph_impl(const GraphProto &graph, const CheckerContext &ctx,
+                             const LexicalScopeContext &parent_lex, AttributeScope scope) {
   enforce_non_empty_field(graph, name);
 
   for (const auto &value_info : graph.input()) {
@@ -1173,7 +1225,7 @@ void check_graph(const GraphProto &graph, const CheckerContext &ctx,
     // find that outputs from control flow ops are colliding with names in the
     // inner block
 
-    ONNX_TRY { check_node(node, ctx, lex_ctx); }
+    ONNX_TRY { check_node_impl(node, ctx, lex_ctx, scope); }
     ONNX_CATCH(ValidationError & ex) {
       ONNX_HANDLE_EXCEPTION([&]() {
         ex.AppendContext(
@@ -1208,6 +1260,11 @@ void check_graph(const GraphProto &graph, const CheckerContext &ctx,
   }
 
   print_warning_if_has_experimental(used_experimental_ops);
+}
+
+void check_graph(const GraphProto &graph, const CheckerContext &ctx,
+                 const LexicalScopeContext &parent_lex) {
+  check_graph_impl(graph, ctx, parent_lex, {});
 }
 
 // Converts a proto opset version to int, rejecting values that do not fit.
@@ -1479,6 +1536,7 @@ void check_function(const FunctionProto &function, const CheckerContext &ctx,
   ctx_copy.set_opset_imports(func_opset_imports);
 
   LexicalScopeContext lex_ctx{parent_lex};
+  LexicalScopeContext input_lex_ctx{parent_lex};
 
   for (const auto &input : function.input()) {
     // TODO(ONNX): If shadowing isn't allowed, this should maybe use
@@ -1489,6 +1547,7 @@ void check_function(const FunctionProto &function, const CheckerContext &ctx,
                            "' has been used multiple times.");
     }
     lex_ctx.add(input);
+    input_lex_ctx.add(input);
   }
 
   std::unordered_set<std::string> outputs;
@@ -1498,15 +1557,27 @@ void check_function(const FunctionProto &function, const CheckerContext &ctx,
     }
   }
 
-  std::unordered_set<std::string> attrs;
+  FunctionAttributes attrs;
   for (const auto &attr : function.attribute()) {
-    if (!attrs.insert(attr).second) {
+    if (!attrs.try_emplace(attr).second) {
       fail_check("function (", function.name(),
                  ") should not have duplicate attributes specified.");
     }
   }
   for (const auto &attr : function.attribute_proto()) {
-    check_attribute_tensors_ir_version(attr, ctx);
+    if (!attrs.try_emplace(attr.name(), FunctionAttribute{&attr}).second) {
+      fail_check("function (", function.name(),
+                 ") should not have duplicate attributes specified.");
+    }
+    // Missing scalar and repeated fields can represent implicit zero or empty
+    // values, but a singular message default must actually supply a message.
+    if ((attr.type() == AttributeProto::TENSOR && !attr.has_t()) ||
+        (attr.type() == AttributeProto::SPARSE_TENSOR && !attr.has_sparse_tensor()) ||
+        (attr.type() == AttributeProto::GRAPH && !attr.has_g()) ||
+        (attr.type() == AttributeProto::TYPE_PROTO && !attr.has_tp())) {
+      fail_check("function (", function.name(), ") default attribute '", attr.name(),
+                 "' has no value.");
+    }
   }
   // Function inputs and outputs are untyped names; their types appear here.
   for (const auto &value_info : function.value_info()) {
@@ -1536,7 +1607,7 @@ void check_function(const FunctionProto &function, const CheckerContext &ctx,
     if (check_is_experimental_op(node)) {
       used_experimental_ops.insert(node.op_type());
     }
-    check_node(node, ctx_copy, lex_ctx);
+    check_node_impl(node, ctx_copy, lex_ctx, {.function_attributes = &attrs});
 
     // check for SSA form
     for (const auto &output : node.output()) {
@@ -1550,6 +1621,12 @@ void check_function(const FunctionProto &function, const CheckerContext &ctx,
                              output, "' has been used as output names multiple times.");
       }
       lex_ctx.add(output);
+    }
+  }
+  // An unused default has no substitution site: only inputs are in scope.
+  for (const auto &attr : function.attribute_proto()) {
+    if (!attrs.at(attr.name()).checked) {
+      check_attribute_impl(attr, ctx_copy, input_lex_ctx, {.in_function_default = true});
     }
   }
   print_warning_if_has_experimental(used_experimental_ops);
@@ -1660,6 +1737,10 @@ static void check_model(const ModelProto &model, CheckerContext &ctx) {
   if (!model.ir_version()) {
     fail_check_with_code(error_code::kIrVersionMissing,
                          "The model does not have an ir_version set properly.");
+  }
+  if (model.ir_version() < 0) {
+    fail_check_with_code(error_code::kIrVersionInvalid, "Your model ir_version ",
+                         model.ir_version(), " is invalid; ir_version must be a positive integer.");
   }
   if (model.ir_version() > IR_VERSION) {
     fail_check_with_code(error_code::kIrVersionUnsupported, "Your model ir_version ",

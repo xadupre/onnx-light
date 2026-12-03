@@ -1243,6 +1243,66 @@ TEST(CHECKER_COVERAGE, SparseTensorIndicesRank2OK) {
   EXPECT_NO_THROW(checker::check_sparse_tensor(s, MakeCtx()));
 }
 
+TEST(CHECKER_COVERAGE, SparseTensorLargeDenseShapeIndices) {
+  constexpr auto max_index = std::numeric_limits<int64_t>::max();
+  for (const bool coo : {false, true}) {
+    SCOPED_TRACE(coo);
+    ModelProto model;
+    model.set_ir_version(IR_VERSION);
+    model.add_opset("", 21);
+    auto *graph = model.mutable_graph();
+    graph->set_name("g");
+    auto *sparse = graph->add_sparse_initializer();
+    sparse->add_dims(3);
+    sparse->add_dims(max_index);
+    auto &values = sparse->ref_values();
+    values = MakeFloatScalar("values", 1.0f);
+    (*values.mutable_dims())[0] = 2;
+    values.add_float_data(2.0f);
+    auto &indices = sparse->ref_indices();
+    indices.set_data_type(TensorProto::INT64);
+    indices.add_dims(2);
+    if (coo) {
+      indices.add_dims(2);
+      for (int64_t coordinate : {int64_t{0}, int64_t{1}, int64_t{2}, int64_t{2}})
+        indices.add_int64_data(coordinate);
+    } else {
+      indices.add_int64_data(1);
+      indices.add_int64_data(max_index);
+    }
+    ASSERT_NO_THROW(checker::check_model(model));
+    auto &data = *indices.mutable_int64_data();
+    if (coo) {
+      std::swap(data[0], data[2]);
+      std::swap(data[1], data[3]);
+      EXPECT_THROW(checker::check_model(model), ValidationError);
+      data[2] = data[0];
+      data[3] = data[1];
+      EXPECT_THROW(checker::check_model(model), ValidationError);
+      data[2] = 0;
+      data[3] = max_index; // Out of range even for a huge dense shape.
+    } else {
+      (*sparse->mutable_dims())[0] = 1;
+      EXPECT_THROW(checker::check_model(model), ValidationError);
+      (*sparse->mutable_dims())[0] = 3;
+      data[0] = -1;
+    }
+    EXPECT_THROW(checker::check_model(model), ValidationError);
+
+    // A tensor segment may contain fewer entries than the full index shape.
+    indices.mutable_segment()->set_begin(0);
+    indices.mutable_segment()->set_end(coo ? 2 : 1);
+    indices.clear_int64_data();
+    indices.add_int64_data(0);
+    if (coo)
+      indices.add_int64_data(0);
+    EXPECT_THROW(checker::check_model(model), ValidationError);
+    indices.clear_int64_data();
+    indices.set_raw_data(std::string((coo ? 2 : 1) * sizeof(int64_t), '\0'));
+    EXPECT_THROW(checker::check_model(model), ValidationError);
+  }
+}
+
 TEST(CHECKER_COVERAGE, SparseTensorIndicesRank2RankMismatchRejected) {
   SparseTensorProto s;
   auto *v = &s.ref_values();
@@ -1735,6 +1795,23 @@ TEST(CHECKER_COVERAGE, ModelMissingIrVersionRejected) {
   EXPECT_THROW(checker::check_model(m), ValidationError);
 }
 
+TEST(CHECKER_COVERAGE, ModelNegativeIrVersionRejectedBeforeNarrowing) {
+  ModelProto model;
+  model.mutable_graph()->set_name("g");
+  model.set_ir_version(1);
+  ASSERT_NO_THROW(checker::check_model(model));
+  for (const int64_t version : {int64_t{-1}, std::numeric_limits<int64_t>::min()}) {
+    SCOPED_TRACE(version);
+    model.set_ir_version(version);
+    try {
+      checker::check_model(model);
+      ADD_FAILURE() << "Negative IR version accepted";
+    } catch (const ValidationError &err) {
+      EXPECT_EQ(err.code(), checker::error_code::kIrVersionInvalid);
+    }
+  }
+}
+
 TEST(CHECKER_COVERAGE, ModelIrVersionTooHighRejected) {
   ModelProto m;
   m.set_ir_version(IR_VERSION + 1);
@@ -1772,6 +1849,97 @@ TEST(CHECKER_COVERAGE, ModelMinimalValidAccepted) {
   auto *g = m.mutable_graph();
   g->set_name("g");
   EXPECT_NO_THROW(checker::check_model(m));
+}
+
+TEST(CHECKER_COVERAGE, ModelValidatesFunctionAttributeDefaults) {
+  ModelProto model;
+  model.set_ir_version(IR_VERSION);
+  model.add_opset("", 21);
+  model.mutable_graph()->set_name("g");
+  auto &function = *model.add_functions();
+  InitFunction(function, "F");
+  function.add_opset("", 21);
+  function.add_input("X");
+  function.add_output("Y");
+  function.add_node(MakeNode("Identity", {"X"}, {"Y"}));
+
+  auto &value = *function.add_attribute_proto();
+  value.set_name("default_value");
+  value.set_type(AttributeProto::INT); // Implicit zero is valid.
+  ASSERT_NO_THROW(checker::check_model(model));
+  value.set_type(AttributeProto::INTS); // Empty repeated values are valid.
+  ASSERT_NO_THROW(checker::check_model(model));
+  value.set_type(AttributeProto::UNDEFINED);
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+  value.set_type(AttributeProto::INT);
+  value.set_f(1.0f);
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+  value.clear_f();
+  value.set_ref_attr_name("other");
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+  value.clear_ref_attr_name();
+  value.set_type(AttributeProto::TENSOR);
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+  *value.mutable_t() = MakeFloatScalar("t", 1.0f);
+  ASSERT_NO_THROW(checker::check_model(model));
+  value.mutable_t()->clear_float_data();
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+  value.mutable_t()->add_float_data(1.0f);
+
+  function.add_attribute(value.name());
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+  function.clear_attribute();
+  const AttributeProto duplicate = value;
+  *function.add_attribute_proto() = duplicate;
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+}
+
+TEST(CHECKER_COVERAGE, ModelChecksFunctionGraphDefaultsAtEachReference) {
+  ModelProto model;
+  model.set_ir_version(IR_VERSION);
+  model.add_opset("", 21);
+  model.add_opset("local", 1);
+  model.mutable_graph()->set_name("g");
+  auto &function = *model.add_functions();
+  InitFunction(function, "F");
+  function.add_opset("", 21);
+  function.add_opset("local", 1);
+  function.add_input("X");
+  function.add_output("Y");
+  function.add_node(MakeNode("Identity", {"X"}, {"captured"}));
+  auto &use = *function.add_node();
+  use = MakeNode("Op", {"captured"}, {"Y"}, "local");
+  auto &reference = *use.add_attribute();
+  reference.set_name("graph");
+  reference.set_type(AttributeProto::GRAPH);
+  reference.set_ref_attr_name("body");
+
+  auto &value = *function.add_attribute_proto();
+  value.set_name("body");
+  value.set_type(AttributeProto::GRAPH);
+  auto &body = *value.mutable_g();
+  body.set_name("body");
+  auto &branch_node = *body.add_node();
+  branch_node = MakeNode("Op", {"captured"}, {"Z"}, "local");
+  body.add_output()->set_name("Z");
+  ASSERT_NO_THROW(checker::check_model(model));
+
+  auto &nested = *branch_node.add_attribute();
+  nested.set_name("nested_ref");
+  nested.set_type(AttributeProto::INT);
+  nested.set_ref_attr_name("body");
+  EXPECT_THROW(checker::check_model(model), ValidationError);
+  branch_node.clear_attribute();
+  ASSERT_NO_THROW(checker::check_model(model)); // No scope state leaked from the failure.
+
+  // The graph was valid at the first use but its internal output would
+  // shadow a function value at the second use.
+  const AttributeProto second_reference = reference;
+  function.add_node(MakeNode("Identity", {"X"}, {"Z"}));
+  auto &second_use = *function.add_node();
+  second_use = MakeNode("Op", {"Z"}, {"W"}, "local");
+  *second_use.add_attribute() = second_reference;
+  EXPECT_THROW(checker::check_model(model), ValidationError);
 }
 
 TEST(CHECKER_COVERAGE, AcceptsOperatorFunctionDefinitionsRegardlessOfOverloadOrUse) {

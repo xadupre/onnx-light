@@ -44,6 +44,8 @@ validation entirely.
       - Rule
     * - ``ir-version-missing``
       - The model does not set ``ir_version``.
+    * - ``ir-version-invalid``
+      - The model's IR version is negative.
     * - ``ir-version-unsupported``
       - The model's IR version is newer than the checker supports.
     * - ``metadata-props-duplicate-key``

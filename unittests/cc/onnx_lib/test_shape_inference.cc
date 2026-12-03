@@ -3502,7 +3502,8 @@ TEST(onnx_shape_inference, UniqueInfersPartialOutputTypesWithUnknownInput) {
     )ONNX");
     ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
     model.mutable_opset_import(0)->set_version(version);
-    ASSERT_NO_THROW(shape_inference::InferShapes(model));
+    ASSERT_NO_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                                 ShapeInferenceOptions(true, 0, false)));
     for (int i = 0; i < 4; ++i) {
       const auto &type = model.graph().output(i).type().tensor_type();
       EXPECT_EQ(type.elem_type(), i == 0 ? TensorProto::UNDEFINED : TensorProto::INT64);

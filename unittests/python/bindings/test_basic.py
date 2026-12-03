@@ -57,6 +57,12 @@ class RecordingModelProto(onnxl.ModelProto):
 class TestIOModel(ExtTestCase):
     """Tests for saving and loading ModelProto (protobuf format only)."""
 
+    def test_load_and_save_aliases_are_public(self) -> None:
+        self.assertIn("load", onnxl.__all__)
+        self.assertIn("save", onnxl.__all__)
+        self.assertIs(onnxl.load, onnxl.load_model)
+        self.assertIs(onnxl.save, onnxl.save_model)
+
     def test_load_input_annotation(self) -> None:
         self.assertIs(onnxl.load, load)
         self.assertIs(onnxl.load_model, load)

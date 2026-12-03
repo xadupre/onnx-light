@@ -367,8 +367,9 @@ static utils::RepeatedProtoField<NodeProto> BuildEluFunctionBody(bool with_celu)
   builder.Add(body.c_str());
   if (with_celu) {
     builder.Add(R"ONNX(
-      EluResult = Where (XLessThanZero, ExpXSubOne, XScaled)
-      Y = Mul (AlphaCast, EluResult)
+      AlphaMulExpXSubOne = Mul (AlphaCast, ExpXSubOne)
+      XGreaterThanZero = Greater (X, ZeroCast)
+      Y = Where (XGreaterThanZero, X, AlphaMulExpXSubOne)
     )ONNX");
   } else {
     builder.Add(R"ONNX(

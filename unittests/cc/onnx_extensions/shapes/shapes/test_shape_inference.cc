@@ -2060,7 +2060,10 @@ TEST(OnnxOptimShapesContextLessEqualConstraint, AddAndQuery) {
   // ``a <= a`` always reports true.
   EXPECT_TRUE(ctx.HasLessEqualConstraint("a", "a"));
 
-  EXPECT_TRUE(ctx.AddLessEqualConstraint("a", "N*M"));
+  std::string bound = "batch_size * sequence_length";
+  EXPECT_TRUE(ctx.AddLessEqualConstraint("a", bound));
+  bound.clear();
+  EXPECT_TRUE(ctx.HasLessEqualConstraint("a", "batch_size * sequence_length"));
   EXPECT_EQ(ctx.LessEqualConstraintsSize(), 2u);
 }
 

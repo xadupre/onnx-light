@@ -759,8 +759,8 @@ public:
     if (lhs == rhs || lhs.empty() || rhs.empty()) {
       return false;
     }
-    const bool inserted = le_constraints_.insert(LessEqualConstraint(lhs, rhs)).second;
-    RecordConstraint(LessEqualConstraint(lhs, rhs), true);
+    const auto [constraint, inserted] = le_constraints_.emplace(lhs, rhs);
+    RecordConstraint(*constraint, true);
     if (inserted && events_enabled_) {
       LogConstraintEvent(ShapeEventAction::kConstraintMax, lhs, rhs);
     }

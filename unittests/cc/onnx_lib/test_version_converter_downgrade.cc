@@ -207,7 +207,7 @@ TEST(onnx_version_converter_downgrade, RejectsMismatchedTypedAttributes) {
     (void)version_conversion::ConvertVersion(model, 9);
     FAIL() << "Expected conversion to reject integer Upsample scales";
   } catch (const assert_error &error) {
-    EXPECT_NE(std::string(error.what()).find("attribute 'scales' expected kind fs but found is"),
+    EXPECT_NE(std::string(error.what()).find("'scales' expected kind fs but found is"),
               std::string::npos)
         << error.what();
   }

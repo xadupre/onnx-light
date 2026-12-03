@@ -10,10 +10,10 @@ namespace onnx_light {
 /**
  * Returns the package version string.
  *
- * @return Version string "0.2.9".
+ * @return Version string "0.2.10".
  */
 const std::string &version() {
-  static const std::string kVersion = "0.2.9";
+  static const std::string kVersion = "0.2.10";
   return kVersion;
 }
 

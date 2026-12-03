@@ -3,6 +3,13 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.2.10] – Unreleased
+
+### Documentation & CI
+
+- Bumped the release version to `0.2.10`.
+- Removed the disabled mbext and yobx integration workflows and the shape inference coverage failure reporting workflow.
+
 ## [0.2.9] – Unreleased
 
 ### New Features

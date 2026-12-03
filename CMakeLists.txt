@@ -15,7 +15,7 @@ if(NOT _is_multi_config AND NOT CMAKE_BUILD_TYPE)
       "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
 endif()
 
-project(onnx_light VERSION 0.2.9 LANGUAGES CXX)
+project(onnx_light VERSION 0.2.10 LANGUAGES CXX)
 
 # This project has no C++ modules; scanning every translation unit is unnecessary.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)

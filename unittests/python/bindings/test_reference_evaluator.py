@@ -673,7 +673,9 @@ class TestReferenceEvaluator(ExtTestCase):
                             [oh.make_tensor_value_info("X", input_type, shape)],
                             [oh.make_tensor_value_info("Y", output_type, shape)],
                         )
-                        evaluator = ReferenceEvaluator(oh.make_model(graph))
+                        evaluator = ReferenceEvaluator(
+                            oh.make_model(graph, opset_imports=[oh.make_opsetid("", 22)])
+                        )
                         (got,) = evaluator.run(None, {"X": np.zeros(shape, dtype=dtype)})
                         self.assertIsInstance(got, np.ndarray)
                         self.assertEqual(got.shape, tuple(shape))

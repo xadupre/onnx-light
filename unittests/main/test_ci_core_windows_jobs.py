@@ -34,8 +34,8 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
         self.assertNotIn("COMPILER_LAUNCHER", job)
         self.assertNotIn("-A Win32", job)
 
-    def test_windows_64_build_uses_msvc_ninja_without_sccache(self):
-        """Verifies that the 64-bit Windows build does not depend on sccache."""
+    def test_windows_64_build_uses_msvc_ninja_with_sccache(self):
+        """Verifies that the 64-bit Windows build uses MSVC-backed Ninja with sccache."""
         self.assertIn("- name: Set up MSVC for Ninja (Windows)", self.content)
         self.assertIn(
             "uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0",
@@ -54,8 +54,11 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
         windows_step = job.split("- name: Build and Install package (Windows)\n", 1)[1].split(
             "\n      - ", 1
         )[0]
-        self.assertNotIn("SCCACHE_", windows_step)
-        self.assertNotIn("COMPILER_LAUNCHER", windows_step)
+        self.assertIn(
+            "SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}", windows_step
+        )
+        self.assertIn(f"cmake.define.CMAKE_C_COMPILER_LAUNCHER={self.launcher}", windows_step)
+        self.assertIn(f"cmake.define.CMAKE_CXX_COMPILER_LAUNCHER={self.launcher}", windows_step)
         macos_step = job.split("- name: Build and Install package (macOS)\n", 1)[1].split(
             "\n      - ", 1
         )[0]
@@ -64,6 +67,20 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
         )
         self.assertIn(f"cmake.define.CMAKE_C_COMPILER_LAUNCHER={self.launcher}", macos_step)
         self.assertIn(f"cmake.define.CMAKE_CXX_COMPILER_LAUNCHER={self.launcher}", macos_step)
+
+    def test_windows_sccache_errors_are_reported_after_build(self):
+        """Surfaces Windows sccache errors without masking build failures."""
+        match = re.search(r"(?ms)^  core_tests:\s*$(.*?)(?=^  \w+:\s*$|\Z)", self.content)
+        self.assertIsNotNone(match)
+        job = match.group(1)
+        diagnostic = job.split("- name: Diagnose Windows sccache errors\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertIn("if: always() && runner.os == 'Windows'", diagnostic)
+        self.assertIn("sccache --show-stats --stats-format=json", diagnostic)
+        self.assertIn("cache_read_errors", diagnostic)
+        self.assertIn("cache_write_errors", diagnostic)
+        self.assertIn("::warning::", diagnostic)
 
     def test_windows_cpp_tests_are_enabled(self):
         """Verifies that the 64-bit Windows job still enables and runs C++ tests."""

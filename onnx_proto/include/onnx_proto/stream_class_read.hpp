@@ -598,10 +598,10 @@ void read_repeated_field_packed_numerical_int(utils::BinaryStream &stream, int w
   // indices, etc.).
   field.reserve(field.size() + static_cast<size_t>(length));
   stream.LimitToNext(length);
+  StreamLimitGuard limit_guard(stream);
   while (stream.NotEnd()) {
     field.push_back(static_cast<T>(stream.next_uint64()));
   }
-  stream.Restore();
 }
 
 template <typename T>

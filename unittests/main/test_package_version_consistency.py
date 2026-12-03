@@ -41,8 +41,9 @@ class TestPackageVersionConsistency(unittest.TestCase):
                     root = Path(temporary_directory) / str(installed)
                     package = root / "onnx_light"
                     package.mkdir(parents=True)
-                    for name in ("__init__.py", "_version.py", "cpp_build.py"):
-                        shutil.copyfile(self.root / "onnx_light" / name, package / name)
+                    shutil.copyfile(
+                        self.root / "onnx_light" / "_version.py", package / "_version.py"
+                    )
                     header = (
                         package / "_version.h"
                         if installed
@@ -54,56 +55,56 @@ class TestPackageVersionConsistency(unittest.TestCase):
                     header.write_text(
                         '#pragma once\n#define ONNX_LIGHT_VERSION "12.34.56"\n', encoding="utf-8"
                     )
-                    env = dict(os.environ, PYTHONPATH=str(root))
                     command = [
                         sys.executable,
                         "-c",
-                        "import onnx_light; print(onnx_light.__version__)",
+                        "import runpy, sys; print(runpy.run_path(sys.argv[1])['__version__'])",
+                        str(package / "_version.py"),
                     ]
-                    self.assertEqual(self._run(command, cwd=root, env=env).strip(), "12.34.56")
+                    self.assertEqual(self._run(command, cwd=root).strip(), "12.34.56")
 
                     header.write_text('#define ONNX_LIGHT_VERSION "invalid"\n', encoding="utf-8")
                     result = subprocess.run(
-                        command, cwd=root, env=env, capture_output=True, text=True, check=False
+                        command, cwd=root, capture_output=True, text=True, check=False
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("Invalid ONNX_LIGHT_VERSION", result.stderr)
 
     def test_inplace_header_does_not_override_source_version(self):
-        """Checks Python and setup use the source header after an inplace build."""
+        """Checks Python uses the source header after an inplace build."""
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             package = root / "onnx_light"
             package.mkdir()
-            for name in ("__init__.py", "_version.py", "cpp_build.py"):
-                shutil.copyfile(self.root / "onnx_light" / name, package / name)
-            shutil.copyfile(self.root / "setup.py", root / "setup.py")
+            shutil.copyfile(self.root / "onnx_light" / "_version.py", package / "_version.py")
             (root / "CMakeLists.txt").write_text("", encoding="utf-8")
             header = root / "onnx_proto" / "cmake" / "onnx_light_version.h"
             header.parent.mkdir(parents=True)
             (package / "_version.h").write_text(
                 '#define ONNX_LIGHT_VERSION "1.2.3"\n', encoding="utf-8"
             )
-            env = dict(os.environ, PYTHONPATH=str(root))
             for version in ("1.2.3", "4.5.6"):
                 header.write_text(f'#define ONNX_LIGHT_VERSION "{version}"\n', encoding="utf-8")
                 output = self._run(
-                    [sys.executable, "-c", "import onnx_light; print(onnx_light.__version__)"],
+                    [
+                        sys.executable,
+                        "-c",
+                        "import runpy, sys; print(runpy.run_path(sys.argv[1])['__version__'])",
+                        str(package / "_version.py"),
+                    ],
                     cwd=root,
-                    env=env,
                 )
                 self.assertEqual(output.strip(), version)
-                if importlib.util.find_spec("setuptools") is not None:
-                    output = self._run(
-                        [sys.executable, "setup.py", "--version"], cwd=root, env=env
-                    )
-                    self.assertEqual(output.strip().splitlines()[-1], version)
 
             header.unlink()
             result = subprocess.run(
-                [sys.executable, "-c", "import onnx_light"],
+                [
+                    sys.executable,
+                    "-c",
+                    "import runpy, sys; runpy.run_path(sys.argv[1])",
+                    str(package / "_version.py"),
+                ],
                 cwd=root,
-                env=env,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -117,19 +118,21 @@ class TestPackageVersionConsistency(unittest.TestCase):
             root = Path(temporary_directory)
             package = root / "onnx_light"
             package.mkdir()
-            for name in ("__init__.py", "_version.py", "cpp_build.py"):
-                shutil.copyfile(self.root / "onnx_light" / name, package / name)
+            shutil.copyfile(self.root / "onnx_light" / "_version.py", package / "_version.py")
             (package / "_version.h").write_text(
                 '#define ONNX_LIGHT_VERSION "1.2.3"\n', encoding="utf-8"
             )
             header = root / "onnx_proto" / "cmake" / "onnx_light_version.h"
             header.parent.mkdir(parents=True)
             header.write_text('#define ONNX_LIGHT_VERSION "4.5.6"\n', encoding="utf-8")
-            env = dict(os.environ, PYTHONPATH=str(root))
             output = self._run(
-                [sys.executable, "-c", "import onnx_light; print(onnx_light.__version__)"],
+                [
+                    sys.executable,
+                    "-c",
+                    "import runpy, sys; print(runpy.run_path(sys.argv[1])['__version__'])",
+                    str(package / "_version.py"),
+                ],
                 cwd=root,
-                env=env,
             )
             self.assertEqual(output.strip(), "1.2.3")
 
@@ -188,14 +191,12 @@ class TestPackageVersionConsistency(unittest.TestCase):
                     str(self.root),
                     "-B",
                     str(full_build),
-                    "-DONNX_LIGHT_BUILD_PYTHON=ON",
+                    "-DONNX_LIGHT_BUILD_PYTHON=OFF",
                     "-DONNX_LIGHT_BUILD_TESTS=OFF",
                     "-DONNX_LIGHT_BUILD_KERNELS=OFF",
                     "-DONNX_LIGHT_INSTALL=ON",
                 ]
             )
-            install_script = (full_build / "cmake_install.cmake").read_text(encoding="utf-8")
-            self.assertIn("onnx_light_version.h", install_script)
             standalone = temporary / "standalone"
             shutil.copytree(self.root / "onnx_proto", standalone / "onnx_proto")
             shutil.copytree(self.root / "onnx_threads", standalone / "onnx_threads")

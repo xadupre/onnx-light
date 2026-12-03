@@ -221,7 +221,7 @@ public:
     registerAdapter(std::make_unique<CompatibleAdapter>("Dropout", OpSetID(6), OpSetID(5)));
 
     /******** 6 -> 7 ********/
-    // Missing in this group: And, Equal, Greater, GRU, Less, LSTM, Or, RNN, Upsample, Xor
+    // Missing in this group: And, Equal, Greater, GRU, Less, LSTM, Or, RNN, Xor
     registerAdapter(std::make_unique<BroadcastForwardCompatibility>("Add", OpSetID(6), OpSetID(7)));
     registerAdapter(std::make_unique<CompatibleAdapter>("AveragePool", OpSetID(6), OpSetID(7)));
     registerAdapter(std::make_unique<BroadcastForwardCompatibility>("Div", OpSetID(6), OpSetID(7)));
@@ -517,6 +517,79 @@ public:
         TensorProto_DataType_BFLOAT16, TensorProto_DataType_BOOL, TensorProto_DataType_COMPLEX64,
         TensorProto_DataType_COMPLEX128, TensorProto_DataType_STRING};
     registerAdapter(std::make_unique<CompatibleAdapter>("Constant", OpSetID(13), OpSetID(12)));
+    const std::vector<TensorProto_DataType> bfloat16_not_allowed = {TensorProto_DataType_BFLOAT16};
+    // Opset 13 added bfloat16 for these operators without changing their signatures.
+    for (const char *op : {
+             "Abs",
+             "Add",
+             "ArgMax",
+             "ArgMin",
+             "Cast",
+             "Ceil",
+             "Clip",
+             "Concat",
+             "DepthToSpace",
+             "Div",
+             "Dropout",
+             "Equal",
+             "Erf",
+             "Exp",
+             "Expand",
+             "Flatten",
+             "Floor",
+             "Gather",
+             "GatherElements",
+             "GatherND",
+             "Gemm",
+             "Greater",
+             "Identity",
+             "IsNaN",
+             "LRN",
+             "Less",
+             "Log",
+             "MatMul",
+             "Max",
+             "Mean",
+             "MeanVarianceNormalization",
+             "Min",
+             "Mod",
+             "Mul",
+             "Neg",
+             "NonZero",
+             "Pow",
+             "Reciprocal",
+             "ReduceL1",
+             "ReduceL2",
+             "ReduceLogSum",
+             "ReduceLogSumExp",
+             "ReduceMax",
+             "ReduceMean",
+             "ReduceMin",
+             "ReduceProd",
+             "ReduceSumSquare",
+             "Relu",
+             "Reshape",
+             "ScatterElements",
+             "ScatterND",
+             "Shape",
+             "Sigmoid",
+             "Sign",
+             "Size",
+             "Slice",
+             "SoftmaxCrossEntropyLoss",
+             "SpaceToDepth",
+             "Sqrt",
+             "Sub",
+             "Sum",
+             "Tanh",
+             "Tile",
+             "Transpose",
+         }) {
+      registerAdapter(
+          std::make_unique<TypeRestriction>(op, OpSetID(13), OpSetID(12), bfloat16_not_allowed));
+    }
+    registerAdapter(
+        std::make_unique<CompatibleAdapter>("NegativeLogLikelihoodLoss", OpSetID(13), OpSetID(12)));
     registerAdapter(
         std::make_unique<TypeRestriction>("Pad", OpSetID(13), OpSetID(12), pad_11_unallowed_types));
     registerAdapter(std::make_unique<AxesInputToAttribute>("ReduceSum", OpSetID(13), OpSetID(12)));
@@ -541,14 +614,26 @@ public:
     registerAdapter(std::make_unique<BatchNormalization_13_14>());
 
     /******** 14 -> 13 ********/
-    const std::vector<TensorProto_DataType> mul_14_unallowed_types = {
+    const std::vector<TensorProto_DataType> arithmetic_14_unallowed_types = {
         TensorProto_DataType_UINT8, TensorProto_DataType_INT8, TensorProto_DataType_UINT16,
         TensorProto_DataType_INT16};
-    registerAdapter(
-        std::make_unique<TypeRestriction>("Mul", OpSetID(14), OpSetID(13), mul_14_unallowed_types));
+    for (const char *op : {"Add", "Div", "Mul", "Sub"}) {
+      registerAdapter(std::make_unique<TypeRestriction>(op, OpSetID(14), OpSetID(13),
+                                                        arithmetic_14_unallowed_types));
+    }
+    const std::vector<TensorProto_DataType> relu_14_unallowed_types = {
+        TensorProto_DataType_INT8, TensorProto_DataType_INT16, TensorProto_DataType_INT32,
+        TensorProto_DataType_INT64};
+    registerAdapter(std::make_unique<TypeRestriction>("Relu", OpSetID(14), OpSetID(13),
+                                                      relu_14_unallowed_types));
+    const std::vector<TensorProto_DataType> cumsum_14_unallowed_types = {
+        TensorProto_DataType_FLOAT16, TensorProto_DataType_BFLOAT16};
+    registerAdapter(std::make_unique<TypeRestriction>("CumSum", OpSetID(14), OpSetID(13),
+                                                      cumsum_14_unallowed_types));
     registerAdapter("GRU", 14, 13, RemoveAttribute(klayout, 0));
     registerAdapter("LSTM", 14, 13, RemoveAttribute(klayout, 0));
     registerAdapter("RNN", 14, 13, RemoveAttribute(klayout, 0));
+    registerAdapter("Reshape", 14, 13, RemoveAttribute(Symbol("allowzero"), 0));
 
     /******** 14 -> 15 ********/
     registerAdapter(
@@ -574,7 +659,6 @@ public:
     registerAdapter(std::make_unique<CompatibleAdapter>("PRelu", OpSetID(15), OpSetID(16)));
 
     /******** 16 -> 15 ********/
-    const std::vector<TensorProto_DataType> bfloat16_not_allowed = {TensorProto_DataType_BFLOAT16};
     registerAdapter(
         std::make_unique<TypeRestriction>("Where", OpSetID(16), OpSetID(15), bfloat16_not_allowed));
     registerAdapter(std::make_unique<Scatter_16_15>("ScatterElements", OpSetID(16), OpSetID(15),
@@ -943,6 +1027,8 @@ public:
     registerAdapter(std::make_unique<TypeRestriction>("GlobalAveragePool", OpSetID(22), OpSetID(21),
                                                       bfloat16_not_allowed));
     registerAdapter(std::make_unique<TypeRestriction>("GlobalLpPool", OpSetID(22), OpSetID(21),
+                                                      bfloat16_not_allowed));
+    registerAdapter(std::make_unique<TypeRestriction>("GlobalMaxPool", OpSetID(22), OpSetID(21),
                                                       bfloat16_not_allowed));
     registerAdapter(std::make_unique<TypeRestriction>("InstanceNormalization", OpSetID(22),
                                                       OpSetID(21), bfloat16_not_allowed));

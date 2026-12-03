@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Bug Fixes
 
+- The version converter supports more opset downgrades, including default `Reshape.allowzero`, and rejects unsupported element types, out-of-range Scatter and Softmax-family axes, and incorrectly typed attributes.
 - Fresh native generation requests clear stale invocation tensors so retained initializers remain eligible for constant-weight preparation.
 - Native `DequantizeLinear` honors an explicit `block_size` when the final block is shorter, instead of inferring it from the scale shape ([#6022](https://github.com/xadupre/onnx-light/pull/6022)).
 - Integer-to-integer `Cast` preserves values above 2^53 by converting through INT64 rather than `double` ([#5999](https://github.com/xadupre/onnx-light/pull/5999)).

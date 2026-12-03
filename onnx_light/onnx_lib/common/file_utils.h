@@ -5,24 +5,39 @@
 #pragma once
 
 #include "common.h"
+#include "onnx_proto/stream.h"
 #include "path.h"
 #include "proto_utils.h"
+#include "scoped_resource.h"
 
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
+#include <fcntl.h>
+#include <limits>
 #include <string>
+#include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE {
+
+namespace detail {
+class ProtoFileReadStream final : public utils::FdReadStream {
+public:
+  using FdReadStream::FdReadStream;
+
+  bool HasKnownSize() const { return size() != std::numeric_limits<int64_t>::max(); }
+  bool ReadFailed() const { return failed() || (eof_ && HasKnownSize() && tell() < size()); }
+
+  // Probe physical EOF even if the parser stopped at a logical byte limit.
+  bool HasUnreadInput() const { return !eof_ && EnsureAvailable(); }
+};
+} // namespace detail
 
 /**
  * Loads a serialized protobuf message from a filesystem path.
  *
- * Opens the file at @p proto_path in binary mode, reads its full contents, and
- * parses them into @p proto with ParseProtoFromBytes().
+ * Parses the entire binary input through a bounded stream. Inputs without
+ * a reliable size (such as pipes) are buffered up to the protobuf size limit.
  *
- * @tparam T Protobuf-like message type accepted by ParseProtoFromBytes().
+ * @tparam T Protobuf-like message type supporting ParseFromZeroCopyStream().
  * @param proto_path UTF-8 path to the serialized protobuf file.
  * @param proto Destination message that receives the parsed file contents.
  *
@@ -30,30 +45,46 @@ namespace ONNX_LIGHT_NAMESPACE {
  * read, or cannot be parsed as the requested protobuf type.
  */
 template <typename T> void LoadProtoFromPath(const std::string &proto_path, T &proto) {
-  std::filesystem::path proto_u8_path = utf8_to_path(proto_path);
-  std::fstream proto_stream(proto_u8_path, std::ios::in | std::ios::binary);
-  if (!proto_stream.is_open()) {
+  const auto path = utf8_to_path(proto_path);
+#ifdef _WIN32
+  const ScopedFd fd(_wopen(path.c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT));
+#else
+  const ScopedFd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
+#endif
+  if (fd.get() == -1) {
     ONNX_THROW("Unable to open proto file: ", proto_path, ". Please check if it is a valid proto.");
   }
-  std::error_code size_error;
-  const std::uintmax_t file_size = std::filesystem::file_size(proto_u8_path, size_error);
-  std::string data;
-  bool read_ok = false;
-  if (!size_error) {
-    data.resize(file_size);
-    proto_stream.read(data.data(), static_cast<std::streamsize>(file_size));
-    read_ok = static_cast<std::uintmax_t>(proto_stream.gcount()) == file_size;
-  } else {
-    data.assign(std::istreambuf_iterator<char>{proto_stream}, std::istreambuf_iterator<char>{});
-    read_ok = !proto_stream.bad();
+  detail::ProtoFileReadStream stream(fd.get());
+  T parsed;
+  bool valid = false;
+  constexpr auto max_bytes = std::numeric_limits<std::int32_t>::max();
+  if (!stream.HasKnownSize()) {
+    // The parser uses the remaining size to validate lengths before allocating.
+    // On a pipe only the bytes actually received are safe to count.
+    std::string data;
+    const void *chunk = nullptr;
+    int size = 0;
+    while (stream.Next(&chunk, &size) && stream.tell() <= max_bytes)
+      data.append(static_cast<const char *>(chunk), size);
+    if (!stream.failed() && stream.tell() <= max_bytes)
+      valid = ParseProtoFromBytes(&parsed, data.data(), data.size());
+  } else if (stream.size() <= max_bytes) {
+    try {
+      valid = parsed.ParseFromZeroCopyStream(&stream) && !stream.HasUnreadInput();
+    } catch (const std::runtime_error &) {
+      valid = false;
+    } catch (const std::invalid_argument &) {
+      valid = false;
+    }
   }
-  if (!read_ok) {
+  if (stream.ReadFailed()) {
     ONNX_THROW("Unable to read proto file: ", proto_path, ". Please check if it is a valid proto.");
   }
-  if (!ParseProtoFromBytes(&proto, data.c_str(), data.size())) {
+  if (!valid) {
     ONNX_THROW("Unable to parse proto from file: ", proto_path,
                ". Please check if it is a valid protobuf file of proto.");
   }
+  proto = std::move(parsed);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE

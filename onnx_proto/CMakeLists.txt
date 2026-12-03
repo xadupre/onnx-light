@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 4.0)
-project(onnx_proto VERSION 0.2.10 LANGUAGES C CXX)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/onnx_light_version.cmake")
+project(onnx_proto VERSION ${ONNX_LIGHT_VERSION} LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)

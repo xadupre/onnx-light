@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "onnx-light"
-version = "0.2.10"
+dynamic = ["version"]
 description = "onnx without protobuf"
 readme = "README.md"
 license = "Apache-2.0"
@@ -62,7 +62,12 @@ docs = [
 [tool.scikit-build]
 cmake.version = ">=4.0"
 wheel.packages = ["onnx_light"]
-sdist.include = ["sbom.cdx.json"]
+sdist.include = [
+    "sbom.cdx.json",
+    "onnx_light/_version.py",
+    "onnx_proto/cmake/onnx_light_version.cmake",
+    "onnx_proto/cmake/onnx_light_version.h",
+]
 # Keeps Release and MinSizeRel wheel artifacts free of static symbols. This is
 # explicit rather than relying on scikit-build-core's build-type-dependent
 # default so a backend upgrade cannot silently increase the installed size.
@@ -85,6 +90,11 @@ build-dir = "build/{wheel_tag}"
 # Windows (extra import .lib files) and macOS (universal2 binaries are already
 # twice as large). ONNX_LIGHT_INSTALL stays ON by default for plain CMake builds.
 cmake.define.ONNX_LIGHT_INSTALL = "OFF"
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "onnx_proto/cmake/onnx_light_version.h"
+regex = '''^#define ONNX_LIGHT_VERSION "(?P<value>[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)"$'''
 
 # Tag the reduced wheel (built with ONNX_LIGHT_BUILD_KERNELS=OFF, i.e. without
 # the operator-kernel runtime and the backend-test registries) so its file name

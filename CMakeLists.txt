@@ -15,7 +15,8 @@ if(NOT _is_multi_config AND NOT CMAKE_BUILD_TYPE)
       "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
 endif()
 
-project(onnx_light VERSION 0.2.10 LANGUAGES CXX)
+include("${CMAKE_CURRENT_SOURCE_DIR}/onnx_proto/cmake/onnx_light_version.cmake")
+project(onnx_light VERSION ${ONNX_LIGHT_VERSION} LANGUAGES CXX)
 
 # This project has no C++ modules; scanning every translation unit is unnecessary.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
@@ -1163,6 +1164,8 @@ if(ONNX_LIGHT_BUILD_FUZZERS)
 endif()
 
 if(ONNX_LIGHT_BUILD_PYTHON)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/onnx_proto/cmake/onnx_light_version.h"
+      DESTINATION onnx_light RENAME "_version.h")
   if(SKBUILD)
     # These headers previously shipped as files inside the Python source package.
     install(DIRECTORY "${ONNX_PROTO_PATH}/"

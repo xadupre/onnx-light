@@ -697,7 +697,13 @@ ONNX_OPERATOR_SET_SCHEMA(
             auto input_element_type = input_type->tensor_type().elem_type();
             auto *to_attr = ctx.getAttribute("to");
             if (to_attr) {
-              auto output_element_type = narrow<int32_t>(to_attr->i());
+              const auto to_value = to_attr->i();
+              if (to_value < std::numeric_limits<int32_t>::min() ||
+                  to_value > std::numeric_limits<int32_t>::max()) {
+                fail_type_inference("Attribute to does not specify a valid type in ",
+                                    ctx.getDisplayName(), ".");
+              }
+              const auto output_element_type = static_cast<int32_t>(to_value);
               const uint32_t input_element_bit_size =
                   FixedBitWidth(static_cast<TensorProto::DataType>(input_element_type));
               const uint32_t output_element_bit_size =

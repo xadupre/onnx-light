@@ -8,8 +8,8 @@
 // actually walked. Mirrors the former
 // ``onnx_light/fuzz/fuzz_model_loader.py``.
 
+#include "fuzz_text_round_trip.h"
 #include "onnx_lib/checker.h"
-#include "onnx_proto/onnx.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,7 +21,8 @@ namespace checker = ONNX_LIGHT_NAMESPACE::checker;
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   ModelProto model;
   try {
-    model.ParseFromString(std::string(reinterpret_cast<const char *>(data), size));
+    if (!model.ParseFromString(std::string(reinterpret_cast<const char *>(data), size)))
+      return 0;
   } catch (...) {
     return 0;
   }
@@ -47,6 +48,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     checker::check_model(model);
   } catch (...) {
     // Expected on malformed inputs.
+    return 0;
   }
+  ONNX_LIGHT_NAMESPACE::fuzz::CheckTextRoundTrip(model);
   return 0;
 }

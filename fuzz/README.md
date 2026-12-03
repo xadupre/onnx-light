@@ -18,6 +18,7 @@ and rewritten directly against the onnx-light C++ API.
 | `fuzz_compose.cc`                 | `MergeModels` / `MergeGraphs` / `AddPrefix` / `CheckOverlappingNames` / `ExpandOutDim` | Length-prefixed bytes → two protobuf models |
 | `fuzz_external_data.cc`           | External-data checking, tensor/model reads, single/multi-tensor writes, and external-data conversion | Six-byte header + bounded payload + disposable filesystem |
 | `fuzz_ort_flatbuffers.cc`         | `ModelProto::ParseFromString` with `SerializeFormat::kOrtFlatbuffers`    | Raw bytes → ORT flatbuffer parser   |
+| `fuzz_inliner.cc`                 | Local and selected function inlining, including schema functions         | Raw model bytes or a bounded function fixture, selected by the final byte |
 | `make_seed_corpus.cc`             | *(seed generator, not a fuzzer)*                                         | Writes seed files for OSS-Fuzz      |
 
 ## Building
@@ -56,6 +57,7 @@ Each harness is a standard libFuzzer executable:
 ./build-fuzz/fuzz_compose -runs=1000
 ./build-fuzz/fuzz_external_data -runs=1000
 ./build-fuzz/fuzz_ort_flatbuffers -runs=1000
+./build-fuzz/fuzz_inliner -runs=1000
 ```
 
 To generate seed corpora that OSS-Fuzz uses as starting inputs:
@@ -119,6 +121,15 @@ protobuf parse failures, `ValidationError`, `InferenceError`,
 `ConvertError`, etc. are expected when the fuzzer feeds random bytes.
 Catching them lets libFuzzer keep searching for inputs that cause
 real bugs.
+
+### What do successful calls check?
+
+| Harness | Invariant |
+|---|---|
+| `fuzz_checker.cc` | After a full check, the standard ONNX protobuf string fields contain valid UTF-8. Protobuf `bytes` fields are not checked as strings. |
+| `fuzz_model_loader.cc`, `fuzz_parser.cc` | Printed text reparses through the matching entry point and prints identically. This is a text invariant, not lossless protobuf serialization; it skips unsupported tensor payloads and native grammar limitations such as extended initializers and nonempty lists of graph, tensor, or type attributes. |
+| `fuzz_version_converter.cc` | A successful conversion of a fully checked model also passes a full check. Refusing a conversion is allowed. |
+| `fuzz_inliner.cc` | Inlining all functions from the acyclic, matching-opset fixture leaves no local function definitions or calls, including calls inside subgraphs. |
 
 ### Why `LLVMFuzzerTestOneInput`?
 

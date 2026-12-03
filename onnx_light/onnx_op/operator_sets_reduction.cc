@@ -96,7 +96,8 @@ LightOpSchema MakeReduceAttrSchema(const std::string &op_type, int since_version
 LightOpSchema MakeReduceAxesInputSchema(const std::string &op_type, int since_version,
                                         const std::string &doc,
                                         const std::vector<TensorType> &allowed_types,
-                                        const std::string &type_constraint_desc) {
+                                        const std::string &type_constraint_desc,
+                                        bool has_function_implementation = false) {
   return LightOpSchema(
       op_type, kOnnxDomain, since_version, doc,
       {
@@ -117,7 +118,8 @@ LightOpSchema MakeReduceAxesInputSchema(const std::string &op_type, int since_ve
       {
           MakeKeepdimsAttr(),
           MakeNoopWithEmptyAxesAttr(),
-      });
+      },
+      has_function_implementation);
 }
 
 // Builds an ArgMax/ArgMin schema entry. All versions share the same I/O shape
@@ -205,14 +207,16 @@ std::vector<LightOpSchema> BuildSimpleReduceSchemas(const std::string &op_type,
 }
 
 std::vector<LightOpSchema> BuildReduceLogSchemas(const std::string &op_type,
-                                                 const std::string &name) {
+                                                 const std::string &name,
+                                                 bool has_function_implementation = false) {
   std::vector<TensorType> float_types = FloatTypes();
   float_types.push_back(TensorType::kBfloat16);
   std::vector<LightOpSchema> schemas = BuildSimpleReduceSchemas(op_type, name, kEmptyMinusInf);
   schemas.insert(schemas.begin(),
                  MakeReduceAxesInputSchema(op_type, 28, MakeReduceOpDoc(name, kEmptyMinusInf, 28),
                                            float_types,
-                                           "Constrain input and output types to float tensors."));
+                                           "Constrain input and output types to float tensors.",
+                                           has_function_implementation));
   return schemas;
 }
 
@@ -270,7 +274,10 @@ std::vector<LightOpSchema> GetAllOnnxOpReductionSchemasWithHistory(const std::st
       {"ReduceL2", [] { return BuildSimpleReduceSchemas("ReduceL2", "L2 norm", kEmptyZero); }},
       {"ReduceLogSum", [] { return BuildReduceLogSchemas("ReduceLogSum", "log sum"); }},
       {"ReduceLogSumExp",
-       [] { return BuildReduceLogSchemas("ReduceLogSumExp", "log sum exponent"); }},
+       [] {
+         return BuildReduceLogSchemas("ReduceLogSumExp", "log sum exponent",
+                                      /*has_function_implementation=*/true);
+       }},
       {"ReduceMax", [] { return BuildReduceMaxMinSchemas("ReduceMax", "max", kEmptyMin); }},
       {"ReduceMean",
        [] { return BuildSimpleReduceSchemas("ReduceMean", "mean", kEmptyUndefined); }},

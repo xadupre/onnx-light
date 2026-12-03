@@ -122,12 +122,13 @@ jobs:
             fuzz_compose \
             fuzz_external_data \
             fuzz_ort_flatbuffers \
+            fuzz_inliner \
             make_seed_corpus
 
       - name: Generate seed corpora
         run: |
           mkdir -p /tmp/fuzz_seeds
-          mkdir -p crashes/{checker,model_loader,parser,shape_inference,optim_shape_inference,version_converter,compose,external_data,ort_flatbuffers}
+          mkdir -p crashes/{checker,model_loader,parser,shape_inference,optim_shape_inference,version_converter,compose,external_data,ort_flatbuffers,inliner}
           ./build-fuzz/make_seed_corpus \
             /tmp/fuzz_seeds/version_converter \
             /tmp/fuzz_seeds/parser \
@@ -160,6 +161,9 @@ jobs:
 
       - name: Run fuzz_ort_flatbuffers (smoke)
         run: ./build-fuzz/fuzz_ort_flatbuffers -runs=2000 -timeout=25 -artifact_prefix=crashes/ort_flatbuffers/
+
+      - name: Run fuzz_inliner (smoke)
+        run: ./build-fuzz/fuzz_inliner -runs=2000 -timeout=25 -artifact_prefix=crashes/inliner/
 
       - name: Print backtraces for crashes
         if: failure()

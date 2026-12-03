@@ -5,8 +5,7 @@
 //
 // Parse errors are returned as Status; unexpected exceptions are findings.
 
-#include "onnx_manipulations/parser.h"
-#include "onnx_proto/onnx.h"
+#include "fuzz_text_round_trip.h"
 
 #include <charconv>
 #include <cmath>
@@ -24,6 +23,13 @@ using ONNX_LIGHT_NAMESPACE::NodeProto;
 using ONNX_LIGHT_NAMESPACE::OnnxParser;
 
 namespace {
+
+template <typename Proto> void CheckParsed(std::string_view text) {
+  Proto proto;
+  OnnxParser parser(text);
+  if (parser.Parse(proto).IsOK() && parser.EndOfInput())
+    ONNX_LIGHT_NAMESPACE::fuzz::CheckTextRoundTrip(proto);
+}
 
 template <typename T> void CheckFloat(std::string_view text) {
   OnnxParser parser(text);
@@ -90,14 +96,10 @@ void CheckInteger(std::string_view text) {
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   const std::string_view text(reinterpret_cast<const char *>(data), size);
-  ModelProto model;
-  GraphProto graph;
-  FunctionProto function;
-  NodeProto node;
-  (void)OnnxParser::Parse(model, text);
-  (void)OnnxParser::Parse(graph, text);
-  (void)OnnxParser::Parse(function, text);
-  (void)OnnxParser::Parse(node, text);
+  CheckParsed<ModelProto>(text);
+  CheckParsed<GraphProto>(text);
+  CheckParsed<FunctionProto>(text);
+  CheckParsed<NodeProto>(text);
   CheckInteger(text);
   OnnxParser literal_parser(text);
   OnnxParser::Literal literal;

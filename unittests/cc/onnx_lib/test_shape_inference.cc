@@ -3474,6 +3474,7 @@ TEST(onnx_shape_inference, ExpandRejectsOutOfRangeOpsetImport) {
   inner->add_input("x");
   inner->add_output("y");
   auto *opset = function.add_opset_import();
+  opset->set_domain("");
   opset->set_version(13);
 
   GraphProto expanded;

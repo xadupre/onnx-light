@@ -1569,6 +1569,11 @@ void check_function(const FunctionProto &function, const CheckerContext &ctx,
       fail_check("function (", function.name(),
                  ") should not have duplicate attributes specified.");
     }
+    // AttributeProto does not track enum field presence separately from its value.
+    if (attr.type() == AttributeProto::UNDEFINED) {
+      fail_check_with_code(error_code::kRequiredFieldMissing, "function (", function.name(),
+                           ") default attribute '", attr.name(), "' must specify a type.");
+    }
     // Missing scalar and repeated fields can represent implicit zero or empty
     // values, but a singular message default must actually supply a message.
     if ((attr.type() == AttributeProto::TENSOR && !attr.has_t()) ||

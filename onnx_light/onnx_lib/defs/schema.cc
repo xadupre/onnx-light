@@ -1628,6 +1628,9 @@ OpSchema::NodeDeterminism OpSchema::GetNodeDeterminism() const {
       }
       for (const NodeProto &n : func_proto->node()) {
         const int64_t opset = domain_to_opset_version[n.domain()];
+        if (opset < 0 || opset > std::numeric_limits<int>::max()) {
+          return NodeDeterminism::Unknown;
+        }
         const OpSchema *sch = reg.GetSchema(n.op_type(), static_cast<int>(opset), n.domain());
         if (!sch) {
           return NodeDeterminism::Unknown;

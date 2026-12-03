@@ -3438,3 +3438,123 @@ TEST(onnx_shape_inference, RMSNormalizationOutputHasScaleType) {
   EXPECT_EQ(type.shape().dim(0).dim_value(), 2);
   EXPECT_EQ(type.shape().dim(1).dim_value(), 3);
 }
+
+TEST(onnx_shape_inference, RejectsOutOfRangeOpsetImports) {
+  for (const int64_t version : {(int64_t{1} << 32) + 13, int64_t{-1}}) {
+    for (const bool local_function : {false, true}) {
+      SCOPED_TRACE(version);
+      SCOPED_TRACE(local_function);
+      ModelProto model;
+      model.set_ir_version(IR_VERSION);
+      model.mutable_graph()->set_name("empty_graph");
+      model.add_opset_import()->set_version(local_function ? 13 : version);
+      if (local_function) {
+        auto *func = model.add_functions();
+        func->set_name("Unused");
+        func->set_domain("local");
+        func->add_opset_import()->set_version(version);
+      }
+      EXPECT_THROW(shape_inference::InferShapes(model), InferenceError);
+    }
+  }
+}
+
+TEST(onnx_shape_inference, ExpandRejectsOutOfRangeOpsetImport) {
+  RegisterAllOnnxOperatorSchemas();
+  NodeProto node;
+  node.set_op_type("Identity");
+  node.add_input("a");
+  node.add_output("b");
+  FunctionProto function;
+  function.set_name("Identity");
+  function.add_input("x");
+  function.add_output("y");
+  auto *inner = function.add_node();
+  inner->set_op_type("Identity");
+  inner->add_input("x");
+  inner->add_output("y");
+  auto *opset = function.add_opset_import();
+  opset->set_version(13);
+
+  GraphProto expanded;
+  ASSERT_NO_THROW(FunctionExpandHelper(node, function, expanded));
+  EXPECT_EQ(expanded.node_size(), 1);
+  for (const int64_t version : {(int64_t{1} << 32) + 13, int64_t{-1}}) {
+    opset->set_version(version);
+    GraphProto rejected;
+    EXPECT_THROW(FunctionExpandHelper(node, function, rejected), std::runtime_error) << version;
+    EXPECT_EQ(rejected.node_size(), 0);
+  }
+}
+
+TEST(onnx_shape_inference, UniqueInfersPartialOutputTypesWithUnknownInput) {
+  RegisterAllOnnxOperatorSchemas();
+  for (const int64_t version : {11, 28}) {
+    SCOPED_TRACE(version);
+    ModelProto model;
+    const auto status = OnnxParser::Parse(model, R"ONNX(
+      <ir_version: 10, opset_import: [ "" : 28, "custom" : 1 ]>
+      unique_graph (float[2, 3] x) => (y, indices, inverse_indices, counts)
+      {
+        u = custom.Unknown (x)
+        y, indices, inverse_indices, counts = Unique (u)
+      }
+    )ONNX");
+    ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+    model.mutable_opset_import(0)->set_version(version);
+    ASSERT_NO_THROW(shape_inference::InferShapes(model));
+    for (int i = 0; i < 4; ++i) {
+      const auto &type = model.graph().output(i).type().tensor_type();
+      EXPECT_EQ(type.elem_type(), i == 0 ? TensorProto::UNDEFINED : TensorProto::INT64);
+      ASSERT_EQ(type.shape().dim_size(), 1);
+    }
+  }
+}
+
+TEST(onnx_shape_inference, LoopInfersOutputsWithUnknownStateType) {
+  RegisterAllOnnxOperatorSchemas();
+  for (const int64_t version : {1, 11, 13, 16, 21}) {
+    SCOPED_TRACE(version);
+    ModelProto model;
+    const auto status = OnnxParser::Parse(model, R"ONNX(
+        <ir_version: 10, opset_import: [ "" : 21, "custom" : 1 ]>
+        loop_graph (float[2] x, int64 trip_count, bool condition, int64[3] known) =>
+                   (unknown_result, known_result)
+        {
+          unknown = custom.Unknown (x)
+          unknown_result, known_result = Loop (trip_count, condition, unknown, known) <
+            body = loop_body (int64 iter, bool cond, unknown_in, int64[] known_in) =>
+                             (cond_out, unknown_out, known_out)
+            {
+              cond_out = Identity (cond)
+              unknown_out = Size (unknown_in)
+              known_out = Identity (known_in)
+            }
+          >
+        }
+      )ONNX");
+    ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+    model.mutable_opset_import(0)->set_version(version);
+    ASSERT_NO_THROW(shape_inference::InferShapes(model));
+    for (int i = 0; i < 2; ++i) {
+      EXPECT_EQ(model.graph().output(i).type().tensor_type().elem_type(), TensorProto::INT64);
+    }
+  }
+}
+
+TEST(InferenceContextImplTest, GetInputTypeOrFail) {
+  TypeProto known_type;
+  known_type.mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  NodeProto node;
+  node.add_input("known");
+  node.add_input("unknown");
+  const std::unordered_map<std::string, TypeProto *> types{{"known", &known_type}};
+  ShapeInferenceOptions options;
+  shape_inference::InferenceContextImpl inference(node, types, {}, {}, options);
+  shape_inference::DataValueMap generated_data;
+  shape_inference::DataPropagationContextImpl propagation(node, types, {}, generated_data);
+  EXPECT_EQ(&inference.getInputTypeOrFail(0), &known_type);
+  EXPECT_EQ(&propagation.getInputTypeOrFail(0), &known_type);
+  EXPECT_THROW(inference.getInputTypeOrFail(1), InferenceError);
+  EXPECT_THROW(propagation.getInputTypeOrFail(1), InferenceError);
+}

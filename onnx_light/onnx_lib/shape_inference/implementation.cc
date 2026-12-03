@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cassert>
 #include <fstream>
+#include <limits>
 #include <list>
 #include <string>
 #include <unordered_map>
@@ -310,11 +311,20 @@ static std::string GetFunctionIdentifier(const NodeProto &node) {
 }
 
 namespace {
+int CheckedOpsetVersion(const OperatorSetIdProto &opset_import) {
+  const int64_t version = opset_import.version();
+  if (version < 0 || version > std::numeric_limits<int>::max()) {
+    fail_shape_inference("Opset import version ", version, " for domain '", opset_import.domain(),
+                         "' is out of supported range");
+  }
+  return static_cast<int>(version);
+}
+
 // Either ModelProto or FunctionProto
 template <class T> std::unordered_map<std::string, int> GetOpsetImportsFromProto(const T &proto) {
   std::unordered_map<std::string, int> opset_imports;
   for (const auto &opset_import : proto.opset_import()) {
-    opset_imports[opset_import.domain()] = static_cast<int>(opset_import.version());
+    opset_imports[opset_import.domain()] = CheckedOpsetVersion(opset_import);
   }
   return opset_imports;
 }
@@ -838,6 +848,10 @@ void InferShapes(ModelProto &m, const ISchemaRegistry *schema_registry,
   SymbolTableImpl symbol_table;
   ModelLocalFunctionsMap model_local_functions_by_id;
   for (const auto &function_proto : m.functions()) {
+    // Validate before per-node inference, which may suppress inference errors.
+    for (const auto &opset_import : function_proto.opset_import()) {
+      CheckedOpsetVersion(opset_import);
+    }
     model_local_functions_by_id.insert({GetFunctionIdentifier(function_proto), &function_proto});
   }
   checker::check_function_call_cycles(m);

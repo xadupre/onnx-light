@@ -51,9 +51,8 @@ ONNX_OPERATOR_SET_SCHEMA(
             return false;
           }
           auto input_type = ctx.getInputType(0)->tensor_type().elem_type();
-          auto dtype = ctx.getAttribute("dtype") != nullptr
-                           ? static_cast<TensorProto::DataType>(ctx.getAttribute("dtype")->i())
-                           : input_type;
+          auto *dtype_attr = ctx.getAttribute("dtype");
+          auto dtype = dtype_attr ? dtype_attr->i() : static_cast<int64_t>(input_type);
           FunctionBuilder builder(functionProto);
           builder
               .Add("X_random = RandomUniformLike <low = 0.0, high = 1.0, seed = @seed> (input)",
@@ -97,11 +96,11 @@ ONNX_OPERATOR_SET_SCHEMA(
           auto dtype = ctx.getAttribute("dtype");
           auto dataType = TensorProto::DataType::INT32;
           if (dtype != nullptr) {
-            dataType = static_cast<TensorProto::DataType>(dtype->i());
-            if (dataType != TensorProto::DataType::INT32 &&
-                dataType != TensorProto::DataType::INT64) {
+            const int64_t dtype_value = dtype->i();
+            if (dtype_value != TensorProto::INT32 && dtype_value != TensorProto::INT64) {
               fail_type_inference("Output type must be int32 or int64");
             }
+            dataType = static_cast<TensorProto::DataType>(dtype_value);
           }
           updateOutputElemType(ctx, 0, dataType);
 

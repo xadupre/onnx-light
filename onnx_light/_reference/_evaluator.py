@@ -411,9 +411,9 @@ class ReferenceEvaluator:
         optimize: Literal[True] | ModelOptimizationOptions | None = None,
     ) -> None:
         if optimize is not None and optimize is not True:
-            from ..onnx_core.optimization import ModelOptimizationOptions
+            from ..onnx_core import optimization
 
-            if not isinstance(optimize, ModelOptimizationOptions):  # type: ignore[misc]
+            if not isinstance(optimize, optimization.ModelOptimizationOptions):
                 raise TypeError("optimize must be None, True, or ModelOptimizationOptions.")
         if not isinstance(consume_initializers, bool):
             raise TypeError("consume_initializers must be a bool.")

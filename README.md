@@ -174,6 +174,9 @@ Run a quick check:
 python -c "import onnx_light; print(onnx_light.__version__)"
 ```
 
+The release version is defined in `onnx_proto/cmake/onnx_light_version.h`.
+Python package metadata and CMake package versions derive from this file.
+
 Build and run the C++ unit tests from the editable build:
 
 With `pip install`:

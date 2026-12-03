@@ -9,6 +9,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
+from onnx_light import __version__
+
 _EDITABLE_HOOK_PATTERNS = ("_editable_skbc_onnx_light.pth", "__editable__.onnx_light-*.pth")
 
 
@@ -555,7 +557,7 @@ class BuildBenchmarks(Command):
 
 setup(
     name="onnx-light",
-    version="0.2.9",
+    version=__version__,
     packages=["onnx_light"],
     distclass=NoConfigDistribution,
     cmdclass={"build_ext": BuildExt, "build_benchmarks": BuildBenchmarks},

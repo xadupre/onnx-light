@@ -567,6 +567,22 @@ jobs:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
         run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
 
+      - name: Diagnose Windows sccache errors
+        if: always() && runner.os == 'Windows' && steps.sccache.outcome == 'success'
+        shell: pwsh
+        run: |
+          $statsJson = sccache --show-stats --stats-format=json
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::Unable to read sccache statistics after the Windows build."
+            exit 0
+          }
+          $stats = $statsJson | ConvertFrom-Json
+          $readErrors = [int]$stats.stats.cache_read_errors
+          $writeErrors = [int]$stats.stats.cache_write_errors
+          if ($readErrors -gt 0 -or $writeErrors -gt 0) {
+            Write-Host "::warning::Windows build recorded $readErrors sccache read error(s) and $writeErrors write error(s); inspect the build output for remote cache backend failures."
+          }
+
       - name: Build and Install package (macOS)
         if: runner.os == 'macOS'
         env:

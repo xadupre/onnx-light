@@ -34,8 +34,8 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
         self.assertNotIn("COMPILER_LAUNCHER", job)
         self.assertNotIn("-A Win32", job)
 
-    def test_windows_64_build_uses_msvc_ninja_with_sccache(self):
-        """Verifies that the 64-bit Windows build uses MSVC-backed Ninja with sccache."""
+    def test_windows_64_build_uses_msvc_ninja_without_sccache(self):
+        """Verifies that the 64-bit Windows build does not depend on sccache."""
         self.assertIn("- name: Set up MSVC for Ninja (Windows)", self.content)
         self.assertIn(
             "uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0",
@@ -46,13 +46,24 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
             self.content,
             r"(?s)- name: Set up MSVC for Ninja \(Windows\).*?if: runner\.os == 'Windows'",
         )
-        self.assertIn("- name: Build and Install package (Windows)", self.content)
-        self.assertIn("CMAKE_GENERATOR: Ninja", self.content)
+        match = re.search(r"(?ms)^  core_tests:\s*$(.*?)(?=^  \w+:\s*$|\Z)", self.content)
+        self.assertIsNotNone(match)
+        job = match.group(1)
+        self.assertIn("- name: Build and Install package (Windows)", job)
+        self.assertIn("CMAKE_GENERATOR: Ninja", job)
+        windows_step = job.split("- name: Build and Install package (Windows)\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertNotIn("SCCACHE_", windows_step)
+        self.assertNotIn("COMPILER_LAUNCHER", windows_step)
+        macos_step = job.split("- name: Build and Install package (macOS)\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
         self.assertIn(
-            "SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}", self.content
+            "SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}", macos_step
         )
-        self.assertIn(f"cmake.define.CMAKE_C_COMPILER_LAUNCHER={self.launcher}", self.content)
-        self.assertIn(f"cmake.define.CMAKE_CXX_COMPILER_LAUNCHER={self.launcher}", self.content)
+        self.assertIn(f"cmake.define.CMAKE_C_COMPILER_LAUNCHER={self.launcher}", macos_step)
+        self.assertIn(f"cmake.define.CMAKE_CXX_COMPILER_LAUNCHER={self.launcher}", macos_step)
 
     def test_windows_cpp_tests_are_enabled(self):
         """Verifies that the 64-bit Windows job still enables and runs C++ tests."""

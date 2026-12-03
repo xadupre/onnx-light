@@ -37,51 +37,38 @@ onnx_kernels::Shape ComputeOutputShape(const Tensor &data, const onnx_kernels::S
   out.reserve(target.size());
 
   int64_t neg_one_axis = -1;
-  int64_t known_product = 1;
   for (int64_t i = 0; i < static_cast<int64_t>(target.size()); ++i) {
     const int64_t v = target[static_cast<std::size_t>(i)];
     if (v == -1) {
       EXT_ENFORCE_INVALID(neg_one_axis < 0,
                           "kernel::Reshape: target shape may not have multiple -1 dimensions.");
       neg_one_axis = i;
-      out.push_back(-1);
+      out.push_back(1);
     } else if (v == 0) {
       if (allowzero == 0) {
         EXT_ENFORCE_INVALID(i < input_rank, "kernel::Reshape: invalid position of 0 in target.");
         const int64_t copied = data.shape[static_cast<std::size_t>(i)];
         out.push_back(copied);
-        known_product *= copied;
       } else {
         out.push_back(0);
-        known_product *= 0;
       }
     } else {
       EXT_ENFORCE_INVALID(v > 0, "kernel::Reshape: invalid target dimension value.");
       out.push_back(v);
-      known_product *= v;
     }
   }
 
+  const int64_t input_product = data.shape.product(0, data.shape.size(), "Reshape input");
+  const int64_t known_product = out.product(0, out.size(), "Reshape output");
   if (neg_one_axis >= 0) {
     EXT_ENFORCE_INVALID(known_product != 0,
                         "kernel::Reshape: invalid target shape product of 0 with -1.");
-    int64_t input_product = 1;
-    for (int64_t d : data.shape) {
-      input_product *= d;
-    }
     EXT_ENFORCE_INVALID(input_product % known_product == 0,
                         "kernel::Reshape: incompatible target shape.");
     out[static_cast<std::size_t>(neg_one_axis)] = input_product / known_product;
   }
 
-  int64_t output_product = 1;
-  for (int64_t d : out) {
-    output_product *= d;
-  }
-  int64_t input_product = 1;
-  for (int64_t d : data.shape) {
-    input_product *= d;
-  }
+  const int64_t output_product = out.product(0, out.size(), "Reshape output");
   EXT_ENFORCE_INVALID(output_product == input_product,
                       "kernel::Reshape: input and output must have the same number of elements.");
   return out;
@@ -93,10 +80,13 @@ Tensor Reshape::operator()(const Tensor &data, const Tensor &shape, int64_t allo
                            RuntimeContext *rt) const {
   const onnx_kernels::Shape target = ReadShapeTensor(shape);
   const onnx_kernels::Shape out_shape = ComputeOutputShape(data, target, allowzero);
-  int64_t element_count = 1;
-  for (int64_t d : out_shape) {
-    element_count *= d;
+  if (data.is_device_resident()) {
+    Tensor output = data.BorrowView();
+    output.shape = out_shape;
+    output.name.clear();
+    return output;
   }
+  const int64_t element_count = out_shape.product(0, out_shape.size(), "Reshape output");
   const bool is_string = static_cast<DataType>(data.data_type) == DataType::STRING;
   const size_t out_n_bytes = is_string ? 0 : PackedByteSize(data.data_type, element_count);
   Tensor out = (rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, out_n_bytes)

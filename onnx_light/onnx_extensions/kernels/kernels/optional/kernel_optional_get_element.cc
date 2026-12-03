@@ -6,6 +6,7 @@
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include "onnx_extensions/kernels/kernel_run_helpers.h"
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
@@ -13,6 +14,14 @@
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
 Tensor OptionalGetElement::operator()(const Tensor &input, RuntimeContext *rt) const {
+  if (input.is_device_resident()) {
+    EXT_ENFORCE_INVALID(
+        input.data_type != 0,
+        "kernel::OptionalGetElement: input element type must be a defined DataType.");
+    Tensor output = input.BorrowView();
+    output.name.clear();
+    return output;
+  }
   const size_t out_n_bytes = input.size_bytes();
   Tensor out = (rt ? rt->MakeOutputTensor(0, input.data_type, input.shape, out_n_bytes)
                    : MakeOutputTensor(input.data_type, input.shape, out_n_bytes, nullptr));
@@ -45,7 +54,7 @@ Sequence OptionalGetElement::operator()(const Sequence &input) const {
       input.elem_type != 0,
       "kernel::OptionalGetElement: input sequence elem_type must be a defined DataType.");
   // Passthrough: return a copy of the input sequence.
-  return Sequence(input.name, input.elem_type, input.values);
+  return CopySequencePreservingDeviceStorage(input);
 }
 
 void OptionalGetElement::Run(RuntimeContext &rt) {

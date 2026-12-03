@@ -106,6 +106,16 @@ ExpandLayout ComputeExpandLayout(const Tensor &input, const onnx_kernels::Shape 
 
 Tensor Expand::operator()(const Tensor &input, const Tensor &shape, RuntimeContext *rt) const {
   const onnx_kernels::Shape target = ReadExpandShapeInput(shape);
+  if (input.is_device_resident()) {
+    const onnx_kernels::Shape out_shape = BroadcastOutputShape(input.shape, target);
+    if (out_shape.product(0, out_shape.size(), "Expand") == input.element_count()) {
+      (void)ElementSize(input.data_type);
+      Tensor output = input.BorrowView();
+      output.shape = out_shape;
+      output.name.clear();
+      return output;
+    }
+  }
   const ExpandLayout layout = ComputeExpandLayout(input, target);
   const size_t out_n_bytes = static_cast<std::size_t>(layout.total_elements) * layout.elem_size;
   Tensor out = (rt ? rt->MakeOutputTensor(0, input.data_type, layout.out_shape, out_n_bytes)

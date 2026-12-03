@@ -88,6 +88,24 @@ Tensor Transpose::operator()(const Tensor &data, const onnx_kernels::Shape &perm
     out_shape[i] = data.shape[static_cast<std::size_t>(resolved_perm[i])];
   }
 
+  if (data.is_device_resident()) {
+    int64_t previous_axis = -1;
+    bool preserves_order = true;
+    for (int64_t axis : resolved_perm) {
+      if (data.shape[static_cast<std::size_t>(axis)] > 1) {
+        preserves_order = preserves_order && axis > previous_axis;
+        previous_axis = axis;
+      }
+    }
+    if (preserves_order || data.element_count() == 0) {
+      (void)ElementSize(data.data_type);
+      Tensor output = data.BorrowView();
+      output.shape = out_shape;
+      output.name.clear();
+      return output;
+    }
+  }
+
   const size_t output_n_bytes = PackedByteSize(data.data_type, data.element_count());
   Tensor output = (rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, output_n_bytes)
                       : MakeOutputTensor(data.data_type, out_shape, output_n_bytes, nullptr));

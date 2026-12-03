@@ -32,6 +32,12 @@ void ValidateBitCast(int32_t from, int32_t to) {
 
 Tensor BitCast::operator()(const Tensor &x, int32_t to, RuntimeContext *rt) const {
   ValidateBitCast(x.data_type, to);
+  if (x.is_device_resident()) {
+    Tensor output = x.BorrowView();
+    output.data_type = to;
+    output.name.clear();
+    return output;
+  }
   // BitCast preserves the exact bit pattern and the shape: same packed
   // byte size for both input and output. Copy the underlying bytes and
   // relabel the dtype.

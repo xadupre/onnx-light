@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include "onnx_extensions/kernels/kernel_run_helpers.h"
 #include "onnx_extensions/kernels/kernels/sequence/include_sequence_kernels.h"
 
 #include <cstdint>
@@ -39,7 +40,12 @@ Sequences SequenceMap::operator()(const Sequence &input_sequence,
       }
     }
 
-    outputs.emplace_back(Sequence("", elem_type, row));
+    Tensors values;
+    values.reserve(row.size());
+    for (const Tensor &value : row) {
+      values.push_back(CopyTensorPreservingDeviceStorage(value));
+    }
+    outputs.emplace_back(Sequence("", elem_type, std::move(values)));
   }
 
   return outputs;

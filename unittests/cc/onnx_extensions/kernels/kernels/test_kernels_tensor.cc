@@ -12,6 +12,9 @@
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_core/runtime/tuning/parallel_region_collector.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
+#include "onnx_extensions/kernels/kernels/nn/include_nn_kernels.h"
+#include "onnx_extensions/kernels/kernels/optional/include_optional_kernels.h"
+#include "onnx_extensions/kernels/kernels/sequence/include_sequence_kernels.h"
 #include "onnx_extensions/kernels/kernels/tensor/include_tensor_kernels.h"
 
 #include <gtest/gtest.h>
@@ -530,6 +533,216 @@ TEST(KernelClass, UnsqueezePreservesDeviceStorageWithCpuAxes) {
   ASSERT_EQ(output.device_storage().get(), storage.get());
   EXPECT_EQ(output.device_data(), storage->data());
   EXPECT_EQ(rt.Get("x").shape, (core::runtime::Shape{2, 3}));
+}
+
+TEST(KernelClass, ContentPreservingDeviceOperatorsShareStorage) {
+  using core::runtime::DataType;
+  using core::symbolic::Device;
+  class SyntheticDeviceStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return buffer_; }
+    size_t size_bytes() const noexcept override { return sizeof(buffer_); }
+
+  private:
+    mutable float buffer_[6]{};
+  };
+
+  const KernelContext ctx{DefaultOpset(18)};
+  const auto storage = std::make_shared<SyntheticDeviceStorage>();
+  const Tensor input = Tensor::FromDeviceStorage("x", DataType::FLOAT, {1, 2, 1, 3}, storage);
+  const Tensor target = Tensor::FromInt64("", {2}, {3, 2});
+  const Tensor expanded = Tensor::FromInt64("", {5}, {1, 1, 2, 1, 3});
+  const auto check = [&](const Tensor &output, const core::runtime::Shape &shape, int32_t dtype) {
+    EXPECT_EQ(output.shape, shape);
+    EXPECT_EQ(output.data_type, dtype);
+    EXPECT_EQ(output.device(), storage->device());
+    EXPECT_EQ(output.device_storage().get(), storage.get());
+    EXPECT_EQ(output.device_data(), storage->data());
+  };
+
+  check(Reshape{ctx}(input, target), {3, 2}, DataType::FLOAT);
+  check(Squeeze{ctx}(input, {0, 2}), {2, 3}, DataType::FLOAT);
+  check(onnx_kernels::kernel::Flatten{ctx}(input, 2), {2, 3}, DataType::FLOAT);
+  check(onnx_kernels::kernel::Identity{ctx}(input), {1, 2, 1, 3}, DataType::FLOAT);
+  check(onnx_kernels::kernel::BitCast{ctx}(input, DataType::INT32), {1, 2, 1, 3}, DataType::INT32);
+  check(Cast{ctx}(input, DataType::FLOAT), {1, 2, 1, 3}, DataType::FLOAT);
+  check(CastLike{ctx}(input, Tensor::FromFloat("", {1}, {0.f})), {1, 2, 1, 3}, DataType::FLOAT);
+  check(Transpose{ctx}(input, {1, 0, 2, 3}), {2, 1, 1, 3}, DataType::FLOAT);
+  check(Expand{ctx}(input, expanded), {1, 1, 2, 1, 3}, DataType::FLOAT);
+  const Tensor shape_output = onnx_kernels::kernel::Shape{ctx}(input);
+  EXPECT_EQ(shape_output.shape, (core::runtime::Shape{4}));
+  EXPECT_EQ(shape_output.AsInt64()[1], 2);
+  EXPECT_EQ(onnx_kernels::kernel::Size{ctx}(input).AsInt64()[0], 6);
+
+  EXPECT_THROW(Reshape{ctx}(input, Tensor::FromInt64("", {1}, {5})), std::invalid_argument);
+  EXPECT_THROW(
+      Reshape{ctx}(input, Tensor::FromInt64("", {2}, {std::numeric_limits<int64_t>::max(), 2})),
+      std::invalid_argument);
+  EXPECT_THROW(Squeeze{ctx}(input, {1}), std::invalid_argument);
+  EXPECT_THROW(onnx_kernels::kernel::Flatten{ctx}(input, 5), std::invalid_argument);
+  EXPECT_THROW(onnx_kernels::kernel::BitCast{ctx}(input, DataType::INT64), std::invalid_argument);
+  EXPECT_THROW(Transpose{ctx}(input, {1, 1, 2, 3}), std::invalid_argument);
+  EXPECT_THROW(Transpose{ctx}(input, {3, 1, 0, 2}), std::invalid_argument);
+  EXPECT_THROW(Expand{ctx}(input, Tensor::FromInt64("", {4}, {1, 2, 1, 4})), std::invalid_argument);
+  EXPECT_THROW(Expand{ctx}(input, Tensor::FromInt64("", {4}, {2, 2, 1, 3})), std::invalid_argument);
+}
+
+TEST(KernelClass, DeviceViewOperatorsRunWithCpuControls) {
+  using core::runtime::DataType;
+  using core::symbolic::Device;
+  class SyntheticDeviceStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return buffer_; }
+    size_t size_bytes() const noexcept override { return sizeof(buffer_); }
+
+  private:
+    mutable float buffer_[6]{};
+  };
+
+  const KernelContext ctx{DefaultOpset(18)};
+  auto storage = std::make_shared<SyntheticDeviceStorage>();
+  RuntimeContext rt(ctx, core::runtime::RuntimeContextOptions{.device = storage->device()});
+  rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {1, 2, 3}, storage));
+  rt.Set("shape", Tensor::FromInt64("shape", {2}, {3, 2}));
+  rt.Set("axes", Tensor::FromInt64("axes", {1}, {0}));
+  const auto run = [&](auto &kernel, const char *op, const char *input, const char *control,
+                       const char *output) {
+    NodeProto node;
+    node.set_op_type(op);
+    node.add_input(input);
+    if (control != nullptr) {
+      node.add_input(control);
+    }
+    node.add_output(output);
+    kernel.set_node(node);
+    kernel.Run(rt);
+    EXPECT_EQ(rt.Get(output).device_storage().get(), storage.get());
+  };
+  Squeeze squeeze{ctx};
+  Reshape reshape{ctx};
+  onnx_kernels::kernel::Flatten flatten{ctx};
+  onnx_kernels::kernel::Identity identity{ctx};
+  run(squeeze, "Squeeze", "x", "axes", "squeezed");
+  run(reshape, "Reshape", "squeezed", "shape", "reshaped");
+  run(flatten, "Flatten", "reshaped", nullptr, "flattened");
+  run(identity, "Identity", "flattened", nullptr, "y");
+  EXPECT_EQ(rt.Get("y").shape, (core::runtime::Shape{3, 2}));
+  Tensor retained = rt.Get("y").BorrowView();
+  rt.Clear();
+  storage.reset();
+  EXPECT_EQ(retained.shape, (core::runtime::Shape{3, 2}));
+  EXPECT_NE(retained.device_data(), nullptr);
+}
+
+TEST(KernelClass, DeviceDropoutInferenceSharesStorage) {
+  using core::runtime::DataType;
+  using core::symbolic::Device;
+  class SyntheticDeviceStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return buffer_; }
+    size_t size_bytes() const noexcept override { return sizeof(buffer_); }
+
+  private:
+    mutable float buffer_[6]{};
+  };
+  const KernelContext ctx{DefaultOpset(18)};
+  const auto storage = std::make_shared<SyntheticDeviceStorage>();
+  RuntimeContext rt(ctx, core::runtime::RuntimeContextOptions{.device = storage->device()});
+  rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {2, 3}, storage));
+  NodeProto node;
+  node.set_op_type("Dropout");
+  node.add_input("x");
+  node.add_output("y");
+  onnx_kernels::kernel::Dropout dropout{ctx};
+  dropout.set_node(node);
+  dropout.Run(rt);
+  EXPECT_EQ(rt.Get("y").device_storage().get(), storage.get());
+  auto outputs = dropout(rt.Get("x"), 0.5f, false);
+  EXPECT_EQ(outputs.first.device_storage().get(), storage.get());
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_EQ(outputs.second.AsBool()[i], 1);
+  }
+  EXPECT_THROW(dropout(rt.Get("x"), 1.0f, false), std::invalid_argument);
+  EXPECT_THROW(dropout(rt.Get("x"), 0.5f, true), std::invalid_argument);
+}
+
+TEST(KernelClass, DeviceSequenceAndOptionalOperatorsShareStorage) {
+  using core::runtime::DataType;
+  using core::symbolic::Device;
+  class SyntheticDeviceStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return buffer_; }
+    size_t size_bytes() const noexcept override { return sizeof(buffer_); }
+
+  private:
+    mutable float buffer_[6]{};
+  };
+  const KernelContext ctx{DefaultOpset(18)};
+  const auto storage = std::make_shared<SyntheticDeviceStorage>();
+  const Tensor input = Tensor::FromDeviceStorage("x", DataType::FLOAT, {2, 3}, storage);
+  core::runtime::Tensors inputs;
+  inputs.push_back(input.BorrowView());
+  const auto sequence = onnx_kernels::kernel::SequenceConstruct{ctx}.AsSequence(inputs);
+  EXPECT_EQ(sequence.values[0].device_storage().get(), storage.get());
+  const Tensor position = Tensor::FromInt64("", {}, {0});
+  EXPECT_EQ(onnx_kernels::kernel::SequenceAt{ctx}(sequence, position).device_storage().get(),
+            storage.get());
+  const auto inserted = onnx_kernels::kernel::SequenceInsert{ctx}(sequence, input, nullptr);
+  ASSERT_EQ(inserted.size(), 2u);
+  EXPECT_EQ(inserted.values[0].device_storage().get(), storage.get());
+  EXPECT_EQ(inserted.values[1].device_storage().get(), storage.get());
+  const auto erased = onnx_kernels::kernel::SequenceErase{ctx}(inserted, &position);
+  ASSERT_EQ(erased.size(), 1u);
+  EXPECT_EQ(erased.values[0].device_storage().get(), storage.get());
+  std::vector<core::runtime::Tensors> rows(1);
+  rows[0].push_back(input.BorrowView());
+  const auto mapped = onnx_kernels::kernel::SequenceMap{ctx}(sequence, rows);
+  EXPECT_EQ(mapped[0].values[0].device_storage().get(), storage.get());
+  EXPECT_EQ(onnx_kernels::kernel::Optional{ctx}(input).device_storage().get(), storage.get());
+  EXPECT_EQ(onnx_kernels::kernel::OptionalGetElement{ctx}(input).device_storage().get(),
+            storage.get());
+  EXPECT_EQ(
+      onnx_kernels::kernel::OptionalGetElement{ctx}(sequence).values[0].device_storage().get(),
+      storage.get());
+  EXPECT_THROW(onnx_kernels::kernel::SequenceAt{ctx}(sequence, Tensor::FromInt64("", {}, {1})),
+               std::invalid_argument);
+
+  RuntimeContext rt(ctx, core::runtime::RuntimeContextOptions{.device = storage->device()});
+  rt.Set("x", input.BorrowView());
+  NodeProto node;
+  node.set_op_type("SequenceConstruct");
+  node.add_input("x");
+  node.add_output("seq");
+  onnx_kernels::kernel::SequenceConstruct construct{ctx};
+  construct.set_node(node);
+  construct.Run(rt);
+  EXPECT_EQ(rt.GetSequence("seq").values[0].device_storage().get(), storage.get());
+  NodeProto identity_node;
+  identity_node.set_op_type("Identity");
+  identity_node.add_input("seq");
+  identity_node.add_output("seq_out");
+  onnx_kernels::kernel::Identity identity{ctx};
+  identity.set_node(identity_node);
+  identity.Run(rt);
+  EXPECT_EQ(rt.GetSequence("seq_out").values[0].device_storage().get(), storage.get());
+
+  core::runtime::RuntimeValue record;
+  record.fields.emplace("device", core::runtime::RuntimeValue(input.BorrowView()));
+  record.fields.emplace("host", core::runtime::RuntimeValue(Tensor::FromFloat("", {1}, {42.f})));
+  rt.PutValue("record", std::move(record));
+  NodeProto record_node;
+  record_node.set_op_type("Identity");
+  record_node.add_input("record");
+  record_node.add_output("record_out");
+  identity.set_node(record_node);
+  identity.Run(rt);
+  const auto &result = rt.values().at("record_out");
+  EXPECT_EQ(result.fields.at("device").tensor.device_storage().get(), storage.get());
+  EXPECT_FLOAT_EQ(result.fields.at("host").tensor.AsFloat()[0], 42.f);
 }
 
 TEST(KernelClass, UnsqueezeRejectsDuplicateAxes) {

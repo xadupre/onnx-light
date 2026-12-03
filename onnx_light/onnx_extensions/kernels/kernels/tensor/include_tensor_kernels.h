@@ -471,6 +471,7 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:Unsqueeze";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
+  /// Shares the input storage when ``data`` is device-resident.
   Tensor operator()(const Tensor &data, const onnx_kernels::Shape &axes,
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const onnx_kernels::Shape &axes, Tensor &output) const;

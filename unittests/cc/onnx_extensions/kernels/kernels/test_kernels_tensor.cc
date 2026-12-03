@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -491,6 +492,44 @@ TEST(KernelClass, UnsqueezeClassInsertsSpecifiedAxes) {
   for (int i = 0; i < 6; ++i) {
     EXPECT_FLOAT_EQ(py[i], static_cast<float>(i));
   }
+}
+
+TEST(KernelClass, UnsqueezePreservesDeviceStorageWithCpuAxes) {
+  using core::runtime::DataType;
+  using core::symbolic::Device;
+  class SyntheticDeviceStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return buffer_; }
+    size_t size_bytes() const noexcept override { return sizeof(buffer_); }
+
+  private:
+    mutable float buffer_[6]{};
+  };
+
+  const KernelContext ctx{DefaultOpset(13)};
+  Unsqueeze kernel{ctx};
+  NodeProto node;
+  node.set_op_type("Unsqueeze");
+  node.add_input("x");
+  node.add_input("axes");
+  node.add_output("y");
+  kernel.set_node(node);
+
+  const auto storage = std::make_shared<SyntheticDeviceStorage>();
+  RuntimeContext rt(ctx, core::runtime::RuntimeContextOptions{.device = storage->device()});
+  rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {2, 3}, storage));
+  rt.Set("axes", Tensor::FromInt64("axes", {2}, {0, -2}));
+
+  kernel.Run(rt);
+
+  const Tensor &output = rt.Get("y");
+  EXPECT_EQ(output.shape, (core::runtime::Shape{1, 2, 1, 3}));
+  EXPECT_EQ(output.data_type, DataType::FLOAT);
+  EXPECT_EQ(output.device(), storage->device());
+  ASSERT_EQ(output.device_storage().get(), storage.get());
+  EXPECT_EQ(output.device_data(), storage->data());
+  EXPECT_EQ(rt.Get("x").shape, (core::runtime::Shape{2, 3}));
 }
 
 TEST(KernelClass, UnsqueezeRejectsDuplicateAxes) {

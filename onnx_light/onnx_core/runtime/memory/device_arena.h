@@ -7,6 +7,7 @@
 #include "onnx_core/runtime/memory/simple_tensor.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <list>
 #include <map>
@@ -82,6 +83,15 @@ public:
   std::shared_ptr<DeviceStorage> Allocate(size_t bytes);
 
   /**
+   * Fills the first ``bytes`` of storage owned by this arena with ``value``.
+   *
+   * @throws std::invalid_argument if ``storage`` is not owned by this arena,
+   *         ``bytes`` exceeds its size, or the arena does not implement
+   *         :cpp:func:`FillBlock`.
+   */
+  void Fill(DeviceStorage &storage, uint8_t value, size_t bytes);
+
+  /**
    * Copies storage owned by this arena into a new allocation from this arena.
    *
    * @throws std::invalid_argument if ``source`` is not owned by this arena or
@@ -144,6 +154,12 @@ protected:
    * tensors of an arena that does not override it cannot be copied.
    */
   virtual void CopyBlock(DeviceBlock &destination, const DeviceBlock &source, size_t bytes);
+
+  /**
+   * Fills the first ``bytes`` of ``destination`` on :cpp:func:`device` with
+   * ``value``. Called by :cpp:func:`Fill`; the default implementation throws.
+   */
+  virtual void FillBlock(DeviceBlock &destination, uint8_t value, size_t bytes);
 
 private:
   class Storage;

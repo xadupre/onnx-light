@@ -669,6 +669,59 @@ TEST(KernelClass, DeviceDropoutInferenceSharesStorage) {
   EXPECT_THROW(dropout(rt.Get("x"), 0.5f, true), std::invalid_argument);
 }
 
+TEST(KernelClass, DeviceDropoutRunFillsRequestedMaskWithArena) {
+  using core::runtime::DataType;
+  using core::symbolic::Device;
+  class SyntheticDeviceArena : public core::runtime::DeviceArena {
+  public:
+    explicit SyntheticDeviceArena(Device device) : DeviceArena(device) {}
+
+    size_t fill_calls = 0;
+
+  protected:
+    class Block : public core::runtime::DeviceBlock {
+    public:
+      explicit Block(size_t bytes) : values(bytes) {}
+      void *data() const noexcept override { return const_cast<uint8_t *>(values.data()); }
+      size_t size_bytes() const noexcept override { return values.size(); }
+      std::vector<uint8_t> values;
+    };
+
+    std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+      return std::make_unique<Block>(bytes);
+    }
+
+    void FillBlock(core::runtime::DeviceBlock &destination, uint8_t value, size_t bytes) override {
+      auto *block = static_cast<Block *>(&destination);
+      std::fill_n(block->values.begin(), bytes, value);
+      ++fill_calls;
+    }
+  };
+
+  const KernelContext ctx{DefaultOpset(18)};
+  const auto arena = std::make_shared<SyntheticDeviceArena>(Device::kGPU8191);
+  RuntimeContext rt(
+      ctx, core::runtime::RuntimeContextOptions{.device = arena->device(), .device_arena = arena});
+  rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {2, 3},
+                                        arena->Allocate(6 * sizeof(float))));
+  NodeProto node;
+  node.set_op_type("Dropout");
+  node.add_input("x");
+  node.add_output("y");
+  node.add_output("mask");
+  onnx_kernels::kernel::Dropout dropout{ctx};
+  dropout.set_node(node);
+  dropout.Run(rt);
+
+  EXPECT_EQ(rt.Get("y").device_storage().get(), rt.Get("x").device_storage().get());
+  ASSERT_TRUE(rt.Get("mask").is_device_resident());
+  EXPECT_EQ(arena->fill_calls, 1u);
+  const auto *mask = static_cast<const uint8_t *>(rt.Get("mask").device_data());
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_EQ(mask[i], 1);
+  }
+}
+
 TEST(KernelClass, DeviceSequenceAndOptionalOperatorsShareStorage) {
   using core::runtime::DataType;
   using core::symbolic::Device;

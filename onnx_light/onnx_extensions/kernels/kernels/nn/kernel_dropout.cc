@@ -76,9 +76,16 @@ Tensor Dropout::operator()(const Tensor &data, float ratio, bool training_mode, 
                       "kernel::Dropout: mask buffer must have one byte per input element.");
 
   if (data.is_device_resident() && (!training_mode || ratio == 0.0f)) {
-    uint8_t *mask_data = mask.AsBool();
     if (data.element_count() > 0) {
-      std::fill(mask_data, mask_data + data.element_count(), static_cast<uint8_t>(1));
+      if (mask.is_device_resident()) {
+        core::runtime::DeviceArena *arena = mask.device_storage()->arena();
+        EXT_ENFORCE_INVALID(arena != nullptr,
+                            "kernel::Dropout: device mask storage must be owned by a DeviceArena.");
+        arena->Fill(*mask.device_storage(), static_cast<uint8_t>(1), mask.size_bytes());
+      } else {
+        uint8_t *mask_data = mask.AsBool();
+        std::fill(mask_data, mask_data + data.element_count(), static_cast<uint8_t>(1));
+      }
     }
     Tensor output = data.BorrowView();
     output.name.clear();

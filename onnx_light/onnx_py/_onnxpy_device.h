@@ -248,7 +248,9 @@ private:
  * least ``nbytes`` bytes on the arena device. They may implement
  * ``copy_block(destination, source, nbytes)``, copying between two producers
  * previously returned by ``allocate_block``; without it, device tensors of the
- * arena cannot be copied. Reuse is handled by the base
+ * arena cannot be copied. They may implement ``fill_block(destination, value,
+ * nbytes)`` to fill a producer; without it, device tensors of the arena cannot
+ * be filled. Reuse is handled by the base
  * arena, which only calls ``allocate_block`` when no retained block fits.
  */
 class PythonDeviceArena : public core::runtime::DeviceArena {
@@ -262,6 +264,11 @@ public:
   virtual void copy_block(nanobind::object, nanobind::object, size_t) {
     throw std::invalid_argument(
         "DeviceArena.copy_block is not implemented by this arena, its tensors cannot be copied.");
+  }
+  /// Fills ``bytes`` of a producer returned by ``allocate_block`` with ``value``.
+  virtual void fill_block(nanobind::object, uint8_t, size_t) {
+    throw std::invalid_argument(
+        "DeviceArena.fill_block is not implemented by this arena, its tensors cannot be filled.");
   }
 
 protected:
@@ -282,6 +289,12 @@ protected:
     copy_block(nanobind::borrow(static_cast<PythonDeviceBlock &>(destination).producer()),
                nanobind::borrow(static_cast<const PythonDeviceBlock &>(source).producer()), bytes);
   }
+
+  void FillBlock(core::runtime::DeviceBlock &destination, uint8_t value, size_t bytes) override {
+    nanobind::gil_scoped_acquire gil;
+    fill_block(nanobind::borrow(static_cast<PythonDeviceBlock &>(destination).producer()), value,
+               bytes);
+  }
 };
 
 /// Forwards the pure virtual methods of PythonDeviceArena to a Python subclass.
@@ -295,6 +308,10 @@ public:
 
   void copy_block(nanobind::object destination, nanobind::object source, size_t bytes) override {
     NB_OVERRIDE_NAME("copy_block", copy_block, destination, source, bytes);
+  }
+
+  void fill_block(nanobind::object destination, uint8_t value, size_t bytes) override {
+    NB_OVERRIDE_NAME("fill_block", fill_block, destination, value, bytes);
   }
 };
 

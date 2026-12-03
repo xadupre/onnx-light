@@ -131,7 +131,7 @@ TEST(FunctionInliner, BindsSchemaDefaultsAndPreservesExplicitAttributes) {
   const auto selected = inliner::FunctionIdSet::Create({{"", "Elu"}, {"", "ReduceLogSumExp"}});
   const char *code = R"ONNX(
     <ir_version: 13, opset_import: [ "" : 29 ]>
-    agraph (float[2] X) => (float[2] A, float[2] B, float[1] C, float[] D)
+    agraph (float[2] X) => (float[2] A, float[2] B, float[1] C, float D)
     {
       A = Elu(X)
       B = Elu <alpha = 0.0> (X)

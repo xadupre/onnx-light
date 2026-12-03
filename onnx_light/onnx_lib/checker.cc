@@ -1565,9 +1565,13 @@ void check_function(const FunctionProto &function, const CheckerContext &ctx,
     }
   }
   for (const auto &attr : function.attribute_proto()) {
-    if (!attrs.try_emplace(attr.name(), FunctionAttribute{&attr}).second) {
-      fail_check("function (", function.name(),
-                 ") should not have duplicate attributes specified.");
+    auto [it, inserted] = attrs.try_emplace(attr.name(), FunctionAttribute{&attr});
+    if (!inserted) {
+      if (it->second.default_value != nullptr) {
+        fail_check("function (", function.name(),
+                   ") should not have duplicate attributes specified.");
+      }
+      it->second.default_value = &attr;
     }
     // AttributeProto does not track enum field presence separately from its value.
     if (attr.type() == AttributeProto::UNDEFINED) {

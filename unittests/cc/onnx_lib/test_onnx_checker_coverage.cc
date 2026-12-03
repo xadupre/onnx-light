@@ -1245,8 +1245,8 @@ TEST(CHECKER_COVERAGE, SparseTensorIndicesRank2OK) {
 
 TEST(CHECKER_COVERAGE, SparseTensorLargeDenseShapeIndices) {
   constexpr auto max_index = std::numeric_limits<int64_t>::max();
-  for (const bool coo : {false, true}) {
-    SCOPED_TRACE(coo);
+  for (const bool coordinate_format : {false, true}) {
+    SCOPED_TRACE(coordinate_format);
     ModelProto model;
     model.set_ir_version(IR_VERSION);
     model.add_opset("", 21);
@@ -1262,7 +1262,7 @@ TEST(CHECKER_COVERAGE, SparseTensorLargeDenseShapeIndices) {
     auto &indices = sparse->ref_indices();
     indices.set_data_type(TensorProto::INT64);
     indices.add_dims(2);
-    if (coo) {
+    if (coordinate_format) {
       indices.add_dims(2);
       for (int64_t coordinate : {int64_t{0}, int64_t{1}, int64_t{2}, int64_t{2}})
         indices.add_int64_data(coordinate);
@@ -1272,7 +1272,7 @@ TEST(CHECKER_COVERAGE, SparseTensorLargeDenseShapeIndices) {
     }
     ASSERT_NO_THROW(checker::check_model(model));
     auto &data = *indices.mutable_int64_data();
-    if (coo) {
+    if (coordinate_format) {
       std::swap(data[0], data[2]);
       std::swap(data[1], data[3]);
       EXPECT_THROW(checker::check_model(model), ValidationError);
@@ -1291,14 +1291,14 @@ TEST(CHECKER_COVERAGE, SparseTensorLargeDenseShapeIndices) {
 
     // A tensor segment may contain fewer entries than the full index shape.
     indices.mutable_segment()->set_begin(0);
-    indices.mutable_segment()->set_end(coo ? 2 : 1);
+    indices.mutable_segment()->set_end(coordinate_format ? 2 : 1);
     indices.clear_int64_data();
     indices.add_int64_data(0);
-    if (coo)
+    if (coordinate_format)
       indices.add_int64_data(0);
     EXPECT_THROW(checker::check_model(model), ValidationError);
     indices.clear_int64_data();
-    indices.set_raw_data(std::string((coo ? 2 : 1) * sizeof(int64_t), '\0'));
+    indices.set_raw_data(std::string((coordinate_format ? 2 : 1) * sizeof(int64_t), '\0'));
     EXPECT_THROW(checker::check_model(model), ValidationError);
   }
 }
@@ -1886,6 +1886,8 @@ TEST(CHECKER_COVERAGE, ModelValidatesFunctionAttributeDefaults) {
   EXPECT_THROW(checker::check_model(model), ValidationError);
   value.mutable_t()->add_float_data(1.0f);
 
+  function.add_attribute(value.name());
+  ASSERT_NO_THROW(checker::check_model(model));
   function.add_attribute(value.name());
   EXPECT_THROW(checker::check_model(model), ValidationError);
   function.clear_attribute();

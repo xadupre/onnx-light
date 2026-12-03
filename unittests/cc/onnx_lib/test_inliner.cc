@@ -9,12 +9,15 @@
 #include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "onnx_lib/checker.h"
+#include "onnx_lib/common/visitor.h"
 #include "onnx_lib/defs/function.h"
 #include "onnx_lib/defs/schema.h"
 #include "onnx_lib/inliner/inliner.h"
 #include "onnx_manipulations/parser.h"
+#include "onnx_op/operator_sets_reduction.h"
 #include "gtest/gtest.h"
 
 namespace ONNX_LIGHT_NAMESPACE {
@@ -76,6 +79,98 @@ TEST(FunctionInliner, BasicTest) {
   ASSERT_EQ(num_nodes, 4U);
   auto num_functions = model.ref_functions().size();
   ASSERT_EQ(num_functions, 0U);
+}
+
+TEST(FunctionInliner, StableMathFunctionVersions) {
+  RegisterAllOnnxOperatorSchemas();
+  struct FindOp : internal::Visitor {
+    explicit FindOp(const char *op_type_) : op_type(op_type_) {}
+    bool ProcessNode(const NodeProto &node) override {
+      found |= node.op_type() == op_type;
+      return !found;
+    }
+    const char *op_type;
+    bool found = false;
+  };
+  struct {
+    const char *name;
+    int since_version;
+    int legacy_opset;
+    const char *primitive;
+  } cases[] = {{"Softplus", 22, 18, "Log1p"}, {"Elu", 22, 18, "Expm1"},
+               {"Selu", 22, 18, "Expm1"},     {"Celu", 28, 22, "Expm1"},
+               {"Mish", 22, 22, "Log1p"},     {"ReduceLogSumExp", 28, 28, "Log1p"}};
+  for (const auto &[name, since_version, legacy_opset, primitive] : cases) {
+    SCOPED_TRACE(name);
+    const auto *schema = OpSchemaRegistry::Schema(name, 29);
+    ASSERT_NE(schema, nullptr);
+    EXPECT_EQ(schema->SinceVersion(), since_version);
+    for (int version : {28, 29}) {
+      SCOPED_TRACE(version);
+      const auto *body = schema->GetFunction(version, false);
+      ASSERT_NE(body, nullptr);
+      ASSERT_EQ(body->opset_import_size(), 1);
+      EXPECT_EQ(body->opset_import(0).version(), version == 29 ? 29 : legacy_opset);
+      FindOp finder(primitive);
+      finder.VisitFunction(*body);
+      EXPECT_EQ(finder.found, version == 29);
+      checker::CheckerContext context;
+      context.set_ir_version(13);
+      checker::LexicalScopeContext lexical_scope;
+      EXPECT_NO_THROW(checker::check_function(*body, context, lexical_scope));
+    }
+  }
+  const auto light = onnx_op::reduction::GetAllOnnxOpReductionSchemasWithHistory("ReduceLogSumExp");
+  ASSERT_FALSE(light.empty());
+  EXPECT_EQ(light.front().since_version(), 28);
+  EXPECT_TRUE(light.front().has_function_implementation());
+}
+
+TEST(FunctionInliner, BindsSchemaDefaultsAndPreservesExplicitAttributes) {
+  RegisterAllOnnxOperatorSchemas();
+  const auto selected = inliner::FunctionIdSet::Create({{"", "Elu"}, {"", "ReduceLogSumExp"}});
+  const char *code = R"ONNX(
+    <ir_version: 13, opset_import: [ "" : 29 ]>
+    agraph (float[2] X) => (float[2] A, float[2] B, float[1] C, float D)
+    {
+      A = Elu(X)
+      B = Elu <alpha = 0.0> (X)
+      C = ReduceLogSumExp(X)
+      D = ReduceLogSumExp <keepdims = 0> (X)
+    }
+  )ONNX";
+
+  ModelProto model;
+  InlineFunctions(model, code, selected.get(), OpSchemaRegistry::Instance());
+  EXPECT_NO_THROW(checker::check_model(model));
+  std::vector<float> alphas;
+  std::vector<int64_t> keepdims;
+  for (const auto &node : model.graph().node()) {
+    EXPECT_NE(node.op_type(), "Elu");
+    EXPECT_NE(node.op_type(), "ReduceLogSumExp");
+    bool has_keepdims = false;
+    bool has_noop = false;
+    for (const auto &attr : node.attribute()) {
+      EXPECT_TRUE(attr.ref_attr_name().empty());
+      if (node.op_type() == "Constant" && attr.name() == "value_float") {
+        alphas.push_back(attr.f());
+      }
+      if (node.op_type() == "ReduceSum" && attr.name() == "keepdims") {
+        has_keepdims = true;
+        keepdims.push_back(attr.i());
+      }
+      if (node.op_type() == "ReduceSum" && attr.name() == "noop_with_empty_axes") {
+        has_noop = true;
+        EXPECT_EQ(attr.i(), 0);
+      }
+    }
+    if (node.op_type() == "ReduceSum") {
+      EXPECT_TRUE(has_keepdims);
+      EXPECT_TRUE(has_noop);
+    }
+  }
+  EXPECT_EQ(alphas, (std::vector<float>{1.0f, 0.0f}));
+  EXPECT_EQ(keepdims, (std::vector<int64_t>{1, 1, 0, 0}));
 }
 
 TEST(FunctionInliner, PreservesContextDependentCallsWithoutCompleteInputTypes) {

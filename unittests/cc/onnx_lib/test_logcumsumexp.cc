@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_lib/checker.h"
+#include "onnx_lib/common/visitor.h"
 #include "onnx_lib/defs/function.h"
 #include "onnx_lib/shape_inference/implementation.h"
 #include "onnx_lib/version_converter/convert.h"
@@ -132,10 +133,27 @@ TEST(LogCumSumExpSchema, FunctionBuildAndCheck) {
       FunctionProto function;
       ASSERT_TRUE(schema->BuildContextDependentFunction(context, function));
       ASSERT_GT(function.node_size(), 0);
-      EXPECT_EQ(function.node(0).op_type(), "Cast");
-      ASSERT_EQ(function.node(0).attribute_size(), 1);
-      EXPECT_EQ(function.node(0).attribute(0).i(),
-                dtype == TensorProto::DOUBLE ? TensorProto::DOUBLE : TensorProto::FLOAT);
+      const bool promote = dtype == TensorProto::FLOAT16 || dtype == TensorProto::BFLOAT16;
+      if (promote) {
+        EXPECT_EQ(function.node(0).op_type(), "Cast");
+        ASSERT_EQ(function.node(0).attribute_size(), 1);
+        EXPECT_EQ(function.node(0).attribute(0).i(), TensorProto::FLOAT);
+      } else {
+        EXPECT_EQ(function.node(0).op_type(), "Constant");
+      }
+      EXPECT_EQ(function.node(function.node_size() - 1).op_type(), promote ? "CastLike" : "If");
+      struct CountOps : internal::Visitor {
+        bool ProcessNode(const NodeProto &node) override {
+          casts += node.op_type() == "Cast" || node.op_type() == "CastLike";
+          log1ps += node.op_type() == "Log1p";
+          return true;
+        }
+        int casts = 0;
+        int log1ps = 0;
+      } ops;
+      ops.VisitFunction(function);
+      EXPECT_EQ(ops.casts, promote ? 2 : 0);
+      EXPECT_EQ(ops.log1ps, 1);
       checker::CheckerContext checker_context;
       checker_context.set_ir_version(13);
       checker::LexicalScopeContext lexical_scope;

@@ -4,6 +4,7 @@
 
 #include "onnx_lib/inliner/inliner.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -563,6 +564,19 @@ struct InlinerTypeScope {
   }
 };
 
+void AddSchemaDefaultAttributes(NodeProto &node, const OpSchema &schema) {
+  for (const auto &[name, attr] : schema.attributes()) {
+    if (attr.default_value.type() == AttributeProto::UNDEFINED) {
+      continue;
+    }
+    const auto &attributes = node.attribute();
+    if (std::none_of(attributes.begin(), attributes.end(),
+                     [&](const AttributeProto &value) { return value.name() == name; })) {
+      *node.add_attribute() = attr.default_value;
+    }
+  }
+}
+
 struct InlinerImpl {
   ModelProto &model;
   const FunctionIdSet &to_inline;
@@ -579,7 +593,7 @@ struct InlinerImpl {
 
   ~InlinerImpl() = default;
 
-  bool GetCallee(const NodeProto &node, FunctionProto &callee, int64_t &target_version,
+  bool GetCallee(NodeProto &node, FunctionProto &callee, int64_t &target_version,
                  const InlinerTypeScope &scope) {
     std::string domain = node.domain();
     std::string function_name = node.op_type();
@@ -610,6 +624,7 @@ struct InlinerImpl {
         const FunctionProto *function_ptr = op_schema->GetFunction(domain_version, false);
         if (function_ptr != nullptr) {
           callee.CopyFrom(*function_ptr);
+          AddSchemaDefaultAttributes(node, *op_schema);
           target_version = kNoConversion;
           return true;
         }
@@ -643,7 +658,11 @@ struct InlinerImpl {
         }
         ONNX_LIGHT_NAMESPACE::FunctionBodyBuildContextImpl function_body_ctx(node, input_types);
         target_version = kNoConversion;
-        return op_schema->BuildContextDependentFunction(function_body_ctx, callee, domain_version);
+        if (!op_schema->BuildContextDependentFunction(function_body_ctx, callee, domain_version)) {
+          return false;
+        }
+        AddSchemaDefaultAttributes(node, *op_schema);
+        return true;
       }
     }
     return false;

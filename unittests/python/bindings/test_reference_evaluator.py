@@ -25,6 +25,8 @@ import numpy as np
 
 from onnx_light.ext_test_case import ExtTestCase, import_or_skip
 import onnx_light.onnx as onnxl
+import onnx_light.onnx.helper as oh
+import onnx_light.onnx.inliner as oi
 import onnx_light.onnx.numpy_helper as onh
 from onnx_light.onnx_lib import TensorProto, helper, parser
 from onnx_light.onnx_core.optimization import (
@@ -606,6 +608,105 @@ class TestReferenceEvaluator(ExtTestCase):
 
         self.assertFalse(evaluator._ctx.get("x").has_borrowed_data())
         np.testing.assert_array_equal(output, np.array(2.0, dtype=np.float32))
+
+    def test_gemm_6_beta_and_output_dtype(self):
+        for dtype in (np.float16, np.float32, np.float64):
+            tensor_type = oh.np_dtype_to_tensor_dtype(np.dtype(dtype))
+            for broadcast in (0, 1):
+                c_shape = [4] if broadcast else [2, 4]
+                for beta in (0.25, 0.0):
+                    with self.subTest(dtype=dtype, broadcast=broadcast, beta=beta):
+                        node = oh.make_node(
+                            "Gemm",
+                            ["A", "B", "C"],
+                            ["Y"],
+                            alpha=0.5,
+                            beta=beta,
+                            broadcast=broadcast,
+                        )
+                        inputs = [
+                            oh.make_tensor_value_info(name, tensor_type, shape)
+                            for name, shape in zip(
+                                "ABC", ([2, 3], [3, 4], c_shape if broadcast else [None, None])
+                            )
+                        ]
+                        output = oh.make_tensor_value_info("Y", tensor_type, [2, 4])
+                        model = oh.make_model(
+                            oh.make_graph([node], "gemm6", inputs, [output]),
+                            opset_imports=[oh.make_opsetid("", 6)],
+                        )
+                        evaluator = ReferenceEvaluator(model)
+                        feeds = {
+                            "A": np.arange(6, dtype=dtype).reshape(2, 3),
+                            "B": np.arange(12, dtype=dtype).reshape(3, 4),
+                            "C": np.full(c_shape, 4 if beta else np.nan, dtype=dtype),
+                        }
+                        (got,) = evaluator.run(None, feeds)
+                        expected = np.array([[10, 11.5, 13, 14.5], [28, 34, 40, 46]], dtype=dtype)
+                        expected += 4 * beta
+                        self.assertEqual(got.dtype, np.dtype(dtype))
+                        np.testing.assert_array_equal(got, expected)
+                        if not broadcast:
+                            feeds["C"] = feeds["C"][:, :1].copy()
+                            with self.assertRaisesRegex(ValueError, "broadcast is disabled"):
+                                evaluator.run(None, feeds)
+
+    def test_random_like_preserves_shape_and_dtype(self):
+        for op, attrs in (
+            ("RandomNormalLike", {"mean": 1.5, "scale": 0.25}),
+            ("RandomUniformLike", {"low": -2.0, "high": 3.0}),
+        ):
+            for shape in ([], [0], [2, 4]):
+                for dtype, override in (
+                    (np.float32, None),
+                    (np.float64, None),
+                    (np.int64, np.float64),
+                ):
+                    with self.subTest(op=op, shape=shape, dtype=dtype, override=override):
+                        input_type = oh.np_dtype_to_tensor_dtype(np.dtype(dtype))
+                        output_type = oh.np_dtype_to_tensor_dtype(np.dtype(override or dtype))
+                        options = {} if override is None else {"dtype": output_type}
+                        node = oh.make_node(op, ["X"], ["Y"], seed=42.0, **attrs, **options)
+                        graph = oh.make_graph(
+                            [node],
+                            "random_like",
+                            [oh.make_tensor_value_info("X", input_type, shape)],
+                            [oh.make_tensor_value_info("Y", output_type, shape)],
+                        )
+                        evaluator = ReferenceEvaluator(
+                            oh.make_model(graph, opset_imports=[oh.make_opsetid("", 22)])
+                        )
+                        (got,) = evaluator.run(None, {"X": np.zeros(shape, dtype=dtype)})
+                        self.assertIsInstance(got, np.ndarray)
+                        self.assertEqual(got.shape, tuple(shape))
+                        self.assertEqual(got.dtype, np.dtype(override or dtype))
+                        self.assertTrue(np.isfinite(got).all())
+                        if op == "RandomUniformLike":
+                            self.assertTrue(((got >= attrs["low"]) & (got < attrs["high"])).all())
+                        (repeat,) = evaluator.run(None, {"X": np.ones(shape, dtype=dtype)})
+                        np.testing.assert_array_equal(got, repeat)
+
+    def test_inlined_opset_29_stable_math_preserves_small_terms(self):
+        for op, x, output_shape, expected in (
+            ("Softplus", [-100.0, -20.0, 100.0], [3], np.logaddexp(0.0, [-100.0, -20.0, 100.0])),
+            ("Elu", [-1e-17, 0.0, 2.0], [3], [np.expm1(-1e-17), 0.0, 2.0]),
+            ("ReduceLogSumExp", [0.0, -50.0], [1], [np.log1p(np.exp(-50.0))]),
+        ):
+            with self.subTest(op=op):
+                graph = oh.make_graph(
+                    [oh.make_node(op, ["X"], ["Y"])],
+                    "stable_math",
+                    [oh.make_tensor_value_info("X", TensorProto.DOUBLE, [len(x)])],
+                    [oh.make_tensor_value_info("Y", TensorProto.DOUBLE, output_shape)],
+                )
+                model = oh.make_model(graph, opset_imports=[oh.make_opsetid("", 29)])
+                inlined = oi.inline_selected_functions(
+                    model, [("", op)], inline_schema_functions=True
+                )
+                self.assertNotIn(op, [node.op_type for node in inlined.graph.node])
+                (got,) = ReferenceEvaluator(inlined).run(None, {"X": np.array(x)})
+                self.assertEqual(got.dtype, np.dtype(np.float64))
+                np.testing.assert_allclose(got, expected, rtol=1e-12, atol=0)
 
     def test_numpy_input_remains_zero_copy_and_alive(self):
         """Borrows a NumPy input without consuming an ExecutionArena slot."""

@@ -12,3 +12,4 @@ strategies used by ``onnx-light`` and other runtimes.
 
     thread_pools
     loading_and_prepacking
+    linear_attention_prefix_state

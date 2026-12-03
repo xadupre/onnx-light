@@ -548,15 +548,15 @@ void ProtoPrinter::print(const ModelProto &model) {
   printKeyValuePair(KeyWordMap::KeyWord::IR_VERSION, model.ir_version(), false);
   printKeyValuePair(KeyWordMap::KeyWord::OPSET_IMPORT, model.opset_import());
   if (model.has_producer_name())
-    printKeyValuePair(KeyWordMap::KeyWord::PRODUCER_NAME, model.producer_name());
+    printKeyValuePair(KeyWordMap::KeyWord::PRODUCER_NAME, model.str_producer_name());
   if (model.has_producer_version())
-    printKeyValuePair(KeyWordMap::KeyWord::PRODUCER_VERSION, model.producer_version());
+    printKeyValuePair(KeyWordMap::KeyWord::PRODUCER_VERSION, model.str_producer_version());
   if (model.has_domain())
-    printKeyValuePair(KeyWordMap::KeyWord::DOMAIN_KW, model.domain());
+    printKeyValuePair(KeyWordMap::KeyWord::DOMAIN_KW, model.str_domain());
   if (model.has_model_version())
     printKeyValuePair(KeyWordMap::KeyWord::MODEL_VERSION, model.model_version());
   if (model.has_doc_string())
-    printKeyValuePair(KeyWordMap::KeyWord::DOC_STRING, model.doc_string());
+    printKeyValuePair(KeyWordMap::KeyWord::DOC_STRING, model.str_doc_string());
   if (model.metadata_props_size() > 0)
     printKeyValuePair(KeyWordMap::KeyWord::METADATA_PROPS, model.metadata_props());
   output_ << '\n' << ">" << '\n';

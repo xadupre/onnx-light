@@ -555,6 +555,11 @@ void Gemm::Run(RuntimeContext &rt) {
   const float beta = GetAttributeFloatOrDefault(node, "beta", 1.0f);
   const int64_t transA = GetAttributeIntOrDefault(node, "transA", 0);
   const int64_t transB = GetAttributeIntOrDefault(node, "transB", 0);
+  if (ctx_.opset.version > 0 && ctx_.opset.version < 7 && c != nullptr &&
+      GetAttributeIntOrDefault(node, "broadcast", 0) == 0) {
+    EXT_ENFORCE_INVALID(c->shape == GemmOutputShape(a.shape, b.shape, transA, transB), kGemmName,
+                        " input C must match the output shape when broadcast is disabled.");
+  }
   if (prepared_b_.has_value() && prepared_b_->IsReady()) {
     SetOutput(node, 0, (*this)(a, *prepared_b_, c, alpha, beta, transA, &rt), rt);
   } else {

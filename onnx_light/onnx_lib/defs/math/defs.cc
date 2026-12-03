@@ -285,6 +285,7 @@ ONNX_OPERATOR_SET_SCHEMA(
               "(i.e., float32 approximation of 1.0507009873554804934193349852946).",
               AttributeProto::FLOAT, 1.05070102214813232421875f)
         .SetDoc(kDoc_Selu_ver6)
+        .SetNodeDeterminism(OpSchema::NodeDeterminism::Deterministic)
         .Input(0, "X", "Input tensor", "T", OpSchema::Single, true, 1, OpSchema::Differentiable)
         .Output(0, "Y", "Output tensor", "T", OpSchema::Single, true, 1, OpSchema::Differentiable)
         .TypeConstraint("T", OpSchema::all_float_types_ir4(),
@@ -308,7 +309,76 @@ ONNX_OPERATOR_SET_SCHEMA(
             Y = Where(XLessThanZero, Neg, Pos)
           }
         )ONNX",
-            18));
+            18)
+        // Factoring out a zero or infinite alpha would change signed zeros or
+        // turn an indeterminate subtraction into infinity.
+        .FunctionBody(
+            R"ONNX(
+          {
+            Alpha = Constant <value_float: float = @alpha>()
+            AlphaCast = CastLike (Alpha, X)
+            Gamma = Constant <value_float: float = @gamma>()
+            GammaCast = CastLike (Gamma, X)
+            Zero = Constant <value = float {0.0}>()
+            ZeroCast = CastLike (Zero, X)
+            AlphaZero = Equal (AlphaCast, ZeroCast)
+            AlphaInfinite = IsInf (AlphaCast)
+            Unfactored = Or (AlphaZero, AlphaInfinite)
+            X_acc = Cast <to = 11> (X)
+            Alpha_acc = Cast <to = 11> (AlphaCast)
+            Gamma_acc = Cast <to = 11> (GammaCast)
+            Negative = If (Unfactored) <
+              then_branch = unfactored () => (Difference) {
+                ExpX = Exp (X)
+                AlphaMulExpX = Mul (AlphaCast, ExpX)
+                DifferenceNarrow = Sub (AlphaMulExpX, AlphaCast)
+                Difference = Cast <to = 11> (DifferenceNarrow)
+              },
+              else_branch = factored () => (Product) {
+                ExpXSubOne = Expm1 (X_acc)
+                Product = Mul (Alpha_acc, ExpXSubOne)
+              }
+            >
+            XLessThanZero = Less (X, ZeroCast)
+            Selected = Where (XLessThanZero, Negative, X_acc)
+            Y_acc = Mul (Gamma_acc, Selected)
+            Y = CastLike (Y_acc, X)
+          }
+        )ONNX",
+            29));
+
+static utils::RepeatedProtoField<NodeProto> BuildEluFunctionBody(bool with_celu) {
+  FunctionProto function;
+  FunctionBuilder builder(function);
+  builder.Add(R"ONNX(
+    Alpha = Constant <value_float: float = @alpha>()
+    AlphaCast = CastLike (Alpha, X)
+    Zero = Constant <value = float {0.0}>()
+    ZeroCast = CastLike (Zero, X)
+  )ONNX");
+  if (with_celu) {
+    builder.Add("XScaled = Div (X, AlphaCast)");
+  }
+  std::string body = R"ONNX(
+    XLessThanZero = Less ({X}, ZeroCast)
+    ExpXSubOne = Expm1 ({X})
+  )ONNX";
+  ReplaceAll(body, "{X}", with_celu ? "XScaled" : "X");
+  builder.Add(body.c_str());
+  if (with_celu) {
+    builder.Add(R"ONNX(
+      AlphaMulExpXSubOne = Mul (AlphaCast, ExpXSubOne)
+      XGreaterThanZero = Greater (X, ZeroCast)
+      Y = Where (XGreaterThanZero, X, AlphaMulExpXSubOne)
+    )ONNX");
+  } else {
+    builder.Add(R"ONNX(
+      AlphaMulExpXSubOne = Mul (AlphaCast, ExpXSubOne)
+      Y = Where (XLessThanZero, AlphaMulExpXSubOne, X)
+    )ONNX");
+  }
+  return std::move(function.ref_node());
+}
 
 ONNX_OPERATOR_SET_SCHEMA(Elu, 22,
                          OpSchema()
@@ -337,7 +407,34 @@ ONNX_OPERATOR_SET_SCHEMA(Elu, 22,
             Y = Where(XLessThanZero, AlphaMulExpXSubOne, X)
           }
         )ONNX",
-                                 18));
+                                 18)
+                             .FunctionBody(BuildEluFunctionBody(false), 29));
+
+// Share the promoted core without round-trip casts through a nested Softplus.
+static utils::RepeatedProtoField<NodeProto> BuildStableSoftplusFunctionBody(bool with_mish) {
+  FunctionProto function;
+  FunctionBuilder builder(function);
+  builder.Add(R"ONNX(
+    X_acc = Cast <to = 11> (X)
+    Zero = Constant <value = double {0.0}>()
+    Positive = Max (X_acc, Zero)
+    Absolute = Abs (X_acc)
+    NegativeAbsolute = Neg (Absolute)
+    Exponential = Exp (NegativeAbsolute)
+    Correction = Log1p (Exponential)
+    Softplus_X = Add (Positive, Correction)
+  )ONNX");
+  if (with_mish) {
+    builder.Add(R"ONNX(
+      TanHSoftplusX = Tanh (Softplus_X)
+      Y_acc = Mul (X_acc, TanHSoftplusX)
+      Y = CastLike (Y_acc, X)
+    )ONNX");
+  } else {
+    builder.Add("Y = CastLike (Softplus_X, X)");
+  }
+  return std::move(function.ref_node());
+}
 
 ONNX_OPERATOR_SET_SCHEMA(Mish, 22,
                          OpSchema()
@@ -355,6 +452,7 @@ ONNX_OPERATOR_SET_SCHEMA(Mish, 22,
             Y = Mul (X, TanHSoftplusX)
            }
         )ONNX")
+                             .FunctionBody(BuildStableSoftplusFunctionBody(true), 29)
                              .TypeAndShapeInferenceFunction(propagateShapeAndTypeFromFirstInput));
 
 static float celu_default_alpha = 1.0;
@@ -422,7 +520,8 @@ ONNX_OPERATOR_SET_SCHEMA(Celu, 28,
             Y = Where (XGreaterThanZero, X, AlphaMulExpXDivAlphaSubOne)
           }
         )ONNX",
-                                 22));
+                                 22)
+                             .FunctionBody(BuildEluFunctionBody(true), 29));
 
 static constexpr const char *gelu_default_approx = "none";
 
@@ -1184,7 +1283,8 @@ ONNX_OPERATOR_SET_SCHEMA(Softplus, 22,
               Y = Log (exp_x_add_one)
             }
             )ONNX",
-                                 18));
+                                 18)
+                             .FunctionBody(BuildStableSoftplusFunctionBody(false), 29));
 
 ONNX_OPERATOR_SET_SCHEMA(
     Gemm, 13,
@@ -1894,11 +1994,18 @@ static bool BuildLogCumSumExpFunction(const FunctionBodyBuildContext &ctx, const
     return false;
   }
   const bool use_double = elem_type == TensorProto::DOUBLE;
+  const bool promote = elem_type == TensorProto::FLOAT16 || elem_type == TensorProto::BFLOAT16;
   FunctionBuilder builder(functionProto);
-  builder.Add("X_acc = Cast (X)", "to",
-              int64_t{use_double ? TensorProto::DOUBLE : TensorProto::FLOAT});
-  builder.Const("negative_infinity_float", -std::numeric_limits<float>::infinity())
-      .Add("negative_infinity = CastLike (negative_infinity_float, X_acc)");
+  if (promote) {
+    builder.Add("X_acc = Cast <to = 1> (X)");
+  }
+  if (use_double) {
+    builder.Const("negative_infinity", -std::numeric_limits<double>::infinity())
+        .Const("zero_t", 0.0);
+  } else {
+    builder.Const("negative_infinity", -std::numeric_limits<float>::infinity())
+        .Const("zero_t", 0.0f);
+  }
   if (ctx.getAttribute("axis") == nullptr) {
     builder.Const("axis_value", int64_t{0});
   } else {
@@ -1916,9 +2023,9 @@ static bool BuildLogCumSumExpFunction(const FunctionBodyBuildContext &ctx, const
         axis_normalized = Where (axis_negative, axis_from_end, axis_value)
         size = Size (X)
         empty = Equal (size, scalar_zero)
-        Y_acc = If (empty) <
+        {Y} = If (empty) <
           then_branch = empty_input () => (empty_output) {
-            empty_output = Identity (X_acc)
+            empty_output = Identity ({X})
           },
           else_branch = nonempty_input () => (nonempty_output) {
             axis_end = Add (axis_normalized, one)
@@ -1929,24 +2036,19 @@ static bool BuildLogCumSumExpFunction(const FunctionBodyBuildContext &ctx, const
             length = Gather <axis = 0> (X_shape, axis_normalized)
             scan_shape = Concat <axis = 0> (before, length, after)
             state_shape = Concat <axis = 0> (before, after)
-            reshaped = Reshape (X_acc, scan_shape)
+            reshaped = Reshape ({X}, scan_shape)
             scan_input = Transpose <perm = [1, 0, 2]> (reshaped)
             initial = Expand (negative_infinity, state_shape)
       )ONNX";
   // Flatten the dimensions before and after the axis so Scan always uses axis 0,
   // including when X's rank is unknown at function-building time.
-  // The log1p correction retains exp(difference) when 1 + exp(difference) rounds to 1.
   const std::string acc_type = use_double ? "double" : "float";
-  builder.Add((prefix + R"ONNX(
+  std::string body = prefix + R"ONNX(
             final_state, scanned = Scan (initial, scan_input) <
               num_scan_inputs = 1,
               body = prefix ()ONNX" +
-               acc_type + "[?, ?] previous, " + acc_type + "[?, ?] current) => (" + acc_type +
-               "[?, ?] next, " + acc_type + R"ONNX([?, ?] output) {
-                zero_acc = Constant <value = float {0}> ()
-                one_acc = Constant <value = float {1}> ()
-                zero_t = CastLike (zero_acc, previous)
-                one_t = CastLike (one_acc, previous)
+                     acc_type + "[?, ?] previous, " + acc_type + "[?, ?] current) => (" + acc_type +
+                     "[?, ?] next, " + acc_type + R"ONNX([?, ?] output) {
                 maximum = Max (previous, current)
                 minimum = Min (previous, current)
                 infinite = IsInf (maximum)
@@ -1954,12 +2056,7 @@ static bool BuildLogCumSumExpFunction(const FunctionBodyBuildContext &ctx, const
                 safe_minimum = Where (infinite, zero_t, minimum)
                 difference = Sub (safe_minimum, safe_maximum)
                 exponential = Exp (difference)
-                sum = Add (one_t, exponential)
-                logarithm = Log (sum)
-                rounded_exponential = Sub (sum, one_t)
-                error = Sub (exponential, rounded_exponential)
-                correction = Div (error, sum)
-                log_one_plus = Add (logarithm, correction)
+                log_one_plus = Log1p (exponential)
                 finite_result = Add (safe_maximum, log_one_plus)
                 result = Where (infinite, maximum, finite_result)
                 previous_nan = IsNaN (previous)
@@ -1974,9 +2071,13 @@ static bool BuildLogCumSumExpFunction(const FunctionBodyBuildContext &ctx, const
             nonempty_output = Reshape <allowzero = 1> (restored, X_shape)
           }
         >
-        Y = CastLike (Y_acc, X)
-      )ONNX")
-                  .c_str());
+      )ONNX";
+  ReplaceAll(body, "{X}", promote ? "X_acc" : "X");
+  ReplaceAll(body, "{Y}", promote ? "Y_acc" : "Y");
+  builder.Add(body.c_str());
+  if (promote) {
+    builder.Add("Y = CastLike (Y_acc, X)");
+  }
   schema.BuildFunction(functionProto);
   return true;
 }

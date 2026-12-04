@@ -1093,6 +1093,10 @@ public:
   using KernelBase::KernelBase;
   Tensor operator()(const Tensor &size, bool periodic = true, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &size, bool periodic, Tensor &output) const;
+  Tensor operator()(const Tensor &size, bool periodic, double alpha, double beta,
+                    RuntimeContext *rt = nullptr) const;
+  void operator()(const Tensor &size, bool periodic, double alpha, double beta,
+                  Tensor &output) const;
 
   /// Output is a float vector while the input is an int scalar: storage
   /// can never be shared with an input.

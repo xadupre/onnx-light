@@ -1203,6 +1203,40 @@ TEST(KernelClass, HammingWindowInPlaceWritesToPreallocatedOutput) {
   EXPECT_NEAR(y.AsFloat()[0], static_cast<float>(4.0 / 46.0), 1e-6f);
 }
 
+TEST(KernelClass, HammingWindow29DefaultsAndCustomCoefficients) {
+  const Tensor size = Tensor::FromInt32("", {}, {4});
+  const KernelContext ctx{DefaultOpset(29)};
+  HammingWindow kernel{ctx};
+  Tensor defaults = kernel(size, true);
+  EXPECT_NEAR(defaults.AsFloat()[0], 0.08f, 1e-6f);
+  EXPECT_NEAR(defaults.AsFloat()[2], 1.0f, 1e-6f);
+
+  RuntimeContext rt(ctx);
+  rt.Set("size", Tensor::FromInt32("size", {}, {4}));
+  NodeProto node;
+  node.set_op_type("HammingWindow");
+  node.add_input("size");
+  node.add_output("out");
+  auto *alpha = node.add_attribute();
+  alpha->set_name("alpha");
+  alpha->set_type(AttributeProto::FLOAT);
+  alpha->set_f(0.7f);
+  auto *beta = node.add_attribute();
+  beta->set_name("beta");
+  beta->set_type(AttributeProto::FLOAT);
+  beta->set_f(0.2f);
+  auto *periodic = node.add_attribute();
+  periodic->set_name("periodic");
+  periodic->set_type(AttributeProto::INT);
+  periodic->set_i(0);
+  kernel.set_node(node);
+  kernel.Run(rt);
+  const auto &output = rt.Get("out");
+  EXPECT_NEAR(output.AsFloat()[0], 0.5f, 1e-6f);
+  EXPECT_NEAR(output.AsFloat()[1], 0.8f, 1e-6f);
+  EXPECT_NEAR(output.AsFloat()[3], 0.5f, 1e-6f);
+}
+
 TEST(KernelClass, InPlaceRejectsMismatchedShapeOrType) {
   const KernelContext ctx{DefaultOpset(13)};
   Abs abs_kernel{ctx};

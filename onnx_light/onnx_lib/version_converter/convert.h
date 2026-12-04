@@ -1286,6 +1286,11 @@ public:
         std::make_unique<CompatibleAdapter>("ReduceLogSumExp", OpSetID(28), OpSetID(27)));
 
     /******** 28 -> 29 ********/
+    registerAdapter("HammingWindow", 28, 29, [](const std::shared_ptr<Graph> &, Node *node) {
+      node->f_(Symbol("alpha"), 25.0 / 46.0);
+      node->f_(Symbol("beta"), 21.0 / 46.0);
+      return node;
+    });
     registerAdapter(
         std::make_unique<CompatibleAdapter>("CausalConvWithState", OpSetID(28), OpSetID(29)));
     registerAdapter(std::make_unique<MeanVarianceNormalization_28_29>());
@@ -1296,6 +1301,23 @@ public:
         std::make_unique<CompatibleAdapter>("ScatterElements", OpSetID(28), OpSetID(29)));
 
     /******** 29 -> 28 ********/
+    registerAdapter("HammingWindow", 29, 28, [](const std::shared_ptr<Graph> &, Node *node) {
+      const Symbol alpha_attr("alpha"), beta_attr("beta");
+      const float alpha =
+          static_cast<float>(node->hasAttribute(alpha_attr) ? node->f(alpha_attr) : 0.54);
+      const float beta =
+          static_cast<float>(node->hasAttribute(beta_attr) ? node->f(beta_attr) : 0.46);
+      ONNX_ASSERTM(alpha == static_cast<float>(25.0 / 46.0) &&
+                       beta == static_cast<float>(21.0 / 46.0),
+                   "HammingWindow node '", node->has_name() ? node->name() : "",
+                   "' cannot be downgraded: alpha=", alpha, ", beta=", beta,
+                   "; opset 28 requires alpha=25/46 and beta=21/46.");
+      if (node->hasAttribute(alpha_attr))
+        node->removeAttribute(alpha_attr);
+      if (node->hasAttribute(beta_attr))
+        node->removeAttribute(beta_attr);
+      return node;
+    });
     registerAdapter("CausalConvWithState", 29, 28, RemoveAttribute(Symbol("dilation"), int64_t{1}));
     registerAdapter(std::make_unique<MeanVarianceNormalization_29_28>());
     registerAdapter(std::make_unique<Gemm_29_28>());

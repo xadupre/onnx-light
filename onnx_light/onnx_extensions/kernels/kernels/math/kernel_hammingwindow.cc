@@ -13,6 +13,13 @@
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
 Tensor HammingWindow::operator()(const Tensor &size, bool periodic, RuntimeContext *rt) const {
+  const bool modern = ctx_.opset.version >= 29;
+  return (*this)(size, periodic, modern ? static_cast<double>(0.54f) : 25.0 / 46.0,
+                 modern ? static_cast<double>(0.46f) : 21.0 / 46.0, rt);
+}
+
+Tensor HammingWindow::operator()(const Tensor &size, bool periodic, double alpha, double beta,
+                                 RuntimeContext *rt) const {
   EXT_ENFORCE_INVALID(size.data_type == DataType::INT32,
                       "kernel::HammingWindow expects an INT32 size tensor.");
   EXT_ENFORCE_INVALID(size.element_count() == 1 && size.shape.empty(),
@@ -22,11 +29,18 @@ Tensor HammingWindow::operator()(const Tensor &size, bool periodic, RuntimeConte
   const size_t y_n_bytes = static_cast<size_t>(n) * sizeof(float);
   Tensor y = rt ? rt->MakeOutputTensor(0, DataType::FLOAT, {n}, y_n_bytes)
                 : MakeOutputTensor(DataType::FLOAT, {n}, y_n_bytes, nullptr);
-  (*this)(size, periodic, y);
+  (*this)(size, periodic, alpha, beta, y);
   return y;
 }
 
 void HammingWindow::operator()(const Tensor &size, bool periodic, Tensor &output) const {
+  const bool modern = ctx_.opset.version >= 29;
+  (*this)(size, periodic, modern ? static_cast<double>(0.54f) : 25.0 / 46.0,
+          modern ? static_cast<double>(0.46f) : 21.0 / 46.0, output);
+}
+
+void HammingWindow::operator()(const Tensor &size, bool periodic, double alpha, double beta,
+                               Tensor &output) const {
   EXT_ENFORCE_INVALID(size.data_type == DataType::INT32,
                       "kernel::HammingWindow expects an INT32 size tensor.");
   EXT_ENFORCE_INVALID(size.element_count() == 1 && size.shape.empty(),
@@ -46,16 +60,12 @@ void HammingWindow::operator()(const Tensor &size, bool periodic, Tensor &output
       "kernel::HammingWindow preallocated output buffer has unexpected size in bytes.");
 
   constexpr double kPi = 3.14159265358979323846;
-  // ONNX uses a0 = 25/46, a1 = -21/46 (a1 sign is encoded explicitly here
-  // since the formula below adds the a1 component rather than subtracting it).
-  constexpr double a0 = 25.0 / 46.0;
-  constexpr double a1 = -21.0 / 46.0;
   const double divisor = periodic ? static_cast<double>(n) : static_cast<double>(n - 1);
 
   float *py = output.AsFloat();
   for (int32_t i = 0; i < n; ++i) {
     const double k = static_cast<double>(i) / divisor;
-    py[static_cast<size_t>(i)] = static_cast<float>(a0 + a1 * std::cos(2.0 * kPi * k));
+    py[static_cast<size_t>(i)] = static_cast<float>(alpha - beta * std::cos(2.0 * kPi * k));
   }
 }
 
@@ -72,12 +82,15 @@ void HammingWindow::Run(RuntimeContext &rt) {
           output_datatype == static_cast<int64_t>(DataType::INT8),
       "RunNode: op 'HammingWindow' supports FLOAT, FLOAT16, BFLOAT16, or INT8 output.");
   const bool periodic = GetAttributeIntOrDefault(node, "periodic", 1) != 0;
+  const bool modern = ctx_.opset.version >= 29;
+  const double alpha = modern ? GetAttributeFloatOrDefault(node, "alpha", 0.54f) : 25.0 / 46.0;
+  const double beta = modern ? GetAttributeFloatOrDefault(node, "beta", 0.46f) : 21.0 / 46.0;
   const Tensor &size = GetInput(node, 0, rt);
   if (output_datatype == static_cast<int64_t>(DataType::FLOAT)) {
-    SetOutput(node, 0, (*this)(size, periodic, &rt), rt);
+    SetOutput(node, 0, (*this)(size, periodic, alpha, beta, &rt), rt);
   } else {
     // Keep indices and arithmetic in wide precision; cast only the completed window.
-    Tensor window = (*this)(size, periodic);
+    Tensor window = (*this)(size, periodic, alpha, beta);
     const Cast cast{rt.kernel_ctx()};
     SetOutput(node, 0, cast(window, static_cast<int32_t>(output_datatype), &rt), rt);
   }

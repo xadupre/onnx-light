@@ -2708,10 +2708,9 @@ Generates a {name} window as described in the paper https://ieeexplore.ieee.org/
                 AttributeProto::INT, static_cast<int64_t>(TensorProto_DataType_FLOAT));
     schema.Attr(
         "periodic",
-        "If 1, returns a window to be used as periodic function. If 0, return a symmetric window. "
-        "When 'periodic' is specified, hann computes a window of length size + 1 and returns the "
-        "first size points. "
-        "The default value is 1. ",
+        "If 1, returns a periodic window of length size, equivalent to the first size elements "
+        "of a symmetric window of length size + 1. If 0, returns a symmetric window of length "
+        "size. The default value is 1.",
         AttributeProto::INT, static_cast<int64_t>(1));
     schema.Input(0, "size", "A scalar value indicating the length of the window.", "T1",
                  OpSchema::Single, true, 1, OpSchema::NonDifferentiable);
@@ -2825,6 +2824,47 @@ ONNX_OPERATOR_SET_SCHEMA(HammingWindow, 17,
           Temp0 = Sub (A0, A1_Component)
           Temp1 = Add (Temp0, A2_Component)
           output = Cast <to : int = @output_datatype> (Temp1)
+        }
+        )ONNX"));
+
+ONNX_OPERATOR_SET_SCHEMA(HammingWindow, 29,
+                         OpSchema()
+                             .FillUsing(CosineSumWindowOpDocGenerator("Hamming"))
+                             .SetDoc(R"DOC(
+Generates a Hamming window of length N, with w[n] = alpha - beta * cos(2 * pi * n / D).
+D is N for a periodic window and N - 1 for a symmetric window. The default coefficients
+are 0.54 and 0.46; 25/46 and 21/46 reproduce HammingWindow-17.
+)DOC")
+                             .Attr("alpha", "The constant coefficient. Default is 0.54.",
+                                   AttributeProto::FLOAT, 0.54f)
+                             .Attr("beta", "The cosine coefficient. Default is 0.46.",
+                                   AttributeProto::FLOAT, 0.46f)
+                             .TypeConstraint("T1", {"tensor(int32)", "tensor(int64)"},
+                                             "Constrain the input size to int32_t or int64_t.")
+                             .TypeConstraint("T2", OpSchema::all_numeric_types_ir4(),
+                                             "Constrain output types to numeric tensors.")
+                             .FunctionBody(R"ONNX(
+        {
+          A0 = Constant <value_float : float = @alpha>()
+          A1 = Constant <value_float : float = @beta>()
+          Zero = Constant <value = float {0.0}>()
+          One = Constant <value = float {1.0}>()
+          Tau = Constant <value = float {6.283185307179586}>()
+          Periodic_Size_FP = Cast <to = 1> (size)
+          Symmetric_Size_FP = Sub(Periodic_Size_FP, One)
+          IsPeriodic = Constant <value_int : int = @periodic>()
+          IsPeriodic_FP = Cast <to = 1> (IsPeriodic)
+          IsSymmetric_FP = Sub(One, IsPeriodic_FP)
+          Periodic_Component = Mul(Periodic_Size_FP, IsPeriodic_FP)
+          Symmetric_Component = Mul(Symmetric_Size_FP, IsSymmetric_FP)
+          Size_FP = Add(Periodic_Component, Symmetric_Component)
+          AngularIncrement = Div(Tau, Size_FP)
+          Range = Range(Zero, Periodic_Size_FP, One)
+          RangeAngular = Mul(Range, AngularIncrement)
+          CosRangeAngular = Cos(RangeAngular)
+          A1_Component = Mul(A1, CosRangeAngular)
+          Window = Sub(A0, A1_Component)
+          output = Cast <to : int = @output_datatype> (Window)
         }
         )ONNX"));
 

@@ -9,11 +9,14 @@ import shutil
 import tarfile
 import tempfile
 import unittest
+from pathlib import Path
 
+import numpy as np
 import onnx_light.onnx as onnxl
 import onnx_light.onnx.helper as oh
+import onnx_light.onnx.numpy_helper as onh
 from onnx_light.ext_test_case import ExtTestCase
-from onnx_light.onnx_lib import utils
+from onnx_light.onnx_lib import checker, utils
 
 
 class TestUtilityFunctions(ExtTestCase):
@@ -67,6 +70,104 @@ class TestUtilityFunctions(ExtTestCase):
         self.assertEqual(str(m1.graph.output[0].name), "C0")
         self.assertEqual(str(m1.graph.output[1].name), "C1")
         shutil.rmtree(tdir, ignore_errors=True)
+
+    @staticmethod
+    def _save_external_model(path: Path) -> np.ndarray:
+        weights = np.array([2, 3], dtype=np.float32)
+        graph = oh.make_graph(
+            [oh.make_node("Add", ["X", "W"], ["Y"])],
+            "external_weights",
+            [
+                oh.make_tensor_value_info(name, onnxl.TensorProto.FLOAT, [2])
+                for name in ("X", "Unused")
+            ],
+            [oh.make_tensor_value_info("Y", onnxl.TensorProto.FLOAT, [2])],
+            [onh.from_array(weights, "W")],
+        )
+        onnxl.save(
+            oh.make_model(graph),
+            path,
+            save_as_external_data=True,
+            location="weights.bin",
+            size_threshold=0,
+        )
+        return weights
+
+    def test_extract_model_resolves_weights_from_input_directory(self) -> None:
+        for check_model in (False, True):
+            for decoy in (False, True):
+                with (
+                    self.subTest(check_model=check_model, decoy=decoy),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
+                    source_dir = Path(tmp) / "source"
+                    target_dir = Path(tmp) / "target"
+                    source_dir.mkdir()
+                    target_dir.mkdir()
+                    source = source_dir / "model.onnx"
+                    target = target_dir / "model.onnx"
+                    expected = self._save_external_model(source)
+                    original = source.read_bytes()
+                    sidecar = source_dir / "weights.bin"
+                    decoy_path = target_dir / sidecar.name
+                    if decoy:
+                        decoy_bytes = np.full_like(expected, 99).tobytes()
+                        decoy_path.write_bytes(decoy_bytes)
+
+                    utils.extract_model(source, target, ["X"], ["Y"], check_model=check_model)
+
+                    extracted = onnxl.load(target)
+                    self.assertEqual(len(extracted.graph.input), 1)
+                    weight = extracted.graph.initializer[0]
+                    self.assertFalse(weight.has_external_data())
+                    np.testing.assert_array_equal(onh.to_array(weight), expected)
+                    self.assertEqual(source.read_bytes(), original)
+                    self.assertEqual(sidecar.read_bytes(), expected.tobytes())
+                    if decoy:
+                        self.assertEqual(decoy_path.read_bytes(), decoy_bytes)
+                    else:
+                        self.assertFalse(decoy_path.exists())
+
+    def test_extract_model_rejects_input_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "model.onnx"
+            expected = self._save_external_model(source)
+            original = source.read_bytes()
+            for kind in ("same", "dotdot", "symlink", "hardlink"):
+                with self.subTest(kind=kind):
+                    if kind == "same":
+                        target = source
+                    elif kind == "dotdot":
+                        target = root / ".." / root.name / source.name
+                    else:
+                        target = root / f"{kind}.onnx"
+                        try:
+                            if kind == "symlink":
+                                target.symlink_to(source)
+                            else:
+                                os.link(source, target)
+                        except (NotImplementedError, OSError):
+                            self.skipTest(f"{kind} unavailable")
+                    with self.assertRaisesRegex(ValueError, "shall not refer to the input model"):
+                        utils.extract_model(source, target, ["X"], ["Y"], check_model=False)
+                    self.assertTrue(source.samefile(target))
+                    self.assertEqual(source.read_bytes(), original)
+                    self.assertEqual((root / "weights.bin").read_bytes(), expected.tobytes())
+
+    def test_extract_model_failure_preserves_existing_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "model.onnx"
+            target = Path(tmp) / "extracted.onnx"
+            self._save_external_model(source)
+            target.write_bytes(b"previous output")
+            with self.assertRaisesRegex(ValueError, "not found"):
+                utils.extract_model(source, target, ["X"], ["missing"])
+            self.assertEqual(target.read_bytes(), b"previous output")
+            # The original graph is valid, but the extraction omits the Add node's input X.
+            with self.assertRaises(checker.ValidationError):
+                utils.extract_model(source, target, ["Unused"], ["Y"])
+            self.assertEqual(target.read_bytes(), b"previous output")
 
     def test_tar_members_filter_rejects_sibling_prefix_escape(self) -> None:
         with tempfile.TemporaryDirectory() as tdir:

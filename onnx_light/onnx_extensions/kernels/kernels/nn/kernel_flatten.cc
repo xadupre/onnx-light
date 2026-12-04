@@ -40,7 +40,7 @@ Tensor Flatten::operator()(const Tensor &input, int64_t axis, RuntimeContext *rt
     return output;
   }
   const size_t output_n_bytes = PackedByteSize(input.data_type, input.element_count());
-  Tensor output = rt ? rt->MakeOutputTensor(0, input.data_type, out_shape, output_n_bytes)
+  Tensor output = rt ? rt->MakeHostOutputTensor(0, input.data_type, out_shape, output_n_bytes)
                      : MakeOutputTensor(input.data_type, out_shape, output_n_bytes, nullptr);
   (*this)(input, axis, output);
   return output;

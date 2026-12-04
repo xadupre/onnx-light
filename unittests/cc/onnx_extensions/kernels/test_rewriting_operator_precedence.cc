@@ -470,6 +470,16 @@ TEST(RewritingOperatorPrecedence, DiscardedProposalsDoNotIntroduceLocalCallers) 
   }
 }
 
+TEST(RewritingOperatorPrecedence, NamedVariantsAcceptDeviceAgnosticKernelsOnGpu) {
+  core::builder::GraphBuilder builder("g", CollisionSchemaLookup(), {{"", 18}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, {});
+  builder.MakeNode("Identity", {"x"}, {"y"});
+  builder.MakeOutput("y", core::symbolic::TensorType::kFloat, {});
+  builder.set_device(core::symbolic::Device::kGPU8191);
+  builder.AddRewriting("variant", builder.CaptureRewritings(RewritingProto{}));
+  EXPECT_NO_THROW(builder.ApplyRewritings("variant"));
+}
+
 TEST(RewritingOperatorPrecedence, ReplacedBodiesDoNotRetainOldLocalCallers) {
   auto model = VersionedCallerModel(false, false);
   core::builder::GraphBuilder source(model, CollisionSchemaLookup(), VersionedRegistry());

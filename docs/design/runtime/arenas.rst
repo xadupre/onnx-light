@@ -43,6 +43,13 @@ These arenas manage host memory. A context running on a GPU replaces both with
 one :cpp:class:`DeviceArena` (see :doc:`../../api/cpp/onnx_core/runtime/device_arena`):
 outputs and temporaries are allocated from it, released blocks return to its
 free lists, and the runtime has no path to allocate device memory outside it.
+GPU dispatch uses a device-specific kernel or an explicitly registered
+device-agnostic kernel; it does not fall back to the CPU registry.
+Device-agnostic view kernels share device storage when the operation permits a
+view, and reject operations that would need host access to that storage.
+Set ``allow_host_tensors`` on an arena-backed context to supply CPU control
+inputs (such as reshape targets and axes) and receive CPU ``Shape`` and ``Size``
+results. The option permits mixed residency without transferring any tensor.
 Both arenas belong to one root runtime-context hierarchy and are shared by its
 functions and subgraphs. Their retained storage survives
 :cpp:func:`RuntimeContext::Clear` and repeated calls to ``Run`` on that context,

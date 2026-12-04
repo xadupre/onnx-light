@@ -573,10 +573,7 @@ TEST(RunNodes, RunNodeSingleAdd) {
 }
 
 TEST(RunNodes, RunNodeNonCpuDeviceWithoutKernelThrows) {
-  // The C++ ReferenceEvaluator only ships CPU kernels. Selecting a non-CPU
-  // device makes the device-qualified dispatch key miss so RunNode fails with
-  // a diagnostic naming the device instead of silently running on the CPU
-  // kernel.
+  // Add has no device-agnostic registration and must not run the CPU kernel.
   const core::symbolic::Device gpu = core::symbolic::MakeGPUDevice(0);
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.device = gpu});
@@ -594,6 +591,162 @@ TEST(RunNodes, RunNodeNonCpuDeviceWithoutKernelThrows) {
   }
   EXPECT_EQ(rt.current_input_slots(), nullptr);
   EXPECT_EQ(rt.current_output_slots(), nullptr);
+}
+
+TEST(RuntimeSession, DeviceAgnosticKernelsShareGpuStorage) {
+  using core::symbolic::Device;
+  class SyntheticStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return data_; }
+    size_t size_bytes() const noexcept override { return sizeof(data_); }
+
+  private:
+    mutable float data_[6]{};
+  };
+  class NoAllocationArena : public core::runtime::DeviceArena {
+  public:
+    NoAllocationArena() : DeviceArena(Device::kGPU8191) {}
+
+  protected:
+    std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t) override {
+      throw std::logic_error("The view and shape kernels must not allocate device storage.");
+    }
+  };
+
+  ModelProto model;
+  model.add_opset("", 26);
+  GraphProto &graph = *model.add_graph();
+  for (const char *name : {"x", "axes", "index", "expand_shape"})
+    graph.add_input()->set_name(name);
+  for (const char *name : {"y", "dims", "size"})
+    graph.add_output()->set_name(name);
+  graph.add_node("Identity", {"x"}, {"id"});
+  graph.add_node("Squeeze", {"id", "axes"}, {"squeezed"});
+  graph.add_node("Unsqueeze", {"squeezed", "axes"}, {"unsqueezed"});
+  graph.add_node("Flatten", {"unsqueezed"}, {"flat"});
+  graph.add_node("Shape", {"x"}, {"dims"});
+  graph.add_node("Size", {"flat"}, {"size"});
+  graph.add_node("Identity", {"dims"}, {"target"});
+  graph.add_node("Reshape", {"flat", "target"}, {"reshaped"});
+  graph.add_node("Expand", {"reshaped", "expand_shape"}, {"expanded"});
+  AddAttribute(graph.add_node("Transpose", {"expanded"}, {"transposed"}), "perm",
+               std::vector<int64_t>{1, 0, 2});
+  AddAttribute(graph.add_node("Cast", {"transposed"}, {"cast"}), "to",
+               static_cast<int64_t>(DataType::FLOAT));
+  graph.add_node("Dropout", {"cast"}, {"dropped", ""});
+  AddAttribute(graph.add_node("BitCast", {"dropped"}, {"bits"}), "to",
+               static_cast<int64_t>(DataType::INT32));
+  graph.add_node("SequenceConstruct", {"bits"}, {"seq"});
+  graph.add_node("SequenceInsert", {"seq", "bits"}, {"inserted"});
+  graph.add_node("SequenceErase", {"inserted", "index"}, {"erased"});
+  auto *body_attr = graph.add_node("SequenceMap", {"erased"}, {"mapped"}).add_attribute();
+  body_attr->set_name("body");
+  body_attr->set_type(AttributeProto::GRAPH);
+  GraphProto &body = *body_attr->mutable_g();
+  body.add_input()->set_name("body_x");
+  body.add_output()->set_name("body_y");
+  body.add_node("Identity", {"body_x"}, {"body_y"});
+  graph.add_node("SequenceAt", {"mapped", "index"}, {"element"});
+  graph.add_node("Optional", {"element"}, {"optional"});
+  graph.add_node("OptionalGetElement", {"optional"}, {"y"});
+
+  const auto storage = std::make_shared<SyntheticStorage>();
+  for (bool use_arena : {false, true}) {
+    SCOPED_TRACE(use_arena);
+    RuntimeContext rt(
+        KernelContext(DefaultOpset(26)),
+        core::runtime::RuntimeContextOptions{
+            .device = storage->device(),
+            .device_arena = use_arena ? std::make_shared<NoAllocationArena>() : nullptr,
+            .allow_host_tensors = use_arena,
+        });
+    rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {1, 2, 3}, storage));
+    rt.Set("axes", Tensor::FromInt64("axes", {1}, {0}));
+    rt.Set("index", Tensor::FromInt64("index", {}, {0}));
+    rt.Set("expand_shape", Tensor::FromInt64("expand_shape", {3}, {1, 2, 3}));
+    RuntimeSession session(model);
+    session.Run(rt);
+
+    const Tensor &output = rt.Get("y");
+    EXPECT_EQ(output.device_storage(), storage);
+    EXPECT_EQ(output.device_data(), storage->data());
+    EXPECT_EQ(output.device(), storage->device());
+    EXPECT_EQ(output.data_type, DataType::INT32);
+    EXPECT_EQ(output.shape, (core::runtime::Shape{2, 1, 3}));
+    const Tensor &dims = rt.Get("dims");
+    EXPECT_EQ(dims.device(), Device::kCPU);
+    ASSERT_EQ(dims.element_count(), 3);
+    EXPECT_EQ(std::vector<int64_t>(dims.AsInt64(), dims.AsInt64() + 3),
+              (std::vector<int64_t>{1, 2, 3}));
+    EXPECT_EQ(rt.Get("size").device(), Device::kCPU);
+    EXPECT_EQ(rt.Get("size").AsInt64()[0], 6);
+  }
+}
+
+TEST(RuntimeSession, DevicesDoNotReuseCpuKernelInstances) {
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Add", {"x", "x"}, {"y"});
+  const KernelContext kernel_ctx(DefaultOpset(18));
+  RuntimeContext cpu(kernel_ctx);
+  cpu.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  RuntimeSession session(cpu.GetExecutionPlan(graph));
+  ASSERT_NO_THROW(session.Run(cpu));
+
+  RuntimeContext gpu(kernel_ctx,
+                     core::runtime::RuntimeContextOptions{.device = core::symbolic::Device::kGPU0});
+  gpu.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  EXPECT_THROW(session.Run(gpu), std::invalid_argument);
+  EXPECT_FALSE(gpu.HasValue("y"));
+}
+
+TEST(RuntimeSession, DeviceAgnosticKernelsRejectGpuElementAccess) {
+  using core::symbolic::Device;
+  class SyntheticStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return data_; }
+    size_t size_bytes() const noexcept override { return sizeof(data_); }
+
+  private:
+    mutable int64_t data_[2]{};
+  };
+
+  NodeProto cast = MakeNode("Cast", {"x"}, {"y"});
+  AddAttribute(cast, "to", static_cast<int64_t>(DataType::INT32));
+  for (const auto &node :
+       {cast, MakeNode("Expand", {"x", "shape"}, {"y"}), MakeNode("Transpose", {"x"}, {"y"}),
+        MakeNode("Dropout", {"x", "", "training"}, {"y"}),
+        MakeNode("Reshape", {"x", "device_shape"}, {"y"})}) {
+    SCOPED_TRACE(node.op_type().value());
+    ModelProto model;
+    model.add_opset("", 26);
+    GraphProto &graph = *model.add_graph();
+    for (const auto &name : node.input())
+      if (!name.empty())
+        graph.add_input()->set_name(name);
+    graph.add_output()->set_name("y");
+    graph.ref_node().push_back(node);
+    const auto storage = std::make_shared<SyntheticStorage>();
+    RuntimeContext rt(KernelContext(DefaultOpset(26)),
+                      core::runtime::RuntimeContextOptions{.device = storage->device()});
+    rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {2, 2}, storage));
+    rt.Set("device_shape",
+           Tensor::FromDeviceStorage("device_shape", DataType::INT64, {2}, storage));
+    rt.Set("shape", Tensor::FromInt64("shape", {3}, {3, 2, 2}));
+    rt.Set("training", Tensor::FromBool("training", {}, {1}));
+    RuntimeSession session(model);
+    try {
+      session.Run(rt);
+      FAIL() << "expected an error before accessing device elements";
+    } catch (const std::invalid_argument &e) {
+      EXPECT_NE(std::string(e.what()).find("GPU8191"), std::string::npos) << e.what();
+      EXPECT_EQ(std::string(e.what()).find("unsupported op_type"), std::string::npos) << e.what();
+    }
+    EXPECT_FALSE(rt.HasValue("y"));
+  }
 }
 
 TEST(RunNodes, RunNodeRestoresValueSlotsWhenKernelThrows) {

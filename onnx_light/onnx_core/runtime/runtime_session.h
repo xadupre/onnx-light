@@ -503,6 +503,7 @@ private:
   /// read in :cpp:member:`required_inputs_`.
   void InitializeKernels(RuntimeContext &rt,
                          const std::unordered_set<std::string> &preparable_inputs);
+  void CheckKernelDevice(symbolic::Device device) const;
   void ExecutePreparationsImpl(RuntimeContext &rt, size_t memory_limit,
                                const std::unordered_set<std::string> &available_outputs);
   void QueuePreparation(size_t index);

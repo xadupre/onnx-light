@@ -104,10 +104,12 @@ Tensor Transpose::operator()(const Tensor &data, const onnx_kernels::Shape &perm
       output.name.clear();
       return output;
     }
+    EXT_THROW_INVALID("kernel::Transpose: reordering requires element access on device '",
+                      core::symbolic::DeviceName(data.device()), "'.");
   }
 
   const size_t output_n_bytes = PackedByteSize(data.data_type, data.element_count());
-  Tensor output = (rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, output_n_bytes)
+  Tensor output = (rt ? rt->MakeHostOutputTensor(0, data.data_type, out_shape, output_n_bytes)
                       : MakeOutputTensor(data.data_type, out_shape, output_n_bytes, nullptr));
   (*this)(data, perm, output);
   return output;

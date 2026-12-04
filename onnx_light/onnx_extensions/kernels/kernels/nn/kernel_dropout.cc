@@ -57,10 +57,10 @@ std::pair<Tensor, Tensor> Dropout::operator()(const Tensor &data, float ratio, b
   ValidateInput(data, ratio);
 
   const size_t mask_n_bytes = static_cast<std::size_t>(data.element_count());
-  Tensor mask =
-      rt ? rt->MakeOutputTensor(1, static_cast<int32_t>(DataType::BOOL), data.shape, mask_n_bytes)
-         : MakeOutputTensor(static_cast<int32_t>(DataType::BOOL), data.shape, mask_n_bytes,
-                            nullptr);
+  Tensor mask = rt && data.is_device_resident()
+                    ? rt->MakeOutputTensor(1, DataType::BOOL, data.shape, mask_n_bytes)
+                : rt ? rt->MakeHostOutputTensor(1, DataType::BOOL, data.shape, mask_n_bytes)
+                     : MakeOutputTensor(DataType::BOOL, data.shape, mask_n_bytes, nullptr);
 
   Tensor output = (*this)(data, ratio, training_mode, mask, seed, rt);
   return {std::move(output), std::move(mask)};
@@ -93,7 +93,7 @@ Tensor Dropout::operator()(const Tensor &data, float ratio, bool training_mode, 
   }
 
   const size_t output_n_bytes = data.size_bytes();
-  Tensor output = rt ? rt->MakeOutputTensor(0, data.data_type, data.shape, output_n_bytes)
+  Tensor output = rt ? rt->MakeHostOutputTensor(0, data.data_type, data.shape, output_n_bytes)
                      : MakeOutputTensor(data.data_type, data.shape, output_n_bytes, nullptr);
   const uint32_t engine_seed =
       (seed == kNoSeed) ? kDefaultDropoutSeed : static_cast<uint32_t>(seed);
@@ -149,12 +149,17 @@ void Dropout::Run(RuntimeContext &rt) {
   const int64_t seed =
       GetAttributeIntOrDefault(node, "seed", onnx_kernels::kernel::Dropout::kNoSeed);
 
-  if (node.output_size() == 1 && data.is_device_resident() && (!training_mode || ratio == 0.0f)) {
+  if (data.is_device_resident()) {
     ValidateInput(data, ratio);
-    Tensor output = data.BorrowView();
-    output.name.clear();
-    SetOutput(node, 0, std::move(output), rt);
-    return;
+    EXT_ENFORCE_INVALID(!training_mode || ratio == 0.0f,
+                        "kernel::Dropout: training requires element access on device '",
+                        core::symbolic::DeviceName(data.device()), "'.");
+    if (node.output_size() == 1 || node.output(1).empty()) {
+      Tensor output = data.BorrowView();
+      output.name.clear();
+      SetOutput(node, 0, std::move(output), rt);
+      return;
+    }
   }
 
   onnx_kernels::kernel::Dropout k(rt.kernel_ctx());
@@ -163,8 +168,9 @@ void Dropout::Run(RuntimeContext &rt) {
     SetOutput(node, 0, std::move(out.first), rt);
     SetOutput(node, 1, std::move(out.second), rt);
   } else {
-    Tensor mask = rt.MakeTemporaryTensor(static_cast<int32_t>(DataType::BOOL), data.shape,
-                                         static_cast<std::size_t>(data.element_count()));
+    Tensor mask =
+        MakeOutputTensor(DataType::BOOL, data.shape, static_cast<std::size_t>(data.element_count()),
+                         rt.execution_allocator());
     SetOutput(node, 0, k(data, ratio, training_mode, mask, seed, &rt), rt);
   }
 }

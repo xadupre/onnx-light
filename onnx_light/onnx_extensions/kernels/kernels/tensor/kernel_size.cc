@@ -15,7 +15,7 @@ Tensor Size::operator()(const Tensor &data, RuntimeContext *rt) const {
   if (rt == nullptr) {
     return Tensor::FromInt64("", {}, {n}, ctx_.allocator);
   }
-  Tensor out = rt->MakeOutputTensor(0, DataType::INT64, {}, sizeof(int64_t));
+  Tensor out = rt->MakeHostOutputTensor(0, DataType::INT64, {}, sizeof(int64_t));
   out.AsInt64()[0] = n;
   return out;
 }

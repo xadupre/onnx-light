@@ -720,7 +720,16 @@ void RuntimeSession::ResolveKernelValueSlots(RuntimeContext &rt) {
 
 size_t RuntimeSession::prepared_bytes() const noexcept { return value_store_->prepared_bytes(); }
 
+void RuntimeSession::CheckKernelDevice(symbolic::Device device) const {
+  EXT_ENFORCE_INVALID(
+      !kernels_initialized_ || kernel_device_ == device ||
+          symbolic::DeviceKeySuffix(kernel_device_) == symbolic::DeviceKeySuffix(device),
+      "RuntimeSession: kernels were prepared for device '", symbolic::DeviceName(kernel_device_),
+      "', not '", symbolic::DeviceName(device), "'.");
+}
+
 void RuntimeSession::DeclarePreparations(RuntimeContext &rt) {
+  CheckKernelDevice(rt.device());
   if (preparation_failure_)
     std::rethrow_exception(preparation_failure_);
   if (rt.value_store_owner() != value_store_)
@@ -1014,6 +1023,7 @@ void RuntimeSession::VerifyDeclaredShape(const std::string &name, const RuntimeC
 }
 
 void RuntimeSession::Run(RuntimeContext &rt) {
+  CheckKernelDevice(rt.device());
   rt.BindExecutionPlan(plan_);
   const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
   if (resolve_value_slots) {

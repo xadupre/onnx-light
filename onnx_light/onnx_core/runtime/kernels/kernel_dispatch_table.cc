@@ -65,6 +65,11 @@ std::unordered_map<std::string, NodeKernelFn> &MutableKernelDispatchTable() {
   return table;
 }
 
+std::unordered_map<std::string, NodeKernelFn> &DeviceAgnosticKernelTable() {
+  static std::unordered_map<std::string, NodeKernelFn> table;
+  return table;
+}
+
 // Returns the mutable ``SequenceMap`` output-packing callback singleton.
 SequenceMapPackFn &MutableSequenceMapPackFn() {
   static SequenceMapPackFn fn;
@@ -91,6 +96,27 @@ std::string CustomKernelKey(const std::string &domain, const std::string &op_typ
 
 const std::unordered_map<std::string, NodeKernelFn> &KernelDispatchTable() {
   return MutableKernelDispatchTable();
+}
+
+bool RegisterDeviceAgnosticKernelFn(const std::string &domain, const std::string &op_type,
+                                    NodeKernelFn fn) {
+  return DeviceAgnosticKernelTable()
+      .try_emplace(DispatchKey(domain, op_type), std::move(fn))
+      .second;
+}
+
+const NodeKernelFn *FindKernelFn(const std::string &key, symbolic::Device device) {
+  const auto &table = KernelDispatchTable();
+  const auto it = table.find(key + symbolic::DeviceKeySuffix(device));
+  if (it != table.end())
+    return &it->second;
+  if (symbolic::IsGPU(device)) {
+    const auto &agnostic = DeviceAgnosticKernelTable();
+    const auto found = agnostic.find(key);
+    if (found != agnostic.end())
+      return &found->second;
+  }
+  return nullptr;
 }
 
 bool RegisterKernelFn(const std::string &domain, const std::string &op_type,

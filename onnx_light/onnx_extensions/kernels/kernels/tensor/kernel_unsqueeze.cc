@@ -63,7 +63,7 @@ Tensor Unsqueeze::operator()(const Tensor &data, const onnx_kernels::Shape &axes
     output.name.clear();
     return output;
   }
-  Tensor output = (rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, data.size_bytes())
+  Tensor output = (rt ? rt->MakeHostOutputTensor(0, data.data_type, out_shape, data.size_bytes())
                       : MakeOutputTensor(data.data_type, out_shape, data.size_bytes(), nullptr));
   output.name.clear();
   if (data.data_type == static_cast<int32_t>(DataType::STRING)) {

@@ -299,7 +299,8 @@ void RuntimeContext::RecordEvent(RuntimeEvent event) {
 RuntimeContext::RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions options,
                                std::shared_ptr<KernelUsageState> kernel_usage,
                                std::shared_ptr<EventState> events)
-    : device_arena_(std::move(options.device_arena)), kernel_ctx_(std::move(kernel_ctx)),
+    : device_arena_(std::move(options.device_arena)),
+      allow_host_tensors_(options.allow_host_tensors), kernel_ctx_(std::move(kernel_ctx)),
       kernel_usage_(std::move(kernel_usage)), events_(std::move(events)),
       events_enabled_(options.events_enabled), verbose_(options.verbose),
       cpu_executor_(options.cpu_executor), release_intermediates_(options.release_intermediates),
@@ -387,7 +388,7 @@ void RuntimeContext::ValidateTensorDevice(const Tensor &tensor) const {
     EXT_ENFORCE_INVALID(tensor.device() == device_,
                         "RuntimeContext: tensor storage is on a different execution device.");
   } else {
-    EXT_ENFORCE_INVALID(!device_arena_,
+    EXT_ENFORCE_INVALID(!device_arena_ || allow_host_tensors_,
                         "RuntimeContext: host tensors require an explicit device transfer.");
   }
 }
@@ -765,6 +766,7 @@ RuntimeContext RuntimeContext::MakeSubgraphContext(const std::string &attr_name)
                            .device = device_,
                            .cpu_executor = cpu_executor_,
                            .device_arena = device_arena_,
+                           .allow_host_tensors = allow_host_tensors_,
                        },
                        kernel_usage_, events_);
   child.execution_arena_owner_ = execution_arena_owner_;
@@ -839,6 +841,7 @@ RuntimeContext RuntimeContext::MakeFunctionContext() const {
                            .device = device_,
                            .cpu_executor = cpu_executor_,
                            .device_arena = device_arena_,
+                           .allow_host_tensors = allow_host_tensors_,
                        },
                        kernel_usage_, events_);
   child.execution_arena_owner_ = execution_arena_owner_;
@@ -864,6 +867,7 @@ RuntimeContext RuntimeContext::MakeIsolatedContext() const {
                                      .device = device_,
                                      .cpu_executor = cpu_executor_,
                                      .device_arena = device_arena_,
+                                     .allow_host_tensors = allow_host_tensors_,
                                  });
   isolated.events_ = std::make_shared<EventState>();
   return isolated;

@@ -68,7 +68,7 @@ Tensor Squeeze::operator()(const Tensor &data, const onnx_kernels::Shape &axes,
   }
   const std::size_t n_bytes =
       data.data_type == static_cast<int32_t>(DataType::STRING) ? 0 : data.size_bytes();
-  Tensor output = rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, n_bytes)
+  Tensor output = rt ? rt->MakeHostOutputTensor(0, data.data_type, out_shape, n_bytes)
                      : MakeOutputTensor(data.data_type, out_shape, n_bytes, nullptr);
   if (data.data_type == static_cast<int32_t>(DataType::STRING)) {
     output.string_data.resize(static_cast<std::size_t>(data.element_count()));

@@ -34,6 +34,11 @@ Tensor SequenceAt::operator()(const Sequence &input_sequence, const Tensor &posi
   EXT_ENFORCE_INVALID(idx >= 0 && idx < n, "kernel::SequenceAt: position ", std::to_string(idx),
                       " is out of range for sequence of length ", std::to_string(n), ".");
   const Tensor &input = input_sequence.values[static_cast<std::size_t>(idx)];
+  if (input.is_device_resident()) {
+    Tensor output = input.BorrowView();
+    output.name.clear();
+    return output;
+  }
   const std::size_t n_bytes =
       input.data_type == static_cast<int32_t>(DataType::STRING) ? 0 : input.size_bytes();
   Tensor output = rt ? rt->MakeOutputTensor(0, input.data_type, input.shape, n_bytes)

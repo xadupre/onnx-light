@@ -5,6 +5,7 @@
 #include "onnx_extensions/kernels/kernels/sequence/include_sequence_kernels.h"
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
+#include "onnx_extensions/kernels/kernel_run_helpers.h"
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -43,7 +44,8 @@ Sequence SequenceErase::operator()(const Sequence &input_sequence, const Tensor 
   out_values.reserve(static_cast<std::size_t>(n - 1));
   for (int64_t i = 0; i < n; ++i) {
     if (i != idx) {
-      out_values.push_back(input_sequence.values[static_cast<std::size_t>(i)]);
+      out_values.push_back(
+          CopyTensorPreservingDeviceStorage(input_sequence.values[static_cast<std::size_t>(i)]));
     }
   }
   return Sequence(input_sequence.name, input_sequence.elem_type, std::move(out_values));

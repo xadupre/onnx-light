@@ -5,6 +5,7 @@
 #include "onnx_extensions/kernels/kernels/sequence/include_sequence_kernels.h"
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
+#include "onnx_extensions/kernels/kernel_run_helpers.h"
 #include <cstdint>
 #include <string>
 
@@ -43,8 +44,8 @@ Sequence SequenceInsert::operator()(const Sequence &input_sequence, const Tensor
                         std::to_string(n), ".");
   }
 
-  Tensors out_values = input_sequence.values;
-  out_values.insert(out_values.begin() + idx, tensor);
+  Tensors out_values = CopySequencePreservingDeviceStorage(input_sequence).values;
+  out_values.insert(out_values.begin() + idx, CopyTensorPreservingDeviceStorage(tensor));
   return Sequence(input_sequence.name, elem_type, std::move(out_values));
 }
 

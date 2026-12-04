@@ -2713,7 +2713,9 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       "``allocate_block(nbytes)``, returning a dense CUDA DLPack object of at least "
       "``nbytes`` bytes on the arena device. Implement ``copy_block(destination, source, "
       "nbytes)``, copying the first ``nbytes`` bytes between two objects returned by "
-      "``allocate_block``, only if device tensors must be copied. The arena reuses the smallest "
+      "``allocate_block``, only if device tensors must be copied. Implement "
+      "``fill_block(destination, value, nbytes)`` if device tensors must be filled. "
+      "The arena reuses the smallest "
       "retained block that fits and only "
       "calls ``allocate_block`` when none does; released tensors return their block to the "
       "arena. Pass it to :class:`RuntimeContext` as ``device_arena``.")
@@ -2736,6 +2738,11 @@ void AddOnnxPyRuntime(nb::module_ &m) {
            "Copies ``nbytes`` bytes between two blocks returned by :meth:`allocate_block`. "
            "Optionally implemented by subclasses and called by the arena only when a device "
            "tensor is copied. The default implementation raises :class:`ValueError`.")
+      .def("fill_block", &PythonDeviceArena::fill_block, nb::arg("destination"), nb::arg("value"),
+           nb::arg("nbytes"),
+           "Fills ``nbytes`` bytes of a block returned by :meth:`allocate_block` with ``value``. "
+           "Optionally implemented by subclasses and called by the arena when a device tensor is "
+           "filled. The default implementation raises :class:`ValueError`.")
       .def_prop_ro(
           "device",
           [](const PythonDeviceArena &arena) { return core::symbolic::DeviceName(arena.device()); },

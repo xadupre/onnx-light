@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -55,7 +56,13 @@ onnx_kernels::Shape ComputeUnsqueezedShape(const Tensor &data, const onnx_kernel
 
 Tensor Unsqueeze::operator()(const Tensor &data, const onnx_kernels::Shape &axes,
                              RuntimeContext *rt) const {
-  const onnx_kernels::Shape out_shape = ComputeUnsqueezedShape(data, axes);
+  onnx_kernels::Shape out_shape = ComputeUnsqueezedShape(data, axes);
+  if (data.is_device_resident()) {
+    Tensor output = data.BorrowView();
+    output.shape = std::move(out_shape);
+    output.name.clear();
+    return output;
+  }
   Tensor output = (rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, data.size_bytes())
                       : MakeOutputTensor(data.data_type, out_shape, data.size_bytes(), nullptr));
   output.name.clear();

@@ -6,6 +6,7 @@
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include "onnx_extensions/kernels/kernel_run_helpers.h"
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
@@ -13,6 +14,13 @@
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
 Tensor Optional::operator()(const Tensor &input, RuntimeContext *rt) const {
+  if (input.is_device_resident()) {
+    EXT_ENFORCE_INVALID(input.data_type != 0,
+                        "kernel::Optional: input element type must be a defined DataType.");
+    Tensor output = input.BorrowView();
+    output.name.clear();
+    return output;
+  }
   const size_t out_n_bytes = input.size_bytes();
   Tensor out = (rt ? rt->MakeOutputTensor(0, input.data_type, input.shape, out_n_bytes)
                    : MakeOutputTensor(input.data_type, input.shape, out_n_bytes, nullptr));
@@ -47,7 +55,7 @@ void Optional::Run(RuntimeContext &rt) {
     // output. The Optional kernel itself has no sequence overload
     // because the runtime ``Sequence`` already models the value, so
     // we copy the input sequence into the output slot directly.
-    SetOutputSequence(node, 0, rt.GetSequence(input_name), rt);
+    SetOutputSequence(node, 0, CopySequencePreservingDeviceStorage(rt.GetSequence(input_name)), rt);
   } else {
     const Tensor &input = GetInput(node, 0, rt);
     onnx_kernels::kernel::Optional k(rt.kernel_ctx());

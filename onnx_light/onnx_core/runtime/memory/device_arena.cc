@@ -99,6 +99,15 @@ std::shared_ptr<DeviceStorage> DeviceArena::Allocate(size_t bytes) {
   return storage;
 }
 
+void DeviceArena::Fill(DeviceStorage &storage, uint8_t value, size_t bytes) {
+  const auto *owned = dynamic_cast<const Storage *>(&storage);
+  EXT_ENFORCE_INVALID(owned != nullptr && owned->arena() == this && bytes <= owned->size_bytes(),
+                      "DeviceArena::Fill: the storage is not owned by this arena or the fill "
+                      "size exceeds it.");
+  if (bytes != 0)
+    FillBlock(*owned->block(), value, bytes);
+}
+
 std::shared_ptr<DeviceStorage> DeviceArena::Clone(const DeviceStorage &source) {
   const auto *owned = dynamic_cast<const Storage *>(&source);
   EXT_ENFORCE_INVALID(owned != nullptr && owned->arena() == this,
@@ -112,6 +121,11 @@ std::shared_ptr<DeviceStorage> DeviceArena::Clone(const DeviceStorage &source) {
 void DeviceArena::CopyBlock(DeviceBlock &, const DeviceBlock &, size_t) {
   throw std::invalid_argument(
       "DeviceArena::CopyBlock is not implemented by this arena, its tensors cannot be copied.");
+}
+
+void DeviceArena::FillBlock(DeviceBlock &, uint8_t, size_t) {
+  throw std::invalid_argument(
+      "DeviceArena::FillBlock is not implemented by this arena, its tensors cannot be filled.");
 }
 
 void DeviceArena::Release(FreeList slot, CapacityIndex::node_type index, size_t bytes,

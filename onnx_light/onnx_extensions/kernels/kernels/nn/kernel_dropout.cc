@@ -75,6 +75,23 @@ Tensor Dropout::operator()(const Tensor &data, float ratio, bool training_mode, 
   EXT_ENFORCE_INVALID(mask.size_bytes() == static_cast<std::size_t>(data.element_count()),
                       "kernel::Dropout: mask buffer must have one byte per input element.");
 
+  if (data.is_device_resident() && (!training_mode || ratio == 0.0f)) {
+    if (data.element_count() > 0) {
+      if (mask.is_device_resident()) {
+        core::runtime::DeviceArena *arena = mask.device_storage()->arena();
+        EXT_ENFORCE_INVALID(arena != nullptr,
+                            "kernel::Dropout: device mask storage must be owned by a DeviceArena.");
+        arena->Fill(*mask.device_storage(), static_cast<uint8_t>(1), mask.size_bytes());
+      } else {
+        uint8_t *mask_data = mask.AsBool();
+        std::fill(mask_data, mask_data + data.element_count(), static_cast<uint8_t>(1));
+      }
+    }
+    Tensor output = data.BorrowView();
+    output.name.clear();
+    return output;
+  }
+
   const size_t output_n_bytes = data.size_bytes();
   Tensor output = rt ? rt->MakeOutputTensor(0, data.data_type, data.shape, output_n_bytes)
                      : MakeOutputTensor(data.data_type, data.shape, output_n_bytes, nullptr);
@@ -131,6 +148,14 @@ void Dropout::Run(RuntimeContext &rt) {
 
   const int64_t seed =
       GetAttributeIntOrDefault(node, "seed", onnx_kernels::kernel::Dropout::kNoSeed);
+
+  if (node.output_size() == 1 && data.is_device_resident() && (!training_mode || ratio == 0.0f)) {
+    ValidateInput(data, ratio);
+    Tensor output = data.BorrowView();
+    output.name.clear();
+    SetOutput(node, 0, std::move(output), rt);
+    return;
+  }
 
   onnx_kernels::kernel::Dropout k(rt.kernel_ctx());
   if (node.output_size() == 2) {

@@ -6,6 +6,7 @@
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include "onnx_extensions/kernels/kernel_run_helpers.h"
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
@@ -86,7 +87,6 @@ void SequenceConstruct::operator()(const Tensors &inputs, Tensor &output) const 
 
 Sequence SequenceConstruct::AsSequence(const Tensors &inputs) const {
   Sequence out;
-  out.values = inputs;
   if (inputs.empty()) {
     out.elem_type = 0;
     return out;
@@ -100,6 +100,10 @@ Sequence SequenceConstruct::AsSequence(const Tensors &inputs) const {
         inputs[i].data_type == expected_dtype,
         "kernel::SequenceConstruct::AsSequence: all inputs must share the same data_type.");
   }
+  out.values.reserve(inputs.size());
+  for (const Tensor &input : inputs) {
+    out.values.push_back(CopyTensorPreservingDeviceStorage(input));
+  }
   out.elem_type = expected_dtype;
   return out;
 }
@@ -111,7 +115,7 @@ void SequenceConstruct::Run(RuntimeContext &rt) {
   Tensors inputs;
   inputs.reserve(node.input_size());
   for (int i = 0; i < node.input_size(); ++i) {
-    inputs.push_back(GetInput(node, i, rt));
+    inputs.push_back(CopyTensorPreservingDeviceStorage(GetInput(node, i, rt)));
   }
   onnx_kernels::kernel::SequenceConstruct k(rt.kernel_ctx());
   SetOutputSequence(node, 0, k.AsSequence(inputs), rt);

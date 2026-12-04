@@ -596,7 +596,7 @@ public:
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
 
-  /// Returns the 2-D output tensor. ``axis`` follows ONNX semantics.
+  /// Returns the 2-D output tensor, sharing device storage. ``axis`` follows ONNX semantics.
   Tensor operator()(const Tensor &input, int64_t axis = 1, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &input, int64_t axis, Tensor &output) const;
 
@@ -610,6 +610,7 @@ public:
 /// ``Dropout`` takes an input tensor ``data`` and optional scalar ``ratio`` /
 /// ``training_mode`` controls. In inference mode (``training_mode=false``),
 /// ``output`` is a copy of ``data`` and ``mask`` (when requested) is all ones.
+/// A device-resident input shares storage with the inference output.
 /// In training mode, each element is kept with probability ``1-ratio`` and
 /// scaled by ``1/(1-ratio)``.
 ///

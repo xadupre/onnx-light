@@ -105,6 +105,7 @@ public:
   explicit Cast(const KernelContext &ctx);
   static void RegisterTuningSchemas();
   void Run(RuntimeContext &rt) override;
+  /// Shares device storage when the input and output types match.
   Tensor operator()(const Tensor &x, int32_t to, RuntimeContext *rt = nullptr) const;
   Tensor operator()(const Tensor &x, int32_t to, bool saturate, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &x, int32_t to, Tensor &output) const;
@@ -127,6 +128,7 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:BitCast";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
+  /// Shares device storage after validating the type bit widths.
   Tensor operator()(const Tensor &x, int32_t to, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &x, int32_t to, Tensor &output) const;
 
@@ -305,6 +307,7 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:Expand";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
+  /// Shares device storage when broadcasting does not duplicate elements.
   Tensor operator()(const Tensor &input, const Tensor &shape, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &input, const Tensor &shape, Tensor &output) const;
 
@@ -325,6 +328,7 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:Reshape";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
+  /// Shares device storage after validating the requested shape.
   Tensor operator()(const Tensor &data, const Tensor &shape, int64_t allowzero = 0,
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const Tensor &shape, int64_t allowzero, Tensor &output) const;
@@ -456,6 +460,7 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:Squeeze";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
+  /// Shares device storage after validating the axes.
   Tensor operator()(const Tensor &data, const onnx_kernels::Shape &axes,
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const onnx_kernels::Shape &axes, Tensor &output) const;
@@ -471,6 +476,7 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:Unsqueeze";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
+  /// Shares the input storage when ``data`` is device-resident.
   Tensor operator()(const Tensor &data, const onnx_kernels::Shape &axes,
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const onnx_kernels::Shape &axes, Tensor &output) const;
@@ -492,6 +498,7 @@ public:
   /// Registers the portable parallel tuning schema.
   static void RegisterTuningSchemas();
   void Run(RuntimeContext &rt) override;
+  /// Shares device storage when the permutation preserves element order.
   Tensor operator()(const Tensor &data, const onnx_kernels::Shape &perm,
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const onnx_kernels::Shape &perm, Tensor &output) const;
@@ -635,6 +642,7 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:Identity";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
+  /// Shares device storage.
   Tensor operator()(const Tensor &input, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &input, Tensor &output) const;
 

@@ -484,6 +484,11 @@ Tensor Cast::operator()(const Tensor &x, int32_t to, bool saturate, RuntimeConte
       "INT16, UINT16, UINT32, BOOL, STRING, FLOAT16, BFLOAT16, FLOAT8E4M3FN, FLOAT8E4M3FNUZ, "
       "FLOAT8E5M2, FLOAT8E5M2FNUZ, FLOAT8E8M0, FLOAT4E2M1, FLOAT6E2M3, FLOAT6E3M2, "
       "INT4, UINT4, INT2, UINT2, COMPLEX64, COMPLEX128).");
+  if (x.is_device_resident() && x.data_type == to) {
+    Tensor out = x.BorrowView();
+    out.name.clear();
+    return out;
+  }
   if (static_cast<DataType>(to) == DataType::STRING) {
     // ``STRING`` elements live in ``string_data`` rather than the raw byte
     // buffer, so the allocator-backed buffer carries zero bytes; routing it

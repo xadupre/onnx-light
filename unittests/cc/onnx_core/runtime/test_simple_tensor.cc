@@ -1132,6 +1132,7 @@ public:
   /// Overrides the capacity of the next backend block when nonzero.
   size_t next_block_size = 0;
   bool return_null_block = false;
+  size_t fill_calls = 0;
 
 protected:
   std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
@@ -1144,6 +1145,10 @@ protected:
   void CopyBlock(core::runtime::DeviceBlock &destination, const core::runtime::DeviceBlock &source,
                  size_t bytes) override {
     std::memcpy(destination.data(), source.data(), bytes);
+  }
+  void FillBlock(core::runtime::DeviceBlock &destination, uint8_t value, size_t bytes) override {
+    std::memset(destination.data(), value, bytes);
+    ++fill_calls;
   }
 };
 
@@ -1286,6 +1291,38 @@ TEST(DeviceArena, RejectsCopiesWithoutCopyBlock) {
   EXPECT_THROW(tensor.ToOwned(), std::invalid_argument);
   EXPECT_EQ(Tensor{tensor.BorrowView()}.device_data(), tensor.device_data());
   EXPECT_EQ(arena->allocated_count(), 1u);
+}
+
+TEST(DeviceArena, ValidatesFillStorageAndSizeAndSkipsZeroByteFills) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  auto storage = arena->Allocate(4);
+  arena->Fill(*storage, 0x2a, 2);
+  EXPECT_EQ(arena->fill_calls, 1u);
+  auto *data = static_cast<const uint8_t *>(storage->data());
+  EXPECT_EQ(data[0], 0x2a);
+  EXPECT_EQ(data[1], 0x2a);
+  EXPECT_EQ(data[2], 17);
+  EXPECT_THROW(arena->Fill(*storage, 0, 5), std::invalid_argument);
+  EXPECT_EQ(data[0], 0x2a);
+
+  TestDeviceStorage external_storage(4);
+  EXPECT_THROW(arena->Fill(external_storage, 0, 1), std::invalid_argument);
+  EXPECT_THROW(arena->Fill(external_storage, 0, 0), std::invalid_argument);
+
+  auto other_arena = std::make_shared<TestDeviceArena>();
+  auto foreign_storage = other_arena->Allocate(4);
+  EXPECT_THROW(arena->Fill(*foreign_storage, 0, 1), std::invalid_argument);
+  EXPECT_THROW(arena->Fill(*foreign_storage, 0, 0), std::invalid_argument);
+  EXPECT_EQ(arena->fill_calls, 1u);
+  EXPECT_EQ(other_arena->fill_calls, 0u);
+
+  auto no_fill_arena = std::make_shared<NoCopyDeviceArena>();
+  auto no_fill_storage = no_fill_arena->Allocate(4);
+  EXPECT_NO_THROW(no_fill_arena->Fill(*no_fill_storage, 0, 0));
+  EXPECT_THROW(no_fill_arena->Fill(*no_fill_storage, 0, 1), std::invalid_argument);
+  auto empty_storage = no_fill_arena->Allocate(0);
+  EXPECT_EQ(empty_storage->data(), nullptr);
+  EXPECT_NO_THROW(no_fill_arena->Fill(*empty_storage, 0, 0));
 }
 
 TEST(DeviceArena, ReusesBestFittingRetainedBlocks) {

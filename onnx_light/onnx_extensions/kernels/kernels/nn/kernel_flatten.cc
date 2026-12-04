@@ -23,14 +23,9 @@ onnx_kernels::Shape ComputeFlattenOutputShape(const onnx_kernels::Shape &in_shap
   }
   EXT_ENFORCE_INVALID(resolved_axis >= 0 && resolved_axis <= rank,
                       "kernel::Flatten: 'axis' must be in [-r, r] where r is the input rank.");
-  int64_t outer = 1;
-  for (int64_t i = 0; i < resolved_axis; ++i) {
-    outer *= in_shape[static_cast<size_t>(i)];
-  }
-  int64_t inner = 1;
-  for (int64_t i = resolved_axis; i < rank; ++i) {
-    inner *= in_shape[static_cast<size_t>(i)];
-  }
+  const int64_t outer = in_shape.product(0, static_cast<size_t>(resolved_axis), "Flatten outer");
+  const int64_t inner =
+      in_shape.product(static_cast<size_t>(resolved_axis), in_shape.size(), "Flatten inner");
   return {outer, inner};
 }
 
@@ -38,6 +33,12 @@ onnx_kernels::Shape ComputeFlattenOutputShape(const onnx_kernels::Shape &in_shap
 
 Tensor Flatten::operator()(const Tensor &input, int64_t axis, RuntimeContext *rt) const {
   const onnx_kernels::Shape out_shape = ComputeFlattenOutputShape(input.shape, axis);
+  if (input.is_device_resident()) {
+    Tensor output = input.BorrowView();
+    output.shape = out_shape;
+    output.name.clear();
+    return output;
+  }
   const size_t output_n_bytes = PackedByteSize(input.data_type, input.element_count());
   Tensor output = rt ? rt->MakeOutputTensor(0, input.data_type, out_shape, output_n_bytes)
                      : MakeOutputTensor(input.data_type, out_shape, output_n_bytes, nullptr);

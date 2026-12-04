@@ -8,9 +8,11 @@ import tarfile
 from collections import deque
 from typing import TYPE_CHECKING
 
-from . import helper
+import onnx_light.onnx.helper as oh
+
 from . import checker as _checker_mod
 from . import load, save
+from .external_data_helper import load_external_data_for_model
 
 if TYPE_CHECKING:
     from . import FunctionProto, ModelProto, NodeProto, TensorProto, ValueInfoProto
@@ -157,7 +159,7 @@ class Extractor:
         local_functions: list[FunctionProto],
     ) -> ModelProto:
         name = "Extracted from {" + str(self.graph.name) + "}"
-        graph = helper.make_graph(
+        graph = oh.make_graph(
             nodes, name, inputs, outputs, initializer=initializer, value_info=value_info
         )
         meta = {
@@ -166,7 +168,7 @@ class Extractor:
             "producer_name": "onnx_light.utils.extract_model",
             "functions": local_functions,
         }
-        return helper.make_model(graph, **meta)
+        return oh.make_model(graph, **meta)
 
     def extract_model(self, input_names: list[str], output_names: list[str]) -> ModelProto:
         """Extracts a sub-model defined by *input_names* and *output_names*.
@@ -201,7 +203,8 @@ def extract_model(
 
     Args:
         input_path: The path to original ONNX model.
-        output_path: The path to save the extracted ONNX model.
+        output_path: The path to save the extracted ONNX model. Must not refer to the
+            same file as ``input_path``.
         input_names: The names of the input tensors that to be extracted.
         output_names: The names of the output tensors that to be extracted.
         check_model: Whether to run model checker on the original model and the extracted model.
@@ -212,6 +215,8 @@ def extract_model(
         raise ValueError(f"Invalid input model path: {input_path}")
     if not output_path:
         raise ValueError("Output model path shall not be empty!")
+    if os.path.exists(output_path) and os.path.samefile(input_path, output_path):
+        raise ValueError(f"Output model path shall not refer to the input model: {output_path}")
     if not input_names:
         raise ValueError("Input tensor names shall not be empty!")
     if not output_names:
@@ -227,7 +232,13 @@ def extract_model(
             "infer_shapes is not yet supported in onnx_light.utils.extract_model."
         )
 
+    if check_model:
+        # Check the original tensor metadata before loading can replace inline data.
+        _checker_mod.check_model(str(input_path), check_external_data_files=False)
+
     model = load(str(input_path))
+    # Inline weights from the source directory so the output does not depend on its sidecars.
+    load_external_data_for_model(model, os.path.dirname(os.path.abspath(input_path)))
 
     if check_model:
         _checker_mod.check_model(model)
@@ -235,10 +246,10 @@ def extract_model(
     e = Extractor(model)
     extracted = e.extract_model(input_names, output_names)
 
-    save(extracted, str(output_path))
-
     if check_model:
         _checker_mod.check_model(extracted)
+
+    save(extracted, str(output_path))
 
 
 def _tar_members_filter(tar: tarfile.TarFile, base: str | os.PathLike) -> list[tarfile.TarInfo]:

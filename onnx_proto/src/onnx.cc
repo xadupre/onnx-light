@@ -979,8 +979,12 @@ void TensorProto::LoadExternalData(const std::string &base_dir) {
       location = entry.ref_value();
     } else if (key == "offset") {
       offset = ParseInt64Fast(entry.ref_value());
+      EXT_ENFORCE(offset >= 0, "TensorProto::LoadExternalData offset must be non-negative, name='",
+                  ref_name(), "'.");
     } else if (key == "length" || key == "size") {
       length = ParseInt64Fast(entry.ref_value());
+      EXT_ENFORCE(length >= 0, "TensorProto::LoadExternalData length must be non-negative, name='",
+                  ref_name(), "'.");
     }
   }
   EXT_ENFORCE(!location.empty(),
@@ -1032,19 +1036,21 @@ void TensorProto::LoadExternalData(const std::string &base_dir) {
   const auto file = utils::detail::OpenExternalDataFile(
       utils::detail::external_path_to_utf8(std::filesystem::path(base_dir)),
       utils::detail::external_path_to_utf8(loc_normal));
-  const int64_t effective_offset = offset > 0 ? offset : 0;
+  const int64_t file_end = utils::detail::ExternalDataFileSize(*file);
+  EXT_ENFORCE(file_end >= offset, "TensorProto::LoadExternalData offset ", offset,
+              " is past end of file '", data_path.string(), "' (size=", file_end, ").");
+  const int64_t available = file_end - offset;
   if (length < 0) {
-    const int64_t file_end = utils::detail::ExternalDataFileSize(*file);
-    EXT_ENFORCE(file_end >= effective_offset, "TensorProto::LoadExternalData offset ",
-                effective_offset, " is past end of file '", data_path.string(),
-                "' (size=", file_end, ").");
-    length = file_end - effective_offset;
+    length = available;
   }
-  EXT_ENFORCE(length >= 0, "TensorProto::LoadExternalData negative length=", length, " for '",
+  EXT_ENFORCE(length <= available, "TensorProto::LoadExternalData length ", length,
+              " exceeds available data (", available, " bytes) in '", data_path.string(), "'.");
+  EXT_ENFORCE(static_cast<uint64_t>(length) <= std::numeric_limits<size_t>::max(),
+              "TensorProto::LoadExternalData length exceeds addressable memory for '",
               data_path.string(), "'.");
   ref_raw_data().resize(static_cast<size_t>(length));
   if (length > 0) {
-    utils::detail::ReadExternalDataFile(*file, ref_raw_data().data(), length, effective_offset);
+    utils::detail::ReadExternalDataFile(*file, ref_raw_data().data(), length, offset);
   }
 }
 int64_t TensorProto::ContentHash(bool include_content) const {

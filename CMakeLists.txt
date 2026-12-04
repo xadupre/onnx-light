@@ -937,9 +937,11 @@ if(ONNX_LIGHT_BUILD_TESTS)
   include(GoogleTest)
 
   # gtest
-  add_executable(test_onnx_light ${ONNX_CPP_TEST_SOURCES})
+  add_executable(test_onnx_light ${ONNX_CPP_TEST_SOURCES}
+      "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_shape_inference.cc")
   target_include_directories(test_onnx_light PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light"
+    "${CMAKE_CURRENT_SOURCE_DIR}/fuzz"
     "${ROOT_INCLUDE_PATH}"
     "${ONNX_PROTO_PATH}"
     "${ONNX_COMMON_PATH}"

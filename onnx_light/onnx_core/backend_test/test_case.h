@@ -445,6 +445,22 @@ std::vector<TestCase> CollectTestCases(const std::string &op_type = "", bool inc
                                        TestMode mode = TestMode::TEST,
                                        bool generate_benchmark_expected_outputs = false);
 
+/// Dimensions of the fused, shape-only Qwen3-like backend model.
+struct Qwen3ModelOptions {
+  int num_hidden_layers = 4;
+  int64_t hidden_size = 1024;
+  int64_t intermediate_size = 3072;
+  int64_t num_attention_heads = 16;
+  int64_t num_key_value_heads = 8;
+  int64_t head_dim = 128;
+  int64_t vocab_size = 32000;
+};
+
+/// Returns a fused Qwen3-like model with synthetic, metadata-only weights.
+/// Dimensions must be positive, head_dim must be even, and the number of
+/// attention heads must be divisible by the number of key/value heads.
+ModelProto MakeQwen3LikeModel(const Qwen3ModelOptions &options = {});
+
 /**
  * Collects C++-implemented backend test node cases whose
  * :attr:`TestCase::name` matches a regular expression. Uses

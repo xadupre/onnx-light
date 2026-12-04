@@ -18,6 +18,49 @@ except ImportError as exc:  # pragma: no cover - exercised only in reduced build
 from ..onnx_lib.backend.test.case import collect_test_case, get_test_case, make_test_class  # type: ignore # noqa: F401
 
 
+def make_qwen3_like_model(
+    num_hidden_layers: int = 4,
+    hidden_size: int = 1024,
+    intermediate_size: int = 3072,
+    num_attention_heads: int = 16,
+    num_key_value_heads: int = 8,
+    head_dim: int = 128,
+    vocab_size: int = 32000,
+):
+    """Returns a fused Qwen3-like ONNX model for shape analysis.
+
+    The weights are synthetic external references without tensor data, so the
+    model cannot be executed until the weights are materialized. This produces
+    the fused backend test architecture, not an exact Qwen3 export.
+
+    Args:
+        num_hidden_layers: Number of transformer layers.
+        hidden_size: Residual stream width.
+        intermediate_size: MLP intermediate width.
+        num_attention_heads: Number of query heads.
+        num_key_value_heads: Number of key/value heads; must divide query heads.
+        head_dim: Width of each attention head; must be even.
+        vocab_size: Vocabulary size.
+
+    Returns:
+        A ModelProto with symbolic batch and sequence dimensions.
+
+    Raises:
+        ValueError: If a dimension is non-positive, incompatible, or overflows.
+    """
+    from ..onnx_py._onnxpybackend import backend_test as _C
+
+    return _C.make_qwen3_like_model(
+        num_hidden_layers,
+        hidden_size,
+        intermediate_size,
+        num_attention_heads,
+        num_key_value_heads,
+        head_dim,
+        vocab_size,
+    )
+
+
 def collect_test_cases_by_name(
     pattern: Union[str, Pattern[str]],
     include_big: bool = False,

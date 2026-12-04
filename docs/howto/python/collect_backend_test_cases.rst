@@ -69,6 +69,24 @@ substring match; anchor it with ``^...$`` for a full match.
     for tc in cases:
         print(tc.name)
 
+Generate a configurable Qwen3-like model
+----------------------------------------
+
+:func:`onnx_light.onnx.backend.make_qwen3_like_model` constructs the fused
+Qwen3-like shape-inference model with configurable layer count and dimensions:
+
+.. code-block:: python
+
+    from onnx_light.onnx import save
+    from onnx_light.onnx.backend import make_qwen3_like_model
+
+    model = make_qwen3_like_model(num_hidden_layers=28, vocab_size=151936)
+    save(model, "qwen3-like.onnx")
+
+The default dimensions match the existing four-layer fused case. The weights
+are synthetic external references, not executable weight data; this is a
+Qwen3-like test architecture, not an exact export of a pretrained model.
+
 Release materialized cases
 --------------------------
 

@@ -11,6 +11,7 @@
 #include "onnx_proto/onnx_helper.h"
 
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -365,12 +366,27 @@ void AddQwenPersistentCases(std::vector<TestCase> &registry, const ModelProto &s
 //     output_0                FP16[batch_size, sequence_length, 32000]
 //     present_paged_cache_N   PagedCache
 // ---------------------------------------------------------------------------
-void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registry,
-                                                  TestMode /*mode*/) {
+static void BuildQwen3Cases(std::vector<TestCase> &registry,
+                            const core::backend_test::Qwen3ModelOptions &options, bool fused_only) {
+  const bool default_options =
+      options.num_hidden_layers == 4 && options.hidden_size == 1024 &&
+      options.intermediate_size == 3072 && options.num_attention_heads == 16 &&
+      options.num_key_value_heads == 8 && options.head_dim == 128 && options.vocab_size == 32000;
+  const int num_layers = options.num_hidden_layers;
+  const int64_t hidden = options.hidden_size;
+  const int64_t intermediate = options.intermediate_size;
+  const int64_t heads = options.num_attention_heads;
+  const int64_t kv_heads = options.num_key_value_heads;
+  const int64_t head_dim = options.head_dim;
+  const int64_t q_size = heads * head_dim;
+  const int64_t kv_size = kv_heads * head_dim;
+  const int64_t vocab = options.vocab_size;
   // Produce both the inlined and the fused model from a single switch: the only
   // structural differences are the ops used for RMSNorm / attention (and the
   // opset that provides them).
   for (bool fused : {false, true}) {
+    if (fused_only && !fused)
+      continue;
     const OpsetId opset = DefaultOpset(fused ? 23 : 21);
     const std::string name = fused ? "test_cc_shape_inference_big_qwen3_4_layers_like_fused"
                                    : "test_cc_shape_inference_big_qwen3_4_layers_like";
@@ -406,14 +422,14 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
       AddInitializer<int64_t>(*graph, "init7_s3_1_2_3__3", {INT64_C(3)},
                               {INT64_C(1), INT64_C(2), INT64_C(3)});
       AddInitializer<int64_t>(*graph, "init7_s4_0_0_16_128", {INT64_C(4)},
-                              {INT64_C(0), INT64_C(0), INT64_C(16), INT64_C(128)});
+                              {INT64_C(0), INT64_C(0), heads, head_dim});
       AddInitializer<int64_t>(*graph, "init7_s4_0_0_8_128", {INT64_C(4)},
-                              {INT64_C(0), INT64_C(0), INT64_C(8), INT64_C(128)});
+                              {INT64_C(0), INT64_C(0), kv_heads, head_dim});
       AddInitializer<int64_t>(*graph, "init7_s3_0_0_2048", {INT64_C(3)},
-                              {INT64_C(0), INT64_C(0), INT64_C(2048)});
+                              {INT64_C(0), INT64_C(0), q_size});
 
       // ---- Per-layer projection weight initializers ---------------------------
-      for (int layer = 0; layer < 4; ++layer) {
+      for (int layer = 0; layer < num_layers; ++layer) {
         const std::string weight_prefix = "p_model_layers_" + std::to_string(layer);
         const std::string q_proj = weight_prefix + "_self_attn_q_proj_weight::T10";
         const std::string k_proj = weight_prefix + "_self_attn_k_proj_weight::T10";
@@ -422,17 +438,17 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
         const std::string gate_proj = weight_prefix + "_mlp_gate_proj_weight::T10";
         const std::string up_proj = weight_prefix + "_mlp_up_proj_weight::T10";
         const std::string down_proj = weight_prefix + "_mlp_down_proj_weight::T10";
-        AddQwenWeight(*graph, q_proj.c_str(), {INT64_C(1024), INT64_C(2048)});
-        AddQwenWeight(*graph, k_proj.c_str(), {INT64_C(1024), INT64_C(1024)});
-        AddQwenWeight(*graph, v_proj.c_str(), {INT64_C(1024), INT64_C(1024)});
-        AddQwenWeight(*graph, o_proj.c_str(), {INT64_C(2048), INT64_C(1024)});
-        AddQwenWeight(*graph, gate_proj.c_str(), {INT64_C(1024), INT64_C(3072)});
-        AddQwenWeight(*graph, up_proj.c_str(), {INT64_C(1024), INT64_C(3072)});
-        AddQwenWeight(*graph, down_proj.c_str(), {INT64_C(3072), INT64_C(1024)});
+        AddQwenWeight(*graph, q_proj.c_str(), {hidden, q_size});
+        AddQwenWeight(*graph, k_proj.c_str(), {hidden, kv_size});
+        AddQwenWeight(*graph, v_proj.c_str(), {hidden, kv_size});
+        AddQwenWeight(*graph, o_proj.c_str(), {q_size, hidden});
+        AddQwenWeight(*graph, gate_proj.c_str(), {hidden, intermediate});
+        AddQwenWeight(*graph, up_proj.c_str(), {hidden, intermediate});
+        AddQwenWeight(*graph, down_proj.c_str(), {intermediate, hidden});
       }
 
-      AddQwenWeight(*graph, "p_lm_head_weight::T10", {INT64_C(1024), INT64_C(32000)});
-      AddInitializer<float>(
+      AddQwenWeight(*graph, "p_lm_head_weight::T10", {hidden, vocab});
+      auto &rope_weights = AddInitializer<float>(
           *graph, "to_322", {INT64_C(1), INT64_C(1), INT64_C(64)},
           {1.0f,           0.80566406f,    0.64941406f,    0.5234375f,     0.42163086f,
            0.33984375f,    0.27392578f,    0.22070312f,    0.17785645f,    0.14331055f,
@@ -447,25 +463,38 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
            2.0563602e-05f, 1.6570091e-05f, 1.335144e-05f,  1.0728836e-05f, 8.6426735e-06f,
            6.9737434e-06f, 5.6028366e-06f, 4.529953e-06f,  3.6358833e-06f, 2.9206276e-06f,
            2.3841858e-06f, 1.9073486e-06f, 1.5497208e-06f, 1.2516975e-06f});
+      if (head_dim != 128) {
+        rope_weights.ref_dims().back() = head_dim / 2;
+        rope_weights.clear_float_data();
+        rope_weights.set_data_location(TensorProto::EXTERNAL);
+        auto *location = rope_weights.add_external_data();
+        location->set_key("location");
+        location->set_value("#shape-inference-only");
+      }
 
       // ---- Per-layer norm weight initializers ---------------------------------
-      for (int layer = 0; layer < 4; ++layer) {
+      for (int layer = 0; layer < num_layers; ++layer) {
         const std::string norm_prefix = "model.layers." + std::to_string(layer);
         const std::string q_norm = norm_prefix + ".self_attn.q_norm.weight";
         const std::string k_norm = norm_prefix + ".self_attn.k_norm.weight";
         const std::string input_ln = norm_prefix + ".input_layernorm.weight";
         const std::string post_ln = norm_prefix + ".post_attention_layernorm.weight";
-        // All-same FP16 initializer (value=0x3C00).
-        AddInitializer<uint16_t>(*graph, q_norm.c_str(), {INT64_C(128)},
-                                 std::vector<uint16_t>(128u, static_cast<uint16_t>(15360u)));
-        AddInitializer<uint16_t>(*graph, k_norm.c_str(), {INT64_C(128)},
-                                 std::vector<uint16_t>(128u, static_cast<uint16_t>(15360u)));
-        AddQwenWeight(*graph, input_ln.c_str(), {INT64_C(1024)});
-        AddQwenWeight(*graph, post_ln.c_str(), {INT64_C(1024)});
+        if (head_dim == 128) {
+          // All-same FP16 initializer (value=0x3C00).
+          AddInitializer<uint16_t>(*graph, q_norm.c_str(), {head_dim},
+                                   std::vector<uint16_t>(128u, 15360u));
+          AddInitializer<uint16_t>(*graph, k_norm.c_str(), {head_dim},
+                                   std::vector<uint16_t>(128u, 15360u));
+        } else {
+          AddQwenWeight(*graph, q_norm.c_str(), {head_dim});
+          AddQwenWeight(*graph, k_norm.c_str(), {head_dim});
+        }
+        AddQwenWeight(*graph, input_ln.c_str(), {hidden});
+        AddQwenWeight(*graph, post_ln.c_str(), {hidden});
       }
 
-      AddQwenWeight(*graph, "model.norm.weight", {INT64_C(1024)});
-      AddQwenWeight(*graph, "lm_head.weight", {INT64_C(32000), INT64_C(1024)});
+      AddQwenWeight(*graph, "model.norm.weight", {hidden});
+      AddQwenWeight(*graph, "lm_head.weight", {vocab, hidden});
 
       // ---- RoPE tables + causal mask (shared across the transformer layers) ----
       // This section is identical to the inlined case: it derives the RoPE
@@ -483,8 +512,10 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
         AddAttribute<int64_t>(n, "start", INT64_C(2));
       }
       {
-        NodeProto &n = AddNode(*graph, "Shape", {"past_key_values_value_2"},
-                               {"past_key_values_value_2::Shape:1"});
+        NodeProto &n =
+            AddNode(*graph, "Shape",
+                    {num_layers >= 3 ? "past_key_values_value_2" : "past_key_values_value_0"},
+                    {"past_key_values_value_2::Shape:1"});
         AddAttribute<int64_t>(n, "end", INT64_C(1));
         AddAttribute<int64_t>(n, "start", INT64_C(0));
       }
@@ -580,7 +611,7 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
       // RoPE-rotated Q/K and per-head Q/K RMSNormalization, post-attention
       // RMSNormalization and a SwiGLU MLP.
       std::string layer_input = "embedding";
-      for (int layer = 0; layer < 4; ++layer) {
+      for (int layer = 0; layer < num_layers; ++layer) {
         const std::string li = std::to_string(layer);
         const std::string weight_prefix = "p_model_layers_" + li; // projection weight prefix
         const std::string norm_prefix = "model.layers." + li;     // norm weight prefix
@@ -974,27 +1005,27 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
                       {DimSpec("batch_size"), DimSpec("sequence_length")});
       AppendValueInfo(*graph->add_input(), "attention_mask", DataType::INT64,
                       {DimSpec("batch_size"), DimSpec("past_sequence_length+sequence_length")});
-      for (int layer = 0; layer < 4; ++layer) {
+      for (int layer = 0; layer < num_layers; ++layer) {
         const std::string li = std::to_string(layer);
         AppendValueInfo(*graph->add_input(), "past_key_values_key_" + li, DataType::FLOAT16,
-                        {DimSpec("batch_size"), DimSpec(INT64_C(8)),
-                         DimSpec("past_sequence_length"), DimSpec(INT64_C(128))});
+                        {DimSpec("batch_size"), DimSpec(kv_heads), DimSpec("past_sequence_length"),
+                         DimSpec(head_dim)});
         AppendValueInfo(*graph->add_input(), "past_key_values_value_" + li, DataType::FLOAT16,
-                        {DimSpec("batch_size"), DimSpec(INT64_C(8)),
-                         DimSpec("past_sequence_length"), DimSpec(INT64_C(128))});
+                        {DimSpec("batch_size"), DimSpec(kv_heads), DimSpec("past_sequence_length"),
+                         DimSpec(head_dim)});
       }
 
       // ---- Graph outputs ------------------------------------------------------
       AppendValueInfo(*graph->add_output(), "output_0", DataType::FLOAT16,
-                      {DimSpec("batch_size"), DimSpec("sequence_length"), DimSpec(INT64_C(32000))});
-      for (int layer = 0; layer < 4; ++layer) {
+                      {DimSpec("batch_size"), DimSpec("sequence_length"), DimSpec(vocab)});
+      for (int layer = 0; layer < num_layers; ++layer) {
         const std::string li = std::to_string(layer);
         AppendValueInfo(*graph->add_output(), "present_key_values_key_" + li, DataType::FLOAT16,
-                        {DimSpec("batch_size"), DimSpec(INT64_C(8)),
-                         DimSpec("past_sequence_length+sequence_length"), DimSpec(INT64_C(128))});
+                        {DimSpec("batch_size"), DimSpec(kv_heads),
+                         DimSpec("past_sequence_length+sequence_length"), DimSpec(head_dim)});
         AppendValueInfo(*graph->add_output(), "present_key_values_value_" + li, DataType::FLOAT16,
-                        {DimSpec("batch_size"), DimSpec(INT64_C(8)),
-                         DimSpec("past_sequence_length+sequence_length"), DimSpec(INT64_C(128))});
+                        {DimSpec("batch_size"), DimSpec(kv_heads),
+                         DimSpec("past_sequence_length+sequence_length"), DimSpec(head_dim)});
       }
 
       // Expected reuse for the fused graph, indexed by node in construction
@@ -1008,9 +1039,14 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
           121, 123, 124, 125, 126, 127, 128, 130, 132, 133, 134, 136, 138, 139, 140, 141, 142,
           143, 145, 149, 151, 153, 156, 157, 158, 160, 161, 162, 163, 164, 165, 167, 169, 170,
           171, 173, 175, 176, 177, 178, 179, 180, 182, 186, 188, 190, 191};
-      for (int index : inplace_nodes) {
-        graph->mutable_node(index)->add_metadata(core::compute::kInPlaceReuseMetadataKey,
-                                                 "0:0:equal");
+      if (default_options) {
+        for (int index : inplace_nodes) {
+          graph->mutable_node(index)->add_metadata(core::compute::kInPlaceReuseMetadataKey,
+                                                   "0:0:equal");
+        }
+      } else {
+        graph->clear_value_info();
+        graph->set_name("qwen3_like_fused");
       }
     } else {
       // ---- Constant-node initializers ----------------------------------------
@@ -2212,10 +2248,46 @@ void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registr
       core::compute::WriteConstantInfoToMetadata(model);
     }
 
-    if (fused)
+    if (fused && !fused_only)
       AddQwenPersistentCases(registry, model);
     registry.emplace_back(std::move(tc));
   }
 }
 
+void RegisterQwen3_4LayersLikeShapeInferenceCases(std::vector<TestCase> &registry,
+                                                  TestMode /*mode*/) {
+  BuildQwen3Cases(registry, {}, false);
+}
+
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_backend_test
+
+namespace ONNX_LIGHT_NAMESPACE::core::backend_test {
+
+ModelProto MakeQwen3LikeModel(const Qwen3ModelOptions &options) {
+  EXT_ENFORCE_INVALID(options.num_hidden_layers > 0 && options.hidden_size > 0 &&
+                          options.intermediate_size > 0 && options.num_attention_heads > 0 &&
+                          options.num_key_value_heads > 0 && options.head_dim > 0 &&
+                          options.vocab_size > 0,
+                      "Qwen3 dimensions and number of layers must be positive.");
+  EXT_ENFORCE_INVALID(options.head_dim % 2 == 0,
+                      "Qwen3 head_dim must be even for rotary embeddings.");
+  EXT_ENFORCE_INVALID(options.num_attention_heads % options.num_key_value_heads == 0,
+                      "Qwen3 attention heads must be divisible by key/value heads.");
+  const int64_t limit = std::numeric_limits<int64_t>::max();
+  EXT_ENFORCE_INVALID(options.num_attention_heads <= limit / options.head_dim &&
+                          options.num_key_value_heads <= limit / options.head_dim,
+                      "Qwen3 attention dimensions overflow int64.");
+  const int64_t q_size = options.num_attention_heads * options.head_dim;
+  const int64_t kv_size = options.num_key_value_heads * options.head_dim;
+  const int64_t max_weight_elements = limit / 2;
+  EXT_ENFORCE_INVALID(options.hidden_size <= max_weight_elements / q_size &&
+                          options.hidden_size <= max_weight_elements / kv_size &&
+                          options.hidden_size <= max_weight_elements / options.intermediate_size &&
+                          options.hidden_size <= max_weight_elements / options.vocab_size,
+                      "Qwen3 weight size in bytes overflows int64.");
+  std::vector<TestCase> cases;
+  onnx_backend_test::BuildQwen3Cases(cases, options, true);
+  return std::move(cases.front().take_materialized().model);
+}
+
+} // namespace ONNX_LIGHT_NAMESPACE::core::backend_test

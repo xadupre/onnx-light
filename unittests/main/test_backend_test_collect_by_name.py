@@ -52,6 +52,70 @@ class TestCollectTestCasesByName(ExtTestCase):
             [tc.name for tc in with_big], ["test_cc_shape_inference_big_qwen3_4_layers_like"]
         )
 
+    def test_qwen3_model_defaults_match_registered_case(self):
+        case = bt.collect_test_cases_by_name(
+            "^test_cc_shape_inference_big_qwen3_4_layers_like_fused$", include_big=True
+        )[0]
+        self.assertEqual(
+            bt.make_qwen3_like_model().SerializeToString(), case.model.SerializeToString()
+        )
+
+    def test_qwen3_model_custom_dimensions(self):
+        from onnx_light.onnx.checker import check_model
+        from onnx_light.onnx_core.shape_inference import infer_shapes_model
+        from onnx_light.onnx_proto.verify import verify_model
+
+        for layers in (1, 2, 4, 28):
+            with self.subTest(layers=layers):
+                model = bt.make_qwen3_like_model(
+                    num_hidden_layers=layers,
+                    hidden_size=40,
+                    intermediate_size=80,
+                    num_attention_heads=6,
+                    num_key_value_heads=2,
+                    head_dim=8,
+                    vocab_size=120,
+                )
+                graph = model.graph
+                self.assertEqual(sum(n.op_type == "Attention" for n in graph.node), layers)
+                self.assertEqual(len(graph.input), 2 + 2 * layers)
+                self.assertEqual(len(graph.output), 1 + 2 * layers)
+                weights = {t.name: list(t.dims) for t in graph.initializer}
+                last = layers - 1
+                self.assertEqual(
+                    weights[f"p_model_layers_{last}_self_attn_q_proj_weight::T10"], [40, 48]
+                )
+                self.assertEqual(
+                    weights[f"p_model_layers_{last}_self_attn_k_proj_weight::T10"], [40, 16]
+                )
+                self.assertEqual(
+                    weights[f"p_model_layers_{last}_mlp_down_proj_weight::T10"], [80, 40]
+                )
+                self.assertEqual(weights["lm_head.weight"], [120, 40])
+                self.assertEqual(weights["to_322"], [1, 1, 4])
+                verify_model(model)
+                check_model(model)
+                infer_shapes_model(model)
+                verify_model(model)
+                values = {v.name: v for v in graph.value_info}
+                dims = values[f"layer_{last}_q_4d"].type.tensor_type.shape.dim
+                self.assertEqual([dims[-2].dim_value, dims[-1].dim_value], [6, 8])
+                dims = graph.output[-1].type.tensor_type.shape.dim
+                self.assertEqual([dims[1].dim_value, dims[3].dim_value], [2, 8])
+                self.assertEqual(graph.output[0].type.tensor_type.shape.dim[-1].dim_value, 120)
+
+    def test_qwen3_model_invalid_dimensions(self):
+        for options in (
+            {"num_hidden_layers": 0},
+            {"hidden_size": -1},
+            {"head_dim": 3},
+            {"num_attention_heads": 5, "num_key_value_heads": 2},
+            {"head_dim": 1 << 62, "num_attention_heads": 4},
+            {"hidden_size": 1 << 62},
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                bt.make_qwen3_like_model(**options)
+
     def test_collect_test_case_accepts_mode_test(self):
         # ``mode`` is consumed by the C++ ``collect_test_cases`` binding, which
         # returns cases lazily (models and data sets are only materialized when

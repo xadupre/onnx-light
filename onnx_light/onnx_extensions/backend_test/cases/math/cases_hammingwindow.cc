@@ -89,6 +89,35 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
     }
   }
 
+  for (const bool custom : {false, true}) {
+    NodeProto node;
+    node.set_op_type("HammingWindow");
+    node.add_input("x");
+    node.add_output("y");
+    if (custom) {
+      auto *alpha = node.add_attribute();
+      alpha->set_name("alpha");
+      alpha->set_type(AttributeProto::FLOAT);
+      alpha->set_f(0.75f);
+      auto *beta = node.add_attribute();
+      beta->set_name("beta");
+      beta->set_type(AttributeProto::FLOAT);
+      beta->set_f(0.25f);
+    }
+    Expect(registry, std::move(node),
+           custom ? "test_cc_hammingwindow_29_custom" : "test_cc_hammingwindow_29_default",
+           {DefaultOpset(29)}, [custom]() -> IoData {
+             const float alpha = custom ? 0.75f : 0.54f;
+             const float beta = custom ? 0.25f : 0.46f;
+             const float first =
+                 static_cast<float>(static_cast<double>(alpha) - static_cast<double>(beta));
+             const float middle =
+                 static_cast<float>(static_cast<double>(alpha) + static_cast<double>(beta));
+             return IoData{{Tensor::FromInt32("", {}, {4})},
+                           {Tensor::FromFloat("", {4}, {first, alpha, middle, alpha})}};
+           });
+  }
+
   // Default periodic variant.
   {
     NodeProto node;

@@ -204,7 +204,7 @@ TEST(OnnxOpMathRegistrationTest, ReturnsSchemasWithoutShapeInference) {
   const std::vector<core::schema::LightOpSchema> mean_schemas =
       onnx_op::math::GetAllOnnxOpMathSchemasWithHistory("Mean");
 
-  EXPECT_EQ(schemas.size(), 191u);
+  EXPECT_EQ(schemas.size(), 192u);
 
   // Neg has three versioned schemas (v1, v6, v13).
   ASSERT_EQ(neg_schemas.size(), 3u);
@@ -747,6 +747,14 @@ TEST(OnnxOpMathRegistrationTest, ReturnsSchemasWithoutShapeInference) {
                                                    core::schema::TensorType::kInt64}));
   EXPECT_EQ(hamming_window_v17->type_constraints()[1].allowed_type_strs,
             core::schema::AllNumericTypesIr4());
+
+  const auto *hamming_window_v29 = FindByVersion(hamming_window_schemas, 29);
+  ASSERT_NE(hamming_window_v29, nullptr);
+  ASSERT_EQ(hamming_window_v29->attributes().size(), 4u);
+  EXPECT_EQ(hamming_window_v29->attributes()[2].name, "alpha");
+  EXPECT_EQ(hamming_window_v29->attributes()[3].name, "beta");
+  EXPECT_DOUBLE_EQ(std::get<double>(hamming_window_v29->attributes()[2].default_value), 0.54);
+  EXPECT_DOUBLE_EQ(std::get<double>(hamming_window_v29->attributes()[3].default_value), 0.46);
 
   // MatMul
   EXPECT_EQ(matmul_v1->inputs().size(), 2u);

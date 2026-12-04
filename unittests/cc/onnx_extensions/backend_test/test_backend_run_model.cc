@@ -462,6 +462,36 @@ TEST(BackendRunModel, Float4CastCasesExcludeNaN) {
   }
 }
 
+TEST(BackendRunModel, HammingWindow29BackendCases) {
+  RegisterAllOnnxOperatorSchemas();
+  const auto *schema = OpSchemaRegistry::Schema("HammingWindow", 29, ONNX_DOMAIN);
+  ASSERT_NE(schema, nullptr);
+  const auto *function = schema->GetFunction(29);
+  ASSERT_NE(function, nullptr);
+  size_t checked = 0;
+  for (auto &tc : CollectTestCases("HammingWindow")) {
+    if (tc.name != "test_cc_hammingwindow_29_default" &&
+        tc.name != "test_cc_hammingwindow_29_custom")
+      continue;
+    SCOPED_TRACE(tc.name);
+    const auto &data = tc.data_sets()[0];
+    RuntimeContext rt;
+    rt.Set(data.inputs[0].name, data.inputs[0]);
+    ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt));
+    ExpectBackendCaseTensorEqual(rt.Get(data.outputs[0].name), data.outputs[0], tc);
+    ModelProto expanded = tc.model();
+    const NodeProto node = expanded.graph().node(0);
+    expanded.mutable_graph()->clear_node();
+    FunctionExpandHelper(node, *function, *expanded.mutable_graph());
+    RuntimeContext function_rt;
+    function_rt.Set(data.inputs[0].name, data.inputs[0]);
+    ASSERT_NO_THROW(RunModelViaSession(expanded, function_rt));
+    ExpectBackendCaseTensorEqual(function_rt.Get(data.outputs[0].name), data.outputs[0], tc);
+    ++checked;
+  }
+  EXPECT_EQ(checked, 2u);
+}
+
 TEST(BackendRunModel, WindowSmallTypesRemainFinite) {
   for (const std::string op : {"HannWindow", "HammingWindow"}) {
     size_t checked = 0;

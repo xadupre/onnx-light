@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_lib/checker.h"
+#include "onnx_lib/defs/operator_sets.h"
 #include "onnx_lib/version_converter/convert.h"
 #include "onnx_manipulations/parser.h"
 
@@ -19,6 +20,45 @@ namespace {
 auto ParseModel(ModelProto &model, int opset, const std::string &graph) {
   return OnnxParser::Parse(model, "<ir_version: 8, opset_import: [\"\" : " + std::to_string(opset) +
                                       "]>\ng " + graph);
+}
+
+TEST(onnx_version_converter_downgrade, HammingWindowCoefficientsRoundTrip) {
+  ModelProto model;
+  const auto status =
+      ParseModel(model, 28, "(int32 size) => (float[4] y) { y = HammingWindow(size) }");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  const auto upgraded = version_conversion::ConvertVersion(model, 29);
+  ASSERT_EQ(upgraded.graph().node(0).attribute_size(), 2);
+  EXPECT_NO_THROW(checker::check_model(upgraded));
+  const auto restored = version_conversion::ConvertVersion(upgraded, 28);
+  EXPECT_EQ(restored.graph().node(0).attribute_size(), 0);
+  EXPECT_NO_THROW(checker::check_model(restored));
+
+  ModelProto modern;
+  const auto modern_status =
+      ParseModel(modern, 29, "(int32 size) => (float[4] y) { y = HammingWindow(size) }");
+  ASSERT_TRUE(modern_status.IsOK()) << modern_status.ErrorMessage();
+  EXPECT_THROW(version_conversion::ConvertVersion(modern, 28), assert_error);
+  auto *alpha = modern.mutable_graph()->mutable_node(0)->add_attribute();
+  alpha->set_name("alpha");
+  alpha->set_type(AttributeProto::FLOAT);
+  alpha->set_f(static_cast<float>(25.0 / 46.0));
+  EXPECT_THROW(version_conversion::ConvertVersion(modern, 28), assert_error);
+}
+
+TEST(onnx_version_converter_downgrade, HammingWindowSchemaVersions) {
+  RegisterOnnxOperatorSetSchema(0, false);
+  const auto *old = OpSchemaRegistry::Schema("HammingWindow", 28, ONNX_DOMAIN);
+  const auto *current = OpSchemaRegistry::Schema("HammingWindow", 29, ONNX_DOMAIN);
+  ASSERT_NE(old, nullptr);
+  ASSERT_NE(current, nullptr);
+  EXPECT_EQ(old->SinceVersion(), 17);
+  EXPECT_EQ(old->attributes().count("alpha"), 0u);
+  EXPECT_EQ(current->SinceVersion(), 29);
+  EXPECT_FLOAT_EQ(current->attributes().at("alpha").default_value.f(), 0.54f);
+  EXPECT_FLOAT_EQ(current->attributes().at("beta").default_value.f(), 0.46f);
+  ASSERT_TRUE(current->HasFunction());
+  ASSERT_NE(current->GetFunction(), nullptr);
 }
 
 TEST(onnx_version_converter_downgrade, ChecksWidenedTypes) {

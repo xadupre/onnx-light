@@ -2150,10 +2150,9 @@ static std::vector<AttributeParam> MakeCosineSumWindowAttributes() {
        "The default value is 1 = FLOAT. ",
        AttributeType::INT, /*required=*/false, static_cast<int64_t>(TensorProto::FLOAT)},
       {"periodic",
-       "If 1, returns a window to be used as periodic function. If 0, return a symmetric window. "
-       "When 'periodic' is specified, hann computes a window of length size + 1 and returns the "
-       "first size points. "
-       "The default value is 1. ",
+       "If 1, returns a periodic window of length size, equivalent to the first size elements "
+       "of a symmetric window of length size + 1. If 0, returns a symmetric window of length "
+       "size. The default value is 1.",
        AttributeType::INT, /*required=*/false, static_cast<int64_t>(1)},
   };
 }
@@ -2201,6 +2200,11 @@ std::vector<LightOpSchema> BuildHannWindowSchemas() {
 }
 
 std::vector<LightOpSchema> BuildHammingWindowSchemas() {
+  auto attributes29 = MakeCosineSumWindowAttributes();
+  attributes29.push_back(
+      {"alpha", "The constant coefficient. Default is 0.54.", AttributeType::FLOAT, false, 0.54});
+  attributes29.push_back(
+      {"beta", "The cosine coefficient. Default is 0.46.", AttributeType::FLOAT, false, 0.46});
   return std::vector<LightOpSchema>{
       LightOpSchema(
           "HammingWindow", kOnnxDomain, 17, MakeHammingWindowDoc(),
@@ -2218,6 +2222,20 @@ std::vector<LightOpSchema> BuildHammingWindowSchemas() {
               {"T2", AllNumericTypesIr4(), "Constrain output types to numeric tensors."},
           },
           MakeCosineSumWindowAttributes()),
+      LightOpSchema(
+          "HammingWindow", kOnnxDomain, 29, R"DOC(
+Generates a Hamming window of length N, with w[n] = alpha - beta * cos(2 * pi * n / D).
+D is N for a periodic window and N - 1 for a symmetric window. The default coefficients
+are 0.54 and 0.46; 25/46 and 21/46 reproduce HammingWindow-17.
+)DOC",
+          {{"size", "A scalar value indicating the length of the window.", "T1"}},
+          {{"output", "A Hamming window with length: size. The output has the shape: [size].",
+            "T2"}},
+          {{"T1",
+            {TensorType::kInt32, TensorType::kInt64},
+            "Constrain the input size to int32_t or int64_t."},
+           {"T2", AllNumericTypesIr4(), "Constrain output types to numeric tensors."}},
+          std::move(attributes29)),
   };
 }
 

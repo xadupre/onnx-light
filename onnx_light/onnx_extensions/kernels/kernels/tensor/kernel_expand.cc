@@ -115,10 +115,12 @@ Tensor Expand::operator()(const Tensor &input, const Tensor &shape, RuntimeConte
       output.name.clear();
       return output;
     }
+    EXT_THROW_INVALID("kernel::Expand: broadcasting requires element access on device '",
+                      core::symbolic::DeviceName(input.device()), "'.");
   }
   const ExpandLayout layout = ComputeExpandLayout(input, target);
   const size_t out_n_bytes = static_cast<std::size_t>(layout.total_elements) * layout.elem_size;
-  Tensor out = (rt ? rt->MakeOutputTensor(0, input.data_type, layout.out_shape, out_n_bytes)
+  Tensor out = (rt ? rt->MakeHostOutputTensor(0, input.data_type, layout.out_shape, out_n_bytes)
                    : MakeOutputTensor(input.data_type, layout.out_shape, out_n_bytes, nullptr));
   (*this)(input, shape, out);
   return out;

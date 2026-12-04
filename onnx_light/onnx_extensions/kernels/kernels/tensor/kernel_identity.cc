@@ -39,7 +39,7 @@ Tensor Identity::operator()(const Tensor &input, RuntimeContext *rt) const {
     return input.BorrowView();
   }
   Tensor output =
-      (rt ? rt->MakeOutputTensor(0, input.data_type, input.shape, input.size_bytes())
+      (rt ? rt->MakeHostOutputTensor(0, input.data_type, input.shape, input.size_bytes())
           : MakeOutputTensor(input.data_type, input.shape, input.size_bytes(), nullptr));
   output.name = input.name;
   if (input.data_type == static_cast<int32_t>(DataType::STRING)) {

@@ -428,12 +428,9 @@ struct RuntimeContextOptions {
   bool events_enabled = false;
   int verbose = 0;
   bool release_intermediates = false;
-  /// Logical device the graph is evaluated on. The built-in kernels support
-  /// :cpp:enumerator:`symbolic::Device::kUndefined` (the default) and
-  /// :cpp:enumerator:`symbolic::Device::kCPU`, which both select the plain
-  /// host dispatch entry. Any other device selects the device-qualified
-  /// kernel (see :cpp:func:`RegisterKernelFn`) and, when none is registered,
-  /// makes :cpp:func:`RunNode` fail with a diagnostic naming the device.
+  /// Logical device the graph is evaluated on. CPU and undefined select the
+  /// host dispatch entry. GPUs select an exact device entry or an explicitly
+  /// device-agnostic kernel; unsupported operators report the device.
   symbolic::Device device = symbolic::Device::kUndefined;
   /// Non-owning CPU executor installed when the context is constructed.
   /// The caller must keep its lease alive for the context lifetime.
@@ -442,6 +439,10 @@ struct RuntimeContextOptions {
   /// allocation of the context reuses its retained blocks. It must match
   /// device. No implicit host/device transfers are performed.
   std::shared_ptr<DeviceArena> device_arena = {};
+  /// Allows CPU control tensors and metadata outputs alongside arena-backed
+  /// GPU tensors. No implicit transfers are performed. Without an arena,
+  /// CPU tensors are already allowed.
+  bool allow_host_tensors = false;
 };
 
 /**
@@ -746,6 +747,14 @@ public:
   Tensor MakeOutputTensor(int slot, int32_t data_type, const Shape &shape, size_t n_bytes) {
     if (device_arena_)
       return MakeDeviceTensor(data_type, shape, n_bytes);
+    return MakeHostOutputTensor(slot, data_type, shape, n_bytes);
+  }
+
+  /// Allocates CPU metadata without using the device arena.
+  Tensor MakeHostOutputTensor(int slot, int32_t data_type, const Shape &shape, size_t n_bytes) {
+    EXT_ENFORCE_INVALID(!device_arena_ || allow_host_tensors_,
+                        "RuntimeContext: enable allow_host_tensors for CPU metadata on device '",
+                        symbolic::DeviceName(device_), "'.");
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
                                                                  AllocatorForOutput(slot));
   }
@@ -1185,6 +1194,7 @@ private:
   void ValidateMapDevices(const Map &map) const;
   void ValidateStoredValueDevices(const std::string &name) const;
   std::shared_ptr<DeviceArena> device_arena_;
+  bool allow_host_tensors_ = false;
   friend class RuntimeSession;
   friend void RunNode(const NodeProto &node, RuntimeContext &rt);
   size_t persistent_tensor_initial_capacity_ = 0;

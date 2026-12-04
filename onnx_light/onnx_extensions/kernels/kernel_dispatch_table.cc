@@ -478,6 +478,14 @@ void RegisterKernelFunctions() {
                                                     ::onnx_light::core::symbolic::Device::kCPU,
                                                     entry.second, /*overwrite=*/false);
     }
+    // SequenceMap is dispatched by the runtime; its body resolves on the same device.
+    for (const char *op :
+         {"Identity", "Reshape", "Flatten", "Squeeze", "Unsqueeze", "Dropout", "Cast", "BitCast",
+          "Expand", "Transpose", "SequenceConstruct", "SequenceAt", "SequenceInsert",
+          "SequenceErase", "Optional", "OptionalGetElement", "Shape", "Size"}) {
+      core::runtime::RegisterDeviceAgnosticKernelFn(
+          "", op, BuiltinKernelFunctions().at(std::string("ai.onnx:") + op));
+    }
     ::onnx_light::core::runtime::RegisterSequenceMapPackFn(
         [](RuntimeContext &rt, const Sequence &input_sequence,
            const std::vector<Tensors> &body_outputs_per_iter) {

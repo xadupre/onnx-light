@@ -2784,7 +2784,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           [](RuntimeContext *self, KernelContext kernel_ctx, bool events_enabled, int verbose,
              bool release_intermediates, RawBufferAllocator *allocator,
              RawBufferAllocator *io_allocator, std::optional<std::string> device,
-             std::shared_ptr<PythonDeviceArena> device_arena) {
+             std::shared_ptr<PythonDeviceArena> device_arena, bool allow_host_tensors) {
             auto resolved_device = core::symbolic::Device::kUndefined;
             if (device) {
               resolved_device = core::symbolic::DeviceFromName(*device);
@@ -2804,17 +2804,20 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                                           .release_intermediates = release_intermediates,
                                           .device = resolved_device,
                                           .device_arena = std::move(device_arena),
+                                          .allow_host_tensors = allow_host_tensors,
                                       });
           },
           nb::arg("kernel_ctx") = KernelContext{}, nb::kw_only(), nb::arg("events_enabled") = false,
           nb::arg("verbose") = 0, nb::arg("release_intermediates") = false,
           nb::arg("allocator").none() = nullptr, nb::arg("io_allocator").none() = nullptr,
           nb::arg("device").none() = nb::none(), nb::arg("device_arena").none() = nullptr,
-          nb::keep_alive<1, 6>(), nb::keep_alive<1, 7>(),
+          nb::arg("allow_host_tensors") = false, nb::keep_alive<1, 6>(), nb::keep_alive<1, 7>(),
           "Creates a runtime context. ``device`` selects device-qualified kernels, for example "
           "``\"GPU0\"``. ``device_arena``, a :class:`DeviceArena` for that GPU, keeps every "
           "tensor on the device: outputs and temporaries are allocated from the arena, which "
-          "reuses released blocks. Host tensors are then rejected rather than transferred.")
+          "reuses released blocks. Set ``allow_host_tensors=True`` to accept CPU control "
+          "tensors and CPU metadata outputs alongside device tensors. No implicit transfers "
+          "are performed.")
       .def_prop_ro(
           "device",
           [](const RuntimeContext &rt) { return core::symbolic::DeviceName(rt.device()); },

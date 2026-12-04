@@ -484,7 +484,10 @@ Tensor Cast::operator()(const Tensor &x, int32_t to, bool saturate, RuntimeConte
       "INT16, UINT16, UINT32, BOOL, STRING, FLOAT16, BFLOAT16, FLOAT8E4M3FN, FLOAT8E4M3FNUZ, "
       "FLOAT8E5M2, FLOAT8E5M2FNUZ, FLOAT8E8M0, FLOAT4E2M1, FLOAT6E2M3, FLOAT6E3M2, "
       "INT4, UINT4, INT2, UINT2, COMPLEX64, COMPLEX128).");
-  if (x.is_device_resident() && x.data_type == to) {
+  if (x.is_device_resident()) {
+    EXT_ENFORCE_INVALID(x.data_type == to,
+                        "kernel::Cast: conversion requires element access on device '",
+                        core::symbolic::DeviceName(x.device()), "'.");
     Tensor out = x.BorrowView();
     out.name.clear();
     return out;
@@ -494,7 +497,7 @@ Tensor Cast::operator()(const Tensor &x, int32_t to, bool saturate, RuntimeConte
     // buffer, so the allocator-backed buffer carries zero bytes; routing it
     // through ``MakeOutputTensor`` keeps the returned tensor allocator-backed
     // for consistency with the numeric path below.
-    Tensor out = (rt ? rt->MakeOutputTensor(0, to, x.shape, /*n_bytes=*/0)
+    Tensor out = (rt ? rt->MakeHostOutputTensor(0, to, x.shape, /*n_bytes=*/0)
                      : MakeOutputTensor(to, x.shape, /*n_bytes=*/0, nullptr));
     out.string_data.assign(static_cast<size_t>(x.element_count()), std::string());
     (*this)(x, to, saturate, out);
@@ -502,7 +505,7 @@ Tensor Cast::operator()(const Tensor &x, int32_t to, bool saturate, RuntimeConte
   }
   const size_t out_bytes = PackedByteSize(to, x.element_count());
   const size_t out_n_bytes = out_bytes;
-  Tensor out = (rt ? rt->MakeOutputTensor(0, to, x.shape, out_n_bytes)
+  Tensor out = (rt ? rt->MakeHostOutputTensor(0, to, x.shape, out_n_bytes)
                    : MakeOutputTensor(to, x.shape, out_n_bytes, nullptr));
   (*this)(x, to, saturate, out);
   return out;

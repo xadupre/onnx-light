@@ -41,7 +41,7 @@ Tensor SequenceAt::operator()(const Sequence &input_sequence, const Tensor &posi
   }
   const std::size_t n_bytes =
       input.data_type == static_cast<int32_t>(DataType::STRING) ? 0 : input.size_bytes();
-  Tensor output = rt ? rt->MakeOutputTensor(0, input.data_type, input.shape, n_bytes)
+  Tensor output = rt ? rt->MakeHostOutputTensor(0, input.data_type, input.shape, n_bytes)
                      : MakeOutputTensor(input.data_type, input.shape, n_bytes, nullptr);
   if (input.data_type == static_cast<int32_t>(DataType::STRING)) {
     output.string_data = input.string_data;

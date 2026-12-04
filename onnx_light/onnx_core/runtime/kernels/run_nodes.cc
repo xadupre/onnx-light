@@ -1474,7 +1474,7 @@ bool HasRegisteredNodeKernel(const NodeProto &node, symbolic::Device device,
   const std::string key = domain + ":" + node.op_type();
   const std::string device_key = key + symbolic::DeviceKeySuffix(device);
   return (context_kernels != nullptr && context_kernels->contains(device_key)) ||
-         GlobalCustomKernels().contains(key) || KernelDispatchTable().contains(device_key);
+         GlobalCustomKernels().contains(key) || FindKernelFn(key, device) != nullptr;
 }
 
 // Resolves how ``node`` must be dispatched, building and returning the
@@ -1565,41 +1565,28 @@ ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::s
     NodeKernelFn fn = gckit->second;
     return fn(node, rt, kernel_context);
   }
-  // A kernel's identity in :cpp:func:`KernelDispatchTable` is
-  // ``(domain, op_type, device)``. The default host devices
-  // (:cpp:enumerator:`symbolic::Device::kCPU` and
-  // :cpp:enumerator:`symbolic::Device::kUndefined`) keep the plain
-  // ``"<domain>:<op_type>"`` key; any other device appends
-  // ``":<device>"`` (see :cpp:func:`symbolic::DeviceKeySuffix`). Because the
-  // C++ reference runtime only ships CPU kernels, running on a non-CPU device
-  // finds no entry and fails below with a message naming the device rather
-  // than silently dispatching to the CPU kernel.
-  const auto &table = KernelDispatchTable();
-  auto it = table.find(key + device_suffix);
-  if (it == table.end()) {
-    const std::string fkey = FunctionLookupKey(domain, op_type, node.overload());
-    const FunctionMap *scopes[] = {model_functions, &rt.functions()};
-    for (const FunctionMap *scope : scopes) {
-      if (scope == nullptr)
-        continue;
-      auto fit = scope->find(fkey);
-      if (fit != scope->end()) {
-        return std::make_unique<ModelLocalFunctionKernel>(node, *fit->second, kernel_context,
-                                                          opset_imports, std::move(value_store),
-                                                          immutable_inputs, model_functions);
-      }
+  // Only explicitly registered device-agnostic factories may handle a GPU
+  // node without an exact device entry. Never look up the CPU entry for it.
+  if (const NodeKernelFn *factory = FindKernelFn(key, device)) {
+    NodeKernelFn fn = *factory;
+    return fn(node, rt, kernel_context);
+  }
+  const std::string fkey = FunctionLookupKey(domain, op_type, node.overload());
+  const FunctionMap *scopes[] = {model_functions, &rt.functions()};
+  for (const FunctionMap *scope : scopes) {
+    if (scope == nullptr)
+      continue;
+    auto fit = scope->find(fkey);
+    if (fit != scope->end()) {
+      return std::make_unique<ModelLocalFunctionKernel>(node, *fit->second, kernel_context,
+                                                        opset_imports, std::move(value_store),
+                                                        immutable_inputs, model_functions);
     }
   }
-  if (device_suffix.empty()) {
-    EXT_ENFORCE_INVALID(it != table.end(), "RunNode: unsupported op_type '", op_type,
-                        "' in domain '", domain, "'.");
-  } else {
-    EXT_ENFORCE_INVALID(it != table.end(), "RunNode: unsupported op_type '", op_type,
-                        "' in domain '", domain, "' on device '", symbolic::DeviceName(device),
-                        "'.");
-  }
-  NodeKernelFn fn = it->second;
-  return fn(node, rt, kernel_context);
+  if (device_suffix.empty())
+    EXT_THROW_INVALID("RunNode: unsupported op_type '", op_type, "' in domain '", domain, "'.");
+  EXT_THROW_INVALID("RunNode: unsupported op_type '", op_type, "' in domain '", domain,
+                    "' on device '", symbolic::DeviceName(device), "'.");
 }
 
 // Emits the ReferenceEvaluator verbose progress line for one dispatch.

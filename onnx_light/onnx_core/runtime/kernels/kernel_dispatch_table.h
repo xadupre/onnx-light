@@ -106,6 +106,14 @@ using SequenceMapPackFn =
  */
 const std::unordered_map<std::string, NodeKernelFn> &KernelDispatchTable();
 
+/// Registers a factory usable on any GPU without host access to device buffers.
+/// Registers independently of the CPU entry; exact device registrations take precedence.
+bool RegisterDeviceAgnosticKernelFn(const std::string &domain, const std::string &op_type,
+                                    NodeKernelFn fn);
+
+/// Finds the factory for a normalized dispatch key and execution device.
+const NodeKernelFn *FindKernelFn(const std::string &key, symbolic::Device device);
+
 /**
  * Registers (or replaces) the kernel factory for the identifier
  * (@p domain, @p op_type, @p device) in the shared

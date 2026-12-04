@@ -672,7 +672,8 @@ struct Tensor {
   /// Returns a pointer to the raw element bytes.
   /// Works for both owned (``data``) and borrowed (non-owning view) tensors.
   const uint8_t *bytes() const {
-    EXT_ENFORCE_INVALID(!device_storage_, "Tensor::bytes: device memory is not host-accessible.");
+    EXT_ENFORCE_INVALID(!device_storage_, "Tensor::bytes: memory on device '",
+                        symbolic::DeviceName(device()), "' is not host-accessible.");
     if (allocation_) {
       return allocation_.buffer()->data();
     }
@@ -685,8 +686,8 @@ struct Tensor {
   /// through the returned pointer when the tensor was created via
   /// :cpp:func:`Borrow` with an immutable backing buffer.
   uint8_t *mutable_bytes() {
-    EXT_ENFORCE_INVALID(!device_storage_,
-                        "Tensor::mutable_bytes: device memory is not host-accessible.");
+    EXT_ENFORCE_INVALID(!device_storage_, "Tensor::mutable_bytes: memory on device '",
+                        symbolic::DeviceName(device()), "' is not host-accessible.");
     if (allocation_) {
       return allocation_.buffer()->data();
     }

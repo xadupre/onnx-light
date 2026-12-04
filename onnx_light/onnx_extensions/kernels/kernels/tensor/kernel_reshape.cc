@@ -89,7 +89,7 @@ Tensor Reshape::operator()(const Tensor &data, const Tensor &shape, int64_t allo
   const int64_t element_count = out_shape.product(0, out_shape.size(), "Reshape output");
   const bool is_string = static_cast<DataType>(data.data_type) == DataType::STRING;
   const size_t out_n_bytes = is_string ? 0 : PackedByteSize(data.data_type, element_count);
-  Tensor out = (rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, out_n_bytes)
+  Tensor out = (rt ? rt->MakeHostOutputTensor(0, data.data_type, out_shape, out_n_bytes)
                    : MakeOutputTensor(data.data_type, out_shape, out_n_bytes, nullptr));
   (*this)(data, shape, allowzero, out);
   return out;

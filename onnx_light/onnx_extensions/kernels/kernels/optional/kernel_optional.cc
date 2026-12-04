@@ -22,7 +22,7 @@ Tensor Optional::operator()(const Tensor &input, RuntimeContext *rt) const {
     return output;
   }
   const size_t out_n_bytes = input.size_bytes();
-  Tensor out = (rt ? rt->MakeOutputTensor(0, input.data_type, input.shape, out_n_bytes)
+  Tensor out = (rt ? rt->MakeHostOutputTensor(0, input.data_type, input.shape, out_n_bytes)
                    : MakeOutputTensor(input.data_type, input.shape, out_n_bytes, nullptr));
   (*this)(input, out);
   return out;

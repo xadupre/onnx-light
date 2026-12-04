@@ -52,7 +52,7 @@ ONNX_API void convPoolShapeInference(InferenceContext &ctx, bool use_dilation,
     return;
   }
 
-  auto input_shape = ctx.getInputType(input1Idx)->tensor_type().shape();
+  auto input_shape = ctx.getInputTypeOrFail(input1Idx).tensor_type().shape();
   if (input_shape.dim_size() < 3) {
     fail_shape_inference("Input tensor must have at least 3 dimensions");
   }
@@ -85,7 +85,7 @@ ONNX_API void convPoolShapeInference(InferenceContext &ctx, bool use_dilation,
   } else if (require_kernel_shape) {
     fail_shape_inference("Attribute kernel_shape must be specified");
   } else {
-    auto second_input_shape = ctx.getInputType(input2Idx)->tensor_type().shape();
+    auto second_input_shape = ctx.getInputTypeOrFail(input2Idx).tensor_type().shape();
     for (int i = 2; i < second_input_shape.dim_size(); ++i) {
       if (!second_input_shape.dim(i).has_dim_value()) {
         return;
@@ -364,7 +364,7 @@ static void maxUnpoolShapeInference(InferenceContext &ctx) {
   if (!hasInputShape(ctx, 0)) {
     return; // If first input does not have shape, we cannot infer much.
   }
-  auto input_shape = ctx.getInputType(0)->tensor_type().shape();
+  auto input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
   if (input_shape.dim_size() < 2) {
     fail_shape_inference("Input tensor X must have at least 2 dimensions.");
   }
@@ -420,7 +420,7 @@ static void maxUnpoolShapeInference(InferenceContext &ctx) {
   auto *final_output_shape = ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape();
 
   *final_output_shape->add_dim() = input_shape.dim(0);
-  *final_output_shape->add_dim() = ctx.getInputType(1)->tensor_type().shape().dim(
+  *final_output_shape->add_dim() = ctx.getInputTypeOrFail(1).tensor_type().shape().dim(
       1); // channels should be the second dim of second input.
 
   int kernel_shape_size = static_cast<int>(kernel_shape.size());
@@ -950,7 +950,7 @@ ONNX_API void convTransposeShapeInference(InferenceContext &ctx) {
     fail_shape_inference("Attribute group must be > 0 for ConvTranspose. group=", group, ".");
   }
 
-  auto input_shape = ctx.getInputType(0)->tensor_type().shape();
+  auto input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
   if (input_shape.dim_size() < 2) {
     return; // Input tensor should have at least two dimensions.
   }
@@ -994,7 +994,7 @@ ONNX_API void convTransposeShapeInference(InferenceContext &ctx) {
       fail_shape_inference("Attribute kernel_shape has incorrect size");
     }
   } else {
-    auto second_input_shape = ctx.getInputType(1)->tensor_type().shape();
+    auto second_input_shape = ctx.getInputTypeOrFail(1).tensor_type().shape();
     for (int i = 2; i < second_input_shape.dim_size(); ++i) {
       if (!second_input_shape.dim(i).has_dim_value()) {
         return;
@@ -1080,7 +1080,7 @@ ONNX_API void convTransposeShapeInference(InferenceContext &ctx) {
   auto *final_output_shape = ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape();
 
   *final_output_shape->add_dim() = input_shape.dim(0);
-  *final_output_shape->add_dim() = ctx.getInputType(1)->tensor_type().shape().dim(1) *
+  *final_output_shape->add_dim() = ctx.getInputTypeOrFail(1).tensor_type().shape().dim(1) *
                                    group; // channels should be the second dim of second input
                                           // multiply group.
 
@@ -1299,7 +1299,7 @@ ONNX_API void globalPoolTypeShapeInference(InferenceContext &ctx) {
     return;
   }
 
-  auto input_shape = ctx.getInputType(0)->tensor_type().shape();
+  auto input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
   if (input_shape.dim_size() < 2) {
     return;
   }
@@ -1470,8 +1470,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           unifyInputDim(ctx, 3, 0, num_channels);
           unifyInputDim(ctx, 4, 0, num_channels);
 
-          if (ctx.getAttribute("training_mode") &&
-              static_cast<int>(ctx.getAttribute("training_mode")->i()) != 0) {
+          if (ctx.getAttribute("training_mode") && ctx.getAttribute("training_mode")->i() != 0) {
             if (ctx.getNumOutputs() != 3)
               fail_shape_inference("This number of op outputs should be 3 when Training_mode = "
                                    "True, but it is not.");
@@ -1794,7 +1793,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             auto max_last_axis = *greatest_hit + 1;
 
             TensorShapeProto output_shape;
-            auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+            auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
             auto dim_size = input_shape.dim_size();
             if (dim_size == 1) {
               output_shape.add_dim()->set_dim_value(max_last_axis);
@@ -1875,7 +1874,7 @@ static void col2imShapeInference(InferenceContext &ctx) {
     unifyDim(n_input_dims, strides.size());
   }
 
-  auto input_shape = ctx.getInputType(0)->tensor_type().shape();
+  auto input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
   if (input_shape.dim_size() != 3) {
     fail_shape_inference("input must have rank 3.");
   }
@@ -1908,7 +1907,7 @@ static void col2imShapeInference(InferenceContext &ctx) {
 
   // Dimensions N and C are always present
   Dim N, C;
-  if (ctx.getInputType(0)->tensor_type().shape().dim(0).has_dim_value()) {
+  if (ctx.getInputTypeOrFail(0).tensor_type().shape().dim(0).has_dim_value()) {
     N = input_shape.dim(0); // Otherwise, N is unknown.
   }
   *final_image_shape->add_dim() = N;
@@ -2332,7 +2331,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             return;
           }
           propagateShapeFromInputToOutput(ctx, 0, 0);
-          auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+          auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           int64_t input_ndim = input_shape.dim_size();
           int64_t axis = -1;
           auto axis_proto = ctx.getAttribute("axis");
@@ -2457,7 +2456,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             return;
           }
 
-          auto input_shape = ctx.getInputType(0)->tensor_type().shape();
+          auto input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           if ((input_shape.dim_size() < 3) || (input_shape.dim_size() > 4)) {
             fail_shape_inference("Input tensor must have at least 3 and at most 4 dimensions");
           }

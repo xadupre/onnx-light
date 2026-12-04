@@ -288,6 +288,64 @@ int main(int argc, char *argv[]) {
                                         ">\n"
                                         "agraph (float[2, 4] A, float[3, 4] B) => (float[5, 4] Y)\n"
                                         "{ Y = Concat<axis=0>(A, B) }\n"));
+    // Keep these as ordinary models so mutations can reach the same inference paths.
+    write_file(si_dir, "eyelike_unknown_producer.onnx", text_to_serialized_model(R"(
+<ir_version: 9, opset_import: ["" : 22, "custom.domain" : 1]>
+agraph (float[2, 3] X) => (Y) {
+  T = custom.domain.Unknown(X)
+  Y = EyeLike<dtype=7>(T)
+}
+)"));
+    write_file(si_dir, "if_captures_typed_inputs.onnx", text_to_serialized_model(R"(
+<ir_version: 8, opset_import: ["" : 16]>
+agraph (bool C, float[2, 3] X, float[2, 1] Z) => (Y) {
+  Y = If<
+    then_branch = then_graph () => (T) { T = Add(X, Z) },
+    else_branch = else_graph () => (E) { E = Identity(X) }
+  >(C)
+}
+)"));
+    write_file(si_dir, "loop_carried_tensor.onnx", text_to_serialized_model(R"(
+<ir_version: 8, opset_import: ["" : 16]>
+agraph (float[2] X) => (Y) <int64 Trips = {2}, bool Cond = {1}> {
+  Y = Loop<body = loop_body (int64 I, bool B, float[2] State) => (NextCond, NextState) {
+    NextCond = Identity(B)
+    NextState = Identity(State)
+  }>(Trips, Cond, X)
+}
+)"));
+    write_file(si_dir, "scan_state_and_sequence.onnx", text_to_serialized_model(R"(
+<ir_version: 8, opset_import: ["" : 16]>
+agraph (float[2] Init, float[3, 2] X) => (Final, Y) {
+  Final, Y = Scan<num_scan_inputs=1,
+    body = scan_body (float[2] State, float[2] Item) => (Next, ScanOut) {
+      Next = Add(State, Item)
+      ScanOut = Identity(Next)
+    }>(Init, X)
+}
+)"));
+    write_file(si_dir, "slice_optional_input.onnx", text_to_serialized_model(R"(
+<ir_version: 8, opset_import: ["" : 16]>
+agraph (float[4] X) => (Y) <int64[1] Starts = {0}, int64[1] Ends = {9223372036854775807},
+                           int64[1] Steps = {2}> {
+  Y = Slice(X, Starts, Ends, "", Steps)
+}
+)"));
+    write_file(si_dir, "shape_data_propagation.onnx", text_to_serialized_model(R"(
+<ir_version: 10, opset_import: ["" : 24]>
+agraph (float[0, 3] X, float[1, 3] V) => (Y) {
+  Dims = Shape(X)
+  Y = Expand(V, Dims)
+}
+)"));
+#ifdef ONNX_ML
+    write_file(si_dir, "label_encoder_ml.onnx", text_to_serialized_model(R"(
+<ir_version: 8, opset_import: ["" : 16, "ai.onnx.ml" : 2]>
+agraph (string[3] X) => (Y) {
+  Y = ai.onnx.ml.LabelEncoder<keys_strings=["a"], values_int64s=[1]>(X)
+}
+)"));
+#endif
     if (argc == 5) {
       const std::filesystem::path external_dir = argv[4];
       write_file(external_dir, "metadata_duplicates_unknown.bin",

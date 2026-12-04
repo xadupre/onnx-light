@@ -28,6 +28,13 @@ exceptions visible to libFuzzer. It checks integer ranges, scalar/tensor floatin
 value and sign consistency, and escaped-string byte preservation, including embedded NULs.
 Its seed corpus includes numeric boundaries, overflow, underflow, and malformed exponents.
 
+The shape-inference harness parses complete, unframed ONNX models. Bits in the final
+byte select strict mode, type checking, and data propagation without removing any
+bytes from the model. For small inputs accepted in strict mode, a repeat pass
+checks that previously known tensor output element types remain stable. The
+corpus includes `If`, `Loop`, and `Scan` bodies, unknown producer types, an omitted
+input, and an initializer at the signed 64-bit boundary.
+
 The harnesses are compiled when `ONNX_LIGHT_BUILD_FUZZERS=ON` is
 passed to CMake. Clang is required because libFuzzer
 (`-fsanitize=fuzzer,...`) ships with Clang.

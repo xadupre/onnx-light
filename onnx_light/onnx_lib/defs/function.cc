@@ -4,6 +4,8 @@
 
 #include "onnx_lib/defs/function.h"
 
+#include <limits>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 
@@ -60,23 +62,27 @@ void FunctionExpandHelper(const NodeProto &node, const FunctionProto &func, Grap
   // For undefined attributes of the function node
   // add default values obtained from the function schema.
   // get the domain version for function schema
-  int domain_version = -1;
+  std::optional<int64_t> domain_version;
   const std::string node_domain = node.domain();
   for (const auto &opset_import : func.ref_opset_import()) {
     if (opset_import.domain() == node_domain) {
-      domain_version = static_cast<int>(opset_import.ref_version());
+      domain_version = opset_import.ref_version();
     }
   }
-  if (domain_version == -1) {
+  if (!domain_version) {
     ONNX_THROW("No opset import registered for domain '", node_domain, "' in function proto");
+  }
+  if (*domain_version < 0 || *domain_version > std::numeric_limits<int>::max()) {
+    ONNX_THROW("Opset import version ", *domain_version, " for domain '", node_domain,
+               "' in function proto is out of supported range");
   }
 
   const OpSchemaRegistry *schema_registry = OpSchemaRegistry::Instance();
-  const auto *const schema =
-      schema_registry->GetSchema(node.ref_op_type(), domain_version, node_domain);
+  const auto *const schema = schema_registry->GetSchema(
+      node.ref_op_type(), static_cast<int>(*domain_version), node_domain);
   if (schema == nullptr) {
     ONNX_THROW("No schema registered for op '", node.ref_op_type(), "' in domain '", node_domain,
-               "' at version ", domain_version, " while expanding function node ", node_name);
+               "' at version ", *domain_version, " while expanding function node ", node_name);
   }
   const auto &default_attrs = schema->attributes();
 

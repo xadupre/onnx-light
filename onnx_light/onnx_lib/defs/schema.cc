@@ -147,6 +147,21 @@ bool OpSchema::HasContextDependentFunctionWithOpsetVersion(int opset_version) co
          opset_version_to_function_builder_.end();
 }
 
+namespace {
+
+// Returns true when a tensor type only carries a shape and no element type.
+bool IsShapeOnlyTensorType(const TypeProto &type) {
+  if (type.has_tensor_type()) {
+    return type.tensor_type().elem_type() == TensorProto::UNDEFINED;
+  }
+  if (type.has_sparse_tensor_type()) {
+    return type.sparse_tensor_type().elem_type() == TensorProto::UNDEFINED;
+  }
+  return false;
+}
+
+} // namespace
+
 void OpSchema::CheckInputOutputType(struct InferenceContext &ctx) const {
   std::unordered_map<std::string, std::string> type_constraints;
   // Check the number of inputs / output.
@@ -161,7 +176,7 @@ void OpSchema::CheckInputOutputType(struct InferenceContext &ctx) const {
     const auto &type_str = param.GetTypeStr();
     const auto &param_type = ctx.getInputType(in_idx);
     const auto &all_types = param.GetTypes();
-    if (nullptr == param_type || !param_type->is_set()) {
+    if (nullptr == param_type || !param_type->is_set() || IsShapeOnlyTensorType(*param_type)) {
       continue;
     } else if (!all_types.empty() &&
                all_types.find(Utils::DataTypeUtils::ToType(*param_type)) == all_types.end()) {
@@ -188,6 +203,9 @@ void OpSchema::CheckInputOutputType(struct InferenceContext &ctx) const {
     const auto &type_str = param.GetTypeStr();
     const auto &param_type = ctx.getOutputType(out_idx);
     const auto &all_types = param.GetTypes();
+    if (IsShapeOnlyTensorType(*param_type)) {
+      continue;
+    }
     bool output_type_found = true;
     // infer type if necessary
     if (!param_type->is_set()) {
@@ -1628,6 +1646,9 @@ OpSchema::NodeDeterminism OpSchema::GetNodeDeterminism() const {
       }
       for (const NodeProto &n : func_proto->node()) {
         const int64_t opset = domain_to_opset_version[n.domain()];
+        if (opset < 0 || opset > std::numeric_limits<int>::max()) {
+          return NodeDeterminism::Unknown;
+        }
         const OpSchema *sch = reg.GetSchema(n.op_type(), static_cast<int>(opset), n.domain());
         if (!sch) {
           return NodeDeterminism::Unknown;

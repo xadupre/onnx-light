@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "onnx_lib/common/narrow.h"
 #include "onnx_lib/common/safe_math.h"
 #include "onnx_lib/defs/data_propagators.h"
 #include "onnx_lib/defs/doc_strings.h"
@@ -696,7 +697,13 @@ ONNX_OPERATOR_SET_SCHEMA(
             auto input_element_type = input_type->tensor_type().elem_type();
             auto *to_attr = ctx.getAttribute("to");
             if (to_attr) {
-              auto output_element_type = static_cast<int32_t>(to_attr->i());
+              const auto to_value = to_attr->i();
+              if (to_value < std::numeric_limits<int32_t>::min() ||
+                  to_value > std::numeric_limits<int32_t>::max()) {
+                fail_type_inference("Attribute to does not specify a valid type in ",
+                                    ctx.getDisplayName(), ".");
+              }
+              const auto output_element_type = static_cast<int32_t>(to_value);
               const uint32_t input_element_bit_size =
                   FixedBitWidth(static_cast<TensorProto::DataType>(input_element_type));
               const uint32_t output_element_bit_size =
@@ -747,7 +754,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             return;
           }
 
-          int allowzero = static_cast<int>(getAttribute(ctx, "allowzero", 0));
+          int64_t allowzero = getAttribute(ctx, "allowzero", 0);
 
           // Iterate through targetShape, adding dimensions in the outputShape
           // TensorProto. If the targetShape dimension is -1, we do not set the
@@ -761,7 +768,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           // a dimension marked -1.
           auto outputShape = ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape();
           TensorShapeProto::Dimension *negativeOneDim = nullptr;
-          const auto &dataInputTensorType = ctx.getInputType(0)->tensor_type();
+          const auto &dataInputTensorType = ctx.getInputTypeOrFail(0).tensor_type();
           std::vector<bool> unresolvedZeros(targetShapeProto.dim_size(), false);
           int64_t outputProduct = 1;
           bool outputProductValid = true;
@@ -892,7 +899,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
 
           int64_t rank =
-              static_cast<int64_t>(ctx.getInputType(0)->tensor_type().shape().dim_size());
+              static_cast<int64_t>(ctx.getInputTypeOrFail(0).tensor_type().shape().dim_size());
           int64_t start = getAttribute(ctx, "start", 0);
           if (start < 0)
             start += rank;
@@ -905,7 +912,7 @@ ONNX_OPERATOR_SET_SCHEMA(
         })
         .PartialDataPropagationFunction([](DataPropagationContext &ctx) {
           if (hasInputShape(ctx, 0)) {
-            auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+            auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
             int64_t rank = static_cast<int64_t>(input_shape.dim_size());
             int64_t start = getAttribute(ctx, "start", 0);
             if (start < 0)
@@ -969,7 +976,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             return;
           }
 
-          int rank = static_cast<int>(ctx.getInputType(0)->tensor_type().shape().dim_size());
+          int rank = static_cast<int>(ctx.getInputTypeOrFail(0).tensor_type().shape().dim_size());
 
           auto axisAttr = ctx.getAttribute("axis");
           if (!axisAttr) {
@@ -999,7 +1006,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
 
           for (size_t i = 0; i < numInputs; i++) {
-            const auto &shape = ctx.getInputType(i)->tensor_type().shape();
+            const auto &shape = ctx.getInputTypeOrFail(i).tensor_type().shape();
             if (shape.dim_size() != rank) {
               fail_shape_inference("All inputs to Concat must have same rank. Input ", i,
                                    " has rank ", shape.dim_size(), " != ", rank);
@@ -1079,7 +1086,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           if (!hasNInputShapes(ctx, 1)) {
             return;
           }
-          const auto &shape = ctx.getInputType(0)->tensor_type().shape();
+          const auto &shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           int rank = shape.dim_size();
           int axis = static_cast<int>(getAttribute(ctx, "axis", 0));
           if (axis < -rank || axis >= rank) {
@@ -1254,7 +1261,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           if (!startsInitializer || !endsInitializer ||
               (hasInputShape(ctx, 3) && !ctx.getInputData(3)) ||
               (hasInputShape(ctx, 4) && !ctx.getInputData(4))) {
-            const auto input_rank = ctx.getInputType(0)->tensor_type().shape().dim_size();
+            const auto input_rank = ctx.getInputTypeOrFail(0).tensor_type().shape().dim_size();
             // we can infer the output rank - it never changes
             for (int i = 0; i < input_rank; ++i) {
               ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape()->add_dim();
@@ -1289,7 +1296,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             fail_shape_inference("Incorrect or missing input value for starts and ends");
           }
 
-          const auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+          const auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           const auto input_rank = input_shape.dim_size();
           std::vector<int64_t> axes(starts.size());
           if (!axesInitializer) {
@@ -1330,7 +1337,8 @@ ONNX_OPERATOR_SET_SCHEMA(
             auto axis = axes[axis_index] < 0 ? axes[axis_index] + static_cast<int64_t>(input_rank)
                                              : axes[axis_index];
 
-            auto input_dim = ctx.getInputType(0)->tensor_type().shape().dim(static_cast<int>(axis));
+            auto input_dim =
+                ctx.getInputTypeOrFail(0).tensor_type().shape().dim(static_cast<int>(axis));
 
             // input dim value is missing - cannot perform shape inference for
             // this axis
@@ -1408,15 +1416,17 @@ ONNX_OPERATOR_SET_SCHEMA(
             }
             processSliceInputs(input_data->dim_size(), start, end, step);
 
+            // Count selected elements after clamping so even an arbitrary int64 step
+            // cannot overflow the index computation or step outside the input.
+            int64_t count = 0;
+            if (step > 0 && start < end) {
+              count = ((end - start - 1) / step) + 1;
+            } else if (step < 0 && start > end) {
+              count = ((end - start + 1) / step) + 1;
+            }
             TensorShapeProto tsp;
-            if (step > 0) {
-              for (int i = start; i < end; i += step) {
-                *tsp.add_dim() = input_data->dim(i);
-              }
-            } else {
-              for (int i = start; i > end; i += step) {
-                *tsp.add_dim() = input_data->dim(i);
-              }
+            for (int64_t k = 0; k < count; ++k) {
+              *tsp.add_dim() = input_data->dim(static_cast<int>(start + k * step));
             }
             if (tsp.dim_size() > 0) {
               ctx.addOutputData(0, std::move(tsp));
@@ -1445,8 +1455,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           if (!hasNInputShapes(ctx, 1)) {
             return;
           }
-          auto input_type = ctx.getInputType(0);
-          const TensorShapeProto &shape = input_type->tensor_type().shape();
+          const TensorShapeProto &shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           std::vector<int64_t> perm;
           bool has_perm_attr = getRepeatedAttribute(ctx, "perm", perm);
           if (!has_perm_attr) {
@@ -1589,8 +1598,8 @@ ONNX_OPERATOR_SET_SCHEMA(
           if (!hasNInputShapes(ctx, 2)) {
             return;
           }
-          const TensorShapeProto &data_shape = ctx.getInputType(0)->tensor_type().shape();
-          const TensorShapeProto &indices_shape = ctx.getInputType(1)->tensor_type().shape();
+          const TensorShapeProto &data_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
+          const TensorShapeProto &indices_shape = ctx.getInputTypeOrFail(1).tensor_type().shape();
           int r = data_shape.dim_size();
           if (r < 1) {
             fail_shape_inference("data tensor must have rank >= 1");
@@ -1687,7 +1696,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             axes_not_specified = true;
           }
 
-          const auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+          const auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           const auto input_ndim = input_shape.dim_size();
           checkAxesRange(axes, input_ndim);
           adjustNegativeAxes(axes, input_ndim);
@@ -1754,7 +1763,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
           axes = ParseData<int64_t>(axes_proto);
           ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape();
-          const auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+          const auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           const auto input_ndim = input_shape.dim_size();
           const auto output_ndim = input_ndim + static_cast<int>(axes.size());
           checkAxesRange(axes, output_ndim);
@@ -1775,7 +1784,7 @@ ONNX_OPERATOR_SET_SCHEMA(
               ++j;
             }
             *ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape()->add_dim() =
-                ctx.getInputType(0)->tensor_type().shape().dim(i);
+                ctx.getInputTypeOrFail(0).tensor_type().shape().dim(i);
           }
           while (static_cast<size_t>(j) < axes.size() &&
                  axes[j] == ctx.getOutputType(0)->tensor_type().shape().dim_size()) {
@@ -1996,7 +2005,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             return;
           }
 
-          const auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+          const auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           const auto input_rank = input_shape.dim_size();
 
           const auto repeats_inputs = ctx.getInputData(1);
@@ -2005,7 +2014,7 @@ ONNX_OPERATOR_SET_SCHEMA(
 
           if (nullptr != repeats_inputs && hasNInputShapes(ctx, 2)) {
             // shape inference is possible only when 'repeats' is an initializer
-            const auto &repeats_shape = ctx.getInputType(1)->tensor_type().shape();
+            const auto &repeats_shape = ctx.getInputTypeOrFail(1).tensor_type().shape();
             if (repeats_shape.dim_size() != 1 ||
                 repeats_inputs->data_type() != TensorProto::INT64) {
               fail_shape_inference("'Repeats' input must be 1D tensor of type int64");
@@ -2573,7 +2582,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           propagateElemTypeFromInputToOutput(ctx, 0, 0);
           auto axisAttr = ctx.getAttribute("axis");
           if (hasInputShape(ctx, 0)) {
-            const TensorShapeProto &indices_shape = ctx.getInputType(0)->tensor_type().shape();
+            const TensorShapeProto &indices_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
             int r = indices_shape.dim_size();
             if (r < 1) {
               fail_shape_inference("Indices tensor must have rank >= 1");
@@ -2697,7 +2706,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           propagateElemTypeFromInputToOutput(ctx, 2, 0);
           // Set the output shape, if input 0 (indices) shape is available.
           if (hasInputShape(ctx, 0)) {
-            const TensorShapeProto &indices_shape = ctx.getInputType(0)->tensor_type().shape();
+            const TensorShapeProto &indices_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
             int r = indices_shape.dim_size();
             if (r < 1) {
               fail_shape_inference("Indices tensor must have rank >= 1");
@@ -2794,9 +2803,9 @@ ONNX_OPERATOR_SET_SCHEMA(
           propagateElemTypeFromInputToOutput(ctx, 1, 0);
           if (hasNInputShapes(ctx, 3)) {
             std::vector<const TensorShapeProto *> shapes;
-            shapes.push_back(&ctx.getInputType(0)->tensor_type().shape());
-            shapes.push_back(&ctx.getInputType(1)->tensor_type().shape());
-            shapes.push_back(&ctx.getInputType(2)->tensor_type().shape());
+            shapes.push_back(&ctx.getInputTypeOrFail(0).tensor_type().shape());
+            shapes.push_back(&ctx.getInputTypeOrFail(1).tensor_type().shape());
+            shapes.push_back(&ctx.getInputTypeOrFail(2).tensor_type().shape());
             multidirectionalBroadcastShapeInference(
                 shapes, *ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape());
           }
@@ -2904,9 +2913,6 @@ ONNX_OPERATOR_SET_SCHEMA(
                 "tensor(int64)", OpSchema::Optional, true, 1, OpSchema::NonDifferentiable)
         .TypeConstraint("T", OpSchema::all_tensor_types_ir4(), "Input can be of any tensor type.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
-          // Type inference
-          propagateElemTypeFromInputToOutput(ctx, 0, 0);
-          const TypeProto *xTensorProto = ctx.getInputType(0);
           TypeProto *yTensorProto = ctx.getOutputType(0);
           TypeProto *indicesTensorProto = nullptr;
           TypeProto *inverseIndicesTensorProto = nullptr;
@@ -2941,13 +2947,20 @@ ONNX_OPERATOR_SET_SCHEMA(
             // 'axis' is not provided. Input 'X' is flattened.
             // 'Y' is a 1-D tensor of unknown dimension.
             yTensorProto->mutable_tensor_type()->mutable_shape()->add_dim();
-          } else {
+          }
+
+          if (ctx.getInputType(0) == nullptr) {
+            return;
+          }
+          propagateElemTypeFromInputToOutput(ctx, 0, 0);
+          if (axisAttr) {
             // 'axis' is provided.
             int axis = static_cast<int>(axisAttr->i());
-            if (!xTensorProto->tensor_type().has_shape()) {
+            const auto &xTensorProto = ctx.getInputTypeOrFail(0);
+            if (!xTensorProto.tensor_type().has_shape()) {
               return;
             }
-            const TensorShapeProto &input_shape = xTensorProto->tensor_type().shape();
+            const TensorShapeProto &input_shape = xTensorProto.tensor_type().shape();
             int rank = input_shape.dim_size();
             if (axis < 0)
               axis += rank;
@@ -2998,7 +3011,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           propagateElemTypeFromInputToOutput(ctx, 0, 0);
           // Shape inference needs the input data shape
           if (hasInputShape(ctx, 0)) {
-            const TensorShapeProto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+            const TensorShapeProto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
             const int rank = static_cast<int>(input_shape.dim_size());
             if (rank < 2) {
               fail_shape_inference("Input rank must be >= 2.")
@@ -3047,7 +3060,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           if (!cropShapeInitializer->has_data_type())
             return;
 
-          const auto &input_shape = ctx.getInputType(0)->tensor_type().shape();
+          const auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           const int64_t input_rank = input_shape.dim_size();
 
           std::vector<int64_t> shape;

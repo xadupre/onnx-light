@@ -1,11 +1,11 @@
 import email
 import importlib.util
-import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -239,8 +239,15 @@ class TestPackageVersionConsistency(unittest.TestCase):
                 self.root / "onnx_light" / "_version.cc", root / "onnx_light" / "_version.cc"
             )
             (root / "main.cc").write_text(
-                "#include <string>\nnamespace onnx_light { const std::string &version(); }\n"
-                "int main() { return onnx_light::version() == EXPECTED_VERSION ? 0 : 1; }\n",
+                "#include <iostream>\n#include <string>\n"
+                "namespace onnx_light { const std::string &version(); }\n"
+                "int main(int argc, char **argv) {\n"
+                "  if (argc != 2) return 1;\n"
+                "  const auto &actual = onnx_light::version();\n"
+                "  if (actual == argv[1]) return 0;\n"
+                '  std::cerr << "Expected " << argv[1] << ", got " << actual << "\\n";\n'
+                "  return 1;\n"
+                "}\n",
                 encoding="utf-8",
             )
             (root / "CMakeLists.txt").write_text(
@@ -249,22 +256,21 @@ class TestPackageVersionConsistency(unittest.TestCase):
                 "project(VersionTest VERSION ${ONNX_LIGHT_VERSION} LANGUAGES CXX)\n"
                 'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/version.txt" "${PROJECT_VERSION}")\n'
                 "add_executable(version_check main.cc onnx_light/_version.cc)\n"
-                "target_compile_definitions(version_check PRIVATE "
-                'EXPECTED_VERSION="${PROJECT_VERSION}")\n'
                 "enable_testing()\n"
-                "add_test(NAME version_check COMMAND version_check)\n",
+                'add_test(NAME version_check COMMAND version_check "${PROJECT_VERSION}")\n',
                 encoding="utf-8",
             )
             build = root / "build"
             self._run([cmake, "-S", str(root), "-B", str(build)])
             for version in ("1.2.3", "9.8.7"):
                 if version != "1.2.3":
+                    # Leave a gap for build tools with coarse timestamp resolution without
+                    # giving the header a future mtime (which can cause clock-skew warnings).
+                    time.sleep(2)
                     header.write_text(
                         f'#pragma once\n#define ONNX_LIGHT_VERSION "{version}"\n',
                         encoding="utf-8",
                     )
-                    timestamp = header.stat().st_mtime_ns + 2_000_000_000
-                    os.utime(header, ns=(timestamp, timestamp))
                 self._run([cmake, "--build", str(build), "--config", "Release"])
                 self.assertEqual((build / "version.txt").read_text(encoding="utf-8"), version)
                 self._run(

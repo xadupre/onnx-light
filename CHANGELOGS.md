@@ -5,10 +5,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.2.10] – Unreleased
 
+### New Features
+
+- Added the C++ and Python backend API `make_qwen3_like_model` (C++: `MakeQwen3LikeModel`) to generate fused, shape-only ONNX models with configurable layer count, hidden and intermediate sizes, attention heads, head dimension, and vocabulary size. The registered four-layer backend cases retain their defaults ([#6061](https://github.com/xadupre/onnx-light/pull/6061)).
+- Added configurable `alpha` and `beta` coefficients to `HammingWindow` in opset 29. Conversion preserves the legacy coefficients when upgrading and rejects downgrades that cannot represent the requested coefficients ([#6055](https://github.com/xadupre/onnx-light/pull/6055)).
+
+### Improvements
+
+- GPU sessions can run device-agnostic view, container, and shape kernels without falling back to CPU kernels. Views such as `Unsqueeze` preserve device storage, while control tensors and `Shape` and `Size` results stay on the CPU ([#6053](https://github.com/xadupre/onnx-light/pull/6053), [#6058](https://github.com/xadupre/onnx-light/pull/6058)).
+- Model checking and path-based shape inference stream regular protobuf model files without a full-file copy. Python NumPy conversion propagates an explicit `base_dir` through sequences, maps, and optionals for external tensor data, and `onnx_light.onnx` explicitly exports `load` and `save` ([#6048](https://github.com/xadupre/onnx-light/pull/6048)).
+
+### Bug Fixes
+
+- `extract_model` resolves external weights relative to the input model so the extracted model works in another directory, and rejects output paths that refer to the input file ([#6057](https://github.com/xadupre/onnx-light/pull/6057)).
+- The checker validates local-function attribute defaults in their reference scopes, handles sparse index bounds without overflowing on large dense shapes, and rejects negative model IR versions ([#6051](https://github.com/xadupre/onnx-light/pull/6051)).
+- Shape inference validates dtype and opset values before narrowing, handles extreme `Slice` steps safely, and preserves partial inference results when input types are unknown ([#6050](https://github.com/xadupre/onnx-light/pull/6050)).
+- The version converter supports more opset downgrades, including default `Reshape.allowzero`, and rejects unsupported element types, out-of-range Scatter and Softmax-family axes, and incorrectly typed attributes ([#6049](https://github.com/xadupre/onnx-light/pull/6049)).
+- Improved numerical stability of the opset-29 function bodies for `Softplus`, `Elu`, `Selu`, `ReduceLogSumExp`, and `LogCumSumExp`. Fixed `Gemm` opset-6 `beta` handling and output dtype, and added scalar-input coverage for `RandomNormalLike` and `RandomUniformLike` ([#6047](https://github.com/xadupre/onnx-light/pull/6047)).
+
 ### Documentation & CI
 
-- Bumped the release version to `0.2.10`.
-- Removed the disabled mbext and yobx integration workflows and the shape inference coverage failure reporting workflow.
+- Centralized the package and CMake version, bumped it to `0.2.10`, and removed the disabled mbext and yobx integration workflows and the shape inference coverage failure reporting workflow ([#6041](https://github.com/xadupre/onnx-light/pull/6041)).
+- Expanded native fuzz coverage for ONNX utilities and shape inference, including repeated inference and generated nested control-flow graphs ([#6047](https://github.com/xadupre/onnx-light/pull/6047), [#6050](https://github.com/xadupre/onnx-light/pull/6050), [#6057](https://github.com/xadupre/onnx-light/pull/6057)).
+- Made the version-header rebuild test portable on macOS ([#6060](https://github.com/xadupre/onnx-light/pull/6060)).
 
 ## [0.2.9] – Unreleased
 
@@ -36,7 +55,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Bug Fixes
 
-- The version converter supports more opset downgrades, including default `Reshape.allowzero`, and rejects unsupported element types, out-of-range Scatter and Softmax-family axes, and incorrectly typed attributes.
 - Fresh native generation requests clear stale invocation tensors so retained initializers remain eligible for constant-weight preparation.
 - Native `DequantizeLinear` honors an explicit `block_size` when the final block is shorter, instead of inferring it from the scale shape ([#6022](https://github.com/xadupre/onnx-light/pull/6022)).
 - Integer-to-integer `Cast` preserves values above 2^53 by converting through INT64 rather than `double` ([#5999](https://github.com/xadupre/onnx-light/pull/5999)).

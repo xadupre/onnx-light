@@ -3,26 +3,31 @@
 
 #pragma once
 
+#include "onnx_lib/shape_inference/implementation.h"
 #include "onnx_proto/onnx.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE::fuzz {
 
-// Each body has a leaf computation or an If with two smaller bodies. No
-// dimension, arity, or recursion limit is taken directly from the input.
 class ShapeInferenceModelBuilder {
 public:
   ShapeInferenceModelBuilder(const uint8_t *data, size_t size) : data_(data), size_(size) {}
 
   ModelProto Build() {
-    const uint8_t kind = Next() % 4;
-    const int depth = Next() % 3;
+    const int kind = Next() % 4;
+    const int depth = 1 + Next() % 2;
     const int width = 1 + Next() % 4;
-    const int length = 2 + Next() % 3;
+    const int length = 1 + Next() % 3;
     const int dtype = Next() % 2 == 0 ? TensorProto::FLOAT : TensorProto::INT64;
+    malformed_ = (Next() & 1) != 0;
+
     ModelProto model;
     model.set_ir_version(8);
     model.add_opset_import()->set_version(16);
@@ -30,64 +35,40 @@ public:
     graph.set_name("main");
     AddInput(graph, "state", dtype, {width});
     AddInput(graph, "cond", TensorProto::BOOL, {});
+    AddInput(graph, "trips", TensorProto::INT64, {});
+    AddInput(graph, "sequence", dtype, {length, width});
 
-    switch (kind) {
-    case 0:
-      graph.add_output()->set_name(AddValue(graph, "state", "cond", depth));
-      break;
-    case 1: {
-      AddInput(graph, "trips", TensorProto::INT64, {});
-      auto &loop = AddNode(graph, "Loop", {"trips", "cond", "state"}, {"final", "samples"});
-      auto &body = AddBody(loop, "body");
-      body.add_input()->set_name("iteration");
-      body.add_input()->set_name("keep_going");
-      body.add_input()->set_name("carried");
-      AddNode(body, "Identity", {"keep_going"}, {"next_cond"});
-      body.add_output()->set_name("next_cond");
-      const auto next = AddValue(body, "carried", "keep_going", depth);
-      body.add_output()->set_name(next);
-      AddNode(body, "Identity", {next}, {"sample"});
-      body.add_output()->set_name("sample");
-      graph.add_output()->set_name("final");
-      graph.add_output()->set_name("samples");
-      break;
-    }
-    case 2: {
-      AddInput(graph, "sequence", dtype, {length, width});
-      auto &scan = AddNode(graph, "Scan", {"state", "sequence"}, {"final", "samples"});
-      auto *count = scan.add_attribute();
-      count->set_name("num_scan_inputs");
-      count->set_type(AttributeProto::INT);
-      count->set_i(1);
-      auto &body = AddBody(scan, "body");
-      body.add_input()->set_name("carried");
-      body.add_input()->set_name("item");
-      AddNode(body, "Add", {"carried", "item"}, {"combined"});
-      body.add_output()->set_name("combined");
-      body.add_output()->set_name(AddValue(body, "combined", "cond", depth));
-      graph.add_output()->set_name("final");
-      graph.add_output()->set_name("samples");
-      break;
-    }
-    default: {
-      // No standard control-flow operator consumes GRAPHS. Preserve these
-      // bodies on a custom op while still exercising inference on a known op.
-      graph.add_output()->set_name(AddValue(graph, "state", "cond", depth));
+    std::string output;
+    if (kind < 3) {
+      output = AddControlFlow(graph, "state", "cond", "trips", "sequence", depth, kind);
+    } else {
+      output = AddLeaf(graph, "state");
       auto *opset = model.add_opset_import();
       opset->set_domain("fuzz");
       opset->set_version(1);
-      auto &node = AddNode(graph, "GraphList", {"state", "cond"}, {"unused"});
+      auto &node = AddNode(graph, "GraphList", {"state"}, {"unused"});
       node.set_domain("fuzz");
       auto *attr = node.add_attribute();
       attr->set_name("bodies");
       attr->set_type(AttributeProto::GRAPHS);
       const int count = 1 + Next() % 2;
       for (int i = 0; i < count; ++i) {
-        FillBody(*attr->add_graphs(), "state", "cond", depth);
+        auto &body = *attr->add_graphs();
+        const auto prefix = NewName();
+        const auto state = prefix + "_state";
+        const auto cond = prefix + "_cond";
+        const auto trips = prefix + "_trips";
+        const auto sequence = prefix + "_sequence";
+        body.set_name(prefix);
+        AddInput(body, state, dtype, {width});
+        AddInput(body, cond, TensorProto::BOOL, {});
+        AddInput(body, trips, TensorProto::INT64, {});
+        AddInput(body, sequence, dtype, {length, width});
+        body.add_output()->set_name(
+            AddControlFlow(body, state, cond, trips, sequence, depth, Next() % 3));
       }
-      break;
     }
-    }
+    SetTensorType(*graph.add_output(), output, dtype, {width});
     return model;
   }
 
@@ -100,16 +81,22 @@ private:
     return *data_++;
   }
 
-  static void AddInput(GraphProto &graph, const char *name, int dtype,
-                       std::initializer_list<int> dims) {
-    auto *input = graph.add_input();
-    input->set_name(name);
-    auto *tensor = input->mutable_type()->mutable_tensor_type();
+  std::string NewName() { return "v" + std::to_string(next_value_++); }
+
+  static void SetTensorType(ValueInfoProto &value, const std::string &name, int dtype,
+                            std::initializer_list<int> dims) {
+    value.set_name(name);
+    auto *tensor = value.mutable_type()->mutable_tensor_type();
     tensor->set_elem_type(dtype);
     auto *shape = tensor->mutable_shape();
     for (const int dim : dims) {
       shape->add_dim()->set_dim_value(dim);
     }
+  }
+
+  static void AddInput(GraphProto &graph, const std::string &name, int dtype,
+                       std::initializer_list<int> dims) {
+    SetTensorType(*graph.add_input(), name, dtype, dims);
   }
 
   static NodeProto &AddNode(GraphProto &graph, const char *op,
@@ -135,30 +122,97 @@ private:
     return *graph;
   }
 
-  void FillBody(GraphProto &graph, const std::string &value, const char *cond, int depth) {
-    graph.set_name("branch");
-    graph.add_output()->set_name(AddValue(graph, value, cond, depth));
-  }
-
-  std::string AddValue(GraphProto &graph, const std::string &value, const char *cond, int depth) {
-    const auto output = "value_" + std::to_string(next_value_++);
-    if (depth == 0) {
-      if (Next() % 2 == 0) {
-        AddNode(graph, "Identity", {value}, {output});
-      } else {
-        AddNode(graph, "Add", {value, value}, {output});
-      }
+  std::string AddLeaf(GraphProto &graph, const std::string &value) {
+    const auto output = NewName() + "_out";
+    if ((Next() & 1) == 0) {
+      AddNode(graph, "Identity", {value}, {output});
     } else {
-      auto &node = AddNode(graph, "If", {cond}, {output});
-      FillBody(AddBody(node, "then_branch"), value, cond, depth - 1);
-      FillBody(AddBody(node, "else_branch"), value, cond, depth - 1);
+      AddNode(graph, "Add", {value, value}, {output});
     }
     return output;
+  }
+
+  std::string AddValue(GraphProto &graph, const std::string &value, const std::string &cond,
+                       const std::string &trips, const std::string &sequence, int depth) {
+    if (depth == 0) {
+      return AddLeaf(graph, value);
+    }
+    return AddControlFlow(graph, value, cond, trips, sequence, depth, Next() % 3);
+  }
+
+  std::string AddControlFlow(GraphProto &graph, const std::string &value, const std::string &cond,
+                             const std::string &trips, const std::string &sequence, int depth,
+                             int kind) {
+    const auto prefix = NewName();
+    const auto output = prefix + "_out";
+    if (kind == 0) {
+      auto &node = AddNode(graph, "If", {cond}, {output});
+      for (const char *name : {"then_branch", "else_branch"}) {
+        auto &body = AddBody(node, name);
+        body.add_output()->set_name(AddValue(body, value, cond, trips, sequence, depth - 1));
+      }
+      return output;
+    }
+
+    if (kind == 1) {
+      auto &node = AddNode(graph, "Loop", {trips, cond, value}, {output, prefix + "_samples"});
+      auto &body = AddBody(node, "body");
+      body.add_input()->set_name(prefix + "_iteration");
+      body.add_input()->set_name(prefix + "_cond");
+      body.add_input()->set_name(prefix + "_state");
+      AddNode(body, "Identity", {prefix + "_cond"}, {prefix + "_next_cond"});
+      body.add_output()->set_name(prefix + "_next_cond");
+      const auto next =
+          AddValue(body, prefix + "_state", prefix + "_cond", trips, sequence, depth - 1);
+      body.add_output()->set_name(next);
+      AddNode(body, "Identity", {next}, {prefix + "_sample"});
+      body.add_output()->set_name(prefix + "_sample");
+      MakeMalformed(body, prefix);
+    } else {
+      auto &node = AddNode(graph, "Scan", {value, sequence}, {output, prefix + "_samples"});
+      auto *count = node.add_attribute();
+      count->set_name("num_scan_inputs");
+      count->set_type(AttributeProto::INT);
+      count->set_i(1);
+      auto &body = AddBody(node, "body");
+      body.add_input()->set_name(prefix + "_state");
+      body.add_input()->set_name(prefix + "_item");
+      AddNode(body, "Add", {prefix + "_state", prefix + "_item"}, {prefix + "_combined"});
+      body.add_output()->set_name(prefix + "_combined");
+      body.add_output()->set_name(
+          AddValue(body, prefix + "_combined", cond, trips, sequence, depth - 1));
+      MakeMalformed(body, prefix);
+    }
+    return output;
+  }
+
+  void MakeMalformed(GraphProto &body, const std::string &prefix) {
+    if (malformed_ && !made_malformed_) {
+      body.add_input()->set_name(prefix + "_extra");
+      made_malformed_ = true;
+    }
   }
 
   const uint8_t *data_;
   size_t size_;
   int next_value_ = 0;
+  bool malformed_ = false;
+  bool made_malformed_ = false;
 };
+
+struct TensorTypeFacts {
+  int elem_type = TensorProto::UNDEFINED;
+  bool has_shape = false;
+  std::vector<std::optional<int64_t>> dims;
+};
+
+using TensorTypeSnapshot = std::map<std::vector<size_t>, TensorTypeFacts>;
+
+bool DecodeShapeInferenceInput(const uint8_t *data, size_t size, ModelProto &model,
+                               bool &structured);
+void InferShapeInferenceModel(ModelProto &model, bool structured,
+                              const ShapeInferenceOptions &options);
+TensorTypeSnapshot SnapshotTensorTypes(const GraphProto &graph);
+bool PreservesKnownTensorTypes(const TensorTypeSnapshot &before, const TensorTypeSnapshot &after);
 
 } // namespace ONNX_LIGHT_NAMESPACE::fuzz

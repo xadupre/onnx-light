@@ -232,6 +232,10 @@ def extract_model(
             "infer_shapes is not yet supported in onnx_light.utils.extract_model."
         )
 
+    if check_model:
+        # Check the original tensor metadata before loading can replace inline data.
+        _checker_mod.check_model(str(input_path), check_external_data_files=False)
+
     model = load(str(input_path))
     # Inline weights from the source directory so the output does not depend on its sidecars.
     load_external_data_for_model(model, os.path.dirname(os.path.abspath(input_path)))

@@ -12,7 +12,7 @@ and rewritten directly against the onnx-light C++ API.
 | `fuzz_checker.cc`                 | `ModelProto::ParseFromString` + `checker::check_model`                   | Raw bytes → protobuf parser         |
 | `fuzz_model_loader.cc`            | `ModelProto::ParseFromString` + graph walk + `checker::check_model`      | Raw bytes → protobuf parser         |
 | `fuzz_parser.cc`                  | `OnnxParser::Parse` for models, graphs, functions, and nodes              | Length-preserving text and scalar literals |
-| `fuzz_shape_inference.cc`         | `shape_inference::InferShapes`                                           | Raw bytes → protobuf parser         |
+| `fuzz_shape_inference.cc`         | `shape_inference::InferShapes`                                           | Raw protobuf or bounded structured fallback |
 | `fuzz_optim_shape_inference.cc`   | `onnx_shapes::shapes::InferShapesModel`                                   | Raw bytes → protobuf parser         |
 | `fuzz_version_converter.cc`       | `version_conversion::ConvertVersion`                                     | Raw bytes → protobuf parser         |
 | `fuzz_compose.cc`                 | `MergeModels` / `MergeGraphs` / `AddPrefix` / `CheckOverlappingNames` / `ExpandOutDim` | Length-prefixed bytes → two protobuf models |
@@ -30,10 +30,16 @@ Its seed corpus includes numeric boundaries, overflow, underflow, and malformed 
 
 The shape-inference harness parses complete, unframed ONNX models. Bits in the final
 byte select strict mode, type checking, and data propagation without removing any
-bytes from the model. For small inputs accepted in strict mode, a repeat pass
-checks that previously known tensor output element types remain stable. The
-corpus includes `If`, `Loop`, and `Scan` bodies, unknown producer types, an omitted
-input, and an initializer at the signed 64-bit boundary.
+bytes from a raw model. If parsing fails, bit 2 enables a bounded structured
+fallback using the preceding bytes. It generates nested `If`, `Loop`, and `Scan`
+bodies, including compatible and malformed control-flow signatures, and non-empty
+`GRAPHS` attributes. Since no standard operator infers a graph list, the generated
+list bodies are also inferred independently with typed inputs. For small raw models
+and structured models accepted in strict mode, a repeat pass checks that known tensor
+element types, ranks, and concrete dimensions remain stable for graph inputs,
+outputs, and intermediate values, including those in nested bodies. The raw corpus
+also includes unknown producer types, an omitted input, and an initializer at the
+signed 64-bit boundary.
 
 The harnesses are compiled when `ONNX_LIGHT_BUILD_FUZZERS=ON` is
 passed to CMake. Clang is required because libFuzzer

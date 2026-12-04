@@ -301,6 +301,25 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
       .value("BENCHMARK", TestMode::BENCHMARK);
 
   bt_mod.def(
+      "make_qwen3_like_model",
+      [](int num_hidden_layers, int64_t hidden_size, int64_t intermediate_size,
+         int64_t num_attention_heads, int64_t num_key_value_heads, int64_t head_dim,
+         int64_t vocab_size) {
+        core::backend_test::Qwen3ModelOptions options;
+        options.num_hidden_layers = num_hidden_layers;
+        options.hidden_size = hidden_size;
+        options.intermediate_size = intermediate_size;
+        options.num_attention_heads = num_attention_heads;
+        options.num_key_value_heads = num_key_value_heads;
+        options.head_dim = head_dim;
+        options.vocab_size = vocab_size;
+        return core::backend_test::MakeQwen3LikeModel(options);
+      },
+      nb::arg("num_hidden_layers") = 4, nb::arg("hidden_size") = 1024,
+      nb::arg("intermediate_size") = 3072, nb::arg("num_attention_heads") = 16,
+      nb::arg("num_key_value_heads") = 8, nb::arg("head_dim") = 128, nb::arg("vocab_size") = 32000);
+
+  bt_mod.def(
       "collect_test_cases",
       [](const std::string &op_type_or_cat, bool include_big, TestMode mode,
          bool generate_benchmark_expected_outputs) {

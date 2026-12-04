@@ -66,6 +66,20 @@ substring match; anchor it with ``^...$`` for a full match.
         std::cout << tc.name << "\n";
     }
 
+Generate a configurable Qwen3-like model
+----------------------------------------
+
+.. code-block:: cpp
+
+    core::backend_test::Qwen3ModelOptions options;
+    options.num_hidden_layers = 28;
+    options.vocab_size = 151936;
+    auto model = core::backend_test::MakeQwen3LikeModel(options);
+
+The defaults reproduce the existing four-layer fused case. The model contains
+synthetic external weight references, so it is intended for shape analysis,
+not execution without materializing weights.
+
 Release materialized cases
 --------------------------
 

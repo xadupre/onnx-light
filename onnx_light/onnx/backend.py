@@ -48,7 +48,7 @@ def make_qwen3_like_model(
     Raises:
         ValueError: If a dimension is non-positive, incompatible, or overflows.
     """
-    from ..onnx_py._onnxpybackend import backend_test as _C
+    from ..onnx_py._onnxpybackend import backend_test as _C  # type: ignore[attr-defined]
 
     return _C.make_qwen3_like_model(
         num_hidden_layers,

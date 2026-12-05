@@ -16,6 +16,11 @@
 #include <string>
 #include <utility>
 
+#ifdef _WIN32
+#include <io.h>
+#include <share.h>
+#endif
+
 namespace ONNX_LIGHT_NAMESPACE {
 
 namespace detail {
@@ -47,7 +52,10 @@ public:
 template <typename T> void LoadProtoFromPath(const std::string &proto_path, T &proto) {
   const auto path = utf8_to_path(proto_path);
 #ifdef _WIN32
-  const ScopedFd fd(_wopen(path.c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT));
+  int raw_fd = -1;
+  const auto error =
+      ::_wsopen_s(&raw_fd, path.c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT, _SH_DENYNO, 0);
+  const ScopedFd fd(error == 0 ? raw_fd : -1);
 #else
   const ScopedFd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
 #endif

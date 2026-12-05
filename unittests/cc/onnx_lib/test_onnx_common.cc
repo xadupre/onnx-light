@@ -166,14 +166,16 @@ TEST(onnx_common, ProtoUtilAndFileUtils) {
   std::string serialized;
   model.SerializeToString(serialized);
 
-  const fs::path file_path = fs::current_path() / "onnx_light_common_file_utils.onnx";
+  const std::string filename = "onnx_light_common_file_utils_\xe6\xa8\xa1\xe5\x9e\x8b.onnx";
+  const fs::path file_path = fs::current_path() / ONNX_LIGHT_NAMESPACE::utf8_to_path(filename);
+  const std::string proto_path = ONNX_LIGHT_NAMESPACE::path_to_utf8(file_path);
   {
     std::ofstream out(file_path, std::ios::binary);
     out.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
   }
 
   ModelProto loaded;
-  ONNX_LIGHT_NAMESPACE::LoadProtoFromPath(file_path.string(), loaded);
+  ONNX_LIGHT_NAMESPACE::LoadProtoFromPath(proto_path, loaded);
   EXPECT_TRUE(loaded.has_graph());
   EXPECT_EQ(loaded.ref_graph().ref_name(), "loaded");
   EXPECT_EQ(loaded.ref_doc_string(), model.ref_doc_string());
@@ -182,10 +184,10 @@ TEST(onnx_common, ProtoUtilAndFileUtils) {
     std::ofstream out(file_path, std::ios::binary | std::ios::app);
     out.write("\0\0\0", 3);
   }
-  EXPECT_THROW(ONNX_LIGHT_NAMESPACE::LoadProtoFromPath(file_path.string(), loaded),
-               std::runtime_error);
+  EXPECT_THROW(ONNX_LIGHT_NAMESPACE::LoadProtoFromPath(proto_path, loaded), std::runtime_error);
 
   fs::remove(file_path);
+  EXPECT_THROW(ONNX_LIGHT_NAMESPACE::LoadProtoFromPath(proto_path, loaded), std::runtime_error);
 }
 
 TEST(onnx_common, TensorHelpers) {

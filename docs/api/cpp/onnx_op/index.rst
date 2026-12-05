@@ -35,6 +35,7 @@ onnx_op
     operator_sets_tensor_doc
     operator_sets_text
     operator_sets_text_doc
+    operator_sets_time
     operator_sets_traditionalml
     operator_sets_traditionalml_doc
     operator_sets_training

@@ -14,11 +14,19 @@ class TestOnnxCoreModule(ExtTestCase):
     def test_tensor_type_values(self):
         self.assertEqual(onnx_core.ToTypeString(onnx_core.TensorType.kFloat), "tensor(float)")
         self.assertEqual(onnx_core.ToTypeString(onnx_core.TensorType.kInt64), "tensor(int64)")
+        self.assertEqual(
+            onnx_core.ToTypeString(onnx_core.TensorType.kTimestamp), "tensor(timestamp)"
+        )
+        self.assertEqual(
+            onnx_core.ToTypeString(onnx_core.TensorType.kDuration), "tensor(duration)"
+        )
 
     def test_tensor_type_same_as_onnx_op(self):
         import onnx_light.onnx_op as onnx_op
 
         self.assertIs(onnx_core.TensorType, onnx_op.TensorType)
+        self.assertEqual(onnx_op.ToTypeString(onnx_op.TensorType.kTimestamp), "tensor(timestamp)")
+        self.assertEqual(onnx_op.ToTypeString(onnx_op.TensorType.kDuration), "tensor(duration)")
 
     def test_to_type_string_exposed(self):
         self.assertTrue(callable(onnx_core.ToTypeString))

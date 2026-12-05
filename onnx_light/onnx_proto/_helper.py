@@ -90,6 +90,19 @@ _NP_DTYPE_TO_TENSOR_DTYPE: dict[np.dtype, int] = {
     v.np_dtype: k for k, v in TENSOR_TYPE_MAP.items()
 }
 
+# Temporal types use int64 nanosecond storage. Do not alter the reverse mapping:
+# a plain NumPy int64 array has no temporal type information.
+TENSOR_TYPE_MAP.update(
+    {
+        int(TensorProto.TIMESTAMP): TensorDtypeMap(
+            np.dtype("int64"), int(TensorProto.INT64), "TensorProto.TIMESTAMP"
+        ),
+        int(TensorProto.DURATION): TensorDtypeMap(
+            np.dtype("int64"), int(TensorProto.INT64), "TensorProto.DURATION"
+        ),
+    }
+)
+
 _ML_DTYPES_TENSOR_TYPE_MAP: dict[int, TensorDtypeMap] = {
     int(TensorProto.BFLOAT16): TensorDtypeMap(
         np.dtype(_ml_dtypes.bfloat16), int(TensorProto.INT32), "TensorProto.BFLOAT16"
@@ -709,7 +722,7 @@ def make_tensor(
         vals = _pack_2bitx4(vals)  # type: ignore
     elif data_type == TensorProto.BOOL:
         vals = vals.astype(np.uint8)  # type: ignore
-    elif data_type >= 16:
+    elif data_type >= 16 and data_type not in {TensorProto.TIMESTAMP, TensorProto.DURATION}:
         raise AssertionError(f"Unexpected data_type={data_type}.")
 
     field = tensor_dtype_to_field(data_type)

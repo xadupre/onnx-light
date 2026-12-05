@@ -768,6 +768,8 @@ OnnxLightNumpyDtype *NumpyDtype(int32_t data_type) {
     numpy_type = OnnxLightNumpyType::kInt32;
     break;
   case TensorProto::INT64:
+  case TensorProto::TIMESTAMP:
+  case TensorProto::DURATION:
     numpy_type = OnnxLightNumpyType::kInt64;
     break;
   case TensorProto::UINT8:

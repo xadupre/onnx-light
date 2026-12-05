@@ -777,6 +777,25 @@ TEST(onnx_verify, VerifyTensor_Valid) {
   EXPECT_NO_THROW(VerifyTensor(tensor));
 }
 
+TEST(onnx_verify, VerifyTensor_Temporal) {
+  for (auto type : {TensorProto::TIMESTAMP, TensorProto::DURATION}) {
+    TensorProto tensor;
+    tensor.set_name("time");
+    tensor.set_data_type(type);
+    tensor.add_dims(1);
+    tensor.add_int64_data(-1);
+    EXPECT_NO_THROW(VerifyTensor(tensor));
+    tensor.clear_int64_data();
+    tensor.add_int32_data(-1);
+    EXPECT_THROW(VerifyTensor(tensor), std::invalid_argument);
+    tensor.clear_int32_data();
+    tensor.set_raw_data(std::string(8, '\0'));
+    EXPECT_NO_THROW(VerifyTensor(tensor));
+    tensor.set_raw_data(std::string(7, '\0'));
+    EXPECT_THROW(VerifyTensor(tensor), std::invalid_argument);
+  }
+}
+
 TEST(onnx_verify, VerifyTensor_UndefinedDataType) {
   TensorProto tensor;
   tensor.set_name("w");

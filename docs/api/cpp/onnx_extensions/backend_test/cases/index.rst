@@ -4,6 +4,7 @@ cases
 .. toctree::
     :maxdepth: 1
 
+    ai_time/index
     include_controlflow_cases
     include_generator_cases
     include_image_cases

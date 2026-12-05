@@ -16,6 +16,7 @@
 #include "onnx_core/symbolic/symbolic_helper.h"
 #include "onnx_proto/onnx_helper.h"
 
+#include "onnx_extensions/shapes/shapes/ai_time/shape_time.h"
 #include "onnx_extensions/shapes/shapes/controlflow/shape_controlflow.h"
 #include "onnx_extensions/shapes/shapes/generator/shape_generator.h"
 #include "onnx_extensions/shapes/shapes/image/shape_image.h"
@@ -53,6 +54,15 @@ using ::onnx_light::core::shapes::ComputeShapeFn;
 // never queried directly by shape inference.
 const std::unordered_map<std::string, ComputeShapeFn> &BuiltinShapeFunctions() {
   static const std::unordered_map<std::string, ComputeShapeFn> table = {
+      {"ai.time:Add", ai_time::ComputeShapeTime},
+      {"ai.time:Sub", ai_time::ComputeShapeTime},
+      {"ai.time:Mul", ai_time::ComputeShapeTime},
+      {"ai.time:Div", ai_time::ComputeShapeTime},
+      {"ai.time:Cast", ai_time::ComputeShapeTime},
+      {"ai.time:ReduceMax", ai_time::ComputeShapeTime},
+      {"ai.time:ReduceMin", ai_time::ComputeShapeTime},
+      {"ai.time:ReduceSum", ai_time::ComputeShapeTime},
+      {"ai.time:ReduceMean", ai_time::ComputeShapeTime},
       {"ai.onnx:Pack", tensor::ComputeShapePack},
       {"ai.onnx:Unpack", tensor::ComputeShapeUnpack},
       {"ai.rt:Quantize", rt::ComputeShapeQuantize},

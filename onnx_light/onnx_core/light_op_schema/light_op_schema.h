@@ -186,6 +186,8 @@ struct AttributeParam {
   bool required;
   /// Typed default value (``std::monostate`` when required or absent).
   AttributeDefault default_value = {};
+  /// Accepted INT values; an empty list leaves the value unconstrained.
+  std::vector<int64_t> allowed_int_values = {};
 };
 
 /// Re-exports ``onnx_proto::TensorType`` so that existing consumers of
@@ -326,6 +328,10 @@ public:
   const std::vector<TypeConstraintParam> &type_constraints() const { return type_constraints_; }
   /// Returns the operator attributes (may be empty when not populated).
   const std::vector<AttributeParam> &attributes() const { return attributes_; }
+  /// Returns permitted input type tuples.
+  const std::vector<std::vector<TensorType>> &input_type_signatures() const {
+    return input_type_signatures_;
+  }
   /// Returns true if the operator has a function body implementation.
   bool has_function_implementation() const { return has_function_implementation_; }
 
@@ -365,6 +371,11 @@ public:
     node_determinism_ = v;
     return *this;
   }
+  /// Sets alternative input type tuples, in formal input order.
+  LightOpSchema &set_input_type_signatures(std::vector<std::vector<TensorType>> signatures) {
+    input_type_signatures_ = std::move(signatures);
+    return *this;
+  }
 
   /**
    * Verifies that @p node is a valid instantiation of this operator schema, throwing
@@ -378,11 +389,14 @@ public:
    *   - Every attribute in `node.attribute()` is recognized (declared in `attributes()`, or its
    *     name starts with `"__"`, an internal-symbol convention that is always accepted), has a
    *     `type()` matching the declared ::ONNX_LIGHT_NAMESPACE::core::schema::AttributeType, and
-   *     every required attribute (`AttributeParam::required`) is present.
+   *     every required attribute (`AttributeParam::required`) is present. INT
+   *     values must match any declared `AttributeParam::allowed_int_values`.
    *   - When @p inputs is non-null, each populated (non-``std::nullopt``) entry is resolved to a
    *     ::ONNX_LIGHT_NAMESPACE::onnx_proto::TensorType and, if the corresponding formal input's
    *     `type` names one of `type_constraints()`, checked for membership in that constraint's
-   *     `allowed_type_strs`. Entries beyond `inputs().size()` are checked against the last formal
+   *     `allowed_type_strs`. Known input types must also match at least one input
+   *     type signature, if signatures are specified.
+   *     Entries beyond `inputs().size()` are checked against the last formal
    *     input (variadic convention), and entries whose concrete type cannot be determined (e.g. a
    *     ``ValueInfoProto`` with a `map_type` or `opaque_type`) are silently skipped, since
    *     LightOpSchema does not model every ONNX type category.
@@ -409,6 +423,7 @@ private:
   std::vector<FormalParameter> inputs_;
   std::vector<FormalParameter> outputs_;
   std::vector<TypeConstraintParam> type_constraints_;
+  std::vector<std::vector<TensorType>> input_type_signatures_;
   std::vector<AttributeParam> attributes_;
   bool has_function_implementation_;
   int min_output_;

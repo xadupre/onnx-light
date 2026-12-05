@@ -4,6 +4,7 @@
 
 #include "onnx_op/operator_sets.h"
 #include "onnx_op/operator_sets_rt.h"
+#include "onnx_op/operator_sets_time.h"
 
 #include "onnx_lib/defs/operator_sets.h"
 #include "onnx_lib/defs/schema.h"
@@ -91,7 +92,8 @@ TEST(OnnxOpSchemaParityTest, MatchesOnnxLibDefinitionsForAllOnnxOpSchemas) {
       object_detection_schemas.size() + optional_schemas.size() + preview_schemas.size() +
       quantization_schemas.size() + reduction_schemas.size() + rt_schemas.size() +
       sequence_schemas.size() + tensor_schemas.size() + text_schemas.size() +
-      traditionalml_schemas.size() + training_schemas.size();
+      traditionalml_schemas.size() + training_schemas.size() +
+      onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory().size();
   ASSERT_EQ(all_schemas.size(), expected_total);
 
   for (const onnx_op::reduction::LightOpSchema &reduction_schema : reduction_schemas) {

@@ -198,6 +198,8 @@ size_t ElementSize(int32_t dtype) {
   case DataType::INT32:
     return sizeof(int32_t);
   case DataType::INT64:
+  case DataType::TIMESTAMP:
+  case DataType::DURATION:
     return sizeof(int64_t);
   case DataType::UINT8:
   case DataType::INT8:
@@ -452,6 +454,8 @@ Tensor Tensor::BorrowInitializer(const TensorProto &proto) {
   case DataType::DOUBLE:
     return borrow(proto.double_data().values());
   case DataType::INT64:
+  case DataType::TIMESTAMP:
+  case DataType::DURATION:
     return borrow(proto.int64_data().values());
   case DataType::UINT64:
     return borrow(proto.uint64_data().values());
@@ -603,7 +607,9 @@ Tensor TensorFromProto(const TensorProto &tp, RawBufferAllocator *allocator) {
     }
     break;
   }
-  case TensorProto::DataType::INT64: {
+  case TensorProto::DataType::INT64:
+  case TensorProto::DataType::TIMESTAMP:
+  case TensorProto::DataType::DURATION: {
     const auto &i64 = tp.int64_data().values();
     uint8_t *dst = make(i64.size(), sizeof(int64_t));
     if (!i64.empty()) {

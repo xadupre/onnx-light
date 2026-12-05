@@ -5,6 +5,7 @@
 #include "light_op_schema.h"
 #include <algorithm>
 #include <sstream>
+#include <string_view>
 #include <unordered_set>
 
 namespace ONNX_LIGHT_NAMESPACE::core::schema {
@@ -102,6 +103,14 @@ std::optional<TensorType> TensorTypeFromInputValue(const SchemaInputValue &value
         }
       },
       value);
+}
+
+std::string_view DenotationFromInputValue(const SchemaInputValue &value) {
+  const auto *info = std::get_if<ValueInfoProto>(&value);
+  if (info != nullptr && info->has_type()) {
+    return info->type().denotation().sv();
+  }
+  return {};
 }
 
 } // namespace
@@ -471,13 +480,40 @@ void LightOpSchema::Verify(const NodeProto &node,
       continue; // The concrete type could not be determined; nothing to check.
     }
 
-    const auto &allowed = ctype->allowed_type_strs;
-    if (std::find(allowed.begin(), allowed.end(), *actual) == allowed.end()) {
+    const auto &allowed_types = ctype->allowed_type_strs;
+    if (std::find(allowed_types.begin(), allowed_types.end(), *actual) == allowed_types.end()) {
       throw SchemaError(onnx_light_helpers::MakeString(
           "Node '", node.name(), "' (op_type '", node.op_type(), "') input ", i, " ('", formal.name,
           "') has type '", schema::ToTypeString(*actual),
           "', which does not satisfy type constraint '", formal.type, "'."));
     }
+    const auto &denotations = ctype->allowed_denotations;
+    if (!denotations.empty()) {
+      const auto denotation = DenotationFromInputValue(*entry);
+      if (std::find(denotations.begin(), denotations.end(), denotation) == denotations.end()) {
+        throw SchemaError(onnx_light_helpers::MakeString(
+            "Node '", node.name(), "' (op_type '", node.op_type(), "') input ", i, " ('",
+            formal.name, "') has denotation '", std::string(denotation),
+            "', which does not satisfy type constraint '", formal.type, "'."));
+      }
+    }
+  }
+
+  if (!input_denotation_signatures_.empty() &&
+      std::none_of(input_denotation_signatures_.begin(), input_denotation_signatures_.end(),
+                   [&](const auto &signature) {
+                     for (size_t i = 0; i < signature.size() && i < inputs->size(); ++i) {
+                       const auto &entry = (*inputs)[i];
+                       if (entry && TensorTypeFromInputValue(*entry) &&
+                           DenotationFromInputValue(*entry) != signature[i]) {
+                         return false;
+                       }
+                     }
+                     return true;
+                   })) {
+    throw SchemaError(onnx_light_helpers::MakeString(
+        "Node '", node.name(), "' (op_type '", node.op_type(),
+        "') has an unsupported combination of input type denotations."));
   }
 }
 

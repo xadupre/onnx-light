@@ -237,6 +237,7 @@ void AddOnnxPyOp(nb::module_ &m) {
       .def(nb::init<>())
       .def_rw("type_param_str", &core::schema::TypeConstraintParam::type_param_str)
       .def_rw("allowed_type_strs", &core::schema::TypeConstraintParam::allowed_type_strs)
+      .def_rw("allowed_denotations", &core::schema::TypeConstraintParam::allowed_denotations)
       .def_rw("description", &core::schema::TypeConstraintParam::description)
       .def("__repr__", [](const core::schema::TypeConstraintParam &tc) {
         std::ostringstream os;

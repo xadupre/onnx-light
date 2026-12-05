@@ -19,6 +19,7 @@
 #include "onnx_op/operator_sets_sequence.h"
 #include "onnx_op/operator_sets_tensor.h"
 #include "onnx_op/operator_sets_text.h"
+#include "onnx_op/operator_sets_time.h"
 #include "onnx_op/operator_sets_traditionalml.h"
 #include "onnx_op/operator_sets_training.h"
 
@@ -56,6 +57,8 @@ std::vector<LightOpSchema> GetAllOnnxOpSchemasWithHistory(const std::string &op_
       tensor::GetAllOnnxOpTensorSchemasWithHistory(op_type, init_doc);
   const std::vector<LightOpSchema> text_schemas =
       text::GetAllOnnxOpTextSchemasWithHistory(op_type, init_doc);
+  const std::vector<LightOpSchema> time_schemas =
+      time::GetAllOnnxOpTimeSchemasWithHistory(op_type, init_doc);
   const std::vector<LightOpSchema> traditionalml_schemas =
       traditionalml::GetAllOnnxOpTraditionalMLSchemasWithHistory(op_type, init_doc);
   const std::vector<LightOpSchema> training_schemas =
@@ -68,7 +71,7 @@ std::vector<LightOpSchema> GetAllOnnxOpSchemasWithHistory(const std::string &op_
                       preview_schemas.size() + quantization_schemas.size() +
                       reduction_schemas.size() + rt_schemas.size() + sequence_schemas.size() +
                       tensor_schemas.size() + text_schemas.size() + traditionalml_schemas.size() +
-                      training_schemas.size());
+                      training_schemas.size() + time_schemas.size());
 
   all_schemas.insert(all_schemas.end(), controlflow_schemas.begin(), controlflow_schemas.end());
   all_schemas.insert(all_schemas.end(), generator_schemas.begin(), generator_schemas.end());
@@ -86,6 +89,7 @@ std::vector<LightOpSchema> GetAllOnnxOpSchemasWithHistory(const std::string &op_
   all_schemas.insert(all_schemas.end(), sequence_schemas.begin(), sequence_schemas.end());
   all_schemas.insert(all_schemas.end(), tensor_schemas.begin(), tensor_schemas.end());
   all_schemas.insert(all_schemas.end(), text_schemas.begin(), text_schemas.end());
+  all_schemas.insert(all_schemas.end(), time_schemas.begin(), time_schemas.end());
   all_schemas.insert(all_schemas.end(), traditionalml_schemas.begin(), traditionalml_schemas.end());
   all_schemas.insert(all_schemas.end(), training_schemas.begin(), training_schemas.end());
 

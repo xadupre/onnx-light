@@ -200,6 +200,9 @@ struct TypeConstraintParam {
   std::vector<TensorType> allowed_type_strs;
   /// Human-readable description of the constraint.
   std::string description;
+  /// Accepted TypeProto.denotation values; an empty list does not constrain denotation.
+  /// An empty string in the list accepts an unannotated type.
+  std::vector<std::string> allowed_denotations = {};
 };
 
 /**
@@ -365,6 +368,11 @@ public:
     node_determinism_ = v;
     return *this;
   }
+  /// Sets alternative input denotation tuples, in formal input order.
+  LightOpSchema &set_input_denotation_signatures(std::vector<std::vector<std::string>> signatures) {
+    input_denotation_signatures_ = std::move(signatures);
+    return *this;
+  }
 
   /**
    * Verifies that @p node is a valid instantiation of this operator schema, throwing
@@ -382,7 +390,9 @@ public:
    *   - When @p inputs is non-null, each populated (non-``std::nullopt``) entry is resolved to a
    *     ::ONNX_LIGHT_NAMESPACE::onnx_proto::TensorType and, if the corresponding formal input's
    *     `type` names one of `type_constraints()`, checked for membership in that constraint's
-   *     `allowed_type_strs`. Entries beyond `inputs().size()` are checked against the last formal
+   *     `allowed_type_strs` and, when specified, `allowed_denotations`. Known input denotations
+   *     must also match at least one input signature, if signatures are specified.
+   *     Entries beyond `inputs().size()` are checked against the last formal
    *     input (variadic convention), and entries whose concrete type cannot be determined (e.g. a
    *     ``ValueInfoProto`` with a `map_type` or `opaque_type`) are silently skipped, since
    *     LightOpSchema does not model every ONNX type category.
@@ -409,6 +419,7 @@ private:
   std::vector<FormalParameter> inputs_;
   std::vector<FormalParameter> outputs_;
   std::vector<TypeConstraintParam> type_constraints_;
+  std::vector<std::vector<std::string>> input_denotation_signatures_;
   std::vector<AttributeParam> attributes_;
   bool has_function_implementation_;
   int min_output_;

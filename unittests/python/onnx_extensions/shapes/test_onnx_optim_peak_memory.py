@@ -35,6 +35,8 @@ class TestPeakMemoryBindings(ExtTestCase):
             assert estimate.worst_case.value() == (82944 if has_kernels else 0)
             assert ("onnx_light.onnx_py._onnxpykernels" in sys.modules) == has_kernels
             """)
+        # Uses the same package as pytest rather than shadowing an installed wheel.
+        script = f"import sys\nsys.path = {[str(path) for path in sys.path]!r}\n" + script
         result = subprocess.run(
             [sys.executable, "-c", script],
             capture_output=True,

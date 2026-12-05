@@ -33,6 +33,13 @@ class TestPackageVersionConsistency(unittest.TestCase):
         self.assertIn("\nVersion: |release|\n", homepage)
         self.assertRegex(config, r"(?m)^release\s*=\s*onnx_light\.__version__\s*$")
 
+    def test_latest_changelog_version_matches_package(self):
+        """Checks that the latest changelog entry matches the package version."""
+        changelog = (self.root / "CHANGELOGS.md").read_text(encoding="utf-8")
+        versions = re.findall(r"^## \[([0-9][0-9.]*)\]", changelog, re.MULTILINE)
+        self.assertTrue(versions, "No release headings found in CHANGELOGS.md")
+        self.assertEqual(versions[0], onnx_light.__version__)
+
     def test_source_and_installed_package_read_version_header(self):
         """Checks source and installed layouts, including invalid version definitions."""
         with tempfile.TemporaryDirectory() as temporary_directory:

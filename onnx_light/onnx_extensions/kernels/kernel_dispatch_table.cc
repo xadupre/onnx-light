@@ -8,6 +8,7 @@
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
+#include "onnx_extensions/kernels/kernels/ai_time/kernel_time.h"
 #include "onnx_extensions/kernels/kernels/generator/include_generator_kernels.h"
 #include "onnx_extensions/kernels/kernels/image/include_image_kernels.h"
 #include "onnx_extensions/kernels/kernels/logical/include_logical_kernels.h"
@@ -91,6 +92,15 @@ template <class KernelT> NodeKernelFn MakeKernel() {
 
 const std::unordered_map<std::string, NodeKernelFn> &BuiltinKernelFunctions() {
   static const std::unordered_map<std::string, NodeKernelFn> table = {
+      {"ai.time:Add", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:Sub", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:Mul", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:Div", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:Cast", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:ReduceSum", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:ReduceMean", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:ReduceMin", MakeKernel<onnx_kernels::kernel::Time>()},
+      {"ai.time:ReduceMax", MakeKernel<onnx_kernels::kernel::Time>()},
       {"ai.rt:DelayedInitializer", MakeKernel<onnx_kernels::kernel::DelayedInitializer>()},
       {"ai.rt:Quantize", MakeKernel<onnx_kernels::kernel::Quantize>()},
       {"ai.rt:Dequantize", MakeKernel<onnx_kernels::kernel::Dequantize>()},

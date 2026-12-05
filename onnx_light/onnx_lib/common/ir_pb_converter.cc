@@ -64,7 +64,9 @@ static Tensor tensorProtoToTensor(const TensorProto &tp) {
     }
     break;
   }
-  case TensorProto::DataType::INT64: {
+  case TensorProto::DataType::INT64:
+  case TensorProto::DataType::TIMESTAMP:
+  case TensorProto::DataType::DURATION: {
     ret.int64s().reserve(tp.int64_data().size());
     for (int i = 0; i < static_cast<int>(tp.int64_data().size()); i++) {
       ret.int64s().push_back(tp.int64_data()[i]);
@@ -520,7 +522,9 @@ static void encodeTensor(TensorProto &p, const Tensor &tensor) {
     }
     break;
   }
-  case TensorProto::DataType::INT64: {
+  case TensorProto::DataType::INT64:
+  case TensorProto::DataType::TIMESTAMP:
+  case TensorProto::DataType::DURATION: {
     for (int64_t x : tensor.int64s()) {
       p.int64_data().push_back(int64_t(x));
     }

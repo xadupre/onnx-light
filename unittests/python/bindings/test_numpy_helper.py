@@ -56,6 +56,16 @@ class TestNumpyHelper(ExtTestCase):
         arr = onh.to_array(tensor)
         np.testing.assert_array_equal(arr, np.array([10, 20], dtype=np.int64))
 
+    def test_temporal_tensor_to_array(self) -> None:
+        values = np.array([-(2**63), 1700000000000000001], dtype=np.int64)
+        for dtype in (onnxl.TensorProto.TIMESTAMP, onnxl.TensorProto.DURATION):
+            with self.subTest(dtype=dtype):
+                for raw in (False, True):
+                    tensor = oh.make_tensor("x", dtype, [2], values, raw=raw)
+                    np.testing.assert_array_equal(onh.to_array(tensor), values)
+                    self.assertEqual(tensor.data_type, dtype)
+        self.assertEqual(onh.from_array(values).data_type, onnxl.TensorProto.INT64)
+
     def test_to_array_double(self) -> None:
         tensor = oh.make_tensor("x", onnxl.TensorProto.DOUBLE, [2], [1.5, 2.5])
         arr = onh.to_array(tensor)

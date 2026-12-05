@@ -9,20 +9,17 @@ namespace {
 
 using namespace core::schema;
 
-TypeConstraintParam TemporalType() {
-  return {"T",
-          {TensorType::kInt64},
-          "Timestamp (nanoseconds since the Unix epoch, UTC) or duration (elapsed nanoseconds).",
-          {kTimestamp, kDuration}};
+TypeConstraintParam TemporalType(const std::string &name = "T") {
+  return {name,
+          {TensorType::kTimestamp, TensorType::kDuration},
+          "Timestamp (nanoseconds since the Unix epoch, UTC) or duration (elapsed nanoseconds)."};
 }
 
 TypeConstraintParam DurationType() {
-  return {"D", {TensorType::kInt64}, "Duration in nanoseconds.", {kDuration}};
+  return {"D", {TensorType::kDuration}, "Duration in nanoseconds."};
 }
 
-TypeConstraintParam IntegerType() {
-  return {"I", {TensorType::kInt64}, "Plain INT64 tensor.", {""}};
-}
+TypeConstraintParam IntegerType() { return {"I", {TensorType::kInt64}, "Plain INT64 tensor."}; }
 
 LightOpSchema MakeAdd() {
   return LightOpSchema(
@@ -30,10 +27,11 @@ LightOpSchema MakeAdd() {
              "Adds two durations, or shifts a timestamp by a duration in either operand order. "
              "The result is a timestamp if either input is a timestamp, otherwise a duration. "
              "Inputs use multidirectional broadcasting.",
-             {{"A", "First operand.", "T"}, {"B", "Second operand.", "T"}}, {{"C", "Sum.", "T"}},
-             {TemporalType()})
-      .set_input_denotation_signatures(
-          {{kTimestamp, kDuration}, {kDuration, kTimestamp}, {kDuration, kDuration}});
+             {{"A", "First operand.", "TA"}, {"B", "Second operand.", "TB"}}, {{"C", "Sum.", "TC"}},
+             {TemporalType("TA"), TemporalType("TB"), TemporalType("TC")})
+      .set_input_type_signatures({{TensorType::kTimestamp, TensorType::kDuration},
+                                  {TensorType::kDuration, TensorType::kTimestamp},
+                                  {TensorType::kDuration, TensorType::kDuration}});
 }
 
 LightOpSchema MakeSub() {
@@ -41,10 +39,11 @@ LightOpSchema MakeSub() {
              "Sub", kDomain, 1,
              "Subtracts B from A with multidirectional broadcasting. Timestamp minus duration "
              "is a timestamp; timestamp minus timestamp and duration minus duration are durations.",
-             {{"A", "Minuend.", "T"}, {"B", "Subtrahend.", "T"}}, {{"C", "Difference.", "T"}},
-             {TemporalType()})
-      .set_input_denotation_signatures(
-          {{kTimestamp, kTimestamp}, {kTimestamp, kDuration}, {kDuration, kDuration}});
+             {{"A", "Minuend.", "TA"}, {"B", "Subtrahend.", "TB"}}, {{"C", "Difference.", "TC"}},
+             {TemporalType("TA"), TemporalType("TB"), TemporalType("TC")})
+      .set_input_type_signatures({{TensorType::kTimestamp, TensorType::kTimestamp},
+                                  {TensorType::kTimestamp, TensorType::kDuration},
+                                  {TensorType::kDuration, TensorType::kDuration}});
 }
 
 LightOpSchema MakeScale(const std::string &name, const char *doc) {
@@ -58,7 +57,7 @@ LightOpSchema MakeReduction(const std::string &name, const char *doc, bool durat
   return LightOpSchema(
       name, kDomain, 1, doc,
       {{"data", "Input tensor.", data.type_param_str}, {"axes", "Optional 1-D axes tensor.", "I"}},
-      {{"reduced", "Reduced tensor with the input denotation.", data.type_param_str}},
+      {{"reduced", "Reduced tensor with the input type.", data.type_param_str}},
       {data, IntegerType()},
       {{"keepdims", "Keep reduced dimensions with length one when set to 1.", AttributeType::INT,
         false, int64_t{1}},
@@ -71,19 +70,22 @@ LightOpSchema MakeReduction(const std::string &name, const char *doc, bool durat
 LightOpSchema MakeCast() {
   return LightOpSchema(
       "Cast", kDomain, 1,
-      "Adds, removes, or preserves a temporal denotation on a plain INT64 tensor or an INT64 "
-      "temporal tensor, without changing its shape or stored nanosecond counts. Does not "
-      "convert time units.",
-      {{"input", "Tensor to cast.", "T"}},
-      {{"output", "Tensor with the requested denotation.", "T"}},
-      {{"T",
-        {TensorType::kInt64},
-        "Plain INT64, timestamp, or duration.",
-        {"", kTimestamp, kDuration}}},
+      "Reinterprets INT64, TIMESTAMP, or DURATION nanosecond counts without changing values "
+      "or units.",
+      {{"input", "Tensor to cast.", "TIn"}},
+      {{"output", "Tensor with the requested type.", "TOut"}},
+      {{"TIn",
+        {TensorType::kInt64, TensorType::kTimestamp, TensorType::kDuration},
+        "INT64, TIMESTAMP, or DURATION."},
+       {"TOut",
+        {TensorType::kInt64, TensorType::kTimestamp, TensorType::kDuration},
+        "INT64, TIMESTAMP, or DURATION."}},
       {{"to",
-        "Target denotation: `ai.time.timestamp`, `ai.time.duration`, or an empty string "
-        "for plain INT64.",
-        AttributeType::STRING, true}});
+        "Target TensorProto.DataType.",
+        AttributeType::INT,
+        true,
+        {},
+        {TensorProto::INT64, TensorProto::TIMESTAMP, TensorProto::DURATION}}});
 }
 
 } // namespace

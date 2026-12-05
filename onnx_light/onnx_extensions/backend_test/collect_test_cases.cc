@@ -12,6 +12,7 @@
 #include "onnx_core/backend_test/test_case.h"
 #include "onnx_core/backend_test/test_case_registry.h"
 
+#include "onnx_extensions/backend_test/cases/ai_time/cases_time.h"
 #include "onnx_extensions/backend_test/cases/controlflow/include_controlflow_cases.h"
 #include "onnx_extensions/backend_test/cases/generator/include_generator_cases.h"
 #include "onnx_extensions/backend_test/cases/image/include_image_cases.h"
@@ -60,6 +61,9 @@ namespace {
 // is needed.
 // clang-format off
 [[maybe_unused]] const int kRegisterAllCollectors = []() {
+  RegisterTestCasesCollector([](std::vector<TestCase> &r, const std::string &op, bool, TestMode m) {
+    onnx_backend_test::CollectTimeTestCases(r, op, m);
+  });
   RegisterTestCasesCollector([](std::vector<TestCase> &r, const std::string &op, bool, TestMode m) {
     onnx_backend_test::CollectControlflowTestCases(r, op, m);
   });

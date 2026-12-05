@@ -257,6 +257,9 @@ TypesWrapper::TypesWrapper() {
   type_str_to_tensor_data_type_["int16"] = static_cast<int32_t>(TensorProto::DataType::INT16);
   type_str_to_tensor_data_type_["int32"] = static_cast<int32_t>(TensorProto::DataType::INT32);
   type_str_to_tensor_data_type_["int64"] = static_cast<int32_t>(TensorProto::DataType::INT64);
+  type_str_to_tensor_data_type_["timestamp"] =
+      static_cast<int32_t>(TensorProto::DataType::TIMESTAMP);
+  type_str_to_tensor_data_type_["duration"] = static_cast<int32_t>(TensorProto::DataType::DURATION);
   type_str_to_tensor_data_type_["uint8"] = static_cast<int32_t>(TensorProto::DataType::UINT8);
   type_str_to_tensor_data_type_["uint16"] = static_cast<int32_t>(TensorProto::DataType::UINT16);
   type_str_to_tensor_data_type_["uint32"] = static_cast<int32_t>(TensorProto::DataType::UINT32);

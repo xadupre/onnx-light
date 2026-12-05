@@ -164,6 +164,8 @@ enum class TensorType : uint8_t {
   kOptComplex128,
   kUndefined,
   kStruct,
+  kTimestamp,
+  kDuration,
 };
 
 /**
@@ -195,6 +197,10 @@ inline constexpr const char *ToTypeString(TensorType type) {
     return "tensor(int32)";
   case TensorType::kInt64:
     return "tensor(int64)";
+  case TensorType::kTimestamp:
+    return "tensor(timestamp)";
+  case TensorType::kDuration:
+    return "tensor(duration)";
   case TensorType::kFloat16:
     return "tensor(float16)";
   case TensorType::kFloat:

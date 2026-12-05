@@ -158,7 +158,9 @@ void AddOnnxPyOp(nb::module_ &m) {
       .value("kOptComplex64", onnx_proto::TensorType::kOptComplex64)
       .value("kOptComplex128", onnx_proto::TensorType::kOptComplex128)
       .value("kUndefined", onnx_proto::TensorType::kUndefined)
-      .value("kStruct", onnx_proto::TensorType::kStruct);
+      .value("kStruct", onnx_proto::TensorType::kStruct)
+      .value("kTimestamp", onnx_proto::TensorType::kTimestamp)
+      .value("kDuration", onnx_proto::TensorType::kDuration);
 
   onnx_op_mod.def(
       "ToTypeString",
@@ -237,7 +239,6 @@ void AddOnnxPyOp(nb::module_ &m) {
       .def(nb::init<>())
       .def_rw("type_param_str", &core::schema::TypeConstraintParam::type_param_str)
       .def_rw("allowed_type_strs", &core::schema::TypeConstraintParam::allowed_type_strs)
-      .def_rw("allowed_denotations", &core::schema::TypeConstraintParam::allowed_denotations)
       .def_rw("description", &core::schema::TypeConstraintParam::description)
       .def("__repr__", [](const core::schema::TypeConstraintParam &tc) {
         std::ostringstream os;

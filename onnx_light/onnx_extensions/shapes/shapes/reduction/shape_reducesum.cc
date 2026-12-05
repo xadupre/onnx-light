@@ -61,7 +61,7 @@ void ComputeShapeReduceCommon(ShapesContext &ctx, const NodeProto &node, const c
   const int axes_input_opset = op == "ReduceSum" ? 13 : 18;
   const int opset =
       ctx.HasOpsetVersion(kOnnxDomain) ? ctx.OpsetVersion(kOnnxDomain) : axes_input_opset;
-  const bool axes_is_input = opset >= axes_input_opset;
+  const bool axes_is_input = node.domain() == "ai.time" || opset >= axes_input_opset;
 
   std::vector<bool> is_reduced(static_cast<std::size_t>(rank), false);
   bool axes_known = false;

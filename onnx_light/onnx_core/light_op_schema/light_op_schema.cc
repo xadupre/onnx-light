@@ -105,14 +105,6 @@ std::optional<TensorType> TensorTypeFromInputValue(const SchemaInputValue &value
       value);
 }
 
-std::string_view DenotationFromInputValue(const SchemaInputValue &value) {
-  const auto *info = std::get_if<ValueInfoProto>(&value);
-  if (info != nullptr && info->has_type()) {
-    return info->type().denotation().sv();
-  }
-  return {};
-}
-
 } // namespace
 
 std::string AttributeDefaultRepr(const AttributeDefault &d) {
@@ -358,7 +350,8 @@ std::vector<LightOpSchema> StripDocs(const std::vector<LightOpSchema> &schemas) 
     stripped.set_min_output(s.min_output())
         .set_max_output(s.max_output())
         .set_deprecated(s.deprecated())
-        .set_node_determinism(s.node_determinism());
+        .set_node_determinism(s.node_determinism())
+        .set_input_type_signatures(s.input_type_signatures());
     result.emplace_back(std::move(stripped));
   }
   return result;
@@ -444,6 +437,14 @@ void LightOpSchema::Verify(const NodeProto &node,
           "' has type ", AttributeType_Name(actual_type), ", expected ",
           AttributeType_Name(expected_type), "."));
     }
+    if (!found->allowed_int_values.empty() &&
+        (!attr.has_i() ||
+         std::find(found->allowed_int_values.begin(), found->allowed_int_values.end(), attr.i()) ==
+             found->allowed_int_values.end())) {
+      throw SchemaError(onnx_light_helpers::MakeString("Node '", node.name(), "' (op_type '",
+                                                       node.op_type(), "') attribute '", attr_name,
+                                                       "' has an unsupported value."));
+    }
   }
 
   for (const auto &attr_param : attributes()) {
@@ -487,33 +488,25 @@ void LightOpSchema::Verify(const NodeProto &node,
           "') has type '", schema::ToTypeString(*actual),
           "', which does not satisfy type constraint '", formal.type, "'."));
     }
-    const auto &denotations = ctype->allowed_denotations;
-    if (!denotations.empty()) {
-      const auto denotation = DenotationFromInputValue(*entry);
-      if (std::find(denotations.begin(), denotations.end(), denotation) == denotations.end()) {
-        throw SchemaError(onnx_light_helpers::MakeString(
-            "Node '", node.name(), "' (op_type '", node.op_type(), "') input ", i, " ('",
-            formal.name, "') has denotation '", std::string(denotation),
-            "', which does not satisfy type constraint '", formal.type, "'."));
-      }
-    }
   }
 
-  if (!input_denotation_signatures_.empty() &&
-      std::none_of(input_denotation_signatures_.begin(), input_denotation_signatures_.end(),
+  if (!input_type_signatures_.empty() &&
+      std::none_of(input_type_signatures_.begin(), input_type_signatures_.end(),
                    [&](const auto &signature) {
                      for (size_t i = 0; i < signature.size() && i < inputs->size(); ++i) {
                        const auto &entry = (*inputs)[i];
-                       if (entry && TensorTypeFromInputValue(*entry) &&
-                           DenotationFromInputValue(*entry) != signature[i]) {
-                         return false;
+                       if (entry) {
+                         const auto actual = TensorTypeFromInputValue(*entry);
+                         if (actual && *actual != signature[i]) {
+                           return false;
+                         }
                        }
                      }
                      return true;
                    })) {
-    throw SchemaError(onnx_light_helpers::MakeString(
-        "Node '", node.name(), "' (op_type '", node.op_type(),
-        "') has an unsupported combination of input type denotations."));
+    throw SchemaError(
+        onnx_light_helpers::MakeString("Node '", node.name(), "' (op_type '", node.op_type(),
+                                       "') has an unsupported combination of input types."));
   }
 }
 

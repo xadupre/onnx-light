@@ -328,6 +328,10 @@ constexpr const char *TensorTypeName(TensorType t) {
     return "Int32";
   case TensorType::kInt64:
     return "Int64";
+  case TensorType::kTimestamp:
+    return "Timestamp";
+  case TensorType::kDuration:
+    return "Duration";
   case TensorType::kFloat16:
     return "Float16";
   case TensorType::kBfloat16:

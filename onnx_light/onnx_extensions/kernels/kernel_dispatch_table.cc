@@ -8,6 +8,7 @@
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
+#include "onnx_extensions/kernels/kernels/ai_time/kernel_time.h"
 #include "onnx_extensions/kernels/kernels/generator/include_generator_kernels.h"
 #include "onnx_extensions/kernels/kernels/image/include_image_kernels.h"
 #include "onnx_extensions/kernels/kernels/logical/include_logical_kernels.h"
@@ -60,6 +61,14 @@ const std::unordered_map<std::string, ComputePeakMemoryNodeFn> &BuiltinPeakMemor
       {"ai.onnx:ScatterND", kernel::ComputePeakMemoryScatterND},
       {"ai.onnx:Slice", kernel::ComputePeakMemorySlice},
       {"ai.onnx:RMSNormalization", kernel::ComputePeakMemoryRMSNormalization},
+      {"ai.time:Add", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:Sub", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:Mul", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:Div", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceMin", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceMax", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceSum", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceMean", kernel::ai_time::ComputePeakMemory},
       {"ai.onnx:Attention",
        [](Device device, const NodeProto &node, const std::vector<SymShape> &inputs) {
          return kernel::ComputePeakMemoryAttention(device, node, inputs);
@@ -91,6 +100,15 @@ template <class KernelT> NodeKernelFn MakeKernel() {
 
 const std::unordered_map<std::string, NodeKernelFn> &BuiltinKernelFunctions() {
   static const std::unordered_map<std::string, NodeKernelFn> table = {
+      {"ai.time:Add", MakeKernel<onnx_kernels::kernel::ai_time::Add>()},
+      {"ai.time:Sub", MakeKernel<onnx_kernels::kernel::ai_time::Sub>()},
+      {"ai.time:Mul", MakeKernel<onnx_kernels::kernel::ai_time::Mul>()},
+      {"ai.time:Div", MakeKernel<onnx_kernels::kernel::ai_time::Div>()},
+      {"ai.time:Cast", MakeKernel<onnx_kernels::kernel::ai_time::Cast>()},
+      {"ai.time:ReduceSum", MakeKernel<onnx_kernels::kernel::ai_time::ReduceSum>()},
+      {"ai.time:ReduceMean", MakeKernel<onnx_kernels::kernel::ai_time::ReduceMean>()},
+      {"ai.time:ReduceMin", MakeKernel<onnx_kernels::kernel::ai_time::ReduceMin>()},
+      {"ai.time:ReduceMax", MakeKernel<onnx_kernels::kernel::ai_time::ReduceMax>()},
       {"ai.rt:DelayedInitializer", MakeKernel<onnx_kernels::kernel::DelayedInitializer>()},
       {"ai.rt:Quantize", MakeKernel<onnx_kernels::kernel::Quantize>()},
       {"ai.rt:Dequantize", MakeKernel<onnx_kernels::kernel::Dequantize>()},

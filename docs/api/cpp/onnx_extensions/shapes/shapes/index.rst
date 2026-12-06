@@ -17,6 +17,7 @@ Concrete functions are organized per operator domain.
 .. toctree::
     :maxdepth: 1
 
+    ai_time/index
     controlflow/index
     generator/index
     image/index

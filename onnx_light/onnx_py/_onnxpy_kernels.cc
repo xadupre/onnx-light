@@ -300,23 +300,28 @@ Tensor TensorFromNumpy(const std::string &name, nb::handle value, std::vector<nb
 }
 
 Tensor TensorFromPythonInput(const std::string &name, nb::handle value,
-                             std::vector<nb::object> &owners) {
-  if (!nb::isinstance<Tensor>(value)) {
-    return TensorFromNumpy(name, value, owners);
-  }
-
-  const Tensor &source = nb::cast<const Tensor &>(value);
+                             std::vector<nb::object> &owners, int32_t declared_type) {
   Tensor input;
-  if (static_cast<TensorProto::DataType>(source.data_type) == TensorProto::STRING) {
-    input = Tensor::BorrowStrings(name, source.shape, source.AsStrings());
-  } else if (source.shape.empty()) {
-    input = source.ToOwned();
-    input.name = name;
+  if (!nb::isinstance<Tensor>(value)) {
+    input = TensorFromNumpy(name, value, owners);
   } else {
-    input =
-        Tensor::Borrow(name, source.data_type, source.shape, source.bytes(), source.size_bytes());
+    const Tensor &source = nb::cast<const Tensor &>(value);
+    if (static_cast<TensorProto::DataType>(source.data_type) == TensorProto::STRING) {
+      input = Tensor::BorrowStrings(name, source.shape, source.AsStrings());
+    } else if (source.shape.empty()) {
+      input = source.ToOwned();
+      input.name = name;
+    } else {
+      input =
+          Tensor::Borrow(name, source.data_type, source.shape, source.bytes(), source.size_bytes());
+    }
+    owners.emplace_back(nb::borrow<nb::object>(value));
   }
-  owners.emplace_back(nb::borrow<nb::object>(value));
+  if (declared_type == TensorProto::TIMESTAMP || declared_type == TensorProto::DURATION) {
+    EXT_ENFORCE_INVALID(input.data_type == TensorProto::INT64 || input.data_type == declared_type,
+                        "Temporal input '", name, "' requires INT64 nanosecond counts.");
+    input.data_type = declared_type;
+  }
   return input;
 }
 
@@ -768,6 +773,8 @@ OnnxLightNumpyDtype *NumpyDtype(int32_t data_type) {
     numpy_type = OnnxLightNumpyType::kInt32;
     break;
   case TensorProto::INT64:
+  case TensorProto::TIMESTAMP:
+  case TensorProto::DURATION:
     numpy_type = OnnxLightNumpyType::kInt64;
     break;
   case TensorProto::UINT8:
@@ -999,12 +1006,14 @@ public:
           throw nb::type_error(("Sequence input '" + name + "' must be a list or tuple.").c_str());
         Tensors tensors;
         for (nb::handle element : nb::borrow<nb::sequence>(value))
-          tensors.push_back(TensorFromPythonInput(name, element, input_owners_));
+          tensors.push_back(
+              TensorFromPythonInput(name, element, input_owners_, DeclaredTensorInputType(name)));
         int32_t element_type =
             tensors.empty() ? 0 : static_cast<int32_t>(tensors.front().data_type);
         rt.PutSequence(name, Sequence(name, element_type, std::move(tensors)));
       } else {
-        rt.Set(name, TensorFromPythonInput(name, value, input_owners_));
+        rt.Set(name,
+               TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name)));
       }
     }
 
@@ -1037,6 +1046,20 @@ public:
   }
 
 private:
+  int32_t DeclaredTensorInputType(const std::string &name) const {
+    if (graph_ == nullptr)
+      return TensorProto::UNDEFINED;
+    const auto value_info =
+        std::find_if(graph_->input().begin(), graph_->input().end(),
+                     [&name](const ValueInfoProto &input) { return input.name() == name; });
+    if (value_info == graph_->input().end() || !value_info->has_type())
+      return TensorProto::UNDEFINED;
+    const TypeProto *type = &value_info->type();
+    if (type->has_sequence_type() && type->sequence_type().has_elem_type())
+      type = &type->sequence_type().elem_type();
+    return type->has_tensor_type() ? type->tensor_type().elem_type() : TensorProto::UNDEFINED;
+  }
+
   void EnsureSession() {
     if (session_)
       return;

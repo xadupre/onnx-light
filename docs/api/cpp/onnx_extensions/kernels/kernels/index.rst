@@ -4,6 +4,7 @@ kernels
 .. toctree::
     :maxdepth: 1
 
+    ai_time/index
     include_generator_kernels
     include_image_kernels
     include_logical_kernels

@@ -458,6 +458,8 @@ void ValidateConstant(const StructTypeProto::Structure::Field &field) {
               "constant element count overflows uint64.");
       break;
     case TensorProto::INT64:
+    case TensorProto::TIMESTAMP:
+    case TensorProto::DURATION:
       stored = constant.ref_int64_data().size();
       break;
     case TensorProto::UINT32:
@@ -1273,6 +1275,33 @@ void VerifyTensor(const TensorProto &tensor) {
                                static_cast<int>(has_raw) + static_cast<int>(has_double) +
                                static_cast<int>(has_uint64);
 
+  int64_t nelem = 1;
+  const bool temporal =
+      tensor.data_type() == TensorProto::TIMESTAMP || tensor.data_type() == TensorProto::DURATION;
+  if (temporal) {
+    for (auto d : tensor.dims()) {
+      EXT_ENFORCE_INVALID(d >= 0, "TensorProto '", tensor.name(), "' has a negative dimension.");
+      if (d == 0) {
+        nelem = 0;
+        continue;
+      }
+      EXT_ENFORCE_INVALID(nelem == 0 || nelem <= std::numeric_limits<int64_t>::max() / d,
+                          "TensorProto '", tensor.name(), "' element count overflows int64.");
+      nelem *= d;
+    }
+    if (tensor.has_segment()) {
+      const auto &segment = tensor.segment();
+      EXT_ENFORCE_INVALID(segment.has_begin() && segment.has_end(), "TensorProto '", tensor.name(),
+                          "' has an incomplete segment.");
+      const int64_t begin = segment.begin();
+      const int64_t end = segment.end();
+      EXT_ENFORCE_INVALID(begin >= 0 && end >= begin && end <= nelem, "TensorProto '",
+                          tensor.name(), "' has an invalid segment [", begin, ", ", end, ") for ",
+                          nelem, " elements.");
+      nelem = end - begin;
+    }
+  }
+
   const bool stored_externally =
       tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL;
   if (stored_externally) {
@@ -1291,9 +1320,10 @@ void VerifyTensor(const TensorProto &tensor) {
     return;
   }
 
-  int64_t nelem = 1;
-  for (auto d : tensor.dims()) {
-    nelem *= static_cast<int64_t>(d);
+  if (!temporal) {
+    for (auto d : tensor.dims()) {
+      nelem *= static_cast<int64_t>(d);
+    }
   }
 
   if (nelem == 0) {
@@ -1317,6 +1347,12 @@ void VerifyTensor(const TensorProto &tensor) {
   if (has_raw) {
     EXT_ENFORCE_INVALID(tensor.data_type() != TensorProto::STRING, "TensorProto '", tensor.name(),
                         "' stores STRING data in 'raw_data', which is not allowed.");
+    if (temporal) {
+      EXT_ENFORCE_INVALID(
+          static_cast<uint64_t>(nelem) <= std::numeric_limits<size_t>::max() / sizeof(int64_t) &&
+              tensor.raw_data().size() == static_cast<size_t>(nelem) * sizeof(int64_t),
+          "TensorProto '", tensor.name(), "' has an invalid temporal payload size.");
+    }
     // Sanity-check that raw_data is large enough for packed sub-byte types.
     int64_t expected_bytes = 0;
     switch (tensor.data_type()) {
@@ -1365,8 +1401,14 @@ void VerifyTensor(const TensorProto &tensor) {
                         "' data_type requires data to be stored in 'double_data'.");
     break;
   case TensorProto::INT64:
+  case TensorProto::TIMESTAMP:
+  case TensorProto::DURATION:
     EXT_ENFORCE_INVALID(has_int64, "TensorProto '", tensor.name(),
                         "' data_type requires data to be stored in 'int64_data'.");
+    EXT_ENFORCE_INVALID(!temporal ||
+                            (static_cast<uint64_t>(nelem) <= std::numeric_limits<size_t>::max() &&
+                             tensor.int64_data().size() == static_cast<size_t>(nelem)),
+                        "TensorProto '", tensor.name(), "' has an invalid temporal element count.");
     break;
   case TensorProto::UINT32:
   case TensorProto::UINT64:

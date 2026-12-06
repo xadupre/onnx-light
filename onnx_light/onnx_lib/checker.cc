@@ -445,6 +445,12 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
                  tensor.raw_data().size(), " bytes) is too small for the declared shape and type (",
                  expected_bytes, " bytes required).");
     }
+    if ((tensor.data_type() == TensorProto::TIMESTAMP ||
+         tensor.data_type() == TensorProto::DURATION) &&
+        tensor.raw_data().size() != static_cast<uint64_t>(expected_bytes)) {
+      fail_check("TensorProto (tensor name: ", tensor.name(),
+                 ") has an invalid temporal raw_data size.");
+    }
     if (tensor.data_type() == TensorProto::FLOAT6E2M3 ||
         tensor.data_type() == TensorProto::FLOAT6E3M2) {
       const auto used_bits = static_cast<uint8_t>((nelem % 4 * 6) % 8);
@@ -571,8 +577,15 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
       break;
 
     case TensorProto::INT64:
+    case TensorProto::TIMESTAMP:
+    case TensorProto::DURATION:
       check_field(int64_data);
       check_typed_data_size("int64_data", tensor.int64_data().size());
+      if ((dtype == TensorProto::TIMESTAMP || dtype == TensorProto::DURATION) &&
+          tensor.int64_data().size() != static_cast<uint64_t>(nelem)) {
+        fail_check("TensorProto (tensor name: ", tensor.name(),
+                   ") has an invalid temporal int64_data size.");
+      }
       break;
 
     case TensorProto::UINT32:

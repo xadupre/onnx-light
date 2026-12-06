@@ -205,7 +205,9 @@ TEST(LightOpSchemaVerify, CosineSumWindowAttributeMetadata) {
 
 TEST(LightOpSchemaVerify, CastAcceptsComplexFromOpset6) {
   using core::schema::TensorType;
-  const auto schemas = onnx_op::GetAllOnnxOpSchemasWithHistory("Cast", true);
+  auto schemas = onnx_op::GetAllOnnxOpSchemasWithHistory("Cast", true);
+  std::erase_if(schemas,
+                [](const auto &schema) { return schema.domain() != core::schema::kOnnxDomain; });
   ASSERT_EQ(schemas.size(), 10u);
   for (const auto &schema : schemas) {
     SCOPED_TRACE(schema.since_version());

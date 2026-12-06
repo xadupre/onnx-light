@@ -1452,7 +1452,9 @@ bool ReadIntegerValues(const TensorProto &tensor_proto, std::vector<int64_t> &ou
   out.clear();
 
   // Type-specific storage takes precedence over raw_data when populated.
-  if (dtype == TensorProto::DataType::INT64 && tensor_proto.int64_data().size() > 0) {
+  if ((dtype == TensorProto::DataType::INT64 || dtype == TensorProto::DataType::TIMESTAMP ||
+       dtype == TensorProto::DataType::DURATION) &&
+      tensor_proto.int64_data().size() > 0) {
     out.reserve(tensor_proto.int64_data().size());
     for (int i = 0; i < static_cast<int>(tensor_proto.int64_data().size()); ++i) {
       out.push_back(tensor_proto.int64_data()[i]);
@@ -1515,6 +1517,8 @@ bool ReadIntegerValues(const TensorProto &tensor_proto, std::vector<int64_t> &ou
   };
   switch (dtype) {
   case TensorProto::DataType::INT64:
+  case TensorProto::DataType::TIMESTAMP:
+  case TensorProto::DataType::DURATION:
     if (nbytes % 8 != 0)
       return false;
     read_le(8, /*is_signed=*/true, nbytes / 8);
@@ -1681,6 +1685,8 @@ bool ReadScalarAsDouble(const TensorProto &tensor, double &out) {
     }
     return true;
   case TensorProto::DataType::INT64:
+  case TensorProto::DataType::TIMESTAMP:
+  case TensorProto::DataType::DURATION:
     if (tensor.int64_data().size() > 0) {
       out = static_cast<double>(tensor.int64_data()[0]);
     } else if (raw(8)) {

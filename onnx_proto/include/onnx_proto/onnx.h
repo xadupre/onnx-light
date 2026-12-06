@@ -339,6 +339,10 @@ enum DataType : int32_t {
   FLOAT6E2M3 = 27, // 1 sign, 2 exponent, 3 mantissa
   FLOAT6E3M2 = 28, // 1 sign, 3 exponent, 2 mantissa
 
+  // onnx-light extension types, stored as signed 64-bit nanoseconds.
+  TIMESTAMP = 1001,
+  DURATION = 1002,
+
   // Flat protobuf-style enumerator aliases (drop-in compatibility with the
   // protobuf-generated header, which exposes names such as
   // TensorProto_DataType_FLOAT both at namespace scope and as members of the
@@ -372,21 +376,17 @@ enum DataType : int32_t {
   TensorProto_DataType_INT2 = 26,
   TensorProto_DataType_FLOAT6E2M3 = 27,
   TensorProto_DataType_FLOAT6E3M2 = 28,
+  TensorProto_DataType_TIMESTAMP = 1001,
+  TensorProto_DataType_DURATION = 1002,
 
   // Future extensions go here.
 };
 
-// A value is considered valid only if it falls within the contiguous range of enum literals
-// declared above (UNDEFINED(0) .. FLOAT6E3M2(28)); this matches the range-checking semantics of the
-// switch statement real protobuf generates for TensorProto_DataType_IsValid. The previous
-// implementation only rejected the single value UNDEFINED(0) and accepted *any* other int,
-// including out-of-range/garbage values such as -100 coming from a corrupted or malicious
-// protobuf; callers (e.g. onnxruntime's "does not have valid data type" check in graph.cc) rely
-// on this function to reject such values before they propagate further (e.g. into
-// DataTypeUtils::ToDataTypeString, which throws an uncaught exception for out-of-range values).
+// Standard ONNX values are contiguous; onnx-light extension values are sparse.
 inline static constexpr bool DataType_IsValid(DataType t) {
-  return static_cast<int32_t>(t) >= static_cast<int32_t>(DataType::UNDEFINED) &&
-         static_cast<int32_t>(t) <= static_cast<int32_t>(DataType::FLOAT6E3M2);
+  return (static_cast<int32_t>(t) >= static_cast<int32_t>(DataType::UNDEFINED) &&
+          static_cast<int32_t>(t) <= static_cast<int32_t>(DataType::FLOAT6E3M2)) ||
+         t == TIMESTAMP || t == DURATION;
 }
 /** Overload accepting int for protobuf compatibility. */
 inline static constexpr bool DataType_IsValid(int t) {
@@ -408,6 +408,10 @@ inline static constexpr const char *DataType_Name(DataType t) {
     return "INT32";
   case INT64:
     return "INT64";
+  case TIMESTAMP:
+    return "TIMESTAMP";
+  case DURATION:
+    return "DURATION";
   case STRING:
     return "STRING";
   case BOOL:

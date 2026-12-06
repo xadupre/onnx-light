@@ -72,6 +72,8 @@ bool WithNumericTensorValues(const TensorProto &tensor, uint64_t count, Consumer
   case TensorProto::DOUBLE:
     return WithTensorValues<double>(tensor, tensor.double_data(), count, consume);
   case TensorProto::INT64:
+  case TensorProto::TIMESTAMP:
+  case TensorProto::DURATION:
     return WithTensorValues<int64_t>(tensor, tensor.int64_data(), count, consume);
   case TensorProto::INT32:
     return WithTensorValues<int32_t>(tensor, tensor.int32_data(), count, consume);
@@ -130,6 +132,8 @@ inline constexpr uint32_t FixedBitWidth(TensorProto::DataType data_type) {
     return 32;
   case TensorProto::UINT64:
   case TensorProto::INT64:
+  case TensorProto::TIMESTAMP:
+  case TensorProto::DURATION:
   case TensorProto::DOUBLE:
   case TensorProto::COMPLEX64:
     return 64;

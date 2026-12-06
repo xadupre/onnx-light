@@ -84,6 +84,10 @@ constexpr TensorType DataTypeToTensorType(TensorProto::DataType dtype) {
     return TensorType::kInt32;
   case TensorProto::DataType::INT64:
     return TensorType::kInt64;
+  case TensorProto::DataType::TIMESTAMP:
+    return TensorType::kTimestamp;
+  case TensorProto::DataType::DURATION:
+    return TensorType::kDuration;
   case TensorProto::DataType::FLOAT16:
     return TensorType::kFloat16;
   case TensorProto::DataType::BFLOAT16:
@@ -161,6 +165,10 @@ constexpr TensorProto::DataType TensorTypeToDataType(TensorType t) {
     return TensorProto::DataType::INT32;
   case TensorType::kInt64:
     return TensorProto::DataType::INT64;
+  case TensorType::kTimestamp:
+    return TensorProto::DataType::TIMESTAMP;
+  case TensorType::kDuration:
+    return TensorProto::DataType::DURATION;
   case TensorType::kFloat16:
     return TensorProto::DataType::FLOAT16;
   case TensorType::kBfloat16:

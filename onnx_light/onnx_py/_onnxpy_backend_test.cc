@@ -243,6 +243,7 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
       .value("AI_ONNX_PREVIEW", TestCaseTag::AI_ONNX_PREVIEW)
       .value("AI_ONNX_PREVIEW_TRAINING", TestCaseTag::AI_ONNX_PREVIEW_TRAINING)
       .value("AI_RT", TestCaseTag::AI_RT)
+      .value("AI_TIME", TestCaseTag::AI_TIME)
       .value("CONSTANT", TestCaseTag::CONSTANT)
       .value("EMPTY_SHAPE", TestCaseTag::EMPTY_SHAPE)
       .value("INFERENCE", TestCaseTag::INFERENCE)

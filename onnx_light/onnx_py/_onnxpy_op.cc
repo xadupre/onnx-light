@@ -158,7 +158,9 @@ void AddOnnxPyOp(nb::module_ &m) {
       .value("kOptComplex64", onnx_proto::TensorType::kOptComplex64)
       .value("kOptComplex128", onnx_proto::TensorType::kOptComplex128)
       .value("kUndefined", onnx_proto::TensorType::kUndefined)
-      .value("kStruct", onnx_proto::TensorType::kStruct);
+      .value("kStruct", onnx_proto::TensorType::kStruct)
+      .value("kTimestamp", onnx_proto::TensorType::kTimestamp)
+      .value("kDuration", onnx_proto::TensorType::kDuration);
 
   onnx_op_mod.def(
       "ToTypeString",

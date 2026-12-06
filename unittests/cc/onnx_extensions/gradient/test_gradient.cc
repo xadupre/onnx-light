@@ -441,6 +441,7 @@ TEST(BackendTestCasesWithGradient, AllRegisteredOpsHaveWorkingGradients) {
     // Every operator with a gradient should have at least one backend test case.
     EXPECT_FALSE(cases.empty()) << "No backend test cases found for op_type=" << op_type;
 
+    size_t matching_cases = 0;
     for (auto &tc : cases) {
       TestCaseUnloadGuard unload_guard(tc);
       const auto &graph = tc.model().ref_graph();
@@ -448,10 +449,10 @@ TEST(BackendTestCasesWithGradient, AllRegisteredOpsHaveWorkingGradients) {
         continue;
       }
 
-      // Find the first node whose op_type matches the registered op.
+      // Match the exact domain and operator registered in DefaultGradRegistry.
       const NodeProto *target_node_ptr = nullptr;
       for (const auto &node : graph.ref_node()) {
-        if (std::string(node.op_type()) == op_type) {
+        if (node.domain().empty() && std::string(node.op_type()) == op_type) {
           target_node_ptr = &node;
           break;
         }
@@ -490,11 +491,13 @@ TEST(BackendTestCasesWithGradient, AllRegisteredOpsHaveWorkingGradients) {
       // Pass only the first node so we test the gradient of the operator itself.
       const std::vector<NodeProto> nodes = {first_node};
 
+      ++matching_cases;
       FunctionProto grad;
       EXPECT_NO_THROW(grad = GradientOfNodes(nodes, node_inputs, {}, xs, y, zs))
           << "GradientOfNodes threw for op_type=" << op_type << " test=" << tc.name;
       EXPECT_GE(grad.output_size(), 1)
           << "Empty gradient FunctionProto for op_type=" << op_type << " test=" << tc.name;
     }
+    EXPECT_GT(matching_cases, 0u) << "No default-domain backend test cases for op_type=" << op_type;
   }
 }

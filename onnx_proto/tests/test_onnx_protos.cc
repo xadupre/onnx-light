@@ -5,6 +5,7 @@
 #include "onnx_light_helpers.h"
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <limits>
 #include <sstream>
 #include <string_view>
 #include <type_traits>
@@ -14,6 +15,10 @@ using namespace ONNX_LIGHT_NAMESPACE;
 
 static_assert(std::string_view(TensorProto::DataType_Name(TensorProto::DataType::FLOAT)) ==
               "FLOAT");
+static_assert(TensorProto::DataType_IsValid(1001));
+static_assert(TensorProto::DataType_IsValid(1002));
+static_assert(!TensorProto::DataType_IsValid(1000));
+static_assert(!TensorProto::DataType_IsValid(1003));
 static_assert(std::string_view(AttributeProto::AttributeType_Name(
                   AttributeProto::AttributeType::SPARSE_TENSORS)) == "SPARSE_TENSORS");
 static_assert(std::string_view(AttributeProto_AttributeType_Name(
@@ -22,6 +27,21 @@ static_assert(std::string_view(AttributeProto_AttributeType_Name(
 TEST(onnx_compatibility, NamespaceMacros) {
   EXPECT_TRUE((std::is_same<ONNX_LIGHT_NAMESPACE::ModelProto, ModelProto>::value));
   EXPECT_TRUE((std::is_same<ONNX_LIGHT_NAMESPACE::TensorProto, TensorProto>::value));
+}
+
+TEST(onnx_proto, TemporalTensorRoundTrip) {
+  for (auto type : {TensorProto::TIMESTAMP, TensorProto::DURATION}) {
+    TensorProto source;
+    source.set_data_type(type);
+    source.add_dims(2);
+    source.add_int64_data(std::numeric_limits<int64_t>::min());
+    source.add_int64_data(std::numeric_limits<int64_t>::max());
+    TensorProto loaded;
+    ASSERT_TRUE(loaded.ParseFromString(source.SerializeAsString()));
+    EXPECT_EQ(loaded.data_type(), type);
+    EXPECT_EQ(loaded.int64_data(0), std::numeric_limits<int64_t>::min());
+    EXPECT_EQ(loaded.int64_data(1), std::numeric_limits<int64_t>::max());
+  }
 }
 
 TEST(onnx_proto, ExtendedInitializerOneofRoundTrip) {

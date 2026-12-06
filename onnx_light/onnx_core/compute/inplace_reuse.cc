@@ -45,6 +45,8 @@ constexpr int ElementBitWidth(TensorType t) {
     return 32;
   case TensorType::kUint64:
   case TensorType::kInt64:
+  case TensorType::kTimestamp:
+  case TensorType::kDuration:
   case TensorType::kDouble:
   case TensorType::kComplex64:
     return 64;

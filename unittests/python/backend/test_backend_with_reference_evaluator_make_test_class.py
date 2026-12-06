@@ -27,6 +27,7 @@ import numpy as np
 from onnx_light.ext_test_case import import_or_skip
 
 import onnx_light.onnx as onnxl
+import onnx_light.onnx.helper as oh
 
 # The kernels runtime and backend test registries are only available in the
 # full build; skip this module on a reduced build (ONNX_LIGHT_BUILD_KERNELS=OFF).
@@ -56,6 +57,53 @@ TestReferenceEvaluatorBackend = make_test_class(
         "image_decoder_decode_jpeg_rgb",
     ],
 )
+
+
+class TestReferenceEvaluatorTemporalInput(unittest.TestCase):
+    def test_declared_temporal_input_keeps_its_type(self):
+        model = oh.make_model(
+            oh.make_graph(
+                [
+                    oh.make_node(
+                        "Cast", ["X"], ["Y"], domain="ai.time", to=onnxl.TensorProto.INT64
+                    )
+                ],
+                "temporal_input",
+                [oh.make_tensor_value_info("X", onnxl.TensorProto.TIMESTAMP, [2])],
+                [oh.make_tensor_value_info("Y", onnxl.TensorProto.INT64, [2])],
+            ),
+            opset_imports=[oh.make_opsetid("ai.time", 1)],
+        )
+        values = np.array([1, 2], dtype=np.int64)
+
+        output = ReferenceEvaluator(model).run(None, {"X": values})[0]
+
+        np.testing.assert_array_equal(output, values)
+
+    def test_temporal_sequence_element_type(self):
+        for dtype, op in (
+            (onnxl.TensorProto.DURATION, "ReduceSum"),
+            (onnxl.TensorProto.TIMESTAMP, "ReduceMax"),
+        ):
+            with self.subTest(dtype=dtype):
+                graph = oh.make_graph(
+                    [
+                        oh.make_node("SequenceAt", ["X", "index"], ["element"]),
+                        oh.make_node(op, ["element"], ["Y"], domain="ai.time", keepdims=0),
+                    ],
+                    "temporal_sequence",
+                    [oh.make_tensor_sequence_value_info("X", dtype, [2])],
+                    [oh.make_tensor_value_info("Y", dtype, [])],
+                    initializer=[oh.make_tensor("index", onnxl.TensorProto.INT64, [], [0])],
+                )
+                model = oh.make_model(
+                    graph, opset_imports=[oh.make_opsetid("", 18), oh.make_opsetid("ai.time", 1)]
+                )
+                evaluator = ReferenceEvaluator(model)
+                result = evaluator.run(None, {"X": [np.array([3, 5], dtype=np.int64)]})[0]
+                np.testing.assert_array_equal(result, np.array(8 if op == "ReduceSum" else 5))
+                with self.assertRaisesRegex(ValueError, "requires INT64"):
+                    evaluator.run(None, {"X": [np.array([3, 5], dtype=np.float64)]})
 
 
 if __name__ == "__main__":

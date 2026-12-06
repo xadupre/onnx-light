@@ -5,6 +5,7 @@
 #include "light_op_schema.h"
 #include <algorithm>
 #include <sstream>
+#include <string_view>
 #include <unordered_set>
 
 namespace ONNX_LIGHT_NAMESPACE::core::schema {
@@ -349,7 +350,9 @@ std::vector<LightOpSchema> StripDocs(const std::vector<LightOpSchema> &schemas) 
     stripped.set_min_output(s.min_output())
         .set_max_output(s.max_output())
         .set_deprecated(s.deprecated())
-        .set_node_determinism(s.node_determinism());
+        .set_node_determinism(s.node_determinism())
+        .set_input_type_signatures(s.input_type_signatures())
+        .set_input_type_validator(s.input_type_validator());
     result.emplace_back(std::move(stripped));
   }
   return result;
@@ -435,6 +438,14 @@ void LightOpSchema::Verify(const NodeProto &node,
           "' has type ", AttributeType_Name(actual_type), ", expected ",
           AttributeType_Name(expected_type), "."));
     }
+    if (!found->allowed_int_values.empty() &&
+        (!attr.has_i() ||
+         std::find(found->allowed_int_values.begin(), found->allowed_int_values.end(), attr.i()) ==
+             found->allowed_int_values.end())) {
+      throw SchemaError(onnx_light_helpers::MakeString("Node '", node.name(), "' (op_type '",
+                                                       node.op_type(), "') attribute '", attr_name,
+                                                       "' has an unsupported value."));
+    }
   }
 
   for (const auto &attr_param : attributes()) {
@@ -443,6 +454,16 @@ void LightOpSchema::Verify(const NodeProto &node,
           "Node '", node.name(), "' (op_type '", node.op_type(),
           "') is missing required attribute '", attr_param.name, "'."));
     }
+  }
+
+  if (input_type_validator_) {
+    std::vector<std::optional<TensorType>> types;
+    if (inputs != nullptr) {
+      types.reserve(inputs->size());
+      for (const auto &input : *inputs)
+        types.push_back(input ? TensorTypeFromInputValue(*input) : std::nullopt);
+    }
+    input_type_validator_(node, types);
   }
 
   if (inputs == nullptr || this->inputs().empty()) {
@@ -471,13 +492,32 @@ void LightOpSchema::Verify(const NodeProto &node,
       continue; // The concrete type could not be determined; nothing to check.
     }
 
-    const auto &allowed = ctype->allowed_type_strs;
-    if (std::find(allowed.begin(), allowed.end(), *actual) == allowed.end()) {
+    const auto &allowed_types = ctype->allowed_type_strs;
+    if (std::find(allowed_types.begin(), allowed_types.end(), *actual) == allowed_types.end()) {
       throw SchemaError(onnx_light_helpers::MakeString(
           "Node '", node.name(), "' (op_type '", node.op_type(), "') input ", i, " ('", formal.name,
           "') has type '", schema::ToTypeString(*actual),
           "', which does not satisfy type constraint '", formal.type, "'."));
     }
+  }
+
+  if (!input_type_signatures_.empty() &&
+      std::none_of(input_type_signatures_.begin(), input_type_signatures_.end(),
+                   [&](const auto &signature) {
+                     for (size_t i = 0; i < signature.size() && i < inputs->size(); ++i) {
+                       const auto &entry = (*inputs)[i];
+                       if (entry) {
+                         const auto actual = TensorTypeFromInputValue(*entry);
+                         if (actual && *actual != signature[i]) {
+                           return false;
+                         }
+                       }
+                     }
+                     return true;
+                   })) {
+    throw SchemaError(
+        onnx_light_helpers::MakeString("Node '", node.name(), "' (op_type '", node.op_type(),
+                                       "') has an unsupported combination of input types."));
   }
 }
 

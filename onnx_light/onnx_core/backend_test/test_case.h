@@ -69,6 +69,7 @@ enum class TestCaseTag {
   PEAK_MEMORY,
   RELEASE,
   SHAPE_TAG,
+  AI_TIME,
 };
 
 /// Returns the stable string representation of a test-case kind.

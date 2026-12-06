@@ -72,3 +72,31 @@ TEST(TimeGraph, SymbolicTemporalByteSizes) {
     EXPECT_EQ(expressions::evaluate_expression(std::get<std::string>(*bytes), {{"batch", 3}}), 96);
   }
 }
+
+TEST(TimeGraph, RatioOutputTypesAndByteSizesAreImmediate) {
+  shapes::RegisterComputeShapeFn("ai.time", "Div", onnx_shapes::shapes::ai_time::ComputeShapeTime);
+  builder::GraphBuilder graph(
+      "ratios",
+      [](const std::string &op) { return onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory(op); },
+      {{"", 18}, {"ai.time", 1}});
+  graph.MakeInput("a", symbolic::TensorType::kDuration, {symbolic::SymDim(2)});
+  graph.MakeInput("b", symbolic::TensorType::kDuration, {});
+  graph.MakeNode("Div", {"a", "b"}, {"ratio"}, "ai.time");
+  EXPECT_EQ(graph.Shapes().Get("ratio").Dtype(), symbolic::TensorType::kFloat);
+  EXPECT_EQ(graph.Shapes().Get("ratio").Shape(), symbolic::SymShape({symbolic::SymDim(2)}));
+  EXPECT_TRUE(graph.Compute().NodeReuse(0).empty());
+  NodeProto attributes;
+  auto *to = attributes.add_attribute();
+  to->set_name("to");
+  to->set_type(AttributeProto::INT);
+  to->set_i(TensorProto::DOUBLE);
+  graph.MakeNode("Div", {"a", "b"}, {"precise_ratio"}, "ai.time", "", attributes.attribute());
+  EXPECT_EQ(graph.Shapes().Get("precise_ratio").Dtype(), symbolic::TensorType::kDouble);
+  EXPECT_TRUE(graph.Compute().NodeReuse(1).empty());
+  std::unordered_map<std::string, std::optional<expressions::DimType>> cache;
+  for (const std::string name : {"ratio", "precise_ratio"}) {
+    const auto &bytes = compute::GetCachedByteSizeExpr(graph.Shapes(), name, cache);
+    ASSERT_TRUE(bytes.has_value());
+    EXPECT_EQ(std::get<int64_t>(*bytes), std::string(name) == "ratio" ? 8 : 16);
+  }
+}

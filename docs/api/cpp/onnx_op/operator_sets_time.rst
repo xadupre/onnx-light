@@ -10,9 +10,44 @@ these extension types.
 
 ``ai.time::Cast`` accepts an integer ``to`` attribute and preserves nanosecond
 counts between INT64, TIMESTAMP, and DURATION without changing their units.
-Arithmetic checks for overflow and division by zero; division and means
-truncate towards zero. Reduction axes are optional INT64 inputs and use
+Integer arithmetic checks for overflow and division by zero; integer division
+and means truncate towards zero. Reduction axes are optional INT64 inputs and use
 ``keepdims`` and ``noop_with_empty_axes``.
+
+Binary arithmetic supports the following complete type matrix. Each cell lists
+the result of ``Add / Sub / Mul / Div``, in that order; ``-`` means invalid.
+All combinations involving another input type (including FLOAT and DOUBLE) are
+invalid.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Left / right
+     - TIMESTAMP
+     - DURATION
+     - INT64
+   * - TIMESTAMP
+     - ``- / DURATION / - / -``
+     - ``TIMESTAMP / TIMESTAMP / - / -``
+     - ``- / - / - / -``
+   * - DURATION
+     - ``TIMESTAMP / - / - / -``
+     - ``DURATION / DURATION / - / FLOAT``
+     - ``- / - / DURATION / DURATION``
+   * - INT64
+     - ``- / - / - / -``
+     - ``- / - / DURATION / -``
+     - ``- / - / - / -``
+
+The integer ``to`` attribute is optional for every binary operator. Temporal
+results default to their natural type; an explicit ``to`` must match that type
+(use Cast for reinterpretation). A duration divided by a duration is a
+dimensionless ratio: it defaults to FLOAT, and ``to`` may select FLOAT, DOUBLE,
+or INT64. Zero divisors are rejected for all result types.
+
+ReduceMin, ReduceMax, and ReduceMean preserve TIMESTAMP or DURATION;
+ReduceSum accepts only DURATION. Cast supports all nine conversions between
+INT64, TIMESTAMP, and DURATION.
 
 .. doxygenfile:: operator_sets_time.h
    :project: onnx-light

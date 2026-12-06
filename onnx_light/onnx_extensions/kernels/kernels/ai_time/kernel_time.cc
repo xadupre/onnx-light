@@ -4,6 +4,7 @@
 
 #include "onnx_extensions/kernels/kernels/ai_time/kernel_time.h"
 
+#include "onnx_core/light_op_schema/time_type_rules.h"
 #include "onnx_core/runtime/kernels/elementwise_helpers.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
@@ -12,13 +13,16 @@
 #include <limits>
 #include <vector>
 
-namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
+namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::ai_time {
 using namespace core::runtime;
 namespace {
 
+using core::schema::time::BinaryOp;
+enum class Reduction { Sum, Mean, Min, Max };
+
 bool IsTemporal(int32_t type) { return type == DataType::TIMESTAMP || type == DataType::DURATION; }
 
-int64_t Add(int64_t a, int64_t b) {
+int64_t CheckedAdd(int64_t a, int64_t b) {
   constexpr auto lo = std::numeric_limits<int64_t>::min();
   constexpr auto hi = std::numeric_limits<int64_t>::max();
   EXT_ENFORCE_INVALID(!(b > 0 && a > hi - b) && !(b < 0 && a < lo - b),
@@ -26,7 +30,7 @@ int64_t Add(int64_t a, int64_t b) {
   return a + b;
 }
 
-int64_t Sub(int64_t a, int64_t b) {
+int64_t CheckedSub(int64_t a, int64_t b) {
   constexpr auto lo = std::numeric_limits<int64_t>::min();
   constexpr auto hi = std::numeric_limits<int64_t>::max();
   EXT_ENFORCE_INVALID(!(b < 0 && a > hi + b) && !(b > 0 && a < lo + b),
@@ -34,7 +38,7 @@ int64_t Sub(int64_t a, int64_t b) {
   return a - b;
 }
 
-int64_t Mul(int64_t a, int64_t b) {
+int64_t CheckedMul(int64_t a, int64_t b) {
   constexpr auto lo = std::numeric_limits<int64_t>::min();
   constexpr auto hi = std::numeric_limits<int64_t>::max();
   if (a > 0) {
@@ -47,7 +51,7 @@ int64_t Mul(int64_t a, int64_t b) {
   return a * b;
 }
 
-int64_t Div(int64_t a, int64_t b) {
+int64_t CheckedDiv(int64_t a, int64_t b) {
   EXT_ENFORCE_INVALID(b != 0 && !(a == std::numeric_limits<int64_t>::min() && b == -1),
                       "ai.time: division by zero or integer overflow.");
   return a / b;
@@ -90,95 +94,73 @@ bool Overlaps(const Tensor &a, const Tensor &b) {
   return x <= y ? y - x < a.size_bytes() : x - y < b.size_bytes();
 }
 
-} // namespace
+template <typename T, typename Op>
+void BinaryOutput(const NodeProto &node, RuntimeContext &rt, const Tensor &a, const Tensor &b,
+                  int32_t result, Op op) {
+  const Tensor x = AsInt64(a);
+  const Tensor y = AsInt64(b);
+  const Shape shape = detail::BroadcastShape("ai.time", x.shape, y.shape);
+  const auto count = ValidateShape(shape);
+  Tensor out = rt.MakeOutputTensor(0, result, shape, static_cast<size_t>(count) * sizeof(T));
+  std::vector<T> scratch;
+  Tensor temporary;
+  Tensor *destination = &out;
+  if (Overlaps(out, a) || Overlaps(out, b)) {
+    scratch.resize(static_cast<size_t>(count));
+    temporary = Tensor::Borrow("", result, shape, reinterpret_cast<const uint8_t *>(scratch.data()),
+                               scratch.size() * sizeof(T));
+    destination = &temporary;
+  }
+  detail::BinaryElementwiseInOut<int64_t, T>("ai.time", "INT64", DataType::INT64, "result", result,
+                                             x, y, *destination, op);
+  if (!scratch.empty())
+    std::memcpy(out.mutable_bytes(), scratch.data(), scratch.size() * sizeof(T));
+  SetOutput(node, 0, std::move(out), rt);
+}
 
-void Time::Run(RuntimeContext &rt) {
-  const NodeProto &node = *node_;
+void RunBinary(const NodeProto &node, RuntimeContext &rt, BinaryOp op) {
+  RequireInputCount(node, 2);
   RequireOutputCount(node, 1);
-  RequireMinInputCount(node, 1);
   const Tensor &a = GetInput(node, 0, rt);
+  const Tensor &b = GetInput(node, 1, rt);
+  const auto natural = core::schema::time::BinaryResultType(op, a.data_type, b.data_type);
+  EXT_ENFORCE_INVALID(natural.has_value(), "ai.time:", node.op_type(), ": invalid input types.");
+  const int64_t to = GetAttributeIntOrDefault(node, "to", *natural);
+  EXT_ENFORCE_INVALID(core::schema::time::IsValidTarget(*natural, to), "ai.time:", node.op_type(),
+                      ": invalid result type.");
   Validate(a);
-  const std::string op = node.op_type();
-  if (op == "Cast") {
-    RequireInputCount(node, 1);
-    const auto to = GetRequiredAttributeInt(node, "to");
-    EXT_ENFORCE_INVALID(
-        (IsTemporal(a.data_type) || a.data_type == DataType::INT64) &&
-            (to == DataType::INT64 || to == DataType::TIMESTAMP || to == DataType::DURATION),
-        "ai.time:Cast: invalid input or target type.");
-    Tensor out = rt.MakeOutputTensor(0, static_cast<int32_t>(to), a.shape, a.size_bytes());
-    if (a.size_bytes()) {
-      std::memmove(out.mutable_bytes(), a.bytes(), a.size_bytes());
-    }
-    SetOutput(node, 0, std::move(out), rt);
+  Validate(b);
+  const auto result = static_cast<int32_t>(to);
+  if (result == DataType::FLOAT) {
+    BinaryOutput<float>(node, rt, a, b, result, [](int64_t left, int64_t right) {
+      EXT_ENFORCE_INVALID(right != 0, "ai.time: division by zero.");
+      return static_cast<float>(left) / static_cast<float>(right);
+    });
     return;
   }
-  if (op == "Add" || op == "Sub" || op == "Mul" || op == "Div") {
-    RequireInputCount(node, 2);
-    const Tensor &b = GetInput(node, 1, rt);
-    Validate(b);
-    int32_t result = DataType::DURATION;
-    if (op == "Add") {
-      EXT_ENFORCE_INVALID(
-          IsTemporal(a.data_type) && IsTemporal(b.data_type) &&
-              !(a.data_type == DataType::TIMESTAMP && b.data_type == DataType::TIMESTAMP),
-          "ai.time:Add: invalid input types.");
-      if (a.data_type == DataType::TIMESTAMP || b.data_type == DataType::TIMESTAMP) {
-        result = DataType::TIMESTAMP;
-      }
-    } else if (op == "Sub") {
-      EXT_ENFORCE_INVALID(
-          IsTemporal(a.data_type) && IsTemporal(b.data_type) &&
-              !(a.data_type == DataType::DURATION && b.data_type == DataType::TIMESTAMP),
-          "ai.time:Sub: invalid input types.");
-      if (a.data_type == DataType::TIMESTAMP && b.data_type == DataType::DURATION) {
-        result = DataType::TIMESTAMP;
-      }
-    } else {
-      EXT_ENFORCE_INVALID(a.data_type == DataType::DURATION && b.data_type == DataType::INT64,
-                          "ai.time:", op, ": invalid input types.");
-    }
-    const Tensor x = AsInt64(a);
-    const Tensor y = AsInt64(b);
-    const Shape output_shape = detail::BroadcastShape("ai.time", x.shape, y.shape);
-    ValidateShape(output_shape);
-    const auto info = detail::CheckBinaryBroadcast("ai.time", "INT64", DataType::INT64, x, y);
-    Tensor out = rt.MakeOutputTensor(0, DataType::INT64, info.shape,
-                                     static_cast<size_t>(info.element_count) * sizeof(int64_t));
-    std::vector<int64_t> scratch;
-    Tensor temporary;
-    Tensor *destination = &out;
-    if (Overlaps(out, a) || Overlaps(out, b)) {
-      scratch.resize(static_cast<size_t>(info.element_count));
-      temporary = Tensor::Borrow("", DataType::INT64, info.shape,
-                                 reinterpret_cast<const uint8_t *>(scratch.data()),
-                                 scratch.size() * sizeof(int64_t));
-      destination = &temporary;
-    }
-    detail::BinaryElementwise<int64_t, int64_t>("ai.time", "INT64", DataType::INT64, x, y,
-                                                *destination, [&](int64_t left, int64_t right) {
-                                                  if (op == "Add")
-                                                    return Add(left, right);
-                                                  if (op == "Sub")
-                                                    return Sub(left, right);
-                                                  if (op == "Mul")
-                                                    return Mul(left, right);
-                                                  return Div(left, right);
-                                                });
-    if (!scratch.empty()) {
-      std::memcpy(out.mutable_bytes(), scratch.data(), scratch.size() * sizeof(int64_t));
-    }
-    out.data_type = result;
-    SetOutput(node, 0, std::move(out), rt);
+  if (result == DataType::DOUBLE) {
+    BinaryOutput<double>(node, rt, a, b, result, [](int64_t left, int64_t right) {
+      EXT_ENFORCE_INVALID(right != 0, "ai.time: division by zero.");
+      return static_cast<double>(left) / static_cast<double>(right);
+    });
     return;
   }
-  EXT_ENFORCE_INVALID(op == "ReduceSum" || op == "ReduceMean" || op == "ReduceMin" ||
-                          op == "ReduceMax",
-                      "ai.time: unsupported operator ", op);
+  const auto compute = op == BinaryOp::Add   ? CheckedAdd
+                       : op == BinaryOp::Sub ? CheckedSub
+                       : op == BinaryOp::Mul ? CheckedMul
+                                             : CheckedDiv;
+  BinaryOutput<int64_t>(node, rt, a, b, result, compute);
+}
+
+void RunReduction(const NodeProto &node, RuntimeContext &rt, Reduction op) {
+  RequireMinInputCount(node, 1);
+  RequireOutputCount(node, 1);
+  const Tensor &a = GetInput(node, 0, rt);
   EXT_ENFORCE_INVALID(IsTemporal(a.data_type) &&
-                          (op != "ReduceSum" || a.data_type == DataType::DURATION) &&
+                          (op != Reduction::Sum || a.data_type == DataType::DURATION) &&
                           node.input_size() <= 2,
-                      "ai.time:", op, ": invalid inputs.");
+                      "ai.time:", node.op_type(), ": invalid inputs.");
+  Validate(a);
   const int64_t keep = GetAttributeIntOrDefault(node, "keepdims", 1);
   const int64_t noop = GetAttributeIntOrDefault(node, "noop_with_empty_axes", 0);
   EXT_ENFORCE_INVALID((keep == 0 || keep == 1) && (noop == 0 || noop == 1),
@@ -224,13 +206,13 @@ void Time::Run(RuntimeContext &rt) {
   const int64_t *src = reinterpret_cast<const int64_t *>(a.bytes());
   const int64_t count = a.element_count();
   const int64_t factor = out_count == 0 ? 0 : count / out_count;
-  EXT_ENFORCE_INVALID(op != "ReduceMean" || factor != 0 || out_count == 0,
+  EXT_ENFORCE_INVALID(op != Reduction::Mean || factor != 0 || out_count == 0,
                       "ai.time: mean of an empty reduction.");
-  std::vector<int64_t> remainder(op == "ReduceMean" ? static_cast<size_t>(out_count) : 0, 0);
+  std::vector<int64_t> remainder(op == Reduction::Mean ? static_cast<size_t>(out_count) : 0, 0);
   for (int64_t i = 0; i < out_count; ++i) {
-    dest[i] = op == "ReduceMin"   ? std::numeric_limits<int64_t>::max()
-              : op == "ReduceMax" ? std::numeric_limits<int64_t>::min()
-                                  : 0;
+    dest[i] = op == Reduction::Min   ? std::numeric_limits<int64_t>::max()
+              : op == Reduction::Max ? std::numeric_limits<int64_t>::min()
+                                     : 0;
   }
   for (int64_t i = 0; i < count; ++i) {
     int64_t remaining = i;
@@ -244,21 +226,21 @@ void Time::Run(RuntimeContext &rt) {
         stride *= a.shape[d];
       }
     }
-    if (op == "ReduceMin")
+    if (op == Reduction::Min)
       dest[index] = std::min(dest[index], src[i]);
-    else if (op == "ReduceMax")
+    else if (op == Reduction::Max)
       dest[index] = std::max(dest[index], src[i]);
-    else if (op == "ReduceSum")
-      dest[index] = Add(dest[index], src[i]);
+    else if (op == Reduction::Sum)
+      dest[index] = CheckedAdd(dest[index], src[i]);
     else {
-      dest[index] = Add(dest[index], src[i] / factor);
+      dest[index] = CheckedAdd(dest[index], src[i] / factor);
       auto &r = remainder[static_cast<size_t>(index)];
       r += src[i] % factor;
-      dest[index] = Add(dest[index], r / factor);
+      dest[index] = CheckedAdd(dest[index], r / factor);
       r %= factor;
     }
   }
-  if (op == "ReduceMean") {
+  if (op == Reduction::Mean) {
     for (int64_t i = 0; i < out_count; ++i) {
       if (dest[i] > 0 && remainder[static_cast<size_t>(i)] < 0)
         --dest[i];
@@ -272,4 +254,32 @@ void Time::Run(RuntimeContext &rt) {
   SetOutput(node, 0, std::move(out), rt);
 }
 
-} // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel
+} // namespace
+
+void Add::Run(RuntimeContext &rt) { RunBinary(*node_, rt, BinaryOp::Add); }
+void Sub::Run(RuntimeContext &rt) { RunBinary(*node_, rt, BinaryOp::Sub); }
+void Mul::Run(RuntimeContext &rt) { RunBinary(*node_, rt, BinaryOp::Mul); }
+void Div::Run(RuntimeContext &rt) { RunBinary(*node_, rt, BinaryOp::Div); }
+void ReduceSum::Run(RuntimeContext &rt) { RunReduction(*node_, rt, Reduction::Sum); }
+void ReduceMean::Run(RuntimeContext &rt) { RunReduction(*node_, rt, Reduction::Mean); }
+void ReduceMin::Run(RuntimeContext &rt) { RunReduction(*node_, rt, Reduction::Min); }
+void ReduceMax::Run(RuntimeContext &rt) { RunReduction(*node_, rt, Reduction::Max); }
+
+void Cast::Run(RuntimeContext &rt) {
+  const NodeProto &node = *node_;
+  RequireInputCount(node, 1);
+  RequireOutputCount(node, 1);
+  const Tensor &a = GetInput(node, 0, rt);
+  const auto to = GetRequiredAttributeInt(node, "to");
+  EXT_ENFORCE_INVALID(
+      (IsTemporal(a.data_type) || a.data_type == DataType::INT64) &&
+          (to == DataType::INT64 || to == DataType::TIMESTAMP || to == DataType::DURATION),
+      "ai.time:Cast: invalid input or target type.");
+  Validate(a);
+  Tensor out = rt.MakeOutputTensor(0, static_cast<int32_t>(to), a.shape, a.size_bytes());
+  if (a.size_bytes())
+    std::memmove(out.mutable_bytes(), a.bytes(), a.size_bytes());
+  SetOutput(node, 0, std::move(out), rt);
+}
+
+} // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::ai_time

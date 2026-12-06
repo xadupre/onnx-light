@@ -71,6 +71,8 @@ std::string_view TestCaseTagName(TestCaseTag tag) {
     return "ai.onnx.preview.training";
   case TestCaseTag::AI_RT:
     return "ai.rt";
+  case TestCaseTag::AI_TIME:
+    return "ai.time";
   case TestCaseTag::CONSTANT:
     return "constant";
   case TestCaseTag::EMPTY_SHAPE:

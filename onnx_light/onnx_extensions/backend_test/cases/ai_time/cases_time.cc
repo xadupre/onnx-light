@@ -58,5 +58,86 @@ void CollectTimeTestCases(std::vector<TestCase> &registry, const std::string &op
     }
     Expect(node, inputs, outputs, "test_ai_time_" + op, {{"ai.time", 1}}, "backend-test", registry);
   }
+
+  struct MixedCase {
+    const char *op;
+    const char *suffix;
+    int32_t left;
+    int32_t right;
+    int32_t result;
+    std::vector<int64_t> expected;
+  };
+  for (const MixedCase &test : {MixedCase{"Add",
+                                          "timestamp_duration",
+                                          DataType::TIMESTAMP,
+                                          DataType::DURATION,
+                                          DataType::TIMESTAMP,
+                                          {11, -7}},
+                                MixedCase{"Add",
+                                          "duration_timestamp",
+                                          DataType::DURATION,
+                                          DataType::TIMESTAMP,
+                                          DataType::TIMESTAMP,
+                                          {11, -7}},
+                                MixedCase{"Sub",
+                                          "timestamp_duration",
+                                          DataType::TIMESTAMP,
+                                          DataType::DURATION,
+                                          DataType::TIMESTAMP,
+                                          {7, -11}},
+                                MixedCase{"Sub",
+                                          "timestamp_timestamp",
+                                          DataType::TIMESTAMP,
+                                          DataType::TIMESTAMP,
+                                          DataType::DURATION,
+                                          {7, -11}},
+                                MixedCase{"Mul",
+                                          "integer_duration",
+                                          DataType::INT64,
+                                          DataType::DURATION,
+                                          DataType::DURATION,
+                                          {18, -18}}}) {
+    if (!op_type.empty() && op_type != test.op)
+      continue;
+    NodeProto node;
+    node.set_domain("ai.time");
+    node.set_op_type(test.op);
+    node.add_input("x");
+    node.add_input("z");
+    node.add_output("y");
+    Expect(node, {TimeTensor(test.left, {2}, {9, -9}), TimeTensor(test.right, {}, {2})},
+           {TimeTensor(test.result, {2}, test.expected)},
+           std::string("test_ai_time_") + test.op + "_" + test.suffix, {{"ai.time", 1}},
+           "backend-test", registry);
+  }
+  if (op_type.empty() || op_type == "Div") {
+    for (const int32_t to :
+         {DataType::UNDEFINED, DataType::FLOAT, DataType::DOUBLE, DataType::INT64}) {
+      NodeProto node;
+      node.set_domain("ai.time");
+      node.set_op_type("Div");
+      node.add_input("x");
+      node.add_input("z");
+      node.add_output("y");
+      if (to != DataType::UNDEFINED) {
+        auto *attribute = node.add_attribute();
+        attribute->set_name("to");
+        attribute->set_type(AttributeProto::INT);
+        attribute->set_i(to);
+      }
+      Tensors outputs;
+      if (to == DataType::DOUBLE)
+        outputs.push_back(Tensor::FromDouble("", {2}, {4.5, -4.5}));
+      else if (to == DataType::INT64)
+        outputs.push_back(Tensor::FromInt64("", {2}, {4, -4}));
+      else
+        outputs.push_back(Tensor::FromFloat("", {2}, {4.5f, -4.5f}));
+      Expect(
+          node,
+          {TimeTensor(DataType::DURATION, {2}, {9, -9}), TimeTensor(DataType::DURATION, {}, {2})},
+          outputs, "test_ai_time_Div_ratio_" + std::to_string(to), {{"ai.time", 1}}, "backend-test",
+          registry);
+    }
+  }
 }
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_backend_test

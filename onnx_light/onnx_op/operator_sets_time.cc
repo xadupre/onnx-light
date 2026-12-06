@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_op/operator_sets_time.h"
+#include "onnx_core/light_op_schema/time_type_rules.h"
+#include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_op::time {
 namespace {
@@ -21,35 +23,103 @@ TypeConstraintParam DurationType() {
 
 TypeConstraintParam IntegerType() { return {"I", {TensorType::kInt64}, "Plain INT64 tensor."}; }
 
+AttributeParam ResultTypeAttribute(bool ratio = false) {
+  return {"to",
+          "Optional result TensorProto.DataType. Defaults to the natural temporal type, "
+          "or FLOAT for duration ratios. Temporal results must retain their natural type; "
+          "ratios accept FLOAT, DOUBLE, or INT64 (truncating toward zero).",
+          AttributeType::INT,
+          false,
+          {},
+          ratio ? std::vector<int64_t>{TensorProto::DURATION, TensorProto::FLOAT,
+                                       TensorProto::DOUBLE, TensorProto::INT64}
+                : std::vector<int64_t>{TensorProto::TIMESTAMP, TensorProto::DURATION}};
+}
+
+template <core::schema::time::BinaryOp op> LightOpSchema WithSignatures(LightOpSchema schema) {
+  std::vector<std::vector<TensorType>> signatures;
+  for (const auto &signature : core::schema::time::kBinarySignatures) {
+    if (signature.op == op) {
+      signatures.push_back(
+          {core::symbolic::DataTypeToTensorType(static_cast<TensorProto::DataType>(signature.left)),
+           core::symbolic::DataTypeToTensorType(
+               static_cast<TensorProto::DataType>(signature.right))});
+    }
+  }
+  schema.set_input_type_signatures(std::move(signatures));
+  schema.set_input_type_validator(
+      [](const NodeProto &node, const std::vector<std::optional<TensorType>> &types) {
+        const auto *to = FindAttribute(node, "to");
+        if (to == nullptr)
+          return;
+        for (const auto &signature : core::schema::time::kBinarySignatures) {
+          if (signature.op != op)
+            continue;
+          if (!types.empty() && types[0] &&
+              core::symbolic::TensorTypeToDataType(*types[0]) != signature.left)
+            continue;
+          if (types.size() > 1 && types[1] &&
+              core::symbolic::TensorTypeToDataType(*types[1]) != signature.right)
+            continue;
+          if (core::schema::time::IsValidTarget(signature.result, to->i()))
+            return;
+        }
+        throw SchemaError("ai.time: result type is incompatible with the input types.");
+      });
+  return schema;
+}
+
 LightOpSchema MakeAdd() {
-  return LightOpSchema(
-             "Add", kDomain, 1,
-             "Adds two durations, or shifts a timestamp by a duration in either operand order. "
-             "The result is a timestamp if either input is a timestamp, otherwise a duration. "
-             "Inputs use multidirectional broadcasting.",
-             {{"A", "First operand.", "TA"}, {"B", "Second operand.", "TB"}}, {{"C", "Sum.", "TC"}},
-             {TemporalType("TA"), TemporalType("TB"), TemporalType("TC")})
-      .set_input_type_signatures({{TensorType::kTimestamp, TensorType::kDuration},
-                                  {TensorType::kDuration, TensorType::kTimestamp},
-                                  {TensorType::kDuration, TensorType::kDuration}});
+  return WithSignatures<core::schema::time::BinaryOp::Add>(LightOpSchema(
+      "Add", kDomain, 1,
+      "Adds two durations, or shifts a timestamp by a duration in either operand order. "
+      "The result is a timestamp if either input is a timestamp, otherwise a duration. "
+      "Inputs use multidirectional broadcasting.",
+      {{"A", "First operand.", "TA"}, {"B", "Second operand.", "TB"}}, {{"C", "Sum.", "TC"}},
+      {TemporalType("TA"), TemporalType("TB"), TemporalType("TC")}, {ResultTypeAttribute()}));
 }
 
 LightOpSchema MakeSub() {
-  return LightOpSchema(
-             "Sub", kDomain, 1,
-             "Subtracts B from A with multidirectional broadcasting. Timestamp minus duration "
-             "is a timestamp; timestamp minus timestamp and duration minus duration are durations.",
-             {{"A", "Minuend.", "TA"}, {"B", "Subtrahend.", "TB"}}, {{"C", "Difference.", "TC"}},
-             {TemporalType("TA"), TemporalType("TB"), TemporalType("TC")})
-      .set_input_type_signatures({{TensorType::kTimestamp, TensorType::kTimestamp},
-                                  {TensorType::kTimestamp, TensorType::kDuration},
-                                  {TensorType::kDuration, TensorType::kDuration}});
+  return WithSignatures<core::schema::time::BinaryOp::Sub>(LightOpSchema(
+      "Sub", kDomain, 1,
+      "Subtracts B from A with multidirectional broadcasting. Timestamp minus duration "
+      "is a timestamp; timestamp minus timestamp and duration minus duration are durations.",
+      {{"A", "Minuend.", "TA"}, {"B", "Subtrahend.", "TB"}}, {{"C", "Difference.", "TC"}},
+      {TemporalType("TA"), TemporalType("TB"), TemporalType("TC")}, {ResultTypeAttribute()}));
 }
 
-LightOpSchema MakeScale(const std::string &name, const char *doc) {
-  return LightOpSchema(name, kDomain, 1, doc,
-                       {{"A", "Duration.", "D"}, {"B", "Integer scale factor.", "I"}},
-                       {{"C", "Scaled duration.", "D"}}, {DurationType(), IntegerType()});
+LightOpSchema MakeMul() {
+  return WithSignatures<core::schema::time::BinaryOp::Mul>(
+      LightOpSchema("Mul", kDomain, 1,
+                    "Multiplies a duration by an INT64 scale factor in either operand order "
+                    "with multidirectional broadcasting.",
+                    {{"A", "First operand.", "TA"}, {"B", "Second operand.", "TB"}},
+                    {{"C", "Scaled duration.", "D"}},
+                    {{"TA", {TensorType::kDuration, TensorType::kInt64}, "Duration or INT64."},
+                     {"TB", {TensorType::kDuration, TensorType::kInt64}, "Duration or INT64."},
+                     DurationType()},
+                    {{"to",
+                      "Optional result type; must be DURATION.",
+                      AttributeType::INT,
+                      false,
+                      {},
+                      {TensorProto::DURATION}}}));
+}
+
+LightOpSchema MakeDiv() {
+  return WithSignatures<core::schema::time::BinaryOp::Div>(LightOpSchema(
+      "Div", kDomain, 1,
+      "Divides a duration by an INT64 scale factor (duration, truncating toward zero) "
+      "or another duration (dimensionless ratio, FLOAT by default). Uses multidirectional "
+      "broadcasting. A zero divisor is invalid for every output type.",
+      {{"A", "Duration dividend.", "D"}, {"B", "Scale factor or duration divisor.", "TB"}},
+      {{"C", "Scaled duration or dimensionless ratio.", "TC"}},
+      {DurationType(),
+       {"TB", {TensorType::kDuration, TensorType::kInt64}, "Duration or INT64."},
+       {"TC",
+        {TensorType::kDuration, TensorType::kFloat, TensorType::kDouble, TensorType::kInt64},
+        "Duration or dimensionless ratio."}},
+      {ResultTypeAttribute(true)}));
 }
 
 LightOpSchema MakeReduction(const std::string &name, const char *doc, bool duration_only) {
@@ -95,17 +165,8 @@ std::vector<LightOpSchema> GetAllOnnxOpTimeSchemasWithHistory(const std::string 
   static const std::map<std::string, core::schema::SchemaBuilder> builders{
       {"Add", [] { return std::vector{MakeAdd()}; }},
       {"Sub", [] { return std::vector{MakeSub()}; }},
-      {"Mul",
-       [] {
-         return std::vector{MakeScale(
-             "Mul", "Multiplies a duration by an integer with multidirectional broadcasting.")};
-       }},
-      {"Div",
-       [] {
-         return std::vector{
-             MakeScale("Div", "Divides a duration by a nonzero integer with multidirectional "
-                              "broadcasting, truncating toward zero to whole nanoseconds.")};
-       }},
+      {"Mul", [] { return std::vector{MakeMul()}; }},
+      {"Div", [] { return std::vector{MakeDiv()}; }},
       {"Cast", [] { return std::vector{MakeCast()}; }},
       {"ReduceMax",
        [] {

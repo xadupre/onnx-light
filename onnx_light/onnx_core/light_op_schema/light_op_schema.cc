@@ -351,7 +351,8 @@ std::vector<LightOpSchema> StripDocs(const std::vector<LightOpSchema> &schemas) 
         .set_max_output(s.max_output())
         .set_deprecated(s.deprecated())
         .set_node_determinism(s.node_determinism())
-        .set_input_type_signatures(s.input_type_signatures());
+        .set_input_type_signatures(s.input_type_signatures())
+        .set_input_type_validator(s.input_type_validator());
     result.emplace_back(std::move(stripped));
   }
   return result;
@@ -453,6 +454,16 @@ void LightOpSchema::Verify(const NodeProto &node,
           "Node '", node.name(), "' (op_type '", node.op_type(),
           "') is missing required attribute '", attr_param.name, "'."));
     }
+  }
+
+  if (input_type_validator_) {
+    std::vector<std::optional<TensorType>> types;
+    if (inputs != nullptr) {
+      types.reserve(inputs->size());
+      for (const auto &input : *inputs)
+        types.push_back(input ? TensorTypeFromInputValue(*input) : std::nullopt);
+    }
+    input_type_validator_(node, types);
   }
 
   if (inputs == nullptr || this->inputs().empty()) {

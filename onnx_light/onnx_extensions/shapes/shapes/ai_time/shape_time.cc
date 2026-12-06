@@ -4,6 +4,7 @@
 
 #include "onnx_extensions/shapes/shapes/ai_time/shape_time.h"
 
+#include "onnx_core/light_op_schema/time_type_rules.h"
 #include "onnx_core/shapes/shape_broadcast.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_extensions/shapes/shapes/reduction/shape_reduction.h"
@@ -43,25 +44,21 @@ void ComputeShapeTime(ShapesContext &ctx, const NodeProto &node) {
   if (op == "Add" || op == "Sub" || op == "Mul" || op == "Div") {
     EXT_ENFORCE_INVALID(node.input_size() == 2, "ai.time:", op, " requires two inputs.");
     const auto b = ctx.Get(node.input(1)).Dtype();
-    TensorType result = TensorType::kDuration;
-    if (op == "Add") {
-      EXT_ENFORCE_INVALID(temporal && (b == TensorType::kTimestamp || b == TensorType::kDuration) &&
-                              !(a == TensorType::kTimestamp && b == TensorType::kTimestamp),
-                          "ai.time:Add: invalid input types.");
-      if (a == TensorType::kTimestamp || b == TensorType::kTimestamp) {
-        result = TensorType::kTimestamp;
-      }
-    } else if (op == "Sub") {
-      EXT_ENFORCE_INVALID(temporal && (b == TensorType::kTimestamp || b == TensorType::kDuration) &&
-                              !(a == TensorType::kDuration && b == TensorType::kTimestamp),
-                          "ai.time:Sub: invalid input types.");
-      if (a == TensorType::kTimestamp && b == TensorType::kDuration) {
-        result = TensorType::kTimestamp;
-      }
-    } else {
-      EXT_ENFORCE_INVALID(a == TensorType::kDuration && b == TensorType::kInt64, "ai.time:", op,
-                          ": invalid input types.");
-    }
+    using core::schema::time::BinaryOp;
+    const auto operation = op == "Add"   ? BinaryOp::Add
+                           : op == "Sub" ? BinaryOp::Sub
+                           : op == "Mul" ? BinaryOp::Mul
+                                         : BinaryOp::Div;
+    const auto natural = core::schema::time::BinaryResultType(operation, TensorTypeToDataType(a),
+                                                              TensorTypeToDataType(b));
+    EXT_ENFORCE_INVALID(natural.has_value(), "ai.time:", op, ": invalid input types.");
+    const auto *attribute = FindAttribute(node, "to");
+    EXT_ENFORCE_INVALID(attribute == nullptr || attribute->type() == AttributeProto::INT,
+                        "ai.time:", op, ": to must be an INT attribute.");
+    const int64_t to = GetAttributeOr<int64_t>(node, "to", *natural);
+    EXT_ENFORCE_INVALID(core::schema::time::IsValidTarget(*natural, to), "ai.time:", op,
+                        ": invalid result type.");
+    const auto result = DataTypeToTensorType(static_cast<TensorProto::DataType>(to));
     ComputeShapeBinaryBroadcast(ctx, node, node.input(0).c_str(), node.input(1).c_str(), op.c_str(),
                                 result);
     return;

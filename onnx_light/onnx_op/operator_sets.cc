@@ -73,25 +73,28 @@ std::vector<LightOpSchema> GetAllOnnxOpSchemasWithHistory(const std::string &op_
                       tensor_schemas.size() + text_schemas.size() + traditionalml_schemas.size() +
                       training_schemas.size() + time_schemas.size());
 
-  all_schemas.insert(all_schemas.end(), controlflow_schemas.begin(), controlflow_schemas.end());
-  all_schemas.insert(all_schemas.end(), generator_schemas.begin(), generator_schemas.end());
-  all_schemas.insert(all_schemas.end(), image_schemas.begin(), image_schemas.end());
-  all_schemas.insert(all_schemas.end(), logical_schemas.begin(), logical_schemas.end());
-  all_schemas.insert(all_schemas.end(), math_schemas.begin(), math_schemas.end());
-  all_schemas.insert(all_schemas.end(), nn_schemas.begin(), nn_schemas.end());
-  all_schemas.insert(all_schemas.end(), object_detection_schemas.begin(),
-                     object_detection_schemas.end());
-  all_schemas.insert(all_schemas.end(), optional_schemas.begin(), optional_schemas.end());
-  all_schemas.insert(all_schemas.end(), preview_schemas.begin(), preview_schemas.end());
-  all_schemas.insert(all_schemas.end(), quantization_schemas.begin(), quantization_schemas.end());
-  all_schemas.insert(all_schemas.end(), reduction_schemas.begin(), reduction_schemas.end());
-  all_schemas.insert(all_schemas.end(), rt_schemas.begin(), rt_schemas.end());
-  all_schemas.insert(all_schemas.end(), sequence_schemas.begin(), sequence_schemas.end());
-  all_schemas.insert(all_schemas.end(), tensor_schemas.begin(), tensor_schemas.end());
-  all_schemas.insert(all_schemas.end(), text_schemas.begin(), text_schemas.end());
-  all_schemas.insert(all_schemas.end(), time_schemas.begin(), time_schemas.end());
-  all_schemas.insert(all_schemas.end(), traditionalml_schemas.begin(), traditionalml_schemas.end());
-  all_schemas.insert(all_schemas.end(), training_schemas.begin(), training_schemas.end());
+  const auto append = [&](const std::vector<LightOpSchema> &schemas) {
+    for (const auto &schema : schemas)
+      all_schemas.push_back(schema);
+  };
+  append(controlflow_schemas);
+  append(generator_schemas);
+  append(image_schemas);
+  append(logical_schemas);
+  append(math_schemas);
+  append(nn_schemas);
+  append(object_detection_schemas);
+  append(optional_schemas);
+  append(preview_schemas);
+  append(quantization_schemas);
+  append(reduction_schemas);
+  append(rt_schemas);
+  append(sequence_schemas);
+  append(tensor_schemas);
+  append(text_schemas);
+  append(time_schemas);
+  append(traditionalml_schemas);
+  append(training_schemas);
 
   return all_schemas;
 }

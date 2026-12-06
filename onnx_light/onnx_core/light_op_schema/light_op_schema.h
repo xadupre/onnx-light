@@ -251,6 +251,18 @@ using SchemaInputValue = std::variant<ValueInfoProto, symbolic::SymTensor, symbo
  */
 class LightOpSchema {
 public:
+  using InputTypeValidator = void (*)(const NodeProto &,
+                                      const std::vector<std::optional<TensorType>> &);
+
+  /// Returns the optional validator for input-type-dependent attributes.
+  const InputTypeValidator &input_type_validator() const { return input_type_validator_; }
+
+  /// Sets the validator for input-type-dependent attributes, including partially known inputs.
+  LightOpSchema &set_input_type_validator(InputTypeValidator validator) {
+    input_type_validator_ = validator;
+    return *this;
+  }
+
   /**
    * Describes whether evaluating the operator produces deterministic outputs.
    *
@@ -424,6 +436,7 @@ private:
   std::vector<FormalParameter> outputs_;
   std::vector<TypeConstraintParam> type_constraints_;
   std::vector<std::vector<TensorType>> input_type_signatures_;
+  InputTypeValidator input_type_validator_ = nullptr;
   std::vector<AttributeParam> attributes_;
   bool has_function_implementation_;
   int min_output_;

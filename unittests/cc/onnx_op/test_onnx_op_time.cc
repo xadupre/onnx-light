@@ -88,7 +88,11 @@ TEST(TimeOpSchema, VerifiesTemporalArithmetic) {
     const auto schema = GetAllOnnxOpTimeSchemasWithHistory(op).front();
     const auto node = TimeNode(schema);
     EXPECT_NO_THROW(schema.Verify(node, &scale));
-    EXPECT_THROW(schema.Verify(node, &durations), SchemaError);
+    if (std::string(op) == "Div") {
+      EXPECT_NO_THROW(schema.Verify(node, &durations));
+    } else {
+      EXPECT_THROW(schema.Verify(node, &durations), SchemaError);
+    }
   }
 }
 
@@ -202,6 +206,59 @@ TEST(TimeOpSchema, VerifiesReductionsAndCast) {
   to->set_type(AttributeProto::INT);
   to->set_i(TensorProto::TIMESTAMP);
   EXPECT_NO_THROW(cast.Verify(node, &plain));
+}
+
+TEST(TimeOpSchema, ResultTargetTracksInputCombinations) {
+  for (bool init_doc : {false, true}) {
+    for (const char *op : {"Add", "Sub", "Mul", "Div"}) {
+      SCOPED_TRACE(op);
+      SCOPED_TRACE(init_doc);
+      const auto schema = GetAllOnnxOpTimeSchemasWithHistory(op, init_doc).front();
+      auto node = TimeNode(schema);
+      auto *to = node.add_attribute();
+      to->set_name("to");
+      to->set_type(AttributeProto::INT);
+      const Inputs durations{TimeInput(TensorProto::DURATION), TimeInput(TensorProto::DURATION)};
+      const Inputs offset{TimeInput(TensorProto::TIMESTAMP), TimeInput(TensorProto::DURATION)};
+      const Inputs scale{TimeInput(TensorProto::DURATION), TimeInput(TensorProto::INT64)};
+      const Inputs partial{TimeInput(TensorProto::DURATION), std::nullopt};
+      const Inputs unknown{std::nullopt, std::nullopt};
+      const bool division = std::string(op) == "Div";
+      const bool scale_op = division || std::string(op) == "Mul";
+      to->set_i(TensorProto::DURATION);
+      if (scale_op) {
+        EXPECT_NO_THROW(schema.Verify(node, &scale));
+        if (division) {
+          EXPECT_THROW(schema.Verify(node, &durations), SchemaError);
+        }
+      } else {
+        EXPECT_NO_THROW(schema.Verify(node, &durations));
+        EXPECT_THROW(schema.Verify(node, &offset), SchemaError);
+        to->set_i(TensorProto::TIMESTAMP);
+        EXPECT_NO_THROW(schema.Verify(node, &offset));
+        EXPECT_THROW(schema.Verify(node, &durations), SchemaError);
+      }
+      for (const int64_t numeric : {int64_t{TensorProto::FLOAT}, int64_t{TensorProto::DOUBLE},
+                                    int64_t{TensorProto::INT64}}) {
+        to->set_i(numeric);
+        if (division) {
+          EXPECT_NO_THROW(schema.Verify(node, &durations));
+          EXPECT_NO_THROW(schema.Verify(node, &partial));
+          EXPECT_NO_THROW(schema.Verify(node, &unknown));
+          EXPECT_NO_THROW(schema.Verify(node));
+          EXPECT_THROW(schema.Verify(node, &scale), SchemaError);
+        } else {
+          EXPECT_THROW(schema.Verify(node), SchemaError);
+        }
+      }
+      for (const int64_t invalid :
+           {int64_t{TensorProto::FLOAT16}, (int64_t{1} << 32) + TensorProto::DURATION,
+            std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max()}) {
+        to->set_i(invalid);
+        EXPECT_THROW(schema.Verify(node), SchemaError);
+      }
+    }
+  }
 }
 
 } // namespace Test

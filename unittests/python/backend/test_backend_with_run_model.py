@@ -58,11 +58,17 @@ def run_model_backend(model: onnxl.ModelProto, *inputs: np.ndarray) -> list[np.n
             f"Expected {len(graph_inputs)} positional inputs for graph inputs "
             f"{graph_inputs}, got {len(inputs)}."
         )
-    for name, arr in zip(graph_inputs, inputs):
+    for info, arr in zip(model.graph.input, inputs):
+        name = info.name
         input_array = np.asarray(arr)
         if not input_array.flags.c_contiguous:
             input_array = input_array.copy(order="C")
         tp = onh.from_array(input_array, name=name)
+        declared_type = info.type.tensor_type.elem_type
+        if declared_type in (onnxl.TensorProto.TIMESTAMP, onnxl.TensorProto.DURATION):
+            if tp.data_type != onnxl.TensorProto.INT64:
+                raise TypeError(f"Temporal input {name!r} requires INT64 nanosecond counts.")
+            tp.data_type = declared_type
         ctx.set(name, rt.tensor_from_proto(tp))
 
     rt.register_model_functions(model, ctx)
@@ -88,6 +94,8 @@ def run_model_backend(model: onnxl.ModelProto, *inputs: np.ndarray) -> list[np.n
             int(onnxl.TensorProto.COMPLEX128): np.complex128,
             int(onnxl.TensorProto.INT32): np.int32,
             int(onnxl.TensorProto.INT64): np.int64,
+            int(onnxl.TensorProto.TIMESTAMP): np.int64,
+            int(onnxl.TensorProto.DURATION): np.int64,
             int(onnxl.TensorProto.UINT8): np.uint8,
             int(onnxl.TensorProto.INT8): np.int8,
             int(onnxl.TensorProto.UINT16): np.uint16,
@@ -108,6 +116,24 @@ def run_model_backend(model: onnxl.ModelProto, *inputs: np.ndarray) -> list[np.n
 
 
 class TestRunModelBackendInputShape(unittest.TestCase):
+    def test_temporal_input_rejects_non_int64_storage(self):
+        model = oh.make_model(
+            oh.make_graph(
+                [
+                    oh.make_node(
+                        "Cast", ["X"], ["Y"], domain="ai.time", to=onnxl.TensorProto.INT64
+                    )
+                ],
+                "temporal_cast",
+                [oh.make_tensor_value_info("X", onnxl.TensorProto.TIMESTAMP, [])],
+                [oh.make_tensor_value_info("Y", onnxl.TensorProto.INT64, [])],
+            ),
+            opset_imports=[oh.make_opsetid("ai.time", 1)],
+        )
+        for dtype in (np.int32, np.float64):
+            with self.subTest(dtype=dtype), self.assertRaisesRegex(TypeError, "requires INT64"):
+                run_model_backend(model, np.array(7, dtype=dtype))
+
     def test_scalar_input_remains_scalar(self):
         model = oh.make_model(
             oh.make_graph(

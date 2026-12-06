@@ -386,6 +386,8 @@ def _init_dtype_maps():
         int(onnx.TensorProto.COMPLEX128): np.complex128,
         int(onnx.TensorProto.INT32): np.int32,
         int(onnx.TensorProto.INT64): np.int64,
+        int(onnx.TensorProto.TIMESTAMP): np.int64,
+        int(onnx.TensorProto.DURATION): np.int64,
         int(onnx.TensorProto.UINT8): np.uint8,
         int(onnx.TensorProto.INT8): np.int8,
         int(onnx.TensorProto.BOOL): np.bool_,

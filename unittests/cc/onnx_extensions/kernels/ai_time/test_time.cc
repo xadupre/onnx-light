@@ -9,7 +9,10 @@
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_core/shapes/shapes_context.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
+#include "onnx_extensions/shapes/shapes/ai_time/shape_time.h"
+#include "onnx_op/operator_sets_time.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <gtest/gtest.h>
 #include <limits>
@@ -66,14 +69,14 @@ core::symbolic::SymShape SymbolicShape(const Shape &shape) {
 
 void RunAliasedGraph(const char *op, const Shape &a_shape, const Shape &b_shape, size_t a_offset,
                      size_t b_offset, bool binary, bool noop, const std::vector<int64_t> &values,
-                     const std::vector<int64_t> &expected) {
+                     const std::vector<int64_t> &expected, bool ratio = false) {
   using core::symbolic::SymTensor;
   using core::symbolic::TensorType;
   ReuseAllocator allocator(values);
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     RuntimeContextOptions{.allocator = &allocator});
   onnx_kernels::RegisterKernelFunctions();
-  const bool integer_b = std::string(op) == "Mul" || std::string(op) == "Div";
+  const bool integer_b = std::string(op) == "Mul" || (std::string(op) == "Div" && !ratio);
   rt.RegisterCustomKernel("test", "Produce", [&](const NodeProto &, RuntimeContext &ctx) {
     ctx.Set("a", Tensor::Borrow("", DataType::DURATION, a_shape,
                                 allocator.buffer_.data() + a_offset * sizeof(int64_t),
@@ -108,17 +111,18 @@ void RunAliasedGraph(const char *op, const Shape &a_shape, const Shape &b_shape,
   Shape out_shape = expected.size() == 1 && !noop && !binary && std::string(op) != "Cast"
                         ? Shape({1})
                         : (a_shape.product() >= b_shape.product() || !binary ? a_shape : b_shape);
-  shapes.Set("out",
-             SymTensor(nullptr,
-                       std::string(op) == "Cast" ? TensorType::kTimestamp : TensorType::kDuration,
-                       SymbolicShape(out_shape)));
+  shapes.Set("out", SymTensor(nullptr,
+                              ratio                       ? TensorType::kFloat
+                              : std::string(op) == "Cast" ? TensorType::kTimestamp
+                                                          : TensorType::kDuration,
+                              SymbolicShape(out_shape)));
   const auto reuse = core::compute::ComputeInPlaceReuse(graph, shapes);
   ASSERT_EQ(reuse.size(), 2u);
   ASSERT_EQ(reuse[1].size(), 1u);
   const bool equal = a_shape.product() == static_cast<int64_t>(expected.size()) ||
                      (binary && b_shape.product() == static_cast<int64_t>(expected.size()));
-  EXPECT_EQ(reuse[1][0].kind, equal ? core::compute::InPlaceReuseKind::kEqual
-                                    : core::compute::InPlaceReuseKind::kGreater);
+  EXPECT_EQ(reuse[1][0].kind, equal && !ratio ? core::compute::InPlaceReuseKind::kEqual
+                                              : core::compute::InPlaceReuseKind::kGreater);
   core::compute::WriteInPlaceReuseToMetadata(graph, shapes);
   // The current session records reuse actions but does not execute them. The
   // allocator and producer simulate the planned overlap explicitly.
@@ -128,9 +132,13 @@ void RunAliasedGraph(const char *op, const Shape &a_shape, const Shape &b_shape,
   const Tensor &out = rt.Get("out");
   ASSERT_EQ(out.bytes(), allocator.buffer_.data());
   ASSERT_EQ(out.element_count(), static_cast<int64_t>(expected.size()));
-  const auto *actual = reinterpret_cast<const int64_t *>(out.bytes());
-  for (size_t i = 0; i < expected.size(); ++i)
-    EXPECT_EQ(actual[i], expected[i]) << op << " element " << i;
+  for (size_t i = 0; i < expected.size(); ++i) {
+    if (ratio) {
+      EXPECT_EQ(reinterpret_cast<const float *>(out.bytes())[i], expected[i]) << i;
+    } else {
+      EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[i], expected[i]) << i;
+    }
+  }
 }
 } // namespace
 
@@ -139,6 +147,7 @@ TEST(TimeKernel, GraphReuseWithOverlappingInputs) {
   RunAliasedGraph("Sub", {3}, {}, 0, 1, true, false, {10, 3, 7}, {7, 0, 4});
   RunAliasedGraph("Mul", {3}, {}, 0, 1, true, false, {10, 3, 7}, {30, 9, 21});
   RunAliasedGraph("Div", {3}, {}, 0, 1, true, false, {10, 3, 7}, {3, 1, 2});
+  RunAliasedGraph("Div", {3}, {}, 0, 1, true, false, {12, 3, -9}, {4, 1, -3}, true);
   RunAliasedGraph("Sub", {}, {3}, 1, 0, true, false, {10, 3, 7}, {-7, 0, -4});
   RunAliasedGraph("Cast", {3}, {}, 0, 0, false, false, {10, 3, 7}, {10, 3, 7});
   RunAliasedGraph("Cast", {2}, {}, 1, 0, false, false, {10, 3, 7}, {3, 7});
@@ -158,25 +167,284 @@ TEST(TimeKernel, RegisteredBackendCases) {
        {"Add", "Sub", "Mul", "Div", "Cast", "ReduceMin", "ReduceMax", "ReduceSum", "ReduceMean"}) {
     const auto cases = core::backend_test::CollectTestCases(op);
     const std::string name = std::string("test_ai_time_") + op;
-    const auto found = std::find_if(cases.begin(), cases.end(),
-                                    [&](const auto &test_case) { return test_case.name == name; });
-    ASSERT_NE(found, cases.end()) << name;
-    ASSERT_FALSE(found->data_sets().empty()) << name;
-    for (const auto &data : found->data_sets()) {
-      SCOPED_TRACE(name);
-      RuntimeContext rt;
-      for (const auto &input : data.inputs)
-        rt.Set(input.name, input);
-      RuntimeSession session(found->model());
-      session.Run(rt);
-      ASSERT_EQ(data.outputs.size(), 1u);
-      const auto &expected = data.outputs[0];
-      const auto &actual = rt.Get(expected.name);
-      EXPECT_EQ(actual.data_type, expected.data_type);
-      EXPECT_EQ(actual.shape, expected.shape);
-      ASSERT_EQ(actual.size_bytes(), expected.size_bytes());
-      if (expected.size_bytes()) {
-        EXPECT_EQ(std::memcmp(actual.bytes(), expected.bytes(), expected.size_bytes()), 0);
+    size_t count = 0;
+    for (const auto &test_case : cases) {
+      if (test_case.name != name && test_case.name.find(name + "_") != 0)
+        continue;
+      ++count;
+      EXPECT_EQ(test_case.tag, core::backend_test::TestCaseTag::AI_TIME);
+      ASSERT_FALSE(test_case.data_sets().empty()) << test_case.name;
+      for (const auto &data : test_case.data_sets()) {
+        SCOPED_TRACE(test_case.name);
+        RuntimeContext rt;
+        for (const auto &input : data.inputs)
+          rt.Set(input.name, input);
+        RuntimeSession session(test_case.model());
+        session.Run(rt);
+        ASSERT_EQ(data.outputs.size(), 1u);
+        const auto &expected = data.outputs[0];
+        const auto &actual = rt.Get(expected.name);
+        EXPECT_EQ(actual.data_type, expected.data_type);
+        EXPECT_EQ(actual.shape, expected.shape);
+        ASSERT_EQ(actual.size_bytes(), expected.size_bytes());
+        if (expected.size_bytes()) {
+          EXPECT_EQ(std::memcmp(actual.bytes(), expected.bytes(), expected.size_bytes()), 0);
+        }
+      }
+    }
+    EXPECT_GT(count, 0u) << name;
+  }
+}
+
+TEST(TimeKernel, CompleteBinaryTypeMatrix) {
+  using core::schema::SchemaError;
+  using core::schema::SchemaInputValue;
+  using core::symbolic::DataTypeToTensorType;
+  using core::symbolic::SymTensor;
+  using onnx_shapes::shapes::ai_time::ComputeShapeTime;
+  constexpr int T = DataType::TIMESTAMP;
+  constexpr int D = DataType::DURATION;
+  constexpr int I = DataType::INT64;
+  constexpr int F = DataType::FLOAT;
+  constexpr int X = DataType::UNDEFINED;
+  constexpr std::array<int, 5> types{T, D, I, F, DataType::DOUBLE};
+  struct Operation {
+    const char *name;
+    std::array<std::array<int, 3>, 3> results;
+  };
+  const std::array<Operation, 4> operations{{
+      {"Add", {{{X, T, X}, {T, D, X}, {X, X, X}}}},
+      {"Sub", {{{D, T, X}, {X, D, X}, {X, X, X}}}},
+      {"Mul", {{{X, X, X}, {X, X, D}, {X, D, X}}}},
+      {"Div", {{{X, X, X}, {X, F, D}, {X, X, X}}}},
+  }};
+  for (const auto &operation : operations) {
+    for (size_t left = 0; left < types.size(); ++left) {
+      for (size_t right = 0; right < types.size(); ++right) {
+        SCOPED_TRACE(::testing::Message()
+                     << operation.name << " " << types[left] << " " << types[right]);
+        const auto expected = left < 3 && right < 3 ? operation.results[left][right] : X;
+        const auto a_type = DataTypeToTensorType(static_cast<TensorProto::DataType>(types[left]));
+        const auto b_type = DataTypeToTensorType(static_cast<TensorProto::DataType>(types[right]));
+        auto rt = Context();
+        rt.Set("a", types[left] == F                  ? Tensor::FromFloat("", {2, 1}, {9, -9})
+                    : types[left] == DataType::DOUBLE ? Tensor::FromDouble("", {2, 1}, {9, -9})
+                                                      : Temporal(types[left], {2, 1}, {9, -9}));
+        rt.Set("b", types[right] == F                  ? Tensor::FromFloat("", {2}, {2, -2})
+                    : types[right] == DataType::DOUBLE ? Tensor::FromDouble("", {2}, {2, -2})
+                                                       : Temporal(types[right], {2}, {2, -2}));
+        const SymTensor a(nullptr, a_type, SymbolicShape({2, 1}));
+        const SymTensor b(nullptr, b_type, SymbolicShape({2}));
+        const std::vector<std::optional<SchemaInputValue>> inputs{a, b};
+        for (bool init_doc : {false, true}) {
+          const auto schema =
+              onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory(operation.name, init_doc).front();
+          if (expected == X) {
+            EXPECT_THROW(schema.Verify(Node(operation.name), &inputs), SchemaError);
+          } else {
+            EXPECT_NO_THROW(schema.Verify(Node(operation.name), &inputs));
+          }
+        }
+        core::shapes::ShapesContext shapes;
+        shapes.Set("a", SymTensor(a));
+        shapes.Set("b", SymTensor(b));
+        auto node = Node(operation.name);
+        if (expected == X) {
+          EXPECT_THROW(ComputeShapeTime(shapes, node), std::invalid_argument);
+          EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+          // An explicit result type must not legalize an invalid combination.
+          auto *to = node.add_attribute();
+          to->set_name("to");
+          to->set_type(AttributeProto::INT);
+          to->set_i(D);
+          EXPECT_THROW(ComputeShapeTime(shapes, node), std::invalid_argument);
+          EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+          continue;
+        }
+        for (bool explicit_to : {false, true}) {
+          if (explicit_to) {
+            auto *to = node.add_attribute();
+            to->set_name("to");
+            to->set_type(AttributeProto::INT);
+            to->set_i(expected);
+          }
+          ComputeShapeTime(shapes, node);
+          RunNode(node, rt);
+          const auto &out = rt.Get("out");
+          EXPECT_EQ(out.data_type, expected);
+          EXPECT_EQ(out.shape, Shape({2, 2}));
+          EXPECT_EQ(shapes.Get("out").Dtype(),
+                    DataTypeToTensorType(static_cast<TensorProto::DataType>(expected)));
+          EXPECT_EQ(shapes.Get("out").Shape(), SymbolicShape(out.shape));
+          for (int i = 0; i < 4; ++i) {
+            const int64_t av = i < 2 ? 9 : -9;
+            const int64_t bv = i % 2 == 0 ? 2 : -2;
+            if (expected == F) {
+              EXPECT_EQ(reinterpret_cast<const float *>(out.bytes())[i],
+                        static_cast<float>(av) / static_cast<float>(bv));
+            } else {
+              const int64_t value = std::string(operation.name) == "Add"   ? av + bv
+                                    : std::string(operation.name) == "Sub" ? av - bv
+                                    : std::string(operation.name) == "Mul" ? av * bv
+                                                                           : av / bv;
+              EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[i], value);
+            }
+          }
+        }
+        for (const int64_t target :
+             {int64_t{T}, int64_t{D}, int64_t{I}, int64_t{F}, int64_t{DataType::DOUBLE}, int64_t{X},
+              (int64_t{1} << 32) + expected}) {
+          node.mutable_attribute(0)->set_i(target);
+          const bool valid_target = expected == F
+                                        ? target == F || target == I || target == DataType::DOUBLE
+                                        : target == expected;
+          for (bool init_doc : {false, true}) {
+            const auto schema =
+                onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory(operation.name, init_doc).front();
+            if (valid_target) {
+              EXPECT_NO_THROW(schema.Verify(node, &inputs));
+            } else {
+              EXPECT_THROW(schema.Verify(node, &inputs), SchemaError);
+            }
+          }
+          if (valid_target) {
+            EXPECT_NO_THROW(ComputeShapeTime(shapes, node));
+            EXPECT_NO_THROW(RunNode(node, rt));
+          } else {
+            EXPECT_THROW(ComputeShapeTime(shapes, node), std::invalid_argument);
+            EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(TimeKernel, RatioTargetsAndBoundaries) {
+  using core::symbolic::SymTensor;
+  using core::symbolic::TensorType;
+  using onnx_shapes::shapes::ai_time::ComputeShapeTime;
+  auto rt = Context();
+  rt.Set("a", Temporal(DataType::DURATION, {2}, {9, -9}));
+  rt.Set("b", Temporal(DataType::DURATION, {}, {2}));
+  core::shapes::ShapesContext shapes;
+  shapes.Set("a", SymTensor(nullptr, TensorType::kDuration, SymbolicShape({2})));
+  shapes.Set("b", SymTensor(nullptr, TensorType::kDuration, {}));
+  auto node = Node("Div");
+  auto *to = node.add_attribute();
+  to->set_name("to");
+  to->set_type(AttributeProto::INT);
+  for (int type : {DataType::FLOAT, DataType::DOUBLE, DataType::INT64}) {
+    SCOPED_TRACE(type);
+    to->set_i(type);
+    ComputeShapeTime(shapes, node);
+    RunNode(node, rt);
+    const auto &out = rt.Get("out");
+    EXPECT_EQ(out.data_type, type);
+    EXPECT_EQ(shapes.Get("out").Dtype(),
+              core::symbolic::DataTypeToTensorType(static_cast<TensorProto::DataType>(type)));
+    if (type == DataType::FLOAT) {
+      EXPECT_EQ(reinterpret_cast<const float *>(out.bytes())[0], 4.5f);
+      EXPECT_EQ(reinterpret_cast<const float *>(out.bytes())[1], -4.5f);
+    } else if (type == DataType::DOUBLE) {
+      EXPECT_EQ(reinterpret_cast<const double *>(out.bytes())[0], 4.5);
+      EXPECT_EQ(reinterpret_cast<const double *>(out.bytes())[1], -4.5);
+    } else {
+      EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[0], 4);
+      EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[1], -4);
+    }
+    rt.tensors().at("b") = Temporal(DataType::DURATION, {}, {0});
+    EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+    rt.tensors().at("b") = Temporal(DataType::DURATION, {}, {-1});
+    rt.tensors().at("a") =
+        Temporal(DataType::DURATION, {2}, {std::numeric_limits<int64_t>::min(), 0});
+    if (type == DataType::INT64) {
+      EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+    } else {
+      EXPECT_NO_THROW(RunNode(node, rt));
+    }
+    rt.tensors().at("a") = Temporal(DataType::DURATION, {2}, {9, -9});
+    rt.tensors().at("b") = Temporal(DataType::DURATION, {}, {2});
+  }
+  for (const int64_t invalid :
+       {int64_t{DataType::DURATION}, int64_t{DataType::TIMESTAMP}, int64_t{DataType::FLOAT16},
+        (int64_t{1} << 32) + DataType::FLOAT, std::numeric_limits<int64_t>::min(),
+        std::numeric_limits<int64_t>::max()}) {
+    to->set_i(invalid);
+    EXPECT_THROW(ComputeShapeTime(shapes, node), std::invalid_argument);
+    EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+  }
+  to->set_i(DataType::FLOAT);
+  to->set_type(AttributeProto::STRING);
+  EXPECT_THROW(ComputeShapeTime(shapes, node), std::invalid_argument);
+  EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+}
+
+TEST(TimeKernel, CompleteUnaryTypeMatrix) {
+  using core::schema::SchemaError;
+  using core::schema::SchemaInputValue;
+  using core::symbolic::DataTypeToTensorType;
+  using core::symbolic::SymTensor;
+  using onnx_shapes::shapes::ai_time::ComputeShapeTime;
+  for (const int input : {DataType::TIMESTAMP, DataType::DURATION, DataType::INT64, DataType::FLOAT,
+                          DataType::DOUBLE}) {
+    for (const char *op : {"Cast", "ReduceMin", "ReduceMax", "ReduceSum", "ReduceMean"}) {
+      const bool cast = std::string(op) == "Cast";
+      for (const int target : {DataType::TIMESTAMP, DataType::DURATION, DataType::INT64,
+                               DataType::FLOAT, DataType::DOUBLE}) {
+        if (!cast && target != input)
+          continue;
+        SCOPED_TRACE(::testing::Message() << op << " " << input << " -> " << target);
+        const bool valid = cast ? input != DataType::FLOAT && input != DataType::DOUBLE &&
+                                      target != DataType::FLOAT && target != DataType::DOUBLE
+                                : input == DataType::DURATION || (input == DataType::TIMESTAMP &&
+                                                                  std::string(op) != "ReduceSum");
+        auto node = Node(op, false);
+        if (cast) {
+          auto *to = node.add_attribute();
+          to->set_name("to");
+          to->set_type(AttributeProto::INT);
+          to->set_i(target);
+        }
+        auto rt = Context();
+        rt.Set("a", input == DataType::FLOAT    ? Tensor::FromFloat("", {2}, {8, -4})
+                    : input == DataType::DOUBLE ? Tensor::FromDouble("", {2}, {8, -4})
+                                                : Temporal(input, {2}, {8, -4}));
+        const SymTensor a(nullptr, DataTypeToTensorType(static_cast<TensorProto::DataType>(input)),
+                          SymbolicShape({2}));
+        const std::vector<std::optional<SchemaInputValue>> inputs{a};
+        for (bool init_doc : {false, true}) {
+          const auto schema =
+              onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory(op, init_doc).front();
+          if (valid) {
+            EXPECT_NO_THROW(schema.Verify(node, &inputs));
+          } else {
+            EXPECT_THROW(schema.Verify(node, &inputs), SchemaError);
+          }
+        }
+        core::shapes::ShapesContext shapes;
+        shapes.Set("a", SymTensor(a));
+        if (!valid) {
+          EXPECT_THROW(ComputeShapeTime(shapes, node), std::invalid_argument);
+          EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+          continue;
+        }
+        ComputeShapeTime(shapes, node);
+        RunNode(node, rt);
+        const auto &out = rt.Get("out");
+        EXPECT_EQ(out.data_type, target);
+        EXPECT_EQ(out.shape, cast ? Shape({2}) : Shape({1}));
+        EXPECT_EQ(shapes.Get("out").Dtype(),
+                  DataTypeToTensorType(static_cast<TensorProto::DataType>(target)));
+        const auto *values = reinterpret_cast<const int64_t *>(out.bytes());
+        const int64_t expected = cast || std::string(op) == "ReduceMax" ? 8
+                                 : std::string(op) == "ReduceMin"       ? -4
+                                 : std::string(op) == "ReduceSum"       ? 4
+                                                                        : 2;
+        EXPECT_EQ(values[0], expected);
+        if (cast) {
+          EXPECT_EQ(values[1], -4);
+        }
       }
     }
   }

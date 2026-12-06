@@ -8,6 +8,8 @@
 #include "onnx_core/runtime/kernels/elementwise_helpers.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include "onnx_core/shapes/shape_broadcast.h"
+#include "onnx_extensions/kernels/kernel_peak_memory_helpers.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -129,9 +131,10 @@ void FloatingScaleOutput(const NodeProto &node, RuntimeContext &rt, const Tensor
   Tensor out = rt.MakeOutputTensor(0, DataType::DURATION, shape, bytes);
   detail::CheckPreallocatedOutput("ai.time", "DURATION", DataType::DURATION, shape, bytes, out);
   const bool overlaps = Overlaps(out, duration) || Overlaps(out, factor);
-  std::vector<int64_t> scratch(overlaps ? static_cast<size_t>(count) : 0);
-  uint8_t *destination =
-      overlaps ? reinterpret_cast<uint8_t *>(scratch.data()) : out.mutable_bytes();
+  Tensor scratch;
+  if (overlaps)
+    scratch = rt.MakeTemporaryTensor(DataType::DURATION, shape, bytes);
+  uint8_t *destination = overlaps ? scratch.mutable_bytes() : out.mutable_bytes();
   const auto write = [&](int64_t output_index, int64_t duration_index, int64_t factor_index) {
     int64_t duration_value;
     Scalar factor_value;
@@ -177,7 +180,7 @@ void FloatingScaleOutput(const NodeProto &node, RuntimeContext &rt, const Tensor
     }
   }
   if (overlaps && bytes)
-    std::memcpy(out.mutable_bytes(), scratch.data(), bytes);
+    std::memcpy(out.mutable_bytes(), scratch.bytes(), bytes);
   SetOutput(node, 0, std::move(out), rt);
 }
 
@@ -189,19 +192,16 @@ void BinaryOutput(const NodeProto &node, RuntimeContext &rt, const Tensor &a, co
   const Shape shape = detail::BroadcastShape("ai.time", x.shape, y.shape);
   const auto count = ValidateShape(shape);
   Tensor out = rt.MakeOutputTensor(0, result, shape, static_cast<size_t>(count) * sizeof(T));
-  std::vector<T> scratch;
   Tensor temporary;
   Tensor *destination = &out;
   if (Overlaps(out, a) || Overlaps(out, b)) {
-    scratch.resize(static_cast<size_t>(count));
-    temporary = Tensor::Borrow("", result, shape, reinterpret_cast<const uint8_t *>(scratch.data()),
-                               scratch.size() * sizeof(T));
+    temporary = rt.MakeTemporaryTensor(result, shape, static_cast<size_t>(count) * sizeof(T));
     destination = &temporary;
   }
   detail::BinaryElementwiseInOut<int64_t, T>("ai.time", "INT64", DataType::INT64, "result", result,
                                              x, y, *destination, op);
-  if (!scratch.empty())
-    std::memcpy(out.mutable_bytes(), scratch.data(), scratch.size() * sizeof(T));
+  if (destination == &temporary && count)
+    std::memcpy(out.mutable_bytes(), temporary.bytes(), static_cast<size_t>(count) * sizeof(T));
   SetOutput(node, 0, std::move(out), rt);
 }
 
@@ -226,6 +226,13 @@ void RunBinary(const NodeProto &node, RuntimeContext &rt, BinaryOp op) {
     else
       FloatingScaleOutput<double>(node, rt, duration, factor, op);
     return;
+  }
+  if (op == BinaryOp::Div) {
+    for (int64_t i = 0; i < b.element_count(); ++i) {
+      int64_t value;
+      std::memcpy(&value, b.bytes() + i * sizeof(value), sizeof(value));
+      EXT_ENFORCE_INVALID(value != 0, "ai.time: division by zero.");
+    }
   }
   const auto result = static_cast<int32_t>(to);
   if (result == DataType::FLOAT) {
@@ -295,17 +302,25 @@ void RunReduction(const NodeProto &node, RuntimeContext &rt, Reduction op) {
                       "ai.time: invalid output size.");
   Tensor out = rt.MakeOutputTensor(0, a.data_type, out_shape,
                                    static_cast<size_t>(out_count) * sizeof(int64_t));
-  std::vector<int64_t> scratch;
-  if (Overlaps(out, a))
-    scratch.resize(static_cast<size_t>(out_count));
+  const bool overlaps = Overlaps(out, a);
+  const size_t bytes = static_cast<size_t>(out_count) * sizeof(int64_t);
+  Tensor scratch;
+  if (overlaps)
+    scratch = rt.MakeTemporaryTensor(a.data_type, out_shape, bytes);
   int64_t *dest =
-      scratch.empty() ? reinterpret_cast<int64_t *>(out.mutable_bytes()) : scratch.data();
+      reinterpret_cast<int64_t *>(overlaps ? scratch.mutable_bytes() : out.mutable_bytes());
   const int64_t *src = reinterpret_cast<const int64_t *>(a.bytes());
   const int64_t count = a.element_count();
   const int64_t factor = out_count == 0 ? 0 : count / out_count;
   EXT_ENFORCE_INVALID(op != Reduction::Mean || factor != 0 || out_count == 0,
                       "ai.time: mean of an empty reduction.");
-  std::vector<int64_t> remainder(op == Reduction::Mean ? static_cast<size_t>(out_count) : 0, 0);
+  Tensor remainder_buffer;
+  int64_t *remainder = nullptr;
+  if (op == Reduction::Mean && out_count) {
+    remainder_buffer = rt.MakeTemporaryTensor(DataType::INT64, out_shape, bytes);
+    remainder = reinterpret_cast<int64_t *>(remainder_buffer.mutable_bytes());
+    std::fill_n(remainder, static_cast<size_t>(out_count), int64_t{0});
+  }
   for (int64_t i = 0; i < out_count; ++i) {
     dest[i] = op == Reduction::Min   ? std::numeric_limits<int64_t>::max()
               : op == Reduction::Max ? std::numeric_limits<int64_t>::min()
@@ -345,13 +360,28 @@ void RunReduction(const NodeProto &node, RuntimeContext &rt, Reduction op) {
         ++dest[i];
     }
   }
-  if (!scratch.empty()) {
-    std::memcpy(out.mutable_bytes(), scratch.data(), scratch.size() * sizeof(int64_t));
+  if (overlaps && bytes) {
+    std::memcpy(out.mutable_bytes(), scratch.bytes(), bytes);
   }
   SetOutput(node, 0, std::move(out), rt);
 }
 
 } // namespace
+
+core::shapes::PeakMemoryEstimate
+ComputePeakMemory(core::symbolic::Device, const NodeProto &node,
+                  const std::vector<core::symbolic::SymShape> &inputs) {
+  const bool reduction = node.op_type().sv().starts_with("Reduce");
+  if (!peak_memory_detail::PeakMemoryShapesAvailable(inputs, reduction ? 1 : 2, 2))
+    return core::shapes::UnknownPeakMemory(node.domain(), node.op_type());
+  // For a nonempty input, the reduction output has at most as many elements.
+  // Empty inputs cannot overlap the output; an empty mean is either empty or rejected.
+  const auto shape = reduction ? inputs[0] : core::shapes::BroadcastShapes(inputs[0], inputs[1]);
+  const int64_t bytes_per_element = node.op_type() == "ReduceMean" ? 16 : 8;
+  return {peak_memory_detail::PeakMemoryMultiply(core::symbolic::SymDim(bytes_per_element),
+                                                 peak_memory_detail::PeakMemoryElements(shape)),
+          std::nullopt};
+}
 
 void Add::Run(RuntimeContext &rt) { RunBinary(*node_, rt, BinaryOp::Add); }
 void Sub::Run(RuntimeContext &rt) { RunBinary(*node_, rt, BinaryOp::Sub); }

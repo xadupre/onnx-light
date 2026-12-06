@@ -80,6 +80,31 @@ class TestReferenceEvaluatorTemporalInput(unittest.TestCase):
 
         np.testing.assert_array_equal(output, values)
 
+    def test_temporal_sequence_element_type(self):
+        for dtype, op in (
+            (onnxl.TensorProto.DURATION, "ReduceSum"),
+            (onnxl.TensorProto.TIMESTAMP, "ReduceMax"),
+        ):
+            with self.subTest(dtype=dtype):
+                graph = oh.make_graph(
+                    [
+                        oh.make_node("SequenceAt", ["X", "index"], ["element"]),
+                        oh.make_node(op, ["element"], ["Y"], domain="ai.time", keepdims=0),
+                    ],
+                    "temporal_sequence",
+                    [oh.make_tensor_sequence_value_info("X", dtype, [2])],
+                    [oh.make_tensor_value_info("Y", dtype, [])],
+                    initializer=[oh.make_tensor("index", onnxl.TensorProto.INT64, [], [0])],
+                )
+                model = oh.make_model(
+                    graph, opset_imports=[oh.make_opsetid("", 18), oh.make_opsetid("ai.time", 1)]
+                )
+                evaluator = ReferenceEvaluator(model)
+                result = evaluator.run(None, {"X": [np.array([3, 5], dtype=np.int64)]})[0]
+                np.testing.assert_array_equal(result, np.array(8 if op == "ReduceSum" else 5))
+                with self.assertRaisesRegex(ValueError, "requires INT64"):
+                    evaluator.run(None, {"X": [np.array([3, 5], dtype=np.float64)]})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

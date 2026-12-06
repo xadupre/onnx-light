@@ -8,6 +8,10 @@
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::ai_time {
 
+core::shapes::PeakMemoryEstimate
+ComputePeakMemory(core::symbolic::Device device, const NodeProto &node,
+                  const std::vector<core::symbolic::SymShape> &inputs);
+
 class Add : public core::runtime::KernelBase {
 public:
   explicit Add(const core::runtime::KernelContext &ctx) : KernelBase(ctx) {}

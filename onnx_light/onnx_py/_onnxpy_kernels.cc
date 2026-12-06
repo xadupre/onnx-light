@@ -1052,10 +1052,12 @@ private:
     const auto value_info =
         std::find_if(graph_->input().begin(), graph_->input().end(),
                      [&name](const ValueInfoProto &input) { return input.name() == name; });
-    if (value_info == graph_->input().end() || !value_info->has_type() ||
-        !value_info->type().has_tensor_type())
+    if (value_info == graph_->input().end() || !value_info->has_type())
       return TensorProto::UNDEFINED;
-    return value_info->type().tensor_type().elem_type();
+    const TypeProto *type = &value_info->type();
+    if (type->has_sequence_type() && type->sequence_type().has_elem_type())
+      type = &type->sequence_type().elem_type();
+    return type->has_tensor_type() ? type->tensor_type().elem_type() : TensorProto::UNDEFINED;
   }
 
   void EnsureSession() {

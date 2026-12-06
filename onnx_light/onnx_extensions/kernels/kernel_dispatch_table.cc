@@ -61,6 +61,14 @@ const std::unordered_map<std::string, ComputePeakMemoryNodeFn> &BuiltinPeakMemor
       {"ai.onnx:ScatterND", kernel::ComputePeakMemoryScatterND},
       {"ai.onnx:Slice", kernel::ComputePeakMemorySlice},
       {"ai.onnx:RMSNormalization", kernel::ComputePeakMemoryRMSNormalization},
+      {"ai.time:Add", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:Sub", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:Mul", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:Div", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceMin", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceMax", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceSum", kernel::ai_time::ComputePeakMemory},
+      {"ai.time:ReduceMean", kernel::ai_time::ComputePeakMemory},
       {"ai.onnx:Attention",
        [](Device device, const NodeProto &node, const std::vector<SymShape> &inputs) {
          return kernel::ComputePeakMemoryAttention(device, node, inputs);

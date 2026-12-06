@@ -4,6 +4,7 @@
 
 #include "onnx_core/backend_test/test_case.h"
 #include "onnx_core/compute/inplace_reuse.h"
+#include "onnx_core/expressions/expressions.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_session.h"
@@ -47,18 +48,33 @@ RuntimeContext Context() {
 class ReuseAllocator : public RawBufferAllocator {
 public:
   explicit ReuseAllocator(const std::vector<int64_t> &values)
-      : buffer_(values.size() * sizeof(int64_t)) {
+      : buffer_(values.size() * sizeof(int64_t)), extra_(4) {
     std::memcpy(buffer_.data(), values.data(), buffer_.size());
   }
   RawBuffer *Allocate(size_t size) override {
-    EXPECT_LE(size, buffer_.size());
-    return &buffer_;
+    if (!used_) {
+      EXPECT_LE(size, buffer_.size());
+      used_ = true;
+      return &buffer_;
+    }
+    return extra_.Allocate(size);
   }
-  void Free(RawBuffer *buffer) override { EXPECT_EQ(buffer, &buffer_); }
-  size_t TotalAllocatedSize() const override { return buffer_.size(); }
-  size_t PeakAllocatedSize() const override { return buffer_.size(); }
-  void ResetPeak() override {}
+  void Free(RawBuffer *buffer) override {
+    if (buffer == &buffer_) {
+      EXPECT_TRUE(used_);
+      used_ = false;
+    } else {
+      extra_.Free(buffer);
+    }
+  }
+  size_t TotalAllocatedSize() const override {
+    return (used_ ? buffer_.size() : 0) + extra_.TotalAllocatedSize();
+  }
+  size_t PeakAllocatedSize() const override { return buffer_.size() + extra_.PeakAllocatedSize(); }
+  void ResetPeak() override { extra_.ResetPeak(); }
   RawBuffer buffer_;
+  SimpleRawBufferAllocator extra_;
+  bool used_ = false;
 };
 
 core::symbolic::SymShape SymbolicShape(const Shape &shape) {
@@ -621,6 +637,90 @@ TEST(TimeKernel, ArithmeticAndBoundaries) {
   EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
   rt.tensors()["b"] = Tensor::FromInt64("", {}, {0});
   EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
+}
+
+TEST(TimeKernel, EmptyDivisionChecksIntegerDivisors) {
+  for (int type : {DataType::INT64, DataType::DURATION}) {
+    for (int result : {DataType::FLOAT, DataType::DOUBLE, DataType::INT64}) {
+      if (type == DataType::INT64 && result != DataType::INT64)
+        continue;
+      SCOPED_TRACE(::testing::Message() << type << " " << result);
+      auto rt = Context();
+      rt.Set("a", Temporal(DataType::DURATION, {0}, {}));
+      rt.Set("b", Temporal(type, {}, {0}));
+      auto node = Node("Div");
+      if (type == DataType::DURATION) {
+        auto *to = node.add_attribute();
+        to->set_name("to");
+        to->set_type(AttributeProto::INT);
+        to->set_i(result);
+      }
+      EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+      rt.tensors().at("b") = Temporal(type, {}, {2});
+      EXPECT_NO_THROW(RunNode(node, rt));
+      EXPECT_EQ(rt.Get("out").element_count(), 0);
+    }
+  }
+}
+
+TEST(TimeKernel, WorkspaceEstimatesAndAllocatorTracking) {
+  onnx_kernels::RegisterKernelFunctions();
+  using core::shapes::ComputePeakMemory;
+  using core::symbolic::Device;
+  for (const char *op : {"Add", "Sub", "Mul", "Div"}) {
+    auto node = Node(op);
+    EXPECT_EQ(ComputePeakMemory(Device::kCPU, node, {{2, 1}, {1, 3}}).worst_case.AsInt(), 48);
+  }
+  for (const char *op : {"ReduceMin", "ReduceMax", "ReduceSum", "ReduceMean"}) {
+    auto node = Node(op, false);
+    EXPECT_EQ(ComputePeakMemory(Device::kCPU, node, {{3}}).worst_case.AsInt(),
+              std::string(op) == "ReduceMean" ? 48 : 24);
+  }
+  const auto unknown = ComputePeakMemory(Device::kCPU, Node("Mul"), {});
+  EXPECT_TRUE(unknown.worst_case.IsExpr());
+  const auto symbolic =
+      ComputePeakMemory(Device::kCPU, Node("Mul"), {{core::symbolic::SymDim("N"), 1}, {1, 3}});
+  EXPECT_EQ(core::expressions::evaluate_expression(symbolic.worst_case.AsExpr(), {{"N", 4}}), 96);
+  EXPECT_EQ(ComputePeakMemory(Device::kCPU, Node("ReduceMean", false),
+                              {{core::symbolic::SymDim(int64_t{0}), 2}})
+                .worst_case.AsInt(),
+            0);
+  EXPECT_THROW(ComputePeakMemory(Device::kCPU, Node("Add"), {{2}, {3}}), std::invalid_argument);
+
+  for (const bool floating : {false, true}) {
+    ReuseAllocator binary_allocator({2, 3, 4});
+    RuntimeContext binary_rt(KernelContext(DefaultOpset(18)),
+                             RuntimeContextOptions{.allocator = &binary_allocator});
+    binary_rt.Set("a", Tensor::Borrow("", DataType::DURATION, {3}, binary_allocator.buffer_.data(),
+                                      3 * sizeof(int64_t)));
+    binary_rt.tensors()["b"] =
+        floating ? Tensor::FromFloat("", {}, {2}) : Tensor::FromInt64("", {}, {2});
+    RunNode(Node("Mul"), binary_rt);
+    EXPECT_EQ(binary_allocator.extra_.PeakAllocatedSize(), 24u);
+    EXPECT_EQ(binary_allocator.extra_.TotalAllocatedSize(), 0u);
+    const auto *values = reinterpret_cast<const int64_t *>(binary_rt.Get("out").bytes());
+    EXPECT_EQ(values[0], 4);
+    EXPECT_EQ(values[1], 6);
+    EXPECT_EQ(values[2], 8);
+  }
+
+  ReuseAllocator allocator({1, 2, 3});
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    RuntimeContextOptions{.allocator = &allocator});
+  rt.Set("a", Tensor::Borrow("", DataType::DURATION, {3}, allocator.buffer_.data(),
+                             3 * sizeof(int64_t)));
+  auto node = Node("ReduceMean", false);
+  auto *noop = node.add_attribute();
+  noop->set_name("noop_with_empty_axes");
+  noop->set_type(AttributeProto::INT);
+  noop->set_i(1);
+  RunNode(node, rt);
+  EXPECT_EQ(allocator.PeakAllocatedSize(), 72u);
+  EXPECT_EQ(allocator.extra_.TotalAllocatedSize(), 0u);
+  const auto *out = reinterpret_cast<const int64_t *>(rt.Get("out").bytes());
+  EXPECT_EQ(out[0], 1);
+  EXPECT_EQ(out[1], 2);
+  EXPECT_EQ(out[2], 3);
 }
 
 TEST(TimeKernel, ReductionsAndCast) {

@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Bumped the release version to `0.2.11`.
 
+### New Features
+
+- Added the non-standard `TIMESTAMP` and `DURATION` tensor types, stored as signed 64-bit nanoseconds, and `ai.time` arithmetic, `Cast`, and reduction operators. Durations can be scaled by INT64, FLOAT, or DOUBLE; duration division also supports dimensionless ratios. These extension types are not portable to standard ONNX implementations without support for them ([#6071](https://github.com/xadupre/onnx-light/pull/6071)).
+
 ## [0.2.10] – Unreleased
 
 ### New Features

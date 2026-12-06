@@ -349,7 +349,10 @@ TEST(TimeKernel, FloatingScaleBroadcastAndTruncation) {
     const auto factor = [type](const Shape &shape, const std::vector<double> &values) {
       if (type == DataType::DOUBLE)
         return Tensor::FromDouble("", shape, values);
-      std::vector<float> converted(values.begin(), values.end());
+      std::vector<float> converted;
+      converted.reserve(values.size());
+      for (double value : values)
+        converted.push_back(static_cast<float>(value));
       return Tensor::FromFloat("", shape, converted);
     };
     const auto check = [&](const std::vector<int64_t> &expected) {

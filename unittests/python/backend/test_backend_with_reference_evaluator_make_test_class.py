@@ -27,6 +27,7 @@ import numpy as np
 from onnx_light.ext_test_case import import_or_skip
 
 import onnx_light.onnx as onnxl
+import onnx_light.onnx.helper as oh
 
 # The kernels runtime and backend test registries are only available in the
 # full build; skip this module on a reduced build (ONNX_LIGHT_BUILD_KERNELS=OFF).
@@ -56,6 +57,28 @@ TestReferenceEvaluatorBackend = make_test_class(
         "image_decoder_decode_jpeg_rgb",
     ],
 )
+
+
+class TestReferenceEvaluatorTemporalInput(unittest.TestCase):
+    def test_declared_temporal_input_keeps_its_type(self):
+        model = oh.make_model(
+            oh.make_graph(
+                [
+                    oh.make_node(
+                        "Cast", ["X"], ["Y"], domain="ai.time", to=onnxl.TensorProto.INT64
+                    )
+                ],
+                "temporal_input",
+                [oh.make_tensor_value_info("X", onnxl.TensorProto.TIMESTAMP, [2])],
+                [oh.make_tensor_value_info("Y", onnxl.TensorProto.INT64, [2])],
+            ),
+            opset_imports=[oh.make_opsetid("ai.time", 1)],
+        )
+        values = np.array([1, 2], dtype=np.int64)
+
+        output = ReferenceEvaluator(model).run(None, {"X": values})[0]
+
+        np.testing.assert_array_equal(output, values)
 
 
 if __name__ == "__main__":

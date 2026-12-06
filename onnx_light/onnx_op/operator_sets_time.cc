@@ -136,12 +136,19 @@ LightOpSchema MakeReduction(const std::string &name, const char *doc, bool durat
       {{"data", "Input tensor.", data.type_param_str}, {"axes", "Optional 1-D axes tensor.", "I"}},
       {{"reduced", "Reduced tensor with the input type.", data.type_param_str}},
       {data, IntegerType()},
-      {{"keepdims", "Keep reduced dimensions with length one when set to 1.", AttributeType::INT,
-        false, int64_t{1}},
+      {{"keepdims",
+        "Keep reduced dimensions with length one when set to 1.",
+        AttributeType::INT,
+        false,
+        int64_t{1},
+        {0, 1}},
        {"noop_with_empty_axes",
         "When axes is absent or empty, 1 keeps the input and 0 reduces "
         "over all axes.",
-        AttributeType::INT, false, int64_t{0}}});
+        AttributeType::INT,
+        false,
+        int64_t{0},
+        {0, 1}}});
 }
 
 LightOpSchema MakeCast() {

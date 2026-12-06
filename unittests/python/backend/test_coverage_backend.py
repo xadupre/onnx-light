@@ -99,6 +99,7 @@ class TestCoverage(ExtTestCase):
                 _TestCaseTag.EMPTY_SHAPE,
                 _TestCaseTag.PEAK_MEMORY,
                 _TestCaseTag.CONSTANT,
+                _TestCaseTag.AI_TIME,
             },
             set(counts),
         )

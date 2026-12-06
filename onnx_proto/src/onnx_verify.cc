@@ -1279,19 +1279,26 @@ void VerifyTensor(const TensorProto &tensor) {
   const bool temporal =
       tensor.data_type() == TensorProto::TIMESTAMP || tensor.data_type() == TensorProto::DURATION;
   if (temporal) {
-    bool empty = false;
     for (auto d : tensor.dims()) {
       EXT_ENFORCE_INVALID(d >= 0, "TensorProto '", tensor.name(), "' has a negative dimension.");
-      empty |= d == 0;
-    }
-    if (empty) {
-      nelem = 0;
-    } else {
-      for (auto d : tensor.dims()) {
-        EXT_ENFORCE_INVALID(nelem <= std::numeric_limits<int64_t>::max() / d, "TensorProto '",
-                            tensor.name(), "' element count overflows int64.");
-        nelem *= d;
+      if (d == 0) {
+        nelem = 0;
+        continue;
       }
+      EXT_ENFORCE_INVALID(nelem == 0 || nelem <= std::numeric_limits<int64_t>::max() / d,
+                          "TensorProto '", tensor.name(), "' element count overflows int64.");
+      nelem *= d;
+    }
+    if (tensor.has_segment()) {
+      const auto &segment = tensor.segment();
+      EXT_ENFORCE_INVALID(segment.has_begin() && segment.has_end(), "TensorProto '", tensor.name(),
+                          "' has an incomplete segment.");
+      const int64_t begin = segment.begin();
+      const int64_t end = segment.end();
+      EXT_ENFORCE_INVALID(begin >= 0 && end >= begin && end <= nelem, "TensorProto '",
+                          tensor.name(), "' has an invalid segment [", begin, ", ", end, ") for ",
+                          nelem, " elements.");
+      nelem = end - begin;
     }
   }
 

@@ -208,6 +208,28 @@ TEST(TimeOpSchema, VerifiesReductionsAndCast) {
   EXPECT_NO_THROW(cast.Verify(node, &plain));
 }
 
+TEST(TimeOpSchema, ReductionAttributesAreBoolean) {
+  for (const auto *op : {"ReduceMin", "ReduceMax", "ReduceSum", "ReduceMean"}) {
+    SCOPED_TRACE(op);
+    const auto schema = GetAllOnnxOpTimeSchemasWithHistory(op).front();
+    for (const auto *attribute_name : {"keepdims", "noop_with_empty_axes"}) {
+      SCOPED_TRACE(attribute_name);
+      auto node = TimeNode(schema);
+      auto *attribute = node.add_attribute();
+      attribute->set_name(attribute_name);
+      attribute->set_type(AttributeProto::INT);
+      for (const int64_t value : {int64_t{0}, int64_t{1}}) {
+        attribute->set_i(value);
+        EXPECT_NO_THROW(schema.Verify(node));
+      }
+      for (const int64_t value : {int64_t{-1}, int64_t{2}}) {
+        attribute->set_i(value);
+        EXPECT_THROW(schema.Verify(node), SchemaError);
+      }
+    }
+  }
+}
+
 TEST(TimeOpSchema, ResultTargetTracksInputCombinations) {
   for (bool init_doc : {false, true}) {
     for (const char *op : {"Add", "Sub", "Mul", "Div"}) {

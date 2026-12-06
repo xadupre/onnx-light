@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_lib/checker.h"
+#include "onnx_proto/onnx_verify.h"
 #include <gtest/gtest.h>
 #include <string>
 
@@ -27,6 +28,36 @@ TEST(TimeChecker, TemporalTensorStorage) {
     EXPECT_THROW(checker::check_tensor(tensor, ctx), checker::ValidationError);
     tensor.set_raw_data(std::string(17, '\0'));
     EXPECT_THROW(checker::check_tensor(tensor, ctx), checker::ValidationError);
+  }
+}
+
+TEST(TimeVerifier, TemporalTensorSegments) {
+  for (auto type : {TensorProto::TIMESTAMP, TensorProto::DURATION}) {
+    TensorProto tensor;
+    tensor.set_name("time");
+    tensor.set_data_type(type);
+    tensor.add_dims(4);
+    tensor.mutable_segment()->set_begin(1);
+    tensor.mutable_segment()->set_end(3);
+    tensor.add_int64_data(-1);
+    tensor.add_int64_data(2);
+    EXPECT_NO_THROW(VerifyTensor(tensor));
+
+    tensor.mutable_segment()->set_begin(2);
+    tensor.mutable_segment()->set_end(2);
+    tensor.clear_int64_data();
+    EXPECT_NO_THROW(VerifyTensor(tensor));
+    tensor.add_int64_data(0);
+    EXPECT_THROW(VerifyTensor(tensor), std::invalid_argument);
+
+    tensor.clear_int64_data();
+    tensor.mutable_segment()->set_begin(-1);
+    EXPECT_THROW(VerifyTensor(tensor), std::invalid_argument);
+    tensor.mutable_segment()->set_begin(1);
+    tensor.mutable_segment()->set_end(5);
+    EXPECT_THROW(VerifyTensor(tensor), std::invalid_argument);
+    tensor.mutable_segment()->clear_begin();
+    EXPECT_THROW(VerifyTensor(tensor), std::invalid_argument);
   }
 }
 

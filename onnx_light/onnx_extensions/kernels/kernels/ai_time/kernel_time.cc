@@ -9,6 +9,7 @@
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -76,10 +77,15 @@ int64_t ValidateShape(const Shape &shape) {
 
 void Validate(const Tensor &t) {
   const int64_t n = ValidateShape(t.shape);
-  EXT_ENFORCE_INVALID(
-      n >= 0 && static_cast<uint64_t>(n) <= std::numeric_limits<size_t>::max() / sizeof(int64_t) &&
-          t.size_bytes() == static_cast<size_t>(n) * sizeof(int64_t),
-      "ai.time: invalid tensor buffer size.");
+  size_t element_size = sizeof(int64_t);
+  if (t.data_type == DataType::FLOAT)
+    element_size = sizeof(float);
+  else if (t.data_type == DataType::DOUBLE)
+    element_size = sizeof(double);
+  const bool valid_size =
+      n >= 0 && static_cast<uint64_t>(n) <= std::numeric_limits<size_t>::max() / element_size &&
+      t.size_bytes() == static_cast<size_t>(n) * element_size;
+  EXT_ENFORCE_INVALID(valid_size, "ai.time: invalid tensor buffer size.");
 }
 
 Tensor AsInt64(const Tensor &t) {
@@ -92,6 +98,87 @@ bool Overlaps(const Tensor &a, const Tensor &b) {
   const auto x = reinterpret_cast<uintptr_t>(a.bytes());
   const auto y = reinterpret_cast<uintptr_t>(b.bytes());
   return x <= y ? y - x < a.size_bytes() : x - y < b.size_bytes();
+}
+
+int64_t ScaleDuration(int64_t duration, double factor, BinaryOp op) {
+  if (factor == 1)
+    return duration;
+  if (factor == -1)
+    return CheckedSub(0, duration);
+  const double result = op == BinaryOp::Mul ? static_cast<double>(duration) * factor
+                                            : static_cast<double>(duration) / factor;
+  constexpr double limit = 0x1p63;
+  const bool in_range = std::isfinite(result) && result >= -limit && result < limit;
+  EXT_ENFORCE_INVALID(in_range, "ai.time: floating-point scaling overflow.");
+  return static_cast<int64_t>(result);
+}
+
+template <typename Scalar>
+void FloatingScaleOutput(const NodeProto &node, RuntimeContext &rt, const Tensor &duration,
+                         const Tensor &factor, BinaryOp op) {
+  const Shape shape = detail::BroadcastShape("ai.time", duration.shape, factor.shape);
+  const int64_t count = ValidateShape(shape);
+  const int64_t factor_count = factor.element_count();
+  for (int64_t i = 0; i < factor_count; ++i) {
+    Scalar value;
+    std::memcpy(&value, factor.bytes() + (i * sizeof(value)), sizeof(value));
+    EXT_ENFORCE_INVALID(std::isfinite(value), "ai.time: scale factor must be finite.");
+    EXT_ENFORCE_INVALID(op != BinaryOp::Div || value != 0, "ai.time: division by zero.");
+  }
+  const size_t bytes = static_cast<size_t>(count) * sizeof(int64_t);
+  Tensor out = rt.MakeOutputTensor(0, DataType::DURATION, shape, bytes);
+  detail::CheckPreallocatedOutput("ai.time", "DURATION", DataType::DURATION, shape, bytes, out);
+  const bool overlaps = Overlaps(out, duration) || Overlaps(out, factor);
+  std::vector<int64_t> scratch(overlaps ? static_cast<size_t>(count) : 0);
+  uint8_t *destination =
+      overlaps ? reinterpret_cast<uint8_t *>(scratch.data()) : out.mutable_bytes();
+  const auto write = [&](int64_t output_index, int64_t duration_index, int64_t factor_index) {
+    int64_t duration_value;
+    Scalar factor_value;
+    std::memcpy(&duration_value, duration.bytes() + (duration_index * sizeof(duration_value)),
+                sizeof(duration_value));
+    std::memcpy(&factor_value, factor.bytes() + (factor_index * sizeof(factor_value)),
+                sizeof(factor_value));
+    const int64_t value = ScaleDuration(duration_value, static_cast<double>(factor_value), op);
+    std::memcpy(destination + (output_index * sizeof(value)), &value, sizeof(value));
+  };
+  const int64_t duration_count = duration.element_count();
+  if (duration.shape == factor.shape) {
+    for (int64_t i = 0; i < count; ++i)
+      write(i, i, i);
+  } else if (duration_count == 1 || factor_count == 1) {
+    for (int64_t i = 0; i < count; ++i)
+      write(i, duration_count == 1 ? 0 : i, factor_count == 1 ? 0 : i);
+  } else {
+    const size_t rank = shape.size();
+    const auto strides = [rank](const Shape &input) {
+      Shape result;
+      result.assign(rank, 0);
+      int64_t stride = 1;
+      for (size_t i = input.size(); i-- > 0;) {
+        result[rank - input.size() + i] = input[i] == 1 ? 0 : stride;
+        stride *= input[i];
+      }
+      return result;
+    };
+    const Shape duration_strides = strides(duration.shape);
+    const Shape factor_strides = strides(factor.shape);
+    for (int64_t i = 0; i < count; ++i) {
+      int64_t remaining = i;
+      int64_t duration_index = 0;
+      int64_t factor_index = 0;
+      for (size_t d = rank; d-- > 0;) {
+        const int64_t coordinate = remaining % shape[d];
+        remaining /= shape[d];
+        duration_index += coordinate * duration_strides[d];
+        factor_index += coordinate * factor_strides[d];
+      }
+      write(i, duration_index, factor_index);
+    }
+  }
+  if (overlaps && bytes)
+    std::memcpy(out.mutable_bytes(), scratch.data(), bytes);
+  SetOutput(node, 0, std::move(out), rt);
 }
 
 template <typename T, typename Op>
@@ -130,6 +217,16 @@ void RunBinary(const NodeProto &node, RuntimeContext &rt, BinaryOp op) {
                       ": invalid result type.");
   Validate(a);
   Validate(b);
+  if (a.data_type == DataType::FLOAT || b.data_type == DataType::FLOAT ||
+      a.data_type == DataType::DOUBLE || b.data_type == DataType::DOUBLE) {
+    const Tensor &duration = a.data_type == DataType::DURATION ? a : b;
+    const Tensor &factor = a.data_type == DataType::DURATION ? b : a;
+    if (factor.data_type == DataType::FLOAT)
+      FloatingScaleOutput<float>(node, rt, duration, factor, op);
+    else
+      FloatingScaleOutput<double>(node, rt, duration, factor, op);
+    return;
+  }
   const auto result = static_cast<int32_t>(to);
   if (result == DataType::FLOAT) {
     BinaryOutput<float>(node, rt, a, b, result, [](int64_t left, int64_t right) {

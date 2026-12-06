@@ -100,3 +100,27 @@ TEST(TimeGraph, RatioOutputTypesAndByteSizesAreImmediate) {
     EXPECT_EQ(std::get<int64_t>(*bytes), std::string(name) == "ratio" ? 8 : 16);
   }
 }
+
+TEST(TimeGraph, FloatingScaleOutputTypesAndByteSizesAreImmediate) {
+  for (const char *op : {"Mul", "Div"})
+    shapes::RegisterComputeShapeFn("ai.time", op, onnx_shapes::shapes::ai_time::ComputeShapeTime);
+  builder::GraphBuilder graph(
+      "floating_scales",
+      [](const std::string &op) { return onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory(op); },
+      {{"", 18}, {"ai.time", 1}});
+  graph.MakeInput("duration", symbolic::TensorType::kDuration, {symbolic::SymDim(2)});
+  graph.MakeInput("float_scale", symbolic::TensorType::kFloat, {});
+  graph.MakeInput("double_scale", symbolic::TensorType::kDouble, {symbolic::SymDim(2)});
+  graph.MakeNode("Mul", {"float_scale", "duration"}, {"product"}, "ai.time");
+  graph.MakeNode("Div", {"duration", "double_scale"}, {"quotient"}, "ai.time");
+  std::unordered_map<std::string, std::optional<expressions::DimType>> cache;
+  for (const std::string name : {"product", "quotient"}) {
+    EXPECT_EQ(graph.Shapes().Get(name).Dtype(), symbolic::TensorType::kDuration);
+    EXPECT_EQ(graph.Shapes().Get(name).Shape(), symbolic::SymShape({symbolic::SymDim(2)}));
+    const auto &bytes = compute::GetCachedByteSizeExpr(graph.Shapes(), name, cache);
+    ASSERT_TRUE(bytes.has_value());
+    EXPECT_EQ(std::get<int64_t>(*bytes), 16);
+  }
+  EXPECT_TRUE(graph.Compute().NodeReuse(0).empty());
+  EXPECT_TRUE(graph.Compute().NodeReuse(1).empty());
+}

@@ -89,33 +89,40 @@ LightOpSchema MakeSub() {
 }
 
 LightOpSchema MakeMul() {
-  return WithSignatures<core::schema::time::BinaryOp::Mul>(
-      LightOpSchema("Mul", kDomain, 1,
-                    "Multiplies a duration by an INT64 scale factor in either operand order "
-                    "with multidirectional broadcasting.",
-                    {{"A", "First operand.", "TA"}, {"B", "Second operand.", "TB"}},
-                    {{"C", "Scaled duration.", "D"}},
-                    {{"TA", {TensorType::kDuration, TensorType::kInt64}, "Duration or INT64."},
-                     {"TB", {TensorType::kDuration, TensorType::kInt64}, "Duration or INT64."},
-                     DurationType()},
-                    {{"to",
-                      "Optional result type; must be DURATION.",
-                      AttributeType::INT,
-                      false,
-                      {},
-                      {TensorProto::DURATION}}}));
+  return WithSignatures<core::schema::time::BinaryOp::Mul>(LightOpSchema(
+      "Mul", kDomain, 1,
+      "Multiplies a duration by an INT64, FLOAT, or DOUBLE scale factor in either "
+      "operand order with multidirectional broadcasting. Floating-point results "
+      "are truncated toward zero to whole nanoseconds.",
+      {{"A", "First operand.", "TA"}, {"B", "Second operand.", "TB"}},
+      {{"C", "Scaled duration.", "D"}},
+      {{"TA",
+        {TensorType::kDuration, TensorType::kInt64, TensorType::kFloat, TensorType::kDouble},
+        "Duration or numeric scale factor."},
+       {"TB",
+        {TensorType::kDuration, TensorType::kInt64, TensorType::kFloat, TensorType::kDouble},
+        "Duration or numeric scale factor."},
+       DurationType()},
+      {{"to",
+        "Optional result type; must be DURATION.",
+        AttributeType::INT,
+        false,
+        {},
+        {TensorProto::DURATION}}}));
 }
 
 LightOpSchema MakeDiv() {
   return WithSignatures<core::schema::time::BinaryOp::Div>(LightOpSchema(
       "Div", kDomain, 1,
-      "Divides a duration by an INT64 scale factor (duration, truncating toward zero) "
-      "or another duration (dimensionless ratio, FLOAT by default). Uses multidirectional "
-      "broadcasting. A zero divisor is invalid for every output type.",
+      "Divides a duration by an INT64, FLOAT, or DOUBLE scale factor (duration, truncating "
+      "toward zero) or another duration (dimensionless ratio, FLOAT by default). Uses "
+      "multidirectional broadcasting. A zero divisor is invalid for every output type.",
       {{"A", "Duration dividend.", "D"}, {"B", "Scale factor or duration divisor.", "TB"}},
       {{"C", "Scaled duration or dimensionless ratio.", "TC"}},
       {DurationType(),
-       {"TB", {TensorType::kDuration, TensorType::kInt64}, "Duration or INT64."},
+       {"TB",
+        {TensorType::kDuration, TensorType::kInt64, TensorType::kFloat, TensorType::kDouble},
+        "Duration or numeric scale factor."},
        {"TC",
         {TensorType::kDuration, TensorType::kFloat, TensorType::kDouble, TensorType::kInt64},
         "Duration or dimensionless ratio."}},

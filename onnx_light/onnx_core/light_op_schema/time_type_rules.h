@@ -19,7 +19,7 @@ struct BinarySignature {
   int32_t result;
 };
 
-inline constexpr std::array<BinarySignature, 10> kBinarySignatures{{
+inline constexpr std::array<BinarySignature, 16> kBinarySignatures{{
     {BinaryOp::Add, TensorProto::TIMESTAMP, TensorProto::DURATION, TensorProto::TIMESTAMP},
     {BinaryOp::Add, TensorProto::DURATION, TensorProto::TIMESTAMP, TensorProto::TIMESTAMP},
     {BinaryOp::Add, TensorProto::DURATION, TensorProto::DURATION, TensorProto::DURATION},
@@ -28,7 +28,13 @@ inline constexpr std::array<BinarySignature, 10> kBinarySignatures{{
     {BinaryOp::Sub, TensorProto::DURATION, TensorProto::DURATION, TensorProto::DURATION},
     {BinaryOp::Mul, TensorProto::DURATION, TensorProto::INT64, TensorProto::DURATION},
     {BinaryOp::Mul, TensorProto::INT64, TensorProto::DURATION, TensorProto::DURATION},
+    {BinaryOp::Mul, TensorProto::DURATION, TensorProto::FLOAT, TensorProto::DURATION},
+    {BinaryOp::Mul, TensorProto::FLOAT, TensorProto::DURATION, TensorProto::DURATION},
+    {BinaryOp::Mul, TensorProto::DURATION, TensorProto::DOUBLE, TensorProto::DURATION},
+    {BinaryOp::Mul, TensorProto::DOUBLE, TensorProto::DURATION, TensorProto::DURATION},
     {BinaryOp::Div, TensorProto::DURATION, TensorProto::INT64, TensorProto::DURATION},
+    {BinaryOp::Div, TensorProto::DURATION, TensorProto::FLOAT, TensorProto::DURATION},
+    {BinaryOp::Div, TensorProto::DURATION, TensorProto::DOUBLE, TensorProto::DURATION},
     {BinaryOp::Div, TensorProto::DURATION, TensorProto::DURATION, TensorProto::FLOAT},
 }};
 

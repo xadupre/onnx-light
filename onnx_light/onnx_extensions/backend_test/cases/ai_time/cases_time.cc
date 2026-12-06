@@ -110,6 +110,36 @@ void CollectTimeTestCases(std::vector<TestCase> &registry, const std::string &op
            std::string("test_ai_time_") + test.op + "_" + test.suffix, {{"ai.time", 1}},
            "backend-test", registry);
   }
+  for (const int32_t type : {DataType::FLOAT, DataType::DOUBLE}) {
+    for (const std::string op : {"Mul", "Div"}) {
+      if (!op_type.empty() && op_type != op)
+        continue;
+      for (const bool reversed : {false, true}) {
+        if (op == "Div" && reversed)
+          continue;
+        NodeProto node;
+        node.set_domain("ai.time");
+        node.set_op_type(op);
+        node.add_input("x");
+        node.add_input("z");
+        node.add_output("y");
+        Tensor factor = type == DataType::FLOAT ? Tensor::FromFloat("", {}, {0.5f})
+                                                : Tensor::FromDouble("", {}, {0.5});
+        Tensor duration = TimeTensor(DataType::DURATION, {2}, {9, -9});
+        Tensors inputs = reversed ? Tensors{factor, duration} : Tensors{duration, factor};
+        const std::vector<int64_t> expected =
+            op == "Mul" ? std::vector<int64_t>{4, -4} : std::vector<int64_t>{18, -18};
+        const std::string suffix = type == DataType::FLOAT ? "float" : "double";
+        std::string name = "test_ai_time_";
+        name += op;
+        name += "_";
+        name += suffix;
+        name += reversed ? "_duration" : "_scale";
+        Expect(node, inputs, {TimeTensor(DataType::DURATION, {2}, expected)}, name,
+               {{"ai.time", 1}}, "backend-test", registry);
+      }
+    }
+  }
   if (op_type.empty() || op_type == "Div") {
     for (const int32_t to :
          {DataType::UNDEFINED, DataType::FLOAT, DataType::DOUBLE, DataType::INT64}) {

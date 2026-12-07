@@ -17,6 +17,12 @@ _ort_errors = import_or_skip("onnxruntime.capi.onnxruntime_pybind11_state")
 
 def _is_known_unsupported_ort_error(exc: Exception) -> bool:
     """Identifies specific unsupported types and kernels reported by ORT."""
+    if isinstance(exc, _ort_errors.InvalidArgument):
+        detail = str(exc).partition(" : INVALID_ARGUMENT : ")[2]
+        return any(
+            detail == f"Failed to load model with error: Invalid tensor data type {int(dtype)}."
+            for dtype in (TensorProto.TIMESTAMP, TensorProto.DURATION)
+        )
     if isinstance(exc, _ort_errors.Fail):
         detail = str(exc).partition(" : FAIL : ")[2]
         return any(
@@ -64,7 +70,7 @@ def onnxruntime_backend(model, *inputs: np.ndarray) -> list[np.ndarray]:
 
     try:
         sess = InferenceSessionAllTypes(model)
-    except (_ort_errors.Fail, _ort_errors.NotImplemented) as exc:
+    except (_ort_errors.InvalidArgument, _ort_errors.Fail, _ort_errors.NotImplemented) as exc:
         if not _is_known_unsupported_ort_error(exc):
             raise
         raise unittest.SkipTest(f"ONNX Runtime does not support this case: {exc}") from exc
@@ -433,6 +439,18 @@ class TestOrtBackendErrorHandling(unittest.TestCase):
             )
             for dtype in ("float6e2m3", "float6e3m2")
         ]
+        failures.extend(
+            [
+                (
+                    _ort_errors.InvalidArgument(
+                        "[ONNXRuntimeError] : 2 : INVALID_ARGUMENT : "
+                        f"Failed to load model with error: Invalid tensor data type {dtype}."
+                    ),
+                    expected,
+                )
+                for dtype, expected in ((1001, True), (1002, True), (1003, False))
+            ]
+        )
         failures.extend(
             [
                 (

@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
-- Added `--tag-nodes` to `partition layer` and `partition mincut` to annotate repeated layers or partition groups without extracting local functions.
+- Added `--tag-nodes` to `partition layer` and `partition mincut` to annotate repeated layers or partition groups without extracting local functions ([#6077](https://github.com/xadupre/onnx-light/pull/6077)).
 
 ## [0.2.12] – Unreleased
 

@@ -3,10 +3,45 @@
 partition
 =========
 
-Extracts model-local functions using one of two partitioning methods. Both
-methods preserve inline tensor payloads and external weight references
-and use the same loading, output and verbosity arguments. The former ``layers``
-command is now ``partition layer``.
+Extracts model-local functions or annotates nodes using one of two partitioning
+methods. Both methods preserve inline tensor payloads and external weight
+references and use the same loading, output and verbosity arguments. The former
+``layers`` command is now ``partition layer``.
+
+Annotating nodes
+----------------
+
+Pass ``--tag-nodes`` to either method to annotate the original nodes instead of
+extracting them into new local functions:
+
+.. code-block:: bash
+
+    python -m onnx_light partition layer model.onnx -o model.layer-tags.onnx --tag-nodes
+    python -m onnx_light partition mincut model.layer-tags.onnx -o model.tags.onnx --tag-nodes
+
+``layer`` writes ``onnx_light.repeated_layer`` metadata containing
+``family=N;occurrence=N`` memberships. ``mincut`` writes
+``onnx_light.partition_group`` metadata containing
+``group=N;transfer_bytes=N`` memberships; unknown transfer estimates are
+``transfer_bytes=unknown``. A node can have multiple memberships, separated by
+``|``. Group and family identifiers are local to each graph and may change when
+the model is retagged. The partition annotations also include ``Constant`` or
+``Shape`` producers that extraction would internalize.
+
+The second command retains the first command's annotations. Retagging replaces
+the selected method's previous memberships and clears stale ones, including
+when no groups are found. Other metadata is retained. The model's existing nodes,
+their order, local functions and opset imports are preserved; the builder may
+also export inferred shapes and runtime metadata. The summary counts nodes with
+the selected metadata across the main graph, nested graphs and local functions.
+Constant folding, unused-node cleanup and Shape/Size hoisting are disabled in
+this mode. Models containing ``training_info`` are rejected because the parser
+cannot preserve their training graphs.
+
+The usual mincut limits still apply, including the default constant-input budget
+of 5% of model weights. Use ``--max-constant-inputs`` to override it if needed.
+Without ``--tag-nodes``, both methods continue to extract functions as described
+below.
 
 Repeated layers
 ---------------
@@ -119,9 +154,9 @@ fingerprint; matching still compares bodies exactly, including hash collisions.
 Explaining interfaces
 --------------------
 
-Both ``partition layer`` and ``partition mincut`` print their selection policy
-and report two totals per call, one for all inputs and one for all outputs,
-after constant and ``Shape`` internalization. Logical byte volumes retain symbolic
+In extraction mode, both ``partition layer`` and ``partition mincut`` print their
+selection policy and report two totals per call, one for all inputs and one for
+all outputs, after constant and ``Shape`` internalization. Logical byte volumes retain symbolic
 dimensions, for example ``4*N`` for a ``FLOAT[N]`` tensor. Transfer volumes exclude constants and
 non-overridable initializers, while their logical volumes remain visible.
 Unavailable sizes appear explicitly as ``unknown[N]``, where ``N`` is their count.
@@ -146,8 +181,8 @@ their payloads are not loaded during extraction. The rewritten model retains its
 weights and can be verified and executed while its external files remain
 available. For models with large inline weights, externalize them before
 partitioning to reduce memory usage.
-Constant folding is disabled; only the selected pattern and the optimizer's
-normal structural cleanup passes run.
+Constant folding is disabled; in extraction mode, only the selected pattern and
+the optimizer's normal structural cleanup passes run.
 
 ``--output`` is required. An existing output file is overwritten; ``--verbose``
 announces the overwrite. Using the input model path rewrites it in place.

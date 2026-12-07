@@ -60,14 +60,15 @@ fillshape
         to ``1`` (summary). With ``2``, also prints per-event details.
 
 partition
-    Extracts model-local functions without loading large raw tensor payloads.
-    ``layer`` detects repeated computations; ``mincut`` selects low-transfer
-    operator groups using bounded interval dynamic programming.
+    Extracts model-local functions or annotates nodes without loading large raw
+    tensor payloads. ``layer`` detects repeated computations; ``mincut`` selects
+    low-transfer operator groups using bounded interval dynamic programming.
 
     Usage::
 
         python -m onnx_light partition layer model.onnx -o model.layers.onnx
         python -m onnx_light partition mincut model.onnx -o model.partition.onnx
+        python -m onnx_light partition layer model.onnx -o model.tags.onnx --tag-nodes
 
 show
     Prints a human-readable, Mermaid or SVG rendering of an ONNX model.
@@ -1400,12 +1401,14 @@ def _optimization_patterns(selection: str | None) -> list[str] | None:
     return selected
 
 
-def _reject_optimization_training_info(model_path: str) -> None:
+def _reject_optimization_training_info(
+    model_path: str, command: str = "optimize", *, binary: bool = False
+) -> None:
     """Rejects training graphs that the model parser cannot preserve."""
     suffix = os.path.splitext(model_path)[1]
-    if suffix in {".pipeline", ".pipe-onnx"}:
+    if not binary and suffix in {".pipeline", ".pipe-onnx"}:
         return
-    if suffix == ".textproto":
+    if not binary and suffix == ".textproto":
         from .onnx_proto._text_format import _TOKEN_RE
 
         with open(model_path, encoding="utf-8") as text_stream:
@@ -1416,7 +1419,7 @@ def _reject_optimization_training_info(model_path: str) -> None:
         delimiters = {"{": "}", "[": "]", "<": ">"}
         for token in _TOKEN_RE.finditer(text):
             if token.lastgroup == "name" and not closing and token.group() == "training_info":
-                raise ValueError("optimize does not support models containing training_info.")
+                raise ValueError(f"{command} does not support models containing training_info.")
             if token.lastgroup == "symbol":
                 symbol = token.group()
                 if symbol in delimiters:
@@ -1446,7 +1449,7 @@ def _reject_optimization_training_info(model_path: str) -> None:
             tag = read_varint()
             number, wire = tag >> 3, tag & 7
             if number == 20:
-                raise ValueError("optimize does not support models containing training_info.")
+                raise ValueError(f"{command} does not support models containing training_info.")
             if number == 0 or number >= 1 << 29:
                 raise ValueError("Malformed ONNX model: invalid protobuf field number.")
             if wire == 0:
@@ -1860,8 +1863,28 @@ def _cmd_fillshape(args: argparse.Namespace) -> None:
     save(model, dest)
 
 
+def _count_partition_tagged_nodes(model: ModelProto, key: str) -> int:
+    """Counts tagged nodes across the model's graphs and functions."""
+    from .onnx import FunctionProto
+
+    scopes: list[GraphProto | FunctionProto] = [model.graph, *model.functions]
+    count = 0
+    while scopes:
+        scope = scopes.pop()
+        attributes = [attribute for node in scope.node for attribute in node.attribute]
+        if isinstance(scope, FunctionProto):
+            attributes.extend(scope.attribute_proto)
+        for node in scope.node:
+            count += any(entry.key == key for entry in node.metadata_props)
+        for attribute in attributes:
+            if attribute.has_g():
+                scopes.append(attribute.g)
+            scopes.extend(attribute.graphs)
+    return count
+
+
 def _cmd_partition(args: argparse.Namespace) -> None:
-    """Extracts local functions while retaining external weight references."""
+    """Extracts functions or tags nodes while retaining external weight references."""
     from .onnx import ModelProto, load, save
     from .onnx_core.graph_partition import count_constant_inputs, describe_operator_group_calls
     from .onnx_core.optimization import (
@@ -1876,6 +1899,7 @@ def _cmd_partition(args: argparse.Namespace) -> None:
     if args.partition_method == "layer":
         function_prefix = "Layer"
         function_kind = "layer"
+        tag_key = "onnx_light.repeated_layer"
     elif args.partition_method == "mincut":
         limits = (
             args.max_boundary_bytes,
@@ -1889,10 +1913,13 @@ def _cmd_partition(args: argparse.Namespace) -> None:
             raise ValueError("Partition limits require 2 <= min_group_nodes <= max_group_nodes.")
         function_prefix = "PartitionGroup"
         function_kind = "partition"
+        tag_key = "onnx_light.partition_group"
     else:
         raise ValueError(f"Unknown partition method {args.partition_method!r}.")
     if args.verbose:
         print(f"[{command}] load {args.model!r}")
+    if args.tag_nodes:
+        _reject_optimization_training_info(args.model, command, binary=True)
     model = load(
         args.model,
         format="protobuf",
@@ -1905,13 +1932,14 @@ def _cmd_partition(args: argparse.Namespace) -> None:
     if not model.HasField("graph"):
         raise ValueError(f"{command} requires a model graph.")
     if args.partition_method == "layer":
-        pattern = RepeatedLayerPattern()
+        pattern = RepeatedLayerPattern(tag_nodes=args.tag_nodes)
         selection = (
             "repeated topology and attributes around attention/MatMul "
             "anchors; indexed instances grow together through incremental frontiers, "
-            "without global cut search or interface-cost scoring; "
-            "equivalent bodies share a function"
+            "without global cut search or interface-cost scoring"
         )
+        if not args.tag_nodes:
+            selection += "; equivalent bodies share a function"
     else:
         weight_count = count_constant_inputs(model)
         weight_limit = (
@@ -1922,6 +1950,7 @@ def _cmd_partition(args: argparse.Namespace) -> None:
             min_group_nodes=args.min_group_nodes,
             max_group_nodes=args.max_group_nodes,
             max_constant_inputs=weight_limit,
+            tag_nodes=args.tag_nodes,
         )
         byte_cap = args.max_boundary_bytes if args.max_boundary_bytes is not None else "none"
         weight_policy = (
@@ -1941,23 +1970,59 @@ def _cmd_partition(args: argparse.Namespace) -> None:
     builder = GraphBuilder(model)
     folding = ConstantFoldingOptions()
     folding.enabled = False
-    rewrites = GraphGraph(builder, patterns=[pattern]).optimize(folding_options=folding)
+    rewrites = GraphGraph(builder, patterns=[pattern]).optimize(
+        folding_options=folding,
+        remove_unused=not args.tag_nodes,
+        move_shape_and_size_nodes=not args.tag_nodes,
+    )
     result = builder.to_onnx()
-    functions = [
-        function
-        for function in result.functions
-        if function.domain == "ai.rt"
-        and re.fullmatch(
-            rf"{function_prefix}(?:_(?:.+_)?[0-9]+)?", str(function.name), flags=re.DOTALL
-        )
-    ]
-    calls = describe_operator_group_calls(result, functions)
+    functions: list[FunctionProto] = []
+    calls: dict[tuple[str, str, str], list[list[str]]] = {}
+    tagged_nodes = 0
+    if args.tag_nodes:
+        original_functions = {
+            (str(function.domain), str(function.name), str(function.overload)): function
+            for function in model.functions
+        }
+        exported_functions = {
+            (str(function.domain), str(function.name), str(function.overload)): function
+            for function in result.functions
+        }
+        if (
+            len(original_functions) != len(model.functions)
+            or len(exported_functions) != len(result.functions)
+            or original_functions.keys() != exported_functions.keys()
+        ):
+            raise RuntimeError(
+                "Node tagging unexpectedly changed the local function definitions."
+            )
+        # Builder export normalizes imports, but tagging does not require new opsets.
+        result.opset_import.clear()
+        result.opset_import.extend(model.opset_import)
+        for key, function in exported_functions.items():
+            function.opset_import.clear()
+            function.opset_import.extend(original_functions[key].opset_import)
+        tagged_nodes = _count_partition_tagged_nodes(result, tag_key)
+    else:
+        functions = [
+            function
+            for function in result.functions
+            if function.domain == "ai.rt"
+            and re.fullmatch(
+                rf"{function_prefix}(?:_(?:.+_)?[0-9]+)?", str(function.name), flags=re.DOTALL
+            )
+        ]
+        calls = describe_operator_group_calls(result, functions)
     if args.verbose and os.path.exists(args.output):
         print(f"[{command}] overwriting {args.output!r}")
     with open(args.output, "wb") as stream:
         save(result, stream)
-    extracted = sum(rewrite.pattern_name == pattern.name for rewrite in rewrites.rewrites)
     print(f"[{command}] saved {args.output!r}")
+    if args.tag_nodes:
+        print(f"[{command}] {tagged_nodes} node(s) tagged with {tag_key}")
+        print(f"[{command}] selection: {selection}")
+        return
+    extracted = sum(rewrite.pattern_name == pattern.name for rewrite in rewrites.rewrites)
     print(
         f"[{command}] {len(functions)} {function_kind} function(s), "
         f"{extracted} extraction rewrite(s)"
@@ -2353,14 +2418,13 @@ def _build_parser() -> argparse.ArgumentParser:
     optimize_parser.set_defaults(func=_cmd_optimize)
 
     partition_parser = subparsers.add_parser(
-        "partition",
-        help="Extract repeated layers or low-transfer operator groups as local functions.",
+        "partition", help="Extract or annotate repeated layers or low-transfer operator groups."
     )
     partition_methods = partition_parser.add_subparsers(
         dest="partition_method", metavar="METHOD", required=True
     )
     for method, description in (
-        ("layer", "Applies only RepeatedLayer to extract repeated computations."),
+        ("layer", "Applies only RepeatedLayer to detect repeated computations."),
         (
             "mincut",
             "Applies only PartitionGroup using bounded transfer-aware interval partitioning.",
@@ -2372,7 +2436,7 @@ def _build_parser() -> argparse.ArgumentParser:
             description=(
                 f"{description} Preserves inline weights and external weight references, "
                 "and loads tiny external tensors for shape inference. "
-                "Saves a rewritten ONNX model and prints a function summary."
+                "Saves an ONNX model with local functions or node annotations."
             ),
         )
         method_parser.add_argument("model", help="Path to the input binary ONNX model.")
@@ -2392,13 +2456,21 @@ def _build_parser() -> argparse.ArgumentParser:
             help="Inline external tensors strictly smaller than BYTES (default: 128).",
         )
         method_parser.add_argument(
+            "--tag-nodes",
+            action="store_true",
+            help=(
+                "Annotate selected nodes instead of extracting local functions. "
+                "Preserves graph structure and existing opset imports."
+            ),
+        )
+        method_parser.add_argument(
             "--verbose",
             "-v",
             type=_parse_non_negative_int,
             nargs="?",
             const=1,
             default=0,
-            help="Print loading and extraction progress.",
+            help="Print loading and partitioning progress.",
         )
         _add_registration_argument(method_parser)
         method_parser.set_defaults(func=_cmd_partition)

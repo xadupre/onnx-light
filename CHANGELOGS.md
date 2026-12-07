@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Bumped the release version to `0.2.13`.
 
+### New Features
+
+- Added `--tag-nodes` to `partition layer` and `partition mincut` to annotate repeated layers or partition groups without extracting local functions.
+
 ## [0.2.12] – Unreleased
 
 - Bumped the release version to `0.2.12`.

@@ -65,6 +65,10 @@ class TestMainParser(ExtTestCase):
         self.assertNotIn("layers", parser._subparsers._group_actions[0].choices)
         for method in ("layer", "mincut"):
             with self.subTest(method=method):
+                default_args = parser.parse_args(
+                    ["partition", method, "model.onnx", "-o", "output.onnx"]
+                )
+                self.assertFalse(default_args.tag_nodes)
                 args = parser.parse_args(
                     [
                         "partition",
@@ -74,6 +78,7 @@ class TestMainParser(ExtTestCase):
                         "output.onnx",
                         "--tiny-tensor-threshold",
                         "256",
+                        "--tag-nodes",
                         "-v",
                         "2",
                     ]
@@ -82,6 +87,7 @@ class TestMainParser(ExtTestCase):
                 self.assertEqual(args.model, "model.onnx")
                 self.assertEqual(args.output, "output.onnx")
                 self.assertEqual(args.tiny_tensor_threshold, 256)
+                self.assertTrue(args.tag_nodes)
                 self.assertEqual(args.verbose, 2)
 
     def test_register_parses_module_and_optional_function(self):

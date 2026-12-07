@@ -17,7 +17,7 @@ import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
 from onnx_light.ext_test_case import ExtTestCase, import_or_skip
-from onnx_light.onnx import TensorProto, load, save
+from onnx_light.onnx import NodeProto, TensorProto, load, save
 from onnx_light.onnx_proto.verify import verify_model
 
 
@@ -47,6 +47,14 @@ def _repeated_model(layers=3):
         opset_imports=[oh.make_opsetid("", 18)],
         ir_version=10,
     )
+
+
+def _node_without_metadata(node):
+    """Returns the serialized node without its metadata."""
+    copy = NodeProto()
+    copy.CopyFrom(node)
+    del copy.metadata_props[:]
+    return copy.SerializeToString()
 
 
 class TestMainPartition(ExtTestCase):
@@ -124,6 +132,306 @@ class TestMainPartition(ExtTestCase):
         model.graph.initializer[0].CopyFrom(shape)
         save(model, source)
         return source
+
+    def test_tag_nodes_preserves_graph_opsets_and_external_weights(self):
+        ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")
+        for method, layers, key in (
+            ("layer", 3, "onnx_light.repeated_layer"),
+            ("mincut", 20, "onnx_light.partition_group"),
+        ):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                source = self._save_external(directory, layers=layers)
+                model = load(source, load_external_data=False)
+                model.graph.node.extend(
+                    [
+                        oh.make_node("Neg", ["X"], ["unused_value"]),
+                        oh.make_node("Shape", ["X"], ["unused_shape"]),
+                    ]
+                )
+                model.graph.initializer.append(
+                    onh.from_array(numpy.array([17], dtype=numpy.float32), "unused_weight")
+                )
+                model.graph.node[1].metadata_props.add(key="user.note", value="preserved")
+                other_key = (
+                    "onnx_light.partition_group"
+                    if method == "layer"
+                    else "onnx_light.repeated_layer"
+                )
+                model.graph.node[1].metadata_props.add(key=other_key, value="previous")
+                model.opset_import.extend(
+                    [oh.make_opsetid("ai.rt", 2), oh.make_opsetid("test.local", 1)]
+                )
+                model.functions.append(
+                    oh.make_function(
+                        "test.local",
+                        "Existing",
+                        ["x"],
+                        ["y"],
+                        [oh.make_node("Identity", ["x"], ["y"])],
+                        [oh.make_opsetid("", 18)],
+                    )
+                )
+                save(model, source)
+                original = source.read_bytes()
+                weights_before = (directory / "weights.bin").read_bytes()
+                output = directory / "annotated.onnx"
+                options = ["--max-group-nodes", "2"] if method == "mincut" else []
+                completed = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "onnx_light",
+                        "partition",
+                        method,
+                        str(source),
+                        "-o",
+                        str(output),
+                        "--tag-nodes",
+                        *options,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=30,
+                )
+                result = load(output, load_external_data=False)
+                verify_model(result)
+                self.assertEqual(
+                    [_node_without_metadata(node) for node in result.graph.node],
+                    [_node_without_metadata(node) for node in model.graph.node],
+                )
+                self.assertEqual(
+                    [(str(op.domain), op.version) for op in result.opset_import],
+                    [(str(op.domain), op.version) for op in model.opset_import],
+                )
+                self.assertEqual(len(result.functions), 1)
+                self.assertEqual(str(result.functions[0].name), "Existing")
+                self.assertEqual(
+                    [(str(op.domain), op.version) for op in result.functions[0].opset_import],
+                    [(str(op.domain), op.version) for op in model.functions[0].opset_import],
+                )
+                self.assertEqual(
+                    [_node_without_metadata(node) for node in result.functions[0].node],
+                    [_node_without_metadata(node) for node in model.functions[0].node],
+                )
+                self.assertEqual(
+                    [str(tensor.name) for tensor in result.graph.initializer],
+                    [str(tensor.name) for tensor in model.graph.initializer],
+                )
+                for index in range(1, layers + 1):
+                    expected = model.graph.initializer[index]
+                    actual = result.graph.initializer[index]
+                    self.assertEqual(actual.data_location, TensorProto.EXTERNAL)
+                    self.assertFalse(actual.raw_data)
+                    self.assertEqual(
+                        [(entry.key, entry.value) for entry in actual.external_data],
+                        [(entry.key, entry.value) for entry in expected.external_data],
+                    )
+                tagged = [
+                    node
+                    for node in result.graph.node
+                    if any(entry.key == key for entry in node.metadata_props)
+                ]
+                self.assertGreater(len(tagged), 0)
+                self.assertIn(f"{len(tagged)} node(s) tagged with {key}", completed.stdout)
+                self.assertNotIn("function(s)", completed.stdout)
+                metadata = {
+                    str(entry.key): str(entry.value)
+                    for entry in result.graph.node[1].metadata_props
+                }
+                self.assertEqual(metadata["user.note"], "preserved")
+                self.assertEqual(metadata[other_key], "previous")
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual((directory / "weights.bin").read_bytes(), weights_before)
+                feeds = {"X": numpy.arange(16, dtype=numpy.float32).reshape(2, 8) / 8 - 1}
+                expected = ReferenceEvaluator(load(source, load_external_data=True)).run(
+                    None, feeds
+                )
+                actual = ReferenceEvaluator(load(output, load_external_data=True)).run(
+                    None, feeds
+                )
+                self.assertEqualArray(actual[0], expected[0])
+
+    def test_tag_nodes_clears_stale_tags_without_removing_other_metadata(self):
+        for method, key, other_key in (
+            ("layer", "onnx_light.repeated_layer", "onnx_light.partition_group"),
+            ("mincut", "onnx_light.partition_group", "onnx_light.repeated_layer"),
+        ):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as temporary:
+                node = oh.make_node("Relu", ["X"], ["Y"])
+                node.metadata_props.add(key=key, value="stale")
+                node.metadata_props.add(key=other_key, value="keep")
+                model = oh.make_model(
+                    oh.make_graph(
+                        [node],
+                        "plain",
+                        [oh.make_tensor_value_info("X", TensorProto.FLOAT, [2])],
+                        [oh.make_tensor_value_info("Y", TensorProto.FLOAT, [2])],
+                    ),
+                    opset_imports=[oh.make_opsetid("", 18)],
+                )
+                source = Path(temporary) / "model.onnx"
+                output = Path(temporary) / "annotated.onnx"
+                save(model, source)
+                text = StringIO()
+                with redirect_stdout(text):
+                    main(["partition", method, str(source), "-o", str(output), "--tag-nodes"])
+                result = load(output)
+                metadata = {
+                    str(entry.key): str(entry.value)
+                    for entry in result.graph.node[0].metadata_props
+                }
+                self.assertNotIn(key, metadata)
+                self.assertEqual(metadata[other_key], "keep")
+                self.assertEqual(len(result.functions), 0)
+                self.assertIn(f"0 node(s) tagged with {key}", text.getvalue())
+
+    def test_tag_nodes_rejects_training_info_without_overwriting(self):
+        for method in ("layer", "mincut"):
+            for suffix in (".onnx", ".textproto", ".pipeline", ".pipe-onnx"):
+                with (
+                    self.subTest(method=method, suffix=suffix),
+                    tempfile.TemporaryDirectory() as temporary,
+                ):
+                    source = Path(temporary) / f"model{suffix}"
+                    output = Path(temporary) / "annotated.onnx"
+                    source.write_bytes(
+                        _repeated_model().SerializeToString() + b"\xa2\x01\x04\x0a\x00\x12\x00"
+                    )
+                    output.write_bytes(b"existing output")
+                    with self.assertRaisesRegex(ValueError, "training_info"):
+                        main(["partition", method, str(source), "-o", str(output), "--tag-nodes"])
+                    self.assertEqual(output.read_bytes(), b"existing output")
+
+    def test_tag_nodes_can_combine_patterns_and_retag_with_new_limits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / "model.onnx"
+            layers = directory / "layers.onnx"
+            groups = directory / "groups.onnx"
+            cleared = directory / "cleared.onnx"
+            save(_repeated_model(), source)
+            with redirect_stdout(StringIO()):
+                main(["partition", "layer", str(source), "-o", str(layers), "--tag-nodes"])
+                main(
+                    [
+                        "partition",
+                        "mincut",
+                        str(layers),
+                        "-o",
+                        str(groups),
+                        "--tag-nodes",
+                        "--max-constant-inputs",
+                        "1",
+                        "--max-group-nodes",
+                        "2",
+                    ]
+                )
+                main(
+                    [
+                        "partition",
+                        "mincut",
+                        str(groups),
+                        "-o",
+                        str(cleared),
+                        "--tag-nodes",
+                        "--min-group-nodes",
+                        "100",
+                        "--max-group-nodes",
+                        "100",
+                    ]
+                )
+
+            def tags(model, key):
+                return [
+                    [str(entry.value) for entry in node.metadata_props if entry.key == key]
+                    for node in model.graph.node
+                ]
+
+            repeated_key = "onnx_light.repeated_layer"
+            group_key = "onnx_light.partition_group"
+            layer_model, group_model, cleared_model = (
+                load(path) for path in (layers, groups, cleared)
+            )
+            self.assertTrue(any(tags(layer_model, repeated_key)))
+            self.assertEqual(tags(layer_model, repeated_key), tags(group_model, repeated_key))
+            self.assertTrue(any(tags(group_model, group_key)))
+            self.assertEqual(tags(layer_model, repeated_key), tags(cleared_model, repeated_key))
+            self.assertFalse(any(tags(cleared_model, group_key)))
+            self.assertEqual(len(cleared_model.functions), 0)
+
+    def test_tag_nodes_reports_nested_graph_nodes(self):
+        def branch(name):
+            return oh.make_graph(
+                [
+                    oh.make_node("MatMul", ["X", "W0"], ["m0"]),
+                    oh.make_node("Relu", ["m0"], ["h0"]),
+                    oh.make_node("MatMul", ["h0", "W1"], ["m1"]),
+                    oh.make_node("Relu", ["m1"], ["result"]),
+                ],
+                name,
+                [],
+                [oh.make_tensor_value_info("result", TensorProto.FLOAT, [2, 2])],
+            )
+
+        model = oh.make_model(
+            oh.make_graph(
+                [
+                    oh.make_node(
+                        "If",
+                        ["condition"],
+                        ["Y"],
+                        then_branch=branch("then_graph"),
+                        else_branch=branch("else_graph"),
+                    )
+                ],
+                "outer",
+                [
+                    oh.make_tensor_value_info("X", TensorProto.FLOAT, [2, 2]),
+                    oh.make_tensor_value_info("W0", TensorProto.FLOAT, [2, 2]),
+                    oh.make_tensor_value_info("W1", TensorProto.FLOAT, [2, 2]),
+                    oh.make_tensor_value_info("condition", TensorProto.BOOL, []),
+                ],
+                [oh.make_tensor_value_info("Y", TensorProto.FLOAT, [2, 2])],
+            ),
+            opset_imports=[oh.make_opsetid("", 18)],
+            ir_version=10,
+        )
+        for method, key in (
+            ("layer", "onnx_light.repeated_layer"),
+            ("mincut", "onnx_light.partition_group"),
+        ):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as temporary:
+                source = Path(temporary) / "model.onnx"
+                output = Path(temporary) / "annotated.onnx"
+                save(model, source)
+                options = ["--max-group-nodes", "2"] if method == "mincut" else []
+                text = StringIO()
+                with redirect_stdout(text):
+                    main(
+                        [
+                            "partition",
+                            method,
+                            str(source),
+                            "-o",
+                            str(output),
+                            "--tag-nodes",
+                            *options,
+                        ]
+                    )
+                result = load(output)
+                self.assertEqual(len(result.functions), 0)
+                self.assertEqual(len(result.graph.node), 1)
+                for attribute in result.graph.node[0].attribute:
+                    self.assertEqual(len(attribute.g.node), 4)
+                    self.assertTrue(
+                        all(
+                            any(entry.key == key for entry in node.metadata_props)
+                            for node in attribute.g.node
+                        )
+                    )
+                self.assertIn(f"8 node(s) tagged with {key}", text.getvalue())
 
     def test_extracts_functions_and_preserves_numerics_and_source_files(self):
         ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")

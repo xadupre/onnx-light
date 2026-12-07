@@ -2827,23 +2827,40 @@ ONNX_OPERATOR_SET_SCHEMA(HammingWindow, 17,
         }
         )ONNX"));
 
-ONNX_OPERATOR_SET_SCHEMA(HammingWindow, 29,
-                         OpSchema()
-                             .FillUsing(CosineSumWindowOpDocGenerator("Hamming"))
-                             .SetDoc(R"DOC(
-Generates a Hamming window of length N, with w[n] = alpha - beta * cos(2 * pi * n / D).
-D is N for a periodic window and N - 1 for a symmetric window. The default coefficients
-are 0.54 and 0.46; 25/46 and 21/46 reproduce HammingWindow-17.
+ONNX_OPERATOR_SET_SCHEMA(
+    HammingWindow, 29,
+    OpSchema()
+        .FillUsing(CosineSumWindowOpDocGenerator("Hamming"))
+        .SetDoc(R"DOC(
+Generates a one-dimensional Hamming window of length `N`, where `N` is the
+positive integer specified by the scalar input `size`.
+
+For each integer index `n` with `0 <= n < N`, the window value is
+
+```
+w[n] = alpha - beta * cos(2 * pi * n / D)
+```
+
+where `D = N` when `periodic = 1`, and `D = N - 1` when `periodic = 0`.
+A periodic window is equivalent to the first `N` elements of a symmetric window
+of length `N + 1`.
+
+The window values are cast to `output_datatype`. The output tensor has shape `[N]`.
+
+The default coefficients `alpha = 0.54` and `beta = 0.46` follow equation (30b),
+Section V-D of [Harris (1978)](https://ieeexplore.ieee.org/document/1455106).
+Setting `alpha = 25/46` and `beta = 21/46` gives the coefficients used by
+HammingWindow-17.
 )DOC")
-                             .Attr("alpha", "The constant coefficient. Default is 0.54.",
-                                   AttributeProto::FLOAT, 0.54f)
-                             .Attr("beta", "The cosine coefficient. Default is 0.46.",
-                                   AttributeProto::FLOAT, 0.46f)
-                             .TypeConstraint("T1", {"tensor(int32)", "tensor(int64)"},
-                                             "Constrain the input size to int32_t or int64_t.")
-                             .TypeConstraint("T2", OpSchema::all_numeric_types_ir4(),
-                                             "Constrain output types to numeric tensors.")
-                             .FunctionBody(R"ONNX(
+        .Attr("alpha", "The constant coefficient `alpha` of the window. The default value is 0.54.",
+              AttributeProto::FLOAT, 0.54f)
+        .Attr("beta", "The cosine coefficient `beta` of the window. The default value is 0.46.",
+              AttributeProto::FLOAT, 0.46f)
+        .TypeConstraint("T1", {"tensor(int32)", "tensor(int64)"},
+                        "Constrain the input size to int32_t or int64_t.")
+        .TypeConstraint("T2", OpSchema::all_numeric_types_ir4(),
+                        "Constrain output types to numeric tensors.")
+        .FunctionBody(R"ONNX(
         {
           A0 = Constant <value_float : float = @alpha>()
           A1 = Constant <value_float : float = @beta>()

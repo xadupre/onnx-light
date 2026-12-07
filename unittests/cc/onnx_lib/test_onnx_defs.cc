@@ -536,9 +536,9 @@ TEST(onnx_defs, Schema_DomainToVersionRange_OnnxDomain) {
   const auto &ranges = OpSchemaRegistry::DomainToVersionRange::Instance();
 
   ASSERT_EQ(ranges.Map().count(ONNX_DOMAIN), 1u);
-  EXPECT_EQ(ranges.Map().at(ONNX_DOMAIN), std::make_pair(1, 29));
+  EXPECT_EQ(ranges.Map().at(ONNX_DOMAIN), std::make_pair(1, 30));
   ASSERT_EQ(ranges.LastReleaseVersionMap().count(ONNX_DOMAIN), 1u);
-  EXPECT_EQ(ranges.LastReleaseVersionMap().at(ONNX_DOMAIN), 28);
+  EXPECT_EQ(ranges.LastReleaseVersionMap().at(ONNX_DOMAIN), 29);
 }
 
 TEST(onnx_defs, Schema_PreviewFlexAttentionDefinition) {

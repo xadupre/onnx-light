@@ -2202,9 +2202,11 @@ std::vector<LightOpSchema> BuildHannWindowSchemas() {
 std::vector<LightOpSchema> BuildHammingWindowSchemas() {
   auto attributes29 = MakeCosineSumWindowAttributes();
   attributes29.push_back(
-      {"alpha", "The constant coefficient. Default is 0.54.", AttributeType::FLOAT, false, 0.54});
-  attributes29.push_back(
-      {"beta", "The cosine coefficient. Default is 0.46.", AttributeType::FLOAT, false, 0.46});
+      {"alpha", "The constant coefficient `alpha` of the window. The default value is 0.54.",
+       AttributeType::FLOAT, false, 0.54});
+  attributes29.push_back({"beta",
+                          "The cosine coefficient `beta` of the window. The default value is 0.46.",
+                          AttributeType::FLOAT, false, 0.46});
   return std::vector<LightOpSchema>{
       LightOpSchema(
           "HammingWindow", kOnnxDomain, 17, MakeHammingWindowDoc(),
@@ -2224,9 +2226,25 @@ std::vector<LightOpSchema> BuildHammingWindowSchemas() {
           MakeCosineSumWindowAttributes()),
       LightOpSchema(
           "HammingWindow", kOnnxDomain, 29, R"DOC(
-Generates a Hamming window of length N, with w[n] = alpha - beta * cos(2 * pi * n / D).
-D is N for a periodic window and N - 1 for a symmetric window. The default coefficients
-are 0.54 and 0.46; 25/46 and 21/46 reproduce HammingWindow-17.
+Generates a one-dimensional Hamming window of length `N`, where `N` is the
+positive integer specified by the scalar input `size`.
+
+For each integer index `n` with `0 <= n < N`, the window value is
+
+```
+w[n] = alpha - beta * cos(2 * pi * n / D)
+```
+
+where `D = N` when `periodic = 1`, and `D = N - 1` when `periodic = 0`.
+A periodic window is equivalent to the first `N` elements of a symmetric window
+of length `N + 1`.
+
+The window values are cast to `output_datatype`. The output tensor has shape `[N]`.
+
+The default coefficients `alpha = 0.54` and `beta = 0.46` follow equation (30b),
+Section V-D of [Harris (1978)](https://ieeexplore.ieee.org/document/1455106).
+Setting `alpha = 25/46` and `beta = 21/46` gives the coefficients used by
+HammingWindow-17.
 )DOC",
           {{"size", "A scalar value indicating the length of the window.", "T1"}},
           {{"output", "A Hamming window with length: size. The output has the shape: [size].",

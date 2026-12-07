@@ -57,6 +57,19 @@ void RegisterMatMulCases(std::vector<TestCase> &registry, TestMode mode) {
     });
   }
 
+  // An empty contraction still produces a nonempty matrix of zeros.
+  {
+    NodeProto node;
+    node.set_op_type("MatMul");
+    node.add_input("A");
+    node.add_input("B");
+    node.add_output("Y");
+    Expect(registry, std::move(node), "test_cc_matmul_zero_contraction", {opset}, []() -> IoData {
+      return IoData{{Tensor::FromFloat("", {2, 0}, {}), Tensor::FromFloat("", {0, 3}, {})},
+                    {Tensor::FromFloat("", {2, 3}, std::vector<float>(6, 0.0f))}};
+    });
+  }
+
   // 1-D x 2-D: vector-matrix product.
   {
     NodeProto node;

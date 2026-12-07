@@ -492,6 +492,28 @@ TEST(BackendRunModel, HammingWindow29BackendCases) {
   EXPECT_EQ(checked, 2u);
 }
 
+TEST(BackendRunModel, UpstreamHammingWindowAndZeroContractionCases) {
+  std::set<std::string> remaining = {
+      "test_cc_hammingwindow_alpha_beta", "test_cc_hammingwindow_v17_periodic_0",
+      "test_cc_hammingwindow_v17_periodic_1", "test_cc_matmul_zero_contraction"};
+  for (const char *op : {"HammingWindow", "MatMul"}) {
+    for (auto &tc : CollectTestCases(op)) {
+      if (remaining.erase(tc.name) == 0)
+        continue;
+      SCOPED_TRACE(tc.name);
+      const auto &data = tc.data_sets().at(0);
+      RuntimeContext rt;
+      for (const auto &input : data.inputs)
+        rt.Set(input.name, input);
+      ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt));
+      ASSERT_EQ(data.outputs.size(), 1u);
+      const auto &expected = data.outputs[0];
+      ExpectTensorBitEqual(rt.Get(expected.name), expected);
+    }
+  }
+  EXPECT_TRUE(remaining.empty());
+}
+
 TEST(BackendRunModel, WindowSmallTypesRemainFinite) {
   for (const std::string op : {"HannWindow", "HammingWindow"}) {
     size_t checked = 0;

@@ -1,3 +1,3 @@
 #pragma once
 
-#define ONNX_LIGHT_VERSION "0.2.13"
+#define ONNX_LIGHT_VERSION "0.2.14"

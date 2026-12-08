@@ -1734,7 +1734,7 @@ OpSchemaRegistry::DomainToVersionRange::DomainToVersionRange() {
   // Increase the highest version when you make BC-breaking changes to the
   // operator schema on specific domain. Update the lowest version when it's
   // determined to remove too old version history.
-  map_[ONNX_DOMAIN] = std::make_pair(1, 29);
+  map_[ONNX_DOMAIN] = std::make_pair(1, 30);
   map_[AI_ONNX_ML_DOMAIN] = std::make_pair(1, 5);
   map_[AI_ONNX_TRAINING_DOMAIN] = std::make_pair(1, 1);
   map_[AI_ONNX_PREVIEW_DOMAIN] = std::make_pair(1, 1);
@@ -1745,7 +1745,7 @@ OpSchemaRegistry::DomainToVersionRange::DomainToVersionRange() {
   // Version corresponding last release of ONNX. Update this to match with
   // the max version above in a *release* version of ONNX. But in other
   // versions, the max version may be ahead of the last-release-version.
-  last_release_version_map_[ONNX_DOMAIN] = 28;
+  last_release_version_map_[ONNX_DOMAIN] = 29;
   last_release_version_map_[AI_ONNX_ML_DOMAIN] = 5;
   last_release_version_map_[AI_ONNX_TRAINING_DOMAIN] = 1;
   last_release_version_map_[AI_ONNX_PREVIEW_DOMAIN] = 1;

@@ -118,6 +118,53 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
            });
   }
 
+  // Upstream opset 17 cases with explicit periodic values.
+  for (const bool periodic : {false, true}) {
+    NodeProto node;
+    node.set_op_type("HammingWindow");
+    node.add_input("x");
+    node.add_output("y");
+    auto *attr = node.add_attribute();
+    attr->set_name("periodic");
+    attr->set_type(AttributeProto::INT);
+    attr->set_i(periodic);
+    Expect(
+        registry, std::move(node),
+        periodic ? "test_cc_hammingwindow_v17_periodic_1" : "test_cc_hammingwindow_v17_periodic_0",
+        {opset}, [periodic]() -> IoData {
+          const std::vector<float> values =
+              periodic ? std::vector<float>{0.0869565234f, 0.174144417f, 0.402405292f, 0.684551239f,
+                                            0.912812114f,  1.0f,         0.912812114f, 0.684551239f,
+                                            0.402405292f,  0.174144417f}
+                       : std::vector<float>{0.0869565234f, 0.193762317f, 0.464204103f, 0.771739125f,
+                                            0.972468376f,  0.972468376f, 0.771739125f, 0.464204103f,
+                                            0.193762317f,  0.0869565234f};
+          return IoData{{Tensor::FromInt32("", {}, {kSize})},
+                        {Tensor::FromFloat("", {kSize}, values)}};
+        });
+  }
+
+  {
+    NodeProto node;
+    node.set_op_type("HammingWindow");
+    node.add_input("x");
+    node.add_output("y");
+    for (const auto *name : {"alpha", "beta"}) {
+      auto *attr = node.add_attribute();
+      attr->set_name(name);
+      attr->set_type(AttributeProto::FLOAT);
+      attr->set_f(0.5f);
+    }
+    Expect(registry, std::move(node), "test_cc_hammingwindow_alpha_beta", {DefaultOpset(29)},
+           []() -> IoData {
+             return IoData{{Tensor::FromInt32("", {}, {kSize})},
+                           {Tensor::FromFloat("", {kSize},
+                                              {0.0f, 0.0954915062f, 0.345491499f, 0.654508471f,
+                                               0.904508471f, 1.0f, 0.904508471f, 0.654508471f,
+                                               0.345491499f, 0.0954915062f})}};
+           });
+  }
+
   // Default periodic variant.
   {
     NodeProto node;

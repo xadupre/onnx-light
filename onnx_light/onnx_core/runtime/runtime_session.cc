@@ -95,7 +95,7 @@ OpsetImports ParseOpsetImports(const utils::RepeatedProtoField<OperatorSetIdProt
     const std::string domain = NormaliseDomain(import.domain());
     // These standard-domain limits mirror the schema versions supported by
     // this build; user-defined domains have no runtime-wide maximum.
-    const int64_t maximum = domain == "ai.onnx"      ? 29
+    const int64_t maximum = domain == "ai.onnx"      ? 30
                             : domain == "ai.onnx.ml" ? 5
                             : domain == "ai.onnx.training" || domain == "ai.onnx.preview" ||
                                     domain == "ai.onnx.preview.training"

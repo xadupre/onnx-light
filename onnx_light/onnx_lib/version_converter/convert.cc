@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "onnx_lib/checker.h"
 #include "onnx_lib/common/ir_pb_converter.h"
 #include "onnx_lib/shape_inference/implementation.h"
 
@@ -224,6 +225,33 @@ void infer_conversion_types(GraphProto &graph, const OpsetVersions &opsets,
   }
 }
 
+void register_legacy_initializer_inputs(const GraphProto &original, GraphProto &converted) {
+  std::unordered_set<std::string> existing;
+  for (const auto &input : converted.input())
+    existing.insert(input.name());
+  for (const auto &initializer : original.initializer())
+    existing.insert(initializer.name());
+  for (const auto &initializer : converted.initializer()) {
+    if (!existing.insert(initializer.name()).second)
+      continue;
+    auto *input = converted.add_input();
+    input->set_name(initializer.name());
+    auto *type = input->mutable_type()->mutable_tensor_type();
+    type->set_elem_type(initializer.data_type());
+    auto *shape = type->mutable_shape();
+    for (const int64_t dim : initializer.dims())
+      shape->add_dim()->set_dim_value(dim);
+  }
+}
+
+#ifndef ONNX_NO_EXCEPTIONS
+void check_conversion_model(const ModelProto &model) {
+  checker::check_model(model, /*full_check=*/true, /*skip_opset_compatibility_check=*/false,
+                       /*check_custom_domain=*/false, /*skip_external_data_location_check=*/false,
+                       /*check_external_data_files=*/false);
+}
+#endif
+
 } // namespace
 
 ConvertError::~ConvertError() = default;
@@ -239,7 +267,28 @@ ModelProto ConvertVersion(const ModelProto &mp_in, int target_version) {
   }
   OpSetID target_struct = OpSetID(target_version);
   DefaultVersionConverter v;
-  return v.convert_version(mp_in, initial_struct, target_struct);
+  ModelProto converted = v.convert_version(mp_in, initial_struct, target_struct);
+#ifndef ONNX_NO_EXCEPTIONS
+  // Keep accepting partial models that adapters can handle, but never return an
+  // invalid model in place of a valid one.
+  try {
+    check_conversion_model(mp_in);
+  } catch (const checker::ValidationError &) {
+    return converted;
+  } catch (const InferenceError &) {
+    return converted;
+  }
+  try {
+    check_conversion_model(converted);
+  } catch (const checker::ValidationError &error) {
+    fail_convert("Converted model failed validation for target opset ", target_version, ": ",
+                 error.what());
+  } catch (const InferenceError &error) {
+    fail_convert("Converted model failed validation for target opset ", target_version, ": ",
+                 error.what());
+  }
+#endif
+  return converted;
 }
 
 void DefaultVersionConverter::convert_graph(const std::shared_ptr<Graph> &g,
@@ -452,6 +501,9 @@ ModelProto DefaultVersionConverter::convert_version(const ModelProto &mp_in,
   debug("Finished conversion; returning model");
   ModelProto mp_out = PrepareOutput(mp_in);
   ExportModelProto(&mp_out, g);
+  // IR versions before 4 require initializers to also be graph inputs.
+  if (mp_out.ir_version() < 4)
+    register_legacy_initializer_inputs(mp_in.graph(), *mp_out.mutable_graph());
   for (auto &function : mp_out.functions()) {
     const auto &imports = function.opset_import();
     const auto default_opset = std::find_if(imports.begin(), imports.end(), [](const auto &opset) {

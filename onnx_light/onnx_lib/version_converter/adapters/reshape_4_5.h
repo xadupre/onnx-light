@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "onnx_lib/version_converter/adapters/remove_consumed_inputs.h"
@@ -28,11 +29,8 @@ public:
     for (int64_t shape : node->is(kshape)) {
       data.emplace_back(shape);
     }
-    // Add value as input to node
-    Node *constant = graph->create(kConstant);
-    constant->insertBefore(node);
-    constant->t_(kvalue, t);
-    node->addInput(constant->output());
+    // Constant in opset 5 cannot produce an INT64 tensor.
+    node->addInput(graph->addInitializerAndCreateValue(std::move(t)));
     // Remove kshape attribute
     node->removeAttribute(kshape);
   }

@@ -2,9 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include "onnx_core/runtime/runtime_session.h"
 #include "onnx_lib/checker.h"
 #include "onnx_lib/defs/operator_sets.h"
 #include "onnx_lib/version_converter/convert.h"
+#include "onnx_lib/version_converter/errors.h"
 #include "onnx_manipulations/parser.h"
 
 #include <gtest/gtest.h>
@@ -20,6 +22,137 @@ namespace {
 auto ParseModel(ModelProto &model, int opset, const std::string &graph) {
   return OnnxParser::Parse(model, "<ir_version: 8, opset_import: [\"\" : " + std::to_string(opset) +
                                       "]>\ng " + graph);
+}
+
+TEST(onnx_version_converter_downgrade, AveragePoolAndDepthToSpaceRemoveOnlyDefaults) {
+  struct Case {
+    int opset;
+    std::string graph_prefix;
+    std::string default_attribute;
+    std::string unsupported_attribute;
+  };
+  const Case cases[] = {
+      {10,
+       "(float[1, 1, 5, 5] x) => (float[1, 1, H, W] y) "
+       "{ y = AveragePool<kernel_shape = [2, 2], strides = [2, 2]",
+       "ceil_mode = 0", "ceil_mode = 1"},
+      {11,
+       "(float[1, 8, 2, 2] x) => (float[1, 2, 4, 4] y) "
+       "{ y = DepthToSpace<blocksize = 2",
+       "mode = \"DCR\"", "mode = \"CRD\""},
+  };
+  for (const auto &test : cases) {
+    SCOPED_TRACE(test.opset);
+    ModelProto implicit_default;
+    const auto status = ParseModel(implicit_default, test.opset, test.graph_prefix + ">(x) }");
+    ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+    for (const auto &attribute :
+         {std::string{}, test.default_attribute, test.unsupported_attribute}) {
+      SCOPED_TRACE(attribute);
+      ModelProto model;
+      const auto parse_status =
+          ParseModel(model, test.opset,
+                     test.graph_prefix + (attribute.empty() ? "" : ", " + attribute) + ">(x) }");
+      ASSERT_TRUE(parse_status.IsOK()) << parse_status.ErrorMessage();
+      ASSERT_NO_THROW(checker::check_model(model, true));
+      if (attribute == test.unsupported_attribute) {
+        EXPECT_THROW(version_conversion::ConvertVersion(model, test.opset - 1), assert_error);
+        continue;
+      }
+      const auto converted = version_conversion::ConvertVersion(model, test.opset - 1);
+      EXPECT_EQ(converted.opset_import(0).version(), test.opset - 1);
+      ASSERT_EQ(converted.graph().node_size(), 1);
+      EXPECT_EQ(converted.graph().node(0).SerializeAsString(),
+                implicit_default.graph().node(0).SerializeAsString());
+      EXPECT_NO_THROW(checker::check_model(converted, true));
+    }
+  }
+}
+
+TEST(onnx_version_converter, ReshapeUsesInt64InitializerAtOpset5) {
+  for (const int ir : {3, 8}) {
+    SCOPED_TRACE(ir);
+    ModelProto model;
+    const auto status = ParseModel(
+        model, 4, "(float[2, 3] x) => (float[3, 2] y) { y = Reshape<shape = [3, -1]>(x) }");
+    ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+    model.set_ir_version(ir);
+    ASSERT_NO_THROW(checker::check_model(model, true));
+    const auto converted = version_conversion::ConvertVersion(model, 5);
+    EXPECT_EQ(converted.ir_version(), ir);
+    EXPECT_EQ(converted.opset_import(0).version(), 5);
+    const auto &graph = converted.graph();
+    ASSERT_EQ(graph.node_size(), 1);
+    const auto &node = graph.node(0);
+    EXPECT_EQ(node.op_type(), "Reshape");
+    EXPECT_EQ(node.attribute_size(), 0);
+    ASSERT_EQ(node.input_size(), 2);
+    ASSERT_EQ(graph.initializer_size(), 1);
+    const auto &shape = graph.initializer(0);
+    EXPECT_EQ(node.input(1), shape.name());
+    EXPECT_EQ(shape.data_type(), TensorProto::INT64);
+    ASSERT_EQ(shape.dims_size(), 1);
+    EXPECT_EQ(shape.dims(0), 2);
+    ASSERT_EQ(shape.int64_data_size(), 2);
+    EXPECT_EQ(shape.int64_data(0), 3);
+    EXPECT_EQ(shape.int64_data(1), -1);
+    ASSERT_EQ(graph.input_size(), ir == 3 ? 2 : 1);
+    if (ir == 3) {
+      EXPECT_EQ(graph.input(1).name(), shape.name());
+      EXPECT_EQ(graph.input(1).type().tensor_type().elem_type(), TensorProto::INT64);
+      EXPECT_EQ(graph.input(1).type().tensor_type().shape().dim(0).dim_value(), 2);
+    }
+    EXPECT_NO_THROW(checker::check_model(converted, true));
+  }
+}
+
+TEST(onnx_version_converter, RejectsInvalidOutputForValidInput) {
+  ModelProto model;
+  const auto status =
+      ParseModel(model, 19, "(float[2] x) => (int32[2] y) { y = Cast<to = 6, saturate = 0>(x) }");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  ASSERT_NO_THROW(checker::check_model(model, true));
+  // The current Cast downgrade adapter does not remove the newer attribute.
+  EXPECT_THROW(version_conversion::ConvertVersion(model, 18), version_conversion::ConvertError);
+
+  // Validation remains conditional for partial models.
+  model.mutable_graph()->mutable_output(0)->clear_type();
+  ASSERT_THROW(checker::check_model(model, true), checker::ValidationError);
+  EXPECT_NO_THROW(version_conversion::ConvertVersion(model, 18));
+}
+
+TEST(onnx_version_converter, ValidatesWithoutResolvingExternalFiles) {
+  ModelProto model;
+  const auto status = ParseModel(
+      model, 19, "() => (int32[2] y) <float[2] x = {1, 2}> { y = Cast<to = 6, saturate = 0>(x) }");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  auto *tensor = model.mutable_graph()->mutable_initializer(0);
+  tensor->clear_float_data();
+  tensor->set_data_location(TensorProto::EXTERNAL);
+  auto *location = tensor->add_external_data();
+  location->set_key("location");
+  location->set_value("weights.bin");
+  ASSERT_THROW(checker::check_model(model, true), checker::ValidationError);
+  ASSERT_NO_THROW(checker::check_model(model, true, false, false, false, false));
+  EXPECT_THROW(version_conversion::ConvertVersion(model, 18), version_conversion::ConvertError);
+
+  location->set_value("../weights.bin");
+  EXPECT_THROW(checker::check_model(model, true, false, false, false, false),
+               checker::ValidationError);
+}
+
+TEST(onnx_version_converter, RuntimeAndConverterRespectStandardDomainOpsetLimit) {
+  const int maximum =
+      OpSchemaRegistry::DomainToVersionRange::Instance().Map().at(ONNX_DOMAIN).second;
+  ModelProto model;
+  const auto status = ParseModel(model, maximum, "() => () {}");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  EXPECT_NO_THROW(core::runtime::RuntimeSession{model});
+  EXPECT_NO_THROW(version_conversion::ConvertVersion(model, maximum));
+  EXPECT_THROW(version_conversion::ConvertVersion(model, maximum + 1), assert_error);
+  model.mutable_opset_import(0)->set_version(maximum + 1);
+  EXPECT_THROW(core::runtime::RuntimeSession{model}, std::invalid_argument);
+  EXPECT_THROW(version_conversion::ConvertVersion(model, maximum), assert_error);
 }
 
 TEST(onnx_version_converter_downgrade, HammingWindowCoefficientsRoundTrip) {

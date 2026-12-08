@@ -352,7 +352,8 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
         if (!ctx.skip_external_data_location_check()) {
           std::replace(location.begin(), location.end(), '\\', '/');
           location = path_to_utf8(utf8_to_path(location).lexically_normal().make_preferred());
-          if (!ctx.model_dir_from_path() && !location.empty() && location[0] != '#') {
+          if (ctx.check_external_data_files() && !ctx.model_dir_from_path() && !location.empty() &&
+              location[0] != '#') {
             fail_check(
                 "Data of TensorProto ( tensor name: ", tensor.name(),
                 ") is stored externally, but the model was not checked from a file path, so "

@@ -1782,17 +1782,20 @@ class TestVersionConverter(ExtTestCase):
             nodes,
             "test",
             [
-                oh.make_tensor_value_info("X1", onnxl.TensorProto.FLOAT, (1,)),
-                oh.make_tensor_value_info("X2", onnxl.TensorProto.FLOAT, (1,)),
-                oh.make_tensor_value_info("X3", onnxl.TensorProto.FLOAT, (1,)),
-                oh.make_tensor_value_info("X4", onnxl.TensorProto.FLOAT, (1,)),
-                oh.make_tensor_value_info("X5", onnxl.TensorProto.FLOAT, (1,)),
+                oh.make_tensor_value_info("X1", onnxl.TensorProto.FLOAT, (1, 1)),
+                oh.make_tensor_value_info("X2", onnxl.TensorProto.FLOAT, (1, 1)),
+                oh.make_tensor_value_info("X3", onnxl.TensorProto.FLOAT, (1, 1)),
+                oh.make_tensor_value_info("X4", onnxl.TensorProto.FLOAT, (1, 1)),
+                oh.make_tensor_value_info("X5", onnxl.TensorProto.FLOAT, (1, 1)),
             ],
-            [oh.make_tensor_value_info("Y", onnxl.TensorProto.FLOAT, (5,))],
+            [oh.make_tensor_value_info("Y", onnxl.TensorProto.FLOAT, (1, 5))],
         )
         converted_model = self._converted(graph, oh.make_operatorsetid("", 3), 5)
         assert converted_model.graph.node[0].op_type == "Concat"
+        assert converted_model.graph.node[0].attribute[0].name == "axis"
+        assert converted_model.graph.node[0].attribute[0].i == 1
         assert converted_model.opset_import[0].version == 5
+        checker.check_model(converted_model, full_check=True)
 
     # Test Concat Adapter: 5 -> 3
     def test_concat_5_3(self) -> None:
@@ -1844,9 +1847,21 @@ class TestVersionConverter(ExtTestCase):
             [oh.make_tensor_value_info("Y", onnxl.TensorProto.FLOAT, (5,))],
         )
         converted_model = self._converted(graph, oh.make_operatorsetid("", 4), 6)
-        assert converted_model.graph.node[0].op_type == "Constant"
-        assert converted_model.graph.node[1].op_type == "Reshape"
+        self._assert_reshape_initializer(converted_model, [5])
         assert converted_model.opset_import[0].version == 6
+
+    def _assert_reshape_initializer(self, model: onnxl.ModelProto, shape: list[int]) -> None:
+        self.assertEqual(len(model.graph.node), 1)
+        self.assertEqual(len(model.graph.initializer), 1)
+        node = model.graph.node[0]
+        initializer = model.graph.initializer[0]
+        self.assertEqual(node.op_type, "Reshape")
+        self.assertEqual(len(node.attribute), 0)
+        self.assertEqual(list(node.input), ["X", initializer.name])
+        self.assertEqual(initializer.data_type, onnxl.TensorProto.INT64)
+        self.assertEqual(list(initializer.dims), [len(shape)])
+        self.assertEqual(list(initializer.int64_data), shape)
+        checker.check_model(model, full_check=True)
 
     # Test Sum Adapter: 7 -> 8
     def test_sum_7_8(self) -> None:
@@ -2145,9 +2160,15 @@ class TestVersionConverter(ExtTestCase):
 
     # Test Constant Adapter: 9 -> 8
     def test_constant_9_8(self) -> None:
+        self._constant_9_8(onnxl.TensorProto.FLOAT)
+
+    def test_constant_9_8_rejects_uint64(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, r"target opset 8:.*tensor\(uint64\)"):
+            self._constant_9_8(onnxl.TensorProto.UINT64)
+
+    def _constant_9_8(self, data_type: int) -> None:
         from_opset = 9
         to_opset = 8
-        data_type = onnxl.TensorProto.UINT64
         output_shape = [2, 3, 4]
         output_value = np.arange(24)
 
@@ -2166,6 +2187,7 @@ class TestVersionConverter(ExtTestCase):
         assert converted_model.graph.node[0].op_type == "Constant"
         assert converted_model.graph.output[0].type.tensor_type.elem_type == data_type
         assert converted_model.opset_import[0].version == to_opset
+        checker.check_model(converted_model, full_check=True)
 
     # Test Flatten Adapter: 8 -> 9
     def test_flatten_8_9(self) -> None:
@@ -3025,8 +3047,7 @@ class TestVersionConverter(ExtTestCase):
             [oh.make_tensor_value_info("Y", onnxl.TensorProto.FLOAT, (2, 5))],
         )
         converted_model = self._converted(graph, oh.make_operatorsetid("", 4), 5)
-        assert converted_model.graph.node[0].op_type == "Constant"
-        assert converted_model.graph.node[1].op_type == "Reshape"
+        self._assert_reshape_initializer(converted_model, [2, 5])
         assert converted_model.opset_import[0].version == 5
 
     # Test Resize Adapter: 10 -> 11

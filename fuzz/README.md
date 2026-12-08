@@ -141,7 +141,7 @@ real bugs.
 |---|---|
 | `fuzz_checker.cc` | After a full check, the standard ONNX protobuf string fields contain valid UTF-8. Protobuf `bytes` fields are not checked as strings. |
 | `fuzz_model_loader.cc`, `fuzz_parser.cc` | Printed text reparses through the matching entry point and prints identically. This is a text invariant, not lossless protobuf serialization; it skips unsupported tensor payloads and native grammar limitations such as extended initializers and nonempty lists of graph, tensor, or type attributes. |
-| `fuzz_version_converter.cc` | A successful conversion of a fully checked model also passes a full check. Refusing a conversion is allowed. |
+| `fuzz_version_converter.cc` | A successful conversion of a fully checked model also passes a full check and imports the requested default-domain opset. Refusing a conversion is allowed. |
 | `fuzz_inliner.cc` | Inlining all functions from the acyclic, matching-opset fixture leaves no local function definitions or calls, including calls inside subgraphs. |
 
 ### Why `LLVMFuzzerTestOneInput`?

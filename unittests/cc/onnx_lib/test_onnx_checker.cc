@@ -38,7 +38,7 @@ TEST(CHECKER, ValidatesUtf8InModelStringsButNotBytesFields) {
   model.add_opset_import()->set_version(21);
   auto *graph = model.mutable_graph();
   graph->set_name("utf8_model");
-  model.set_doc_string("caf\xc3\xa9 \xe4\xb8\xad \xf0\x9f\x8c\x8d");
+  model.set_doc_string("café \xe4\xb8\xad \xf0\x9f\x8c\x8d");
   auto *node = graph->add_node();
   node->set_op_type("Constant");
   node->add_output("y");

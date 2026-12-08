@@ -5,6 +5,7 @@
 #include "onnx_extensions/shapes/shapes/tensor/shape_tensor.h"
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -43,14 +44,19 @@ std::optional<std::vector<int64_t>> TryReadIntVector(const SymTensor &t) {
   return values;
 }
 
-// Resolves the per-output split sizes when ``num_outputs`` is used and the
-// axis dimension is a concrete integer. Mirrors :class:`kernel::Split`'s
-// resolution: the last chunk absorbs the remainder.
-std::vector<int64_t> SplitByNumOutputs(int64_t axis_dim, int64_t num_outputs) {
-  const int64_t chunk = (axis_dim + num_outputs - 1) / num_outputs;
-  std::vector<int64_t> sizes(static_cast<size_t>(num_outputs), chunk);
-  int64_t remaining = axis_dim - chunk * (num_outputs - 1);
-  sizes.back() = remaining < 0 ? 0 : remaining;
+// Returns sizes for the declared outputs only. An empty result means no valid
+// chunking exists, so inference must leave the split axis unknown.
+std::vector<int64_t> SplitByNumOutputs(int64_t axis_dim, int64_t num_outputs,
+                                       int declared_outputs) {
+  const int64_t chunk = axis_dim / num_outputs + (axis_dim % num_outputs != 0);
+  // Check for a negative remainder before multiplying: the product may overflow.
+  if (chunk != 0 && num_outputs - 1 > axis_dim / chunk) {
+    return {};
+  }
+  std::vector<int64_t> sizes(static_cast<size_t>(declared_outputs), chunk);
+  if (declared_outputs == num_outputs) {
+    sizes.back() = axis_dim - chunk * (num_outputs - 1);
+  }
   return sizes;
 }
 
@@ -73,25 +79,22 @@ SymDim SimplifyToDim(const std::string &expr) {
 // ``d // 2`` (integer arithmetic for ``d >= 0``). Each generated expression
 // is run through :cpp:func:`expressions::simplify_expression` so that
 // constant subexpressions collapse and the canonical form is preserved.
-std::vector<SymDim> SymbolicSplitByNumOutputs(const std::string &d, int64_t num_outputs) {
-  std::vector<SymDim> result;
-  result.reserve(static_cast<size_t>(num_outputs));
+std::vector<SymDim> SymbolicSplitByNumOutputs(const std::string &d, int64_t num_outputs,
+                                              int declared_outputs) {
   if (num_outputs == 1) {
-    result.push_back(SimplifyToDim(d));
-    return result;
+    return {SimplifyToDim(d)};
   }
   const std::string ns = std::to_string(num_outputs);
   const std::string nm1 = std::to_string(num_outputs - 1);
   const std::string chunk_expr = "(" + d + "+" + nm1 + ")//" + ns;
-  const SymDim chunk_dim = SimplifyToDim(chunk_expr);
-  for (int64_t i = 0; i < num_outputs - 1; ++i) {
-    result.push_back(chunk_dim);
-  }
-  if (num_outputs == 2) {
-    // ``d - (d + 1) // 2 == d // 2`` in integer arithmetic for ``d >= 0``.
-    result.push_back(SimplifyToDim("(" + d + ")//2"));
-  } else {
-    result.push_back(SimplifyToDim("(" + d + ")-" + nm1 + "*(" + chunk_expr + ")"));
+  std::vector<SymDim> result(static_cast<size_t>(declared_outputs), SimplifyToDim(chunk_expr));
+  if (declared_outputs == num_outputs) {
+    if (num_outputs == 2) {
+      // ``d - (d + 1) // 2 == d // 2`` in integer arithmetic for ``d >= 0``.
+      result.back() = SimplifyToDim("(" + d + ")//2");
+    } else {
+      result.back() = SimplifyToDim("(" + d + ")-" + nm1 + "*(" + chunk_expr + ")");
+    }
   }
   return result;
 }
@@ -115,15 +118,9 @@ void ComputeShapeSplit(ShapesContext &ctx, const NodeProto &node) {
 
   const int num_outputs_decl = node.output_size();
 
-  // Resolve the split sizes when possible. ``sizes`` stays empty when they
-  // cannot be determined, in which case the per-output axis dimension is set
-  // to a fresh symbolic placeholder.
   std::vector<int64_t> sizes;
-  // Symbolic per-output axis dims, used when the axis dim is purely
-  // symbolic (no concrete value, no ``ValueAsShape``) but ``num_outputs`` is
-  // still known. Each entry, when present, takes precedence over the fresh
-  // placeholder fallback.
   std::vector<SymDim> symbolic_sizes;
+  std::optional<int64_t> split_total;
 
   // When the input is 1-D and carries a ``ValueAsShape``, the axis dimension
   // is exactly ``ValueAsShape().Rank()`` even if the declared input shape is
@@ -134,61 +131,55 @@ void ComputeShapeSplit(ShapesContext &ctx, const NodeProto &node) {
           ? in_shape[axis].AsInt()
           : (vas_gives_axis_dim ? static_cast<int64_t>(input.ValueAsShape().Rank()) : int64_t{-1});
 
-  // 1) Opset 13+ takes ``split`` as an optional input; opset 1/2/11 carry it
-  //    as an INTS attribute.
-  if (node.input_size() >= 2 && !node.input(1).empty()) {
-    const SymTensor &split_t = ctx.Get(node.input(1));
-    if (std::optional<std::vector<int64_t>> v = TryReadIntVector(split_t); v.has_value()) {
-      sizes = std::move(*v);
+  // Opset 13+ takes ``split`` as an optional input; older opsets carry it
+  // as an INTS attribute. An unknown split input must not fall back to chunking.
+  const bool has_split_input = node.input_size() >= 2 && !node.input(1).empty();
+  bool has_explicit_sizes;
+  if (has_split_input) {
+    auto values = TryReadIntVector(ctx.Get(node.input(1)));
+    has_explicit_sizes = values.has_value();
+    if (has_explicit_sizes) {
+      sizes = std::move(*values);
     }
   } else {
-    std::vector<int64_t> attr_split;
-    if (GetAttributeInts(node, "split", attr_split)) {
-      sizes = std::move(attr_split);
-    } else if (effective_axis_dim >= 0) {
-      // 2) Fall back to ``num_outputs`` (opset 18+) or to the declared number
-      //    of outputs (older opsets require the input axis dim to be evenly
-      //    divisible by the output count). The axis dim is taken from the
-      //    declared shape when concrete, or from the input's
-      //    ``ValueAsShape().Rank()`` (a 1-D, axis-0 special case) when the
-      //    declared dim is symbolic but the value-as-shape is known.
-      const int64_t num_outputs =
-          GetAttributeOr<int64_t>(node, "num_outputs", static_cast<int64_t>(num_outputs_decl));
-      if (num_outputs > 0) {
-        sizes = SplitByNumOutputs(effective_axis_dim, num_outputs);
-      }
-    } else if (in_shape[axis].IsExpr()) {
-      // 3) The axis dim is purely symbolic and ``ValueAsShape`` is unknown,
-      //    so concrete sizes can't be resolved. ``num_outputs`` (or the
-      //    declared output count) is still enough to build per-output
-      //    symbolic axis dims using integer-arithmetic chunking.
-      const int64_t num_outputs =
-          GetAttributeOr<int64_t>(node, "num_outputs", static_cast<int64_t>(num_outputs_decl));
-      if (num_outputs > 0) {
-        symbolic_sizes = SymbolicSplitByNumOutputs(in_shape[axis].AsExpr(), num_outputs);
-      }
-    }
+    has_explicit_sizes = GetAttributeInts(node, "split", sizes);
   }
 
-  // Validate the resolved sizes when both they and the axis dim are known.
-  if (!sizes.empty() && in_shape[axis].IsInt()) {
+  if (has_explicit_sizes) {
+    EXT_ENFORCE_INVALID(std::cmp_equal(sizes.size(), num_outputs_decl),
+                        "ComputeShapeSplit: number of resolved split sizes (", sizes.size(),
+                        ") does not match the number of node outputs (", num_outputs_decl, ").");
     int64_t total = 0;
     for (int64_t s : sizes) {
-      EXT_ENFORCE_INVALID(!(s < 0), "ComputeShapeSplit: 'split' entries must be non-negative.");
+      EXT_ENFORCE_INVALID(s >= 0, "ComputeShapeSplit: 'split' entries must be non-negative.");
+      EXT_ENFORCE_INVALID(s <= std::numeric_limits<int64_t>::max() - total,
+                          "ComputeShapeSplit: sum of 'split' exceeds int64 range.");
       total += s;
     }
-    EXT_ENFORCE_INVALID(total == in_shape[axis].AsInt(), "ComputeShapeSplit: sum of 'split' (",
-                        total, ") does not match the input dimension on 'axis' (",
-                        in_shape[axis].AsInt(), ").");
+    if (in_shape[axis].IsInt()) {
+      EXT_ENFORCE_INVALID(total == effective_axis_dim, "ComputeShapeSplit: sum of 'split' (", total,
+                          ") does not match the input dimension on 'axis' (", effective_axis_dim,
+                          ").");
+    }
+    split_total = total;
+  } else if (!has_split_input) {
+    const int64_t num_outputs =
+        GetAttributeOr<int64_t>(node, "num_outputs", static_cast<int64_t>(num_outputs_decl));
+    EXT_ENFORCE_INVALID(num_outputs > 0 && num_outputs >= num_outputs_decl,
+                        "ComputeShapeSplit: 'num_outputs' (", num_outputs,
+                        ") must be positive and at least the number of node outputs (",
+                        num_outputs_decl, ").");
+    if (effective_axis_dim >= 0) {
+      sizes = SplitByNumOutputs(effective_axis_dim, num_outputs, num_outputs_decl);
+      if (!sizes.empty()) {
+        // Includes any trailing chunks that the node does not declare.
+        split_total = effective_axis_dim;
+      }
+    } else if (in_shape[axis].IsExpr()) {
+      symbolic_sizes =
+          SymbolicSplitByNumOutputs(in_shape[axis].AsExpr(), num_outputs, num_outputs_decl);
+    }
   }
-
-  EXT_ENFORCE_INVALID(!(!sizes.empty() && static_cast<int>(sizes.size()) != num_outputs_decl),
-                      "ComputeShapeSplit: number of resolved split sizes (", sizes.size(),
-                      ") does not match the number of node outputs (", num_outputs_decl, ").");
-  EXT_ENFORCE_INVALID(
-      !(!symbolic_sizes.empty() && static_cast<int>(symbolic_sizes.size()) != num_outputs_decl),
-      "ComputeShapeSplit: number of resolved symbolic split sizes (", symbolic_sizes.size(),
-      ") does not match the number of node outputs (", num_outputs_decl, ").");
 
   // Propagate ``ValueAsShape`` when splitting along axis 0 of a 1-D tensor
   // that already carries a ``ValueAsShape`` annotation and the split sizes
@@ -197,28 +188,20 @@ void ComputeShapeSplit(ShapesContext &ctx, const NodeProto &node) {
   // inverse propagation and keeps downstream consumers (e.g. ``Expand``,
   // ``Reshape``) able to recover concrete/symbolic dimensions through
   // ``Split`` nodes used in shape arithmetic.
-  const bool propagate_vas =
-      resolved_axis == 0 && rank == 1 && input.HasValueAsShape() && !sizes.empty();
-  const SymShape *in_vas = propagate_vas ? &input.ValueAsShape() : nullptr;
-  // The ``ValueAsShape`` length must agree with the resolved axis dimension
-  // when both are known; if not, skip propagation rather than producing a
-  // misaligned slice.
-  size_t vas_total = 0;
-  if (propagate_vas) {
-    for (int64_t s : sizes) {
-      vas_total += static_cast<size_t>(s);
-    }
-    if (vas_total != in_vas->Rank()) {
-      in_vas = nullptr;
-    }
-  }
+  const SymShape *in_vas =
+      vas_gives_axis_dim && split_total && std::cmp_equal(*split_total, input.ValueAsShape().Rank())
+          ? &input.ValueAsShape()
+          : nullptr;
 
   size_t vas_offset = 0;
   for (int i = 0; i < num_outputs_decl; ++i) {
     const std::string &name = node.output(i);
     const int64_t size_i = sizes.empty() ? int64_t{0} : sizes[static_cast<size_t>(i)];
+    // With propagation enabled, all nonnegative chunk sizes sum to the VAS rank.
+    // Advance the offset even for an unnamed output, but never narrow a size otherwise.
+    const size_t vas_size = in_vas != nullptr ? static_cast<size_t>(size_i) : 0;
     if (name.empty()) {
-      vas_offset += static_cast<size_t>(size_i);
+      vas_offset += vas_size;
       continue;
     }
     SymShape out_shape = in_shape;
@@ -233,12 +216,12 @@ void ComputeShapeSplit(ShapesContext &ctx, const NodeProto &node) {
     SymTensor out_tensor(nullptr, input.Dtype(), std::move(out_shape));
     if (in_vas != nullptr) {
       SymShape out_vas;
-      for (size_t j = 0; j < static_cast<size_t>(size_i); ++j) {
+      for (size_t j = 0; j < vas_size; ++j) {
         out_vas.PushBack((*in_vas)[vas_offset + j]);
       }
       out_tensor.SetValueAsShape(std::move(out_vas));
     }
-    vas_offset += static_cast<size_t>(size_i);
+    vas_offset += vas_size;
     ctx.Set(name, std::move(out_tensor));
   }
 }

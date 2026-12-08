@@ -31,7 +31,7 @@ inline bool axisIsZero(DataPropagationContext &ctx, bool defaultZero = false) {
     fail_shape_inference("Required attribute axis is missing");
     return false;
   }
-  int axis = static_cast<int>(axisAttr->ref_i());
+  int64_t axis = axisAttr->ref_i();
   if (axis >= 0) {
     return axis == 0;
   }

@@ -341,9 +341,12 @@ Common::Status OnnxParser::Parse(TypeProto &typeProto) {
   std::string id;
   CHECK_PARSER_STATUS(ParseIdentifier(id));
   int dtype = PrimitiveTypeNameMap::Lookup(id);
-  if (dtype != 0) {
+  if (dtype != 0 || id == "undefined") {
     auto &tensortype = typeProto.ref_tensor_type();
-    tensortype.set_elem_type(dtype);
+    if (dtype != 0)
+      tensortype.set_elem_type(dtype);
+    else
+      tensortype.clear_elem_type();
     tensortype.reset_shape();
     // Grammar:
     // float indicates scalar (rank 0)
@@ -361,34 +364,44 @@ Common::Status OnnxParser::Parse(TypeProto &typeProto) {
   } else {
     switch (KeyWordMap::Lookup(id)) {
     case KeyWordMap::KeyWord::SEQ_TYPE: {
-      // Grammar: seq ( type )
+      // Grammar: seq ( [type] )
       MATCH('(');
       auto &seqtype = typeProto.ref_sequence_type();
-      PARSE(seqtype.ref_elem_type());
-      MATCH(')');
+      seqtype.reset_elem_type();
+      if (!Matches(')')) {
+        PARSE(seqtype.ref_elem_type());
+        MATCH(')');
+      }
       break;
     }
     case KeyWordMap::KeyWord::MAP_TYPE: {
-      // Grammar: map ( prim-type , type )
+      // Grammar: map ( prim-type , [type] )
       MATCH('(');
       auto &maptype = typeProto.ref_map_type();
       CHECK_PARSER_STATUS(ParseIdentifier(id));
       dtype = PrimitiveTypeNameMap::Lookup(id);
-      if (dtype == 0) {
+      if (dtype == 0 && id != "undefined") {
         return ParseError("Expecting primitive type as map key type.");
       }
-      maptype.set_key_type(dtype);
+      // The native map proto stores an absent key type as -1.
+      maptype.set_key_type(dtype != 0 ? dtype : TypeProto_Map{}.key_type());
       MATCH(',');
-      PARSE(maptype.ref_value_type());
-      MATCH(')');
+      maptype.reset_value_type();
+      if (!Matches(')')) {
+        PARSE(maptype.ref_value_type());
+        MATCH(')');
+      }
       break;
     }
     case KeyWordMap::KeyWord::OPTIONAL_TYPE: {
-      // Grammar: optional ( type )
+      // Grammar: optional ( [type] )
       MATCH('(');
       auto &opttype = typeProto.ref_optional_type();
-      PARSE(opttype.ref_elem_type());
-      MATCH(')');
+      opttype.reset_elem_type();
+      if (!Matches(')')) {
+        PARSE(opttype.ref_elem_type());
+        MATCH(')');
+      }
       break;
     }
     case KeyWordMap::KeyWord::SPARSE_TENSOR_TYPE: {
@@ -396,9 +409,12 @@ Common::Status OnnxParser::Parse(TypeProto &typeProto) {
       MATCH('(');
       CHECK_PARSER_STATUS(ParseIdentifier(id));
       dtype = PrimitiveTypeNameMap::Lookup(id);
-      if (dtype != 0) {
+      if (dtype != 0 || id == "undefined") {
         auto &sparsetype = typeProto.ref_sparse_tensor_type();
-        sparsetype.set_elem_type(static_cast<TensorProto::DataType>(dtype));
+        if (dtype != 0)
+          sparsetype.set_elem_type(dtype);
+        else
+          sparsetype.clear_elem_type();
         sparsetype.reset_shape();
         // Grammar:
         // float indicates scalar (rank 0)
@@ -422,7 +438,7 @@ Common::Status OnnxParser::Parse(TypeProto &typeProto) {
     case KeyWordMap::KeyWord::OPAQUE_TYPE: {
       // Grammar: opaque ( )
       //          opaque ( name )
-      //          opaque ( domain , name )
+      //          opaque ( domain , [name] )
       // The optional domain (like a node's domain) may itself be a
       // dot-separated identifier (e.g., "ai.onnx.ml"). To avoid requiring
       // unbounded look-ahead, a single dot-separated identifier before
@@ -433,19 +449,27 @@ Common::Status OnnxParser::Parse(TypeProto &typeProto) {
       opaquetype.clear_domain();
       opaquetype.clear_name();
       if (!Matches(')')) {
+        auto parse_opaque_part = [&](std::string &part) -> Common::Status {
+          if (NextChar() == '"')
+            return ParseQuotableIdentifier(part);
+          CHECK_PARSER_STATUS(ParseIdentifier(part));
+          while (Matches('.')) {
+            std::string next_component;
+            CHECK_PARSER_STATUS(ParseIdentifier(next_component));
+            part += '.';
+            part += next_component;
+          }
+          return Common::Status::OK();
+        };
         std::string domain_or_name;
-        CHECK_PARSER_STATUS(ParseIdentifier(domain_or_name));
-        while (Matches('.')) {
-          std::string next_component;
-          CHECK_PARSER_STATUS(ParseIdentifier(next_component));
-          domain_or_name += ".";
-          domain_or_name += next_component;
-        }
+        CHECK_PARSER_STATUS(parse_opaque_part(domain_or_name));
         if (Matches(',')) {
           opaquetype.set_domain(domain_or_name);
-          std::string name;
-          CHECK_PARSER_STATUS(ParseIdentifier(name));
-          opaquetype.set_name(name);
+          if (NextChar() != ')') {
+            std::string name;
+            CHECK_PARSER_STATUS(parse_opaque_part(name));
+            opaquetype.set_name(name);
+          }
         } else {
           opaquetype.set_name(domain_or_name);
         }
@@ -461,7 +485,7 @@ Common::Status OnnxParser::Parse(TypeProto &typeProto) {
 }
 
 Common::Status OnnxParser::Parse(ValueInfoProto &valueinfo) {
-  if (NextIsType())
+  if (NextIsType(/*allow_undefined_name=*/true))
     PARSE(valueinfo.ref_type());
   std::string name;
   CHECK_PARSER_STATUS(ParseQuotableIdentifier(name));
@@ -501,7 +525,7 @@ Common::Status OnnxParser::ParseFunctionInputOutput(IdList &idlist, ValueInfoLis
       std::string &name = idlist.back();
       ValueInfoProto *vi = nullptr;
 
-      if (NextIsType()) {
+      if (NextIsType(/*allow_undefined_name=*/true)) {
         vilist.emplace_back();
         vi = &vilist.back();
         PARSE(vi->ref_type());
@@ -695,8 +719,17 @@ bool OnnxParser::NextIsIdentifier() {
   return !id.empty();
 }
 
-bool OnnxParser::NextIsType() {
-  auto id = PeekIdentifier();
+bool OnnxParser::NextIsType(bool allow_undefined_name) {
+  const auto start = pos_;
+  auto id = ParseOptionalIdentifier();
+  const auto next = id == "undefined" ? NextChar() : 0;
+  pos_ = start;
+  if (id == "undefined") {
+    // In a value declaration, a legacy bare name is followed by a delimiter.
+    // An undefined tensor type is instead followed by a shape or a value name.
+    return allow_undefined_name ? next == '[' || next == '"' || next == '_' || IsAlpha(next)
+                                : next != '('; // A graph attribute may also be named undefined.
+  }
   if (PrimitiveTypeNameMap::Lookup(id) != 0)
     return true;
   switch (KeyWordMap::Lookup(id)) {
@@ -791,7 +824,7 @@ Common::Status OnnxParser::ParseSingleAttributeValue(AttributeProto &attr,
 Common::Status OnnxParser::Parse(AttributeProto &attr) {
   attr = AttributeProto{};
   std::string name;
-  CHECK_PARSER_STATUS(ParseIdentifier(name));
+  CHECK_PARSER_STATUS(ParseQuotableIdentifier(name));
   return Parse(attr, name);
 }
 
@@ -907,19 +940,20 @@ Common::Status OnnxParser::Parse(NodeProto &node) {
     *node.add_output() = id;
   MATCH('=');
   std::string domain;
-  std::string id = ParseOptionalIdentifier();
+  std::string id;
+  CHECK_PARSER_STATUS(ParseOptionalQuotableIdentifier(id));
   while (Matches('.')) {
     if (!domain.empty())
       domain += ".";
     domain += id;
-    CHECK_PARSER_STATUS(ParseIdentifier(id));
+    CHECK_PARSER_STATUS(ParseQuotableIdentifier(id));
   }
   node.set_domain(domain);
   node.set_op_type(id);
 
   if (Matches(':')) {
     std::string overload;
-    CHECK_PARSER_STATUS(ParseIdentifier(overload));
+    CHECK_PARSER_STATUS(ParseQuotableIdentifier(overload));
     node.set_overload(overload);
   }
   AttrList attrs;

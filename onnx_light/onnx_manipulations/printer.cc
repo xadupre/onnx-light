@@ -85,6 +85,17 @@ bool IsValidIdentifier(std::string_view str) {
   return true;
 }
 
+bool IsValidDotIdentifier(std::string_view str) {
+  for (;;) {
+    const auto dot = str.find('.');
+    if (!IsValidIdentifier(str.substr(0, dot)))
+      return false;
+    if (dot == std::string_view::npos)
+      return true;
+    str.remove_prefix(dot + 1);
+  }
+}
+
 class ProtoPrinter {
 public:
   explicit ProtoPrinter(std::ostream &os) : output_(os) {}
@@ -149,6 +160,13 @@ private:
       printQuoted(str);
   }
   void printId(const utils::RefString &str) { printId(str.sv()); }
+
+  void printDotId(std::string_view str) {
+    if (IsValidDotIdentifier(str))
+      output_ << str;
+    else
+      printQuoted(str);
+  }
 
   template <typename T> void print(const T &prim) {
     if constexpr (std::is_arithmetic_v<T>) {
@@ -283,10 +301,11 @@ void ProtoPrinter::print(const TypeProto_Opaque &opaqueType) {
   output_ << "opaque(";
   const bool has_domain = opaqueType.has_domain() && !opaqueType.str_domain().empty();
   if (has_domain) {
-    output_ << opaqueType.str_domain() << ",";
+    printDotId(opaqueType.str_domain());
+    output_ << ",";
   }
   if (opaqueType.has_name() && !opaqueType.str_name().empty()) {
-    output_ << opaqueType.str_name();
+    printDotId(opaqueType.str_name());
   }
   output_ << ")";
 }
@@ -420,16 +439,56 @@ void ProtoPrinter::print(const ValueInfoProto &value_info) {
 
 void ProtoPrinter::print(const ValueInfoList &vilist) { printSet("(", ", ", ")", vilist); }
 
+AttributeProto::AttributeType InferAttributeType(const AttributeProto &attr) {
+  using Type = AttributeProto::AttributeType;
+  if (attr.type() != Type::UNDEFINED)
+    return attr.type();
+  if (attr.has_f())
+    return Type::FLOAT;
+  if (attr.has_i())
+    return Type::INT;
+  if (attr.has_s())
+    return Type::STRING;
+  if (attr.has_t())
+    return Type::TENSOR;
+  if (attr.has_g())
+    return Type::GRAPH;
+  if (attr.has_tp())
+    return Type::TYPE_PROTO;
+  if (attr.has_sparse_tensor())
+    return Type::SPARSE_TENSOR;
+  if (attr.floats_size() > 0)
+    return Type::FLOATS;
+  if (attr.ints_size() > 0)
+    return Type::INTS;
+  if (attr.strings_size() > 0)
+    return Type::STRINGS;
+  if (attr.tensors_size() > 0)
+    return Type::TENSORS;
+  if (attr.graphs_size() > 0)
+    return Type::GRAPHS;
+  if (attr.sparse_tensors_size() > 0)
+    return Type::SPARSE_TENSORS;
+  if (attr.type_protos_size() > 0)
+    return Type::TYPE_PROTOS;
+  return Type::UNDEFINED;
+}
+
 void ProtoPrinter::print(const AttributeProto &attr) {
+  const auto type = InferAttributeType(attr);
   // Special case of attr-ref:
   if (attr.has_ref_attr_name()) {
-    output_ << attr.name() << ": " << AttributeTypeNameMap::ToString(attr.type()) << " = @"
-            << attr.ref_attr_name();
+    printId(attr.name());
+    if (type != AttributeProto::AttributeType::UNDEFINED)
+      output_ << ": " << AttributeTypeNameMap::ToString(type);
+    output_ << " = @";
+    printId(attr.ref_attr_name());
     return;
   }
   // General case:
-  output_ << attr.name() << ": " << AttributeTypeNameMap::ToString(attr.type()) << " = ";
-  switch (attr.type()) {
+  printId(attr.name());
+  output_ << ": " << AttributeTypeNameMap::ToString(type) << " = ";
+  switch (type) {
   case AttributeProto_AttributeType_INT:
     print(attr.i());
     break;
@@ -493,11 +552,15 @@ void ProtoPrinter::print(const NodeProto &node) {
   }
   printIdSet("", ", ", "", node.output());
   output_ << " = ";
-  if (!node.domain().empty())
-    output_ << node.domain() << ".";
-  output_ << node.op_type();
-  if (!node.overload().empty())
-    output_ << ":" << node.overload();
+  if (!node.domain().empty()) {
+    printDotId(node.domain().sv());
+    output_ << ".";
+  }
+  printId(node.op_type());
+  if (!node.overload().empty()) {
+    output_ << ":";
+    printId(node.overload());
+  }
   bool has_subgraph = false;
   for (const auto &attr : node.attribute())
     if (attr.has_g() || (attr.graphs_size() > 0))
@@ -593,7 +656,7 @@ void ProtoPrinter::print(const FunctionProto &fn) {
   printId(fn.name());
   output_ << " ";
   if (fn.attribute_size() > 0)
-    printSet("<", ",", ">", fn.attribute());
+    printIdSet("<", ",", ">", fn.attribute());
   printIdSet("(", ", ", ")", fn.input());
   output_ << " => ";
   printIdSet("(", ", ", ")", fn.output());

@@ -1789,7 +1789,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           if (!axisAttr) {
             fail_shape_inference("Required attribute axis is missing");
           }
-          int axis = static_cast<int>(axisAttr->i());
+          int64_t axis = axisAttr->i();
           if (axis < -rank || axis >= rank) {
             fail_shape_inference("axis=", axis, " must be in [-rank, rank-1] (rank=", rank,
                                  ") (6).");
@@ -1840,7 +1840,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
 
           if (all_lengths_known) {
-            output_shape->mutable_dim(axis)->set_dim_value(total_length);
+            output_shape->mutable_dim(static_cast<int>(axis))->set_dim_value(total_length);
           }
         }));
 
@@ -1871,13 +1871,12 @@ ONNX_OPERATOR_SET_SCHEMA(
 
           const auto &shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           int rank = shape.dim_size();
-          int axis = static_cast<int>(getAttribute(ctx, "axis", 0));
-          if (axis < -rank || axis >= rank) {
-            fail_type_inference("Invalid value of attribute 'axis'. Rank=", rank, " Value=", axis);
+          const int64_t axis_attr = getAttribute(ctx, "axis", 0);
+          if (axis_attr < -rank || axis_attr >= rank) {
+            fail_type_inference("Invalid value of attribute 'axis'. Rank=", rank,
+                                " Value=", axis_attr);
           }
-          if (axis < 0) {
-            axis += rank;
-          }
+          const int axis = static_cast<int>(axis_attr < 0 ? axis_attr + rank : axis_attr);
           const auto &split_dim = shape.dim(axis);
           if (!split_dim.has_dim_value()) {
             for (size_t i = 0; i < ctx.getNumOutputs(); i++) {
@@ -1890,7 +1889,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             }
             return;
           }
-          int split_dim_value = static_cast<int>(split_dim.dim_value());
+          const int64_t split_dim_value = split_dim.dim_value();
 
           std::vector<int64_t> split;
           if (getRepeatedAttribute(ctx, "split", split)) {
@@ -1900,7 +1899,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             }
             int64_t total_dim = 0;
             for (int64_t d : split) {
-              total_dim += d;
+              total_dim = checkedAdd(total_dim, d);
             }
             if (total_dim != split_dim_value) {
               fail_shape_inference("Mismatch between the sum of 'split' (", total_dim,
@@ -1908,11 +1907,14 @@ ONNX_OPERATOR_SET_SCHEMA(
                                    ")");
             }
           } else {
-            int num_outputs = static_cast<int>(ctx.getNumOutputs());
+            const int64_t num_outputs = static_cast<int64_t>(ctx.getNumOutputs());
+            if (num_outputs == 0) {
+              return;
+            }
             if (split_dim_value % num_outputs != 0) {
               fail_shape_inference("The input is not evenly splittable");
             }
-            int chunk_size = split_dim_value / num_outputs;
+            const int64_t chunk_size = split_dim_value / num_outputs;
             for (int i = 0; i < static_cast<int>(ctx.getNumOutputs()); i++) {
               split.push_back(chunk_size);
             }
@@ -1957,13 +1959,12 @@ ONNX_OPERATOR_SET_SCHEMA(
 
           const auto &shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           int rank = shape.dim_size();
-          int axis = static_cast<int>(getAttribute(ctx, "axis", 0));
-          if (axis < -rank || axis >= rank) {
-            fail_type_inference("Invalid value of attribute 'axis'. Rank=", rank, " Value=", axis);
+          const int64_t axis_attr = getAttribute(ctx, "axis", 0);
+          if (axis_attr < -rank || axis_attr >= rank) {
+            fail_type_inference("Invalid value of attribute 'axis'. Rank=", rank,
+                                " Value=", axis_attr);
           }
-          if (axis < 0) {
-            axis += rank;
-          }
+          const int axis = static_cast<int>(axis_attr < 0 ? axis_attr + rank : axis_attr);
           const auto &split_dim = shape.dim(axis);
           if (!split_dim.has_dim_value()) {
             for (size_t i = 0; i < ctx.getNumOutputs(); i++) {
@@ -1976,7 +1977,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             }
             return;
           }
-          int split_dim_value = static_cast<int>(split_dim.dim_value());
+          const int64_t split_dim_value = split_dim.dim_value();
 
           std::vector<int64_t> split;
           size_t num_inputs = ctx.getNumInputs();
@@ -1993,7 +1994,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             }
             int64_t total_dim = 0;
             for (int64_t d : split) {
-              total_dim += d;
+              total_dim = checkedAdd(total_dim, d);
             }
             if (total_dim != split_dim_value) {
               fail_shape_inference("Mismatch between the sum of 'split' (", total_dim,
@@ -2001,11 +2002,14 @@ ONNX_OPERATOR_SET_SCHEMA(
                                    ")");
             }
           } else { // no value available for 'split'
-            int num_outputs = static_cast<int>(ctx.getNumOutputs());
+            const int64_t num_outputs = static_cast<int64_t>(ctx.getNumOutputs());
+            if (num_outputs == 0) {
+              return;
+            }
             if (split_dim_value % num_outputs != 0) {
               fail_shape_inference("The input is not evenly splittable");
             }
-            int chunk_size = split_dim_value / num_outputs;
+            const int64_t chunk_size = split_dim_value / num_outputs;
             split.reserve(ctx.getNumOutputs());
             for (int i = 0; i < static_cast<int>(ctx.getNumOutputs()); i++) {
               split.push_back(chunk_size);
@@ -2738,7 +2742,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             fail_shape_inference("data tensor must have rank >= 1");
           }
           int q = indices_shape.dim_size();
-          int axis = static_cast<int>(getAttribute(ctx, "axis", 0));
+          int64_t axis = getAttribute(ctx, "axis", 0);
           if (axis < -r || axis >= r) {
             fail_shape_inference("axis=", axis, " must be in [-rank, rank-1] (rank=", r, ") (7).");
           }
@@ -2752,7 +2756,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           for (int i = 0; i < out_rank; ++i) {
             *ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape()->add_dim() =
                 (i < axis) ? data_shape.dim(i) : // i < axis < r
-                    (i >= axis && i < axis + q) ? indices_shape.dim(i - axis)
+                    (i >= axis && i < axis + q) ? indices_shape.dim(i - static_cast<int>(axis))
                                                 : // i - axis < q
                     data_shape.dim(i - q + 1);    // i < out_rank < q + r - 1
           }
@@ -4360,7 +4364,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           if (!axisAttr) {
             fail_shape_inference("Required attribute axis is missing");
           }
-          int axis = static_cast<int>(axisAttr->i());
+          const int64_t axis = axisAttr->i();
           if (rank <= axis) {
             fail_shape_inference("rank must be greater than axis");
           }
@@ -4404,7 +4408,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
 
           if (all_lengths_known) {
-            output_shape->mutable_dim(axis)->set_dim_value(total_length);
+            output_shape->mutable_dim(static_cast<int>(axis))->set_dim_value(total_length);
           }
         }));
 
@@ -4960,7 +4964,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             fail_shape_inference("data tensor must have rank >= 1");
           }
           int q = indices_shape.dim_size();
-          int axis = static_cast<int>(getAttribute(ctx, "axis", 0));
+          int64_t axis = getAttribute(ctx, "axis", 0);
           if (axis < -r || axis >= r) {
             fail_shape_inference("axis=", axis, " must be in [-rank, rank-1] (rank=", r, ") (8).");
           }
@@ -4974,7 +4978,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           for (int i = 0; i < out_rank; ++i) {
             *ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape()->add_dim() =
                 (i < axis) ? data_shape.dim(i) : // i < axis < r
-                    (i >= axis && i < axis + q) ? indices_shape.dim(i - axis)
+                    (i >= axis && i < axis + q) ? indices_shape.dim(i - static_cast<int>(axis))
                                                 : // i - axis < q
                     data_shape.dim(i - q + 1);    // i < out_rank < q + r - 1
           }
@@ -5182,7 +5186,7 @@ ONNX_OPERATOR_SET_SCHEMA(
               fail_shape_inference("Indices tensor must have rank >= 1");
             }
             int out_rank = r + 1;
-            int axis = static_cast<int>(getAttribute(ctx, "axis", -1));
+            int64_t axis = getAttribute(ctx, "axis", -1);
             if (axis < -out_rank || axis >= out_rank) {
               fail_shape_inference("'axis' must be in [-rank(indices)-1, rank(indices)]");
             }
@@ -5255,17 +5259,16 @@ ONNX_OPERATOR_SET_SCHEMA(
 
           const auto &shape = ctx.getInputTypeOrFail(0).tensor_type().shape();
           int rank = shape.dim_size();
-          int axis = static_cast<int>(getAttribute(ctx, "axis", 0));
-          if (axis < -rank || axis >= rank) {
-            fail_type_inference("Invalid value of attribute 'axis'. Rank=", rank, " Value=", axis);
+          const int64_t axis_attr = getAttribute(ctx, "axis", 0);
+          if (axis_attr < -rank || axis_attr >= rank) {
+            fail_type_inference("Invalid value of attribute 'axis'. Rank=", rank,
+                                " Value=", axis_attr);
           }
           // Previously Split-2 does not mention how to deal with negative axis
           // However, there is an existing test onnx/backend/test/data/pytorch-converted/test_GLU
           // using Split-2 with negative axis and it is hard to be regenerated.
           // To compromise, handle negative axis for Split-2 here.
-          if (axis < 0) {
-            axis += rank;
-          }
+          const int axis = static_cast<int>(axis_attr < 0 ? axis_attr + rank : axis_attr);
           const auto &split_dim = shape.dim(axis);
           if (!split_dim.has_dim_value()) {
             for (size_t i = 0; i < ctx.getNumOutputs(); i++) {
@@ -5278,7 +5281,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             }
             return;
           }
-          int split_dim_value = static_cast<int>(split_dim.dim_value());
+          const int64_t split_dim_value = split_dim.dim_value();
 
           std::vector<int64_t> split;
           if (getRepeatedAttribute(ctx, "split", split)) {
@@ -5288,7 +5291,7 @@ ONNX_OPERATOR_SET_SCHEMA(
             }
             int64_t total_dim = 0;
             for (int64_t d : split) {
-              total_dim += d;
+              total_dim = checkedAdd(total_dim, d);
             }
             if (total_dim != split_dim_value) {
               fail_shape_inference("Mismatch between the sum of 'split' (", total_dim,
@@ -5296,11 +5299,14 @@ ONNX_OPERATOR_SET_SCHEMA(
                                    ")");
             }
           } else {
-            int num_outputs = static_cast<int>(ctx.getNumOutputs());
+            const int64_t num_outputs = static_cast<int64_t>(ctx.getNumOutputs());
+            if (num_outputs == 0) {
+              return;
+            }
             if (split_dim_value % num_outputs != 0) {
               fail_shape_inference("The input is not evenly splittable");
             }
-            int chunk_size = split_dim_value / num_outputs;
+            const int64_t chunk_size = split_dim_value / num_outputs;
             for (size_t i = 0; i < ctx.getNumOutputs(); i++) {
               split.push_back(chunk_size);
             }
@@ -6074,7 +6080,7 @@ ONNX_OPERATOR_SET_SCHEMA(
               fail_shape_inference("Indices tensor must have rank >= 1");
             }
             if (axisAttr) {
-              int axis = static_cast<int>(axisAttr->i());
+              int64_t axis = axisAttr->i();
               if (axis < -r || axis >= r) {
                 fail_shape_inference("'axis' must be in [-rank(indices), rank(indices)-1]");
               }
@@ -6198,7 +6204,7 @@ ONNX_OPERATOR_SET_SCHEMA(
               fail_shape_inference("Indices tensor must have rank >= 1");
             }
             int out_rank = r + 1;
-            int axis = static_cast<int>(getAttribute(ctx, "axis", -1));
+            int64_t axis = getAttribute(ctx, "axis", -1);
             if (axis < -out_rank || axis >= out_rank) {
               fail_shape_inference("'axis' must be in [-rank(indices), rank(indices)-1]");
             }
@@ -6350,7 +6356,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           propagateElemTypeFromInputToOutput(ctx, 0, 0);
           if (axisAttr) {
             // 'axis' is provided.
-            int axis = static_cast<int>(axisAttr->i());
+            int64_t axis = axisAttr->i();
             const auto &xTensorProto = ctx.getInputTypeOrFail(0);
             if (!xTensorProto.tensor_type().has_shape()) {
               return;

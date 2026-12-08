@@ -69,6 +69,103 @@ template <typename T> static void ExpectParseFailure(T &result, std::string_view
 // parser.cc tests
 // ===========================================================================
 
+TEST(onnx_defs, Parser_PrinterRoundTripsIncompleteTypes) {
+  TypeProto tensor;
+  ParseIt(tensor, "undefined[N]");
+  ASSERT_TRUE(tensor.has_tensor_type());
+  EXPECT_FALSE(tensor.tensor_type().has_elem_type());
+  ASSERT_EQ(tensor.tensor_type().shape().dim_size(), 1);
+
+  TypeProto sparse;
+  ParseIt(sparse, "sparse_tensor(undefined[])");
+  ASSERT_TRUE(sparse.has_sparse_tensor_type());
+  EXPECT_FALSE(sparse.sparse_tensor_type().has_elem_type());
+  EXPECT_FALSE(sparse.sparse_tensor_type().has_shape());
+
+  TypeProto type;
+  ParseIt(type, "seq(optional(map(undefined,)))");
+  const auto &map = type.sequence_type().elem_type().optional_type().elem_type().map_type();
+  EXPECT_EQ(map.key_type(), TypeProto_Map{}.key_type());
+  EXPECT_FALSE(map.has_value_type());
+  std::ostringstream text;
+  text << type;
+  EXPECT_EQ(text.str(), "seq(optional(map(undefined, )))");
+  ParseIt(type, "seq()");
+  EXPECT_FALSE(type.sequence_type().has_elem_type());
+  ParseIt(type, "optional()");
+  EXPECT_FALSE(type.optional_type().has_elem_type());
+
+  GraphProto graph;
+  ParseIt(graph, "g(undefined) => (undefined x) {}");
+  ASSERT_EQ(graph.input_size(), 1);
+  ASSERT_EQ(graph.output_size(), 1);
+  const auto &named = graph.input(0);
+  const auto &typed = graph.output(0);
+  EXPECT_EQ(named.name().sv(), "undefined");
+  EXPECT_FALSE(named.has_type());
+  ASSERT_TRUE(typed.type().has_tensor_type());
+  EXPECT_FALSE(typed.type().tensor_type().has_elem_type());
+
+  AttributeProto attr;
+  ParseIt(attr, "body = undefined() => () {}");
+  ASSERT_TRUE(attr.has_g());
+  EXPECT_EQ(attr.g().name().sv(), "undefined");
+}
+
+TEST(onnx_defs, Parser_PrinterRoundTripsQuotedNames) {
+  NodeProto node;
+  ParseIt(node, R"(y = "my.domain v1"."op.name":"v:2" <"attr name" = @"ref name"> (x))");
+  EXPECT_EQ(node.domain().sv(), "my.domain v1");
+  EXPECT_EQ(node.op_type().sv(), "op.name");
+  EXPECT_EQ(node.overload().sv(), "v:2");
+  ASSERT_EQ(node.attribute_size(), 1);
+  EXPECT_EQ(node.attribute(0).name().sv(), "attr name");
+  EXPECT_EQ(node.attribute(0).ref_attr_name().sv(), "ref name");
+  EXPECT_EQ(node.attribute(0).type(), AttributeProto::UNDEFINED);
+
+  std::ostringstream text;
+  text << node;
+  NodeProto roundtrip;
+  ParseIt(roundtrip, text.str());
+  ASSERT_EQ(roundtrip.attribute_size(), 1);
+  EXPECT_EQ(roundtrip.domain().sv(), node.domain().sv());
+  EXPECT_EQ(roundtrip.op_type().sv(), node.op_type().sv());
+  EXPECT_EQ(roundtrip.overload().sv(), node.overload().sv());
+  EXPECT_EQ(roundtrip.attribute(0).name().sv(), node.attribute(0).name().sv());
+  EXPECT_EQ(roundtrip.attribute(0).ref_attr_name().sv(), node.attribute(0).ref_attr_name().sv());
+
+  FunctionProto fn;
+  ParseIt(fn, R"(f <"attr name"> (x) => (y) { y = Identity(x) })");
+  std::ostringstream fn_text;
+  fn_text << fn;
+  FunctionProto roundtrip_fn;
+  ParseIt(roundtrip_fn, fn_text.str());
+  ASSERT_EQ(roundtrip_fn.attribute_size(), 1);
+  EXPECT_EQ(roundtrip_fn.attribute(0).sv(), "attr name");
+}
+
+TEST(onnx_defs, Parser_PrinterRoundTripsOpaqueTypeAndInfersAttributeType) {
+  TypeProto opaque;
+  ParseIt(opaque, R"(opaque("domain name", type.name))");
+  std::ostringstream text;
+  text << opaque;
+  EXPECT_EQ(text.str(), R"(opaque("domain name",type.name))");
+  ParseIt(opaque, R"(opaque("domain name",))");
+  EXPECT_EQ(opaque.opaque_type().domain().sv(), "domain name");
+  EXPECT_FALSE(opaque.opaque_type().has_name());
+
+  AttributeProto attr;
+  attr.set_name("legacy attr");
+  attr.set_i(0);
+  std::ostringstream attr_text;
+  attr_text << attr;
+  AttributeProto parsed;
+  ParseIt(parsed, attr_text.str());
+  EXPECT_EQ(parsed.name().sv(), "legacy attr");
+  EXPECT_EQ(parsed.type(), AttributeProto::INT);
+  EXPECT_EQ(parsed.i(), 0);
+}
+
 TEST(onnx_defs, Parser_TypeProto_Scalar) {
   TypeProto type;
   ParseIt(type, "float");

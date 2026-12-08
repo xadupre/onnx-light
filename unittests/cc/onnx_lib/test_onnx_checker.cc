@@ -30,6 +30,82 @@ using ONNX_LIGHT_NAMESPACE::ScopedFd;
 namespace ONNX_LIGHT_NAMESPACE {
 namespace Test {
 
+TEST(CHECKER, ValidatesUtf8InModelStringsButNotBytesFields) {
+#ifndef ONNX_NO_EXCEPTIONS
+  ModelProto model;
+  model.set_ir_version(10);
+  model.add_opset_import()->set_version(21);
+  auto *graph = model.mutable_graph();
+  graph->set_name("utf8_model");
+  model.set_doc_string("caf\xc3\xa9 \xe4\xb8\xad \xf0\x9f\x8c\x8d");
+  auto *node = graph->add_node();
+  node->set_op_type("Constant");
+  node->add_output("y");
+  auto *attr = node->add_attribute();
+  attr->set_name("value_string");
+  attr->set_type(AttributeProto::STRING);
+  const std::string non_text(1, static_cast<char>(0xff));
+  attr->set_s(non_text);
+  EXPECT_NO_THROW(checker::check_model(model));
+
+  auto expect_invalid_utf8 = [&](std::string_view field) {
+    try {
+      checker::check_model(model);
+      ADD_FAILURE() << "expected invalid UTF-8 in " << field;
+    } catch (const checker::ValidationError &error) {
+      const std::string_view message(error.what());
+      EXPECT_NE(message.find("invalid UTF-8"), std::string_view::npos) << message;
+      EXPECT_NE(message.find(field), std::string_view::npos) << message;
+    }
+  };
+  model.set_doc_string(non_text);
+  expect_invalid_utf8("ModelProto.doc_string");
+  model.clear_doc_string();
+  auto *metadata = graph->add_value_info()->add_metadata_props();
+  metadata->set_key("description");
+  metadata->set_value(non_text);
+  expect_invalid_utf8("ValueInfoProto.metadata_props.value");
+  metadata->set_value("valid");
+  *node->add_output() = non_text;
+  expect_invalid_utf8("NodeProto.output");
+#endif
+}
+
+TEST(CHECKER, ValidatesDeclaredDataTypeEnums) {
+#ifndef ONNX_NO_EXCEPTIONS
+  checker::CheckerContext ctx;
+  ValueInfoProto value;
+  value.set_name("x");
+  auto *tensor = value.mutable_type()->mutable_tensor_type();
+  tensor->mutable_shape();
+  tensor->set_elem_type(TensorProto::UNDEFINED);
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+  tensor->set_elem_type(1000); // Unassigned value adjacent to the native extension enum values.
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+  tensor->set_elem_type(TensorProto::TIMESTAMP);
+  EXPECT_NO_THROW(checker::check_value_info(value, ctx));
+
+  auto *sparse = value.mutable_type()->mutable_sparse_tensor_type();
+  sparse->mutable_shape();
+  sparse->set_elem_type(TensorProto::UNDEFINED);
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+
+  auto *map = value.mutable_type()->mutable_map_type();
+  map->set_key_type(TensorProto::UNDEFINED);
+  map->mutable_value_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+  map->set_key_type(TensorProto::INT64);
+  map->mutable_value_type()->mutable_tensor_type()->set_elem_type(1000);
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+
+  value.mutable_type()->clear_type();
+  value.mutable_type()->mutable_map_type();
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+  ctx.set_is_main_graph(false);
+  EXPECT_NO_THROW(checker::check_value_info(value, ctx));
+#endif
+}
+
 TEST(CHECKER, ValidationErrorCodeTest) {
 #ifndef ONNX_NO_EXCEPTIONS
   auto expect_code = [](const auto &check, std::string_view code) {

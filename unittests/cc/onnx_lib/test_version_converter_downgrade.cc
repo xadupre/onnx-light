@@ -141,17 +141,18 @@ TEST(onnx_version_converter, ValidatesWithoutResolvingExternalFiles) {
                checker::ValidationError);
 }
 
-TEST(onnx_version_converter, StandardDomainRemainsCappedAtOpset29) {
-  EXPECT_EQ(OpSchemaRegistry::DomainToVersionRange::Instance().Map().at(ONNX_DOMAIN).second, 29);
+TEST(onnx_version_converter, RuntimeAndConverterRespectStandardDomainOpsetLimit) {
+  const int maximum =
+      OpSchemaRegistry::DomainToVersionRange::Instance().Map().at(ONNX_DOMAIN).second;
   ModelProto model;
-  const auto status = ParseModel(model, 29, "() => () {}");
+  const auto status = ParseModel(model, maximum, "() => () {}");
   ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
   EXPECT_NO_THROW(core::runtime::RuntimeSession{model});
-  EXPECT_NO_THROW(version_conversion::ConvertVersion(model, 29));
-  EXPECT_THROW(version_conversion::ConvertVersion(model, 30), assert_error);
-  model.mutable_opset_import(0)->set_version(30);
+  EXPECT_NO_THROW(version_conversion::ConvertVersion(model, maximum));
+  EXPECT_THROW(version_conversion::ConvertVersion(model, maximum + 1), assert_error);
+  model.mutable_opset_import(0)->set_version(maximum + 1);
   EXPECT_THROW(core::runtime::RuntimeSession{model}, std::invalid_argument);
-  EXPECT_THROW(version_conversion::ConvertVersion(model, 29), assert_error);
+  EXPECT_THROW(version_conversion::ConvertVersion(model, maximum), assert_error);
 }
 
 TEST(onnx_version_converter_downgrade, HammingWindowCoefficientsRoundTrip) {

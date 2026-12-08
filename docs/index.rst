@@ -13,16 +13,16 @@ Last generated: |today|
     :target: https://github.com/xadupre/onnx-light/actions/workflows/build_reduced_wheel.yml
     :alt: build-reduced
 
-.. image:: https://github.com/xadupre/onnx-light/actions/workflows/build_release_cpp.yml/badge.svg
-    :target: https://github.com/xadupre/onnx-light/actions/workflows/build_release_cpp.yml
+.. image:: https://github.com/xadupre/onnx-light/actions/workflows/build_release_cpp.yml/badge.svg?event=release
+    :target: https://github.com/xadupre/onnx-light/actions/workflows/build_release_cpp.yml?query=event%3Arelease
     :alt: Build C++ Release Artifacts
 
 .. image:: https://github.com/xadupre/onnx-light/actions/workflows/cq_asan_ubsan.yml/badge.svg
     :target: https://github.com/xadupre/onnx-light/actions/workflows/cq_asan_ubsan.yml
     :alt: asan-ubsan
 
-.. image:: https://github.com/xadupre/onnx-light/actions/workflows/cq_fuzz.yml/badge.svg
-    :target: https://github.com/xadupre/onnx-light/actions/workflows/cq_fuzz.yml
+.. image:: https://github.com/xadupre/onnx-light/actions/workflows/cq_fuzz.yml/badge.svg?branch=main
+    :target: https://github.com/xadupre/onnx-light/actions/workflows/cq_fuzz.yml?query=branch%3Amain
     :alt: fuzz
 
 .. image:: https://github.com/xadupre/onnx-light/actions/workflows/docs.yml/badge.svg

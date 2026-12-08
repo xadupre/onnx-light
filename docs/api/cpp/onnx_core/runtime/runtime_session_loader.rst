@@ -160,7 +160,7 @@ propagate to the caller. In-progress external I/O is not forcibly interrupted:
 custom readers must eventually return or throw.
 
 Nested graphs and functions
---------------------------
+---------------------------
 
 Payload traversal includes nested graph attributes, repeated graph/tensor
 attributes, sparse tensor components and model-local functions (including typed

@@ -136,7 +136,7 @@ The store does not itself schedule asynchronous loading, track generations,
 or evict prepared values. Ordinary preparation calls are synchronous.
 
 Owning external-weight loading
------------------------------
+------------------------------
 
 ``runtime_session_loader.h`` provides ``LoadedRuntimeSession`` for orchestrated
 loading. Unlike a borrowing ``RuntimeSession``, this wrapper owns the parsed

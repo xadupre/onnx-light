@@ -237,7 +237,14 @@ TEST(CHECKER, BoundsUtf8TraversalThroughStructCodecs) {
   auto *type = model.add_struct_types();
   for (size_t i = 0; i < 110; ++i)
     type = type->mutable_decoder()->add_attribute_proto()->mutable_tp()->mutable_struct_type();
-  EXPECT_THROW(checker::check_model(model), checker::ValidationError);
+  try {
+    checker::check_model(model);
+    FAIL() << "Expected UTF-8 nesting-depth rejection.";
+  } catch (const checker::ValidationError &error) {
+    EXPECT_NE(std::string_view(error.what()).find("Model nesting depth exceeds the checker limit"),
+              std::string_view::npos)
+        << error.what();
+  }
 #endif
 }
 

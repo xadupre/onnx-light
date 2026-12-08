@@ -2,6 +2,8 @@ import datetime
 import os
 import subprocess
 import sys
+from pathlib import Path
+from xml.etree import ElementTree
 from docutils import nodes
 from docutils.parsers.rst import Directive
 import onnx_light
@@ -10,6 +12,7 @@ project = "onnx-light"
 author = "onnx-light contributors"
 release = onnx_light.__version__
 today_fmt = "%Y-%m-%d"
+issues_default_group_project = "xadupre/onnx-light"
 
 extensions = [
     "breathe",
@@ -161,6 +164,19 @@ epkg_dictionary = {
 }
 
 
+def _qualify_doxygen_file_names(xml_dir: Path) -> None:
+    """Copies file locations into the index for Breathe's qualified header lookup."""
+    index_path = xml_dir / "index.xml"
+    index = ElementTree.parse(index_path)
+    # Doxygen indexes files by basename, but Breathe 5 matches doxygenfile
+    # paths against the index before reading each file's full location.
+    for compound in index.findall("./compound[@kind='file']"):
+        file_xml = xml_dir / f"{compound.attrib['refid']}.xml"
+        location = ElementTree.parse(file_xml).find("./compounddef/location")
+        compound.find("name").text = location.attrib["file"]
+    index.write(index_path, encoding="UTF-8", xml_declaration=True)
+
+
 def _on_builder_inited(app) -> None:
     """Generates operator RST pages and runs Doxygen when Sphinx initialises its builder."""
     from onnx_light.doc import generate_operators_doc
@@ -186,6 +202,7 @@ def _on_builder_inited(app) -> None:
     if doxygen_result.returncode != 0:
         logger.warning("[doxygen] exited with code %d", doxygen_result.returncode)
     else:
+        _qualify_doxygen_file_names(Path(_doxygen_xml_dir))
         logger.info("[doxygen] completed successfully (return code 0)")
 
     operators_dir = os.path.join(app.srcdir, "operators")

@@ -1,8 +1,11 @@
 import importlib.util
 import re
+import runpy
+import tempfile
 import unittest
 from io import StringIO
 from pathlib import Path
+from xml.etree import ElementTree
 
 
 class TestDocumentationSources(unittest.TestCase):
@@ -15,6 +18,66 @@ class TestDocumentationSources(unittest.TestCase):
         config = (self.ROOT / "docs/conf.py").read_text(encoding="utf-8")
         self.assertIn("release = onnx_light.__version__", config)
         self.assertIn('today_fmt = "%Y-%m-%d"', config)
+
+    @unittest.skipUnless(
+        all(importlib.util.find_spec(name) for name in ("sphinx_issues", "sphinx_datatables")),
+        "Sphinx issue and DataTables extensions are not installed",
+    )
+    def test_stream_issue_link(self):
+        from sphinx.application import Sphinx
+
+        config = runpy.run_path(str(self.ROOT / "docs/conf.py"))
+        stream_doc = self.ROOT / "docs/api/cpp/onnx_proto/stream.rst"
+        prose = stream_doc.read_text(encoding="utf-8").split(".. doxygenfile::", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "index.rst").write_text(prose, encoding="utf-8")
+            warnings = StringIO()
+            app = Sphinx(
+                root,
+                None,
+                root / "html",
+                root / "doctrees",
+                "html",
+                confoverrides={
+                    "extensions": ["sphinx_issues", "sphinx_datatables"],
+                    "issues_default_group_project": config.get("issues_default_group_project"),
+                },
+                status=StringIO(),
+                warning=warnings,
+                warningiserror=True,
+            )
+            app.build()
+            self.assertEqual(app.statuscode, 0, warnings.getvalue())
+            self.assertIn(
+                'href="https://github.com/xadupre/onnx-light/issues/5304"',
+                (root / "html/index.html").read_text(encoding="utf-8"),
+            )
+            self.assertTrue((root / "html/_static/activate_datatables.js").is_file())
+
+    @unittest.skipUnless(importlib.util.find_spec("docutils"), "docutils is not installed")
+    def test_doxygen_index_preserves_qualified_header_names(self):
+        config = runpy.run_path(str(self.ROOT / "docs/conf.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            xml_dir = Path(directory)
+            index_path = xml_dir / "index.xml"
+            index_path.write_text(
+                '<doxygenindex><compound kind="file" refid="a"><name>utils.h</name></compound>'
+                '<compound kind="file" refid="b"><name>utils.h</name></compound>'
+                '<compound kind="namespace" refid="ns"><name>ns</name></compound></doxygenindex>',
+                encoding="utf-8",
+            )
+            headers = ["src/a/utils.h", "src/b/utils.h"]
+            for refid, header in zip(("a", "b"), headers):
+                (xml_dir / f"{refid}.xml").write_text(
+                    f'<doxygen><compounddef><location file="{header}"/></compounddef></doxygen>',
+                    encoding="utf-8",
+                )
+            config["_qualify_doxygen_file_names"](xml_dir)
+            self.assertEqual(
+                [*headers, "ns"],
+                [name.text for name in ElementTree.parse(index_path).findall("./compound/name")],
+            )
 
     def test_workflow_badges_link_to_matching_runs(self):
         readme = (self.ROOT / "README.md").read_text(encoding="utf-8")

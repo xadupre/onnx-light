@@ -5,7 +5,7 @@ tensor_statistics.h
    :project: onnx-light
 
 Exact statistics on large tensors
---------------------------------
+---------------------------------
 
 Quantiles retain linear interpolation at ``q * (count - 1)`` and the documented
 NaN/infinity behavior. The implementation deduplicates required ranks, including

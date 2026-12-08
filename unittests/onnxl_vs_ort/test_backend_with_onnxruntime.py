@@ -217,6 +217,7 @@ ORT_EXCLUDE_REGEX = [
     r"^test_mod_mixed_sign_bfloat16$",
     r"^test_cc_mod_bfloat16_fmod$",
     r"^test_cc_pow_types_bfloat16_float32$",
+    r"^test_cc_(reducel1|reduceprod|reducesum|cumprod)_.*_bfloat16$",
     # ORT has no CPU implementation for Mean(DOUBLE).
     r"^test_cc_mean_.*_double_opset_(8|13)$",
     # ORT restricts linear and cubic Resize to rank-2 through rank-5 inputs.

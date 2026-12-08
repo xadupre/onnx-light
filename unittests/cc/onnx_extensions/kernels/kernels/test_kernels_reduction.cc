@@ -509,6 +509,30 @@ TEST(KernelClass, ReduceL1DefaultAxesReducesAll) {
   EXPECT_FLOAT_EQ(y.AsFloat()[0], 10.0f);
 }
 
+TEST(KernelClass, ReduceL1LowPrecisionPreservesSmallSummands) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL1 kernel{ctx};
+  const Tensor axes = Tensor::FromInt64("", {1}, {-1});
+  using core::runtime::DataType;
+  using core::runtime::MakeBfloat16Tensor;
+  using core::runtime::MakeFloat16Tensor;
+  for (const DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    const bool half = dtype == DataType::FLOAT16;
+    auto make_tensor = [half](const Shape &shape, const std::vector<float> &values) {
+      return half ? MakeFloat16Tensor("", shape, values) : MakeBfloat16Tensor("", shape, values);
+    };
+    // Each unit term is individually lost if added to the large term in the input dtype.
+    const float large = half ? 2048.0f : 256.0f;
+    const Tensor input = make_tensor({3}, {-large, 1.0f, -1.0f});
+    const Tensor expected = make_tensor({}, {half ? 2050.0f : 258.0f});
+    for (const Tensor &result : {kernel(input, axes, false), kernel(input, false)}) {
+      EXPECT_EQ(result.data_type, dtype);
+      EXPECT_EQ(result.shape, expected.shape);
+      EXPECT_EQ(result.data, expected.data);
+    }
+  }
+}
+
 TEST(KernelClass, ReduceL2NoopWithEmptyAxesAppliesElementwiseAbs) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL2 reduce_l2{ctx};
@@ -697,6 +721,29 @@ TEST(KernelClass, ReduceProdDefaultAxesReducesAll) {
   Tensor y = reduce_prod(data); // keepdims=true, noop_with_empty_axes=false
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 1}));
   EXPECT_FLOAT_EQ(y.AsFloat()[0], 720.0f);
+}
+
+TEST(KernelClass, ReduceProdLowPrecisionRoundsOnlyTheOutput) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceProd kernel{ctx};
+  const Tensor axes = Tensor::FromInt64("", {1}, {-1});
+  using core::runtime::DataType;
+  using core::runtime::MakeBfloat16Tensor;
+  using core::runtime::MakeFloat16Tensor;
+  for (const DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    const bool half = dtype == DataType::FLOAT16;
+    auto make_tensor = [half](const Shape &shape, const std::vector<float> &values) {
+      return half ? MakeFloat16Tensor("", shape, values) : MakeBfloat16Tensor("", shape, values);
+    };
+    const Tensor input = make_tensor({3}, {0.6f, 0.7f, 1.3f});
+    // Rounding the first product would yield 0.5458984375 or 0.54296875 instead.
+    const Tensor expected = make_tensor({}, {half ? 0.54638671875f : 0.546875f});
+    for (const Tensor &result : {kernel(input, axes, false), kernel(input, false)}) {
+      EXPECT_EQ(result.data_type, dtype);
+      EXPECT_EQ(result.shape, expected.shape);
+      EXPECT_EQ(result.data, expected.data);
+    }
+  }
 }
 
 TEST(KernelClass, ReduceProdExplicitAxisReducesAlongAxis) {

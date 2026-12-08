@@ -1336,6 +1336,8 @@ public:
 /// Cumulative product of the input tensor along ``axis``. Semantics mirror
 /// :class:`CumSum` with addition replaced by multiplication; in
 /// ``exclusive`` mode the starting value is 1 (multiplicative identity).
+/// FLOAT16 and BFLOAT16 inputs accumulate in FLOAT and round each output
+/// to the input dtype.
 class CumProd : public KernelBase {
 public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:CumProd";

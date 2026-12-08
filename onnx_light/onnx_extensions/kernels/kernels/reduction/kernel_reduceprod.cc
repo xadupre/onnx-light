@@ -4,12 +4,14 @@
 
 #include "onnx_extensions/kernels/kernels/reduction/include_reduction_kernels.h"
 
+#include "onnx_core/runtime/kernels/float16_promote.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -51,8 +53,10 @@ Shape RowMajorStrides(const Shape &shape) {
 
 void ValidateDataType(const Tensor &t, const char *name) {
   EXT_ENFORCE_INVALID(t.data_type == static_cast<int32_t>(DataType::FLOAT) ||
-                          t.data_type == static_cast<int32_t>(DataType::INT64),
-                      "kernel::ReduceProd: ", name, " must be a FLOAT or INT64 tensor.");
+                          t.data_type == static_cast<int32_t>(DataType::INT64) ||
+                          core::runtime::IsHalfPrecision(t.data_type),
+                      "kernel::ReduceProd: ", name,
+                      " must be a FLOAT, FLOAT16, BFLOAT16 or INT64 tensor.");
 }
 
 // Multiplies elements of ``data`` into the output buffer. The empty-set
@@ -102,6 +106,18 @@ void ProdReduce(const Tensor &data, const Shape &is_reduced, const Shape &output
   }
 }
 
+void ReduceProduct(const Tensor &data, const Shape &is_reduced, const Shape &out_shape_noreduce,
+                   Tensor &output) {
+  if (core::runtime::IsHalfPrecision(data.data_type)) {
+    detail::ReduceHalf(data, is_reduced, detail::HalfReduction::Product, output,
+                       std::numeric_limits<int64_t>::max());
+  } else if (data.data_type == DataType::INT64) {
+    ProdReduce<int64_t>(data, is_reduced, out_shape_noreduce, output);
+  } else {
+    ProdReduce<float>(data, is_reduced, out_shape_noreduce, output);
+  }
+}
+
 } // namespace
 
 Tensor ReduceProd::operator()(const Tensor &data, bool keepdims, bool noop_with_empty_axes,
@@ -147,15 +163,15 @@ void ReduceProd::operator()(const Tensor &data, bool keepdims, bool noop_with_em
       "kernel::ReduceProd preallocated output buffer has unexpected size in bytes.");
 
   if (noop_with_empty_axes) {
-    std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    EXT_ENFORCE_INVALID(data.size_bytes() == output.size_bytes(),
+                        "kernel::ReduceProd: input buffer size mismatch.");
+    if (data.size_bytes() != 0) {
+      std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    }
     return;
   }
   const Shape out_shape_noreduce = ComputeOutputShape(data.shape, is_reduced, /*keepdims=*/false);
-  if (data.data_type == static_cast<int32_t>(DataType::INT64)) {
-    ProdReduce<int64_t>(data, is_reduced, out_shape_noreduce, output);
-  } else {
-    ProdReduce<float>(data, is_reduced, out_shape_noreduce, output);
-  }
+  ReduceProduct(data, is_reduced, out_shape_noreduce, output);
 }
 
 Tensor ReduceProd::operator()(const Tensor &data, const Tensor &axes, bool keepdims,
@@ -224,15 +240,15 @@ void ReduceProd::operator()(const Tensor &data, const Tensor &axes, bool keepdim
       "kernel::ReduceProd preallocated output buffer has unexpected size in bytes.");
 
   if (naxes == 0 && noop_with_empty_axes) {
-    std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    EXT_ENFORCE_INVALID(data.size_bytes() == output.size_bytes(),
+                        "kernel::ReduceProd: input buffer size mismatch.");
+    if (data.size_bytes() != 0) {
+      std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    }
     return;
   }
   const Shape out_shape_noreduce = ComputeOutputShape(data.shape, is_reduced, /*keepdims=*/false);
-  if (data.data_type == static_cast<int32_t>(DataType::INT64)) {
-    ProdReduce<int64_t>(data, is_reduced, out_shape_noreduce, output);
-  } else {
-    ProdReduce<float>(data, is_reduced, out_shape_noreduce, output);
-  }
+  ReduceProduct(data, is_reduced, out_shape_noreduce, output);
 }
 
 void ReduceProd::Run(RuntimeContext &rt) {

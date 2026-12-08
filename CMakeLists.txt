@@ -1140,12 +1140,19 @@ if(ONNX_LIGHT_BUILD_FUZZERS)
 
   foreach(fuzz_source IN LISTS ONNX_LIGHT_FUZZ_SOURCES)
     get_filename_component(fuzz_target "${fuzz_source}" NAME_WE)
+    if(fuzz_target STREQUAL "fuzz_reduction" AND NOT ONNX_LIGHT_BUILD_KERNELS)
+      continue()
+    endif()
     add_executable(${fuzz_target} "${fuzz_source}")
     target_include_directories(${fuzz_target} PRIVATE
         "${ROOT_INCLUDE_PATH}"
         "${ONNX_PROTO_PATH}"
     )
-    target_link_libraries(${fuzz_target} PRIVATE lib_onnx_lib lib_onnx_shape)
+    if(fuzz_target STREQUAL "fuzz_reduction")
+      target_link_libraries(${fuzz_target} PRIVATE lib_onnx_kernels)
+    else()
+      target_link_libraries(${fuzz_target} PRIVATE lib_onnx_lib lib_onnx_shape)
+    endif()
     target_compile_options(${fuzz_target} PRIVATE
         "-fsanitize=fuzzer-no-link,${ONNX_LIGHT_FUZZER_SANITIZERS}")
     target_link_options(${fuzz_target} PRIVATE
@@ -1154,7 +1161,7 @@ if(ONNX_LIGHT_BUILD_FUZZERS)
   endforeach()
 
   # Seed-corpus generator: a plain (non-fuzzer-instrumented) executable
-  # that writes serialized ModelProtos into the requested directories so
+  # that writes seed inputs into the requested directories so
   # OSS-Fuzz / libFuzzer can use them as starting inputs.
   add_executable(make_seed_corpus "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/make_seed_corpus.cc")
   target_include_directories(make_seed_corpus PRIVATE

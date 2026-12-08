@@ -4,12 +4,14 @@
 
 #include "onnx_extensions/kernels/kernels/reduction/include_reduction_kernels.h"
 
+#include "onnx_core/runtime/kernels/float16_promote.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -48,7 +50,13 @@ Shape RowMajorStrides(const Shape &shape) {
   return strides;
 }
 
-void ValidateFloat(const Tensor &t, const char *name) {
+void ValidateType(const Tensor &t, ReduceL1L2::Mode mode, const char *name) {
+  if (mode == ReduceL1L2::Mode::kL1) {
+    EXT_ENFORCE_INVALID(
+        t.data_type == DataType::FLOAT || core::runtime::IsHalfPrecision(t.data_type),
+        "kernel::ReduceL1: ", name, " must be a FLOAT, FLOAT16 or BFLOAT16 tensor.");
+    return;
+  }
   EXT_ENFORCE_INVALID(t.data_type == static_cast<int32_t>(DataType::FLOAT),
                       "kernel::ReduceL1L2: ", name, " must be a FLOAT tensor.");
 }
@@ -60,7 +68,9 @@ void ValidateFloat(const Tensor &t, const char *name) {
 void L1L2Reduce(const Tensor &data, const Shape &is_reduced, const Shape &output_shape_noreduce,
                 ReduceL1L2::Mode mode, Tensor &output) {
   const Shape out_strides = RowMajorStrides(output_shape_noreduce);
-  std::memset(output.mutable_bytes(), 0, output.size_bytes());
+  if (output.size_bytes() != 0) {
+    std::memset(output.mutable_bytes(), 0, output.size_bytes());
+  }
 
   const float *px = data.AsFloat();
   float *py = output.AsFloat();
@@ -97,6 +107,16 @@ void L1L2Reduce(const Tensor &data, const Shape &is_reduced, const Shape &output
   }
 }
 
+void ReduceNorm(const Tensor &data, const Shape &is_reduced, const Shape &out_shape_noreduce,
+                ReduceL1L2::Mode mode, Tensor &output) {
+  if (core::runtime::IsHalfPrecision(data.data_type)) {
+    detail::ReduceHalf(data, is_reduced, detail::HalfReduction::L1, output,
+                       std::numeric_limits<int64_t>::max());
+  } else {
+    L1L2Reduce(data, is_reduced, out_shape_noreduce, mode, output);
+  }
+}
+
 // Applies the per-element transform implied by ``mode`` without performing any
 // reduction. ONNX's ``noop_with_empty_axes`` semantics for these reductions
 // still apply the element-wise function (``|x|`` for L1, ``x*x`` for
@@ -104,6 +124,18 @@ void L1L2Reduce(const Tensor &data, const Shape &is_reduced, const Shape &output
 // skipped. This matches the behaviour of the ONNX reference implementation
 // and onnxruntime.
 void L1L2NoopElementwise(const Tensor &data, ReduceL1L2::Mode mode, Tensor &output) {
+  EXT_ENFORCE_INVALID(data.size_bytes() == output.size_bytes(),
+                      "kernel::ReduceL1L2: input buffer size mismatch.");
+  if (core::runtime::IsHalfPrecision(data.data_type)) {
+    // FLOAT16 and BFLOAT16 both store the sign in the high bit.
+    const auto *px = reinterpret_cast<const uint16_t *>(data.bytes());
+    auto *py = reinterpret_cast<uint16_t *>(output.mutable_bytes());
+    const int64_t count = data.element_count();
+    for (int64_t i = 0; i < count; ++i) {
+      py[i] = px[i] & 0x7fff;
+    }
+    return;
+  }
   const float *px = data.AsFloat();
   float *py = output.AsFloat();
   const int64_t total = data.element_count();
@@ -127,7 +159,7 @@ void L1L2NoopElementwise(const Tensor &data, ReduceL1L2::Mode mode, Tensor &outp
 
 Tensor ReduceL1L2::operator()(const Tensor &data, bool keepdims, bool noop_with_empty_axes,
                               RuntimeContext *rt) const {
-  ValidateFloat(data, "data");
+  ValidateType(data, mode_, "data");
   const int64_t rank = static_cast<int64_t>(data.shape.size());
   Shape is_reduced;
   is_reduced.assign(static_cast<size_t>(rank), 0);
@@ -139,18 +171,18 @@ Tensor ReduceL1L2::operator()(const Tensor &data, bool keepdims, bool noop_with_
   for (int64_t d : out_shape) {
     out_count *= d;
   }
-  const size_t out_n_bytes = static_cast<size_t>(out_count) * sizeof(float);
-  Tensor out =
-      rt ? rt->MakeOutputTensor(0, static_cast<int32_t>(DataType::FLOAT), out_shape, out_n_bytes)
-         : MakeOutputTensor(static_cast<int32_t>(DataType::FLOAT), out_shape, out_n_bytes, nullptr);
+  const size_t out_n_bytes = static_cast<size_t>(out_count) * ElementSize(data.data_type);
+  Tensor out = rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, out_n_bytes)
+                  : MakeOutputTensor(data.data_type, out_shape, out_n_bytes, nullptr);
   (*this)(data, keepdims, noop_with_empty_axes, out);
   return out;
 }
 
 void ReduceL1L2::operator()(const Tensor &data, bool keepdims, bool noop_with_empty_axes,
                             Tensor &output) const {
-  ValidateFloat(data, "data");
-  ValidateFloat(output, "output");
+  ValidateType(data, mode_, "data");
+  EXT_ENFORCE_INVALID(output.data_type == data.data_type,
+                      "kernel::ReduceL1L2: output type must match data type.");
   const int64_t rank = static_cast<int64_t>(data.shape.size());
   Shape is_reduced;
   is_reduced.assign(static_cast<size_t>(rank), 0);
@@ -163,7 +195,7 @@ void ReduceL1L2::operator()(const Tensor &data, bool keepdims, bool noop_with_em
       "kernel::ReduceL1L2 preallocated output shape does not match expected shape.");
   const int64_t out_count = output.element_count();
   EXT_ENFORCE_INVALID(
-      output.size_bytes() == static_cast<size_t>(out_count) * sizeof(float),
+      output.size_bytes() == static_cast<size_t>(out_count) * ElementSize(data.data_type),
       "kernel::ReduceL1L2 preallocated output buffer has unexpected size in bytes.");
 
   if (noop_with_empty_axes) {
@@ -171,12 +203,12 @@ void ReduceL1L2::operator()(const Tensor &data, bool keepdims, bool noop_with_em
     return;
   }
   const Shape out_shape_noreduce = ComputeOutputShape(data.shape, is_reduced, /*keepdims=*/false);
-  L1L2Reduce(data, is_reduced, out_shape_noreduce, mode_, output);
+  ReduceNorm(data, is_reduced, out_shape_noreduce, mode_, output);
 }
 
 Tensor ReduceL1L2::operator()(const Tensor &data, const Tensor &axes, bool keepdims,
                               bool noop_with_empty_axes, RuntimeContext *rt) const {
-  ValidateFloat(data, "data");
+  ValidateType(data, mode_, "data");
   EXT_ENFORCE_INVALID(axes.data_type == static_cast<int32_t>(DataType::INT64),
                       "kernel::ReduceL1L2: axes must be an INT64 tensor.");
   const int64_t rank = static_cast<int64_t>(data.shape.size());
@@ -199,18 +231,18 @@ Tensor ReduceL1L2::operator()(const Tensor &data, const Tensor &axes, bool keepd
   for (int64_t d : out_shape) {
     out_count *= d;
   }
-  const size_t out_n_bytes = static_cast<size_t>(out_count) * sizeof(float);
-  Tensor out =
-      rt ? rt->MakeOutputTensor(0, static_cast<int32_t>(DataType::FLOAT), out_shape, out_n_bytes)
-         : MakeOutputTensor(static_cast<int32_t>(DataType::FLOAT), out_shape, out_n_bytes, nullptr);
+  const size_t out_n_bytes = static_cast<size_t>(out_count) * ElementSize(data.data_type);
+  Tensor out = rt ? rt->MakeOutputTensor(0, data.data_type, out_shape, out_n_bytes)
+                  : MakeOutputTensor(data.data_type, out_shape, out_n_bytes, nullptr);
   (*this)(data, axes, keepdims, noop_with_empty_axes, out);
   return out;
 }
 
 void ReduceL1L2::operator()(const Tensor &data, const Tensor &axes, bool keepdims,
                             bool noop_with_empty_axes, Tensor &output) const {
-  ValidateFloat(data, "data");
-  ValidateFloat(output, "output");
+  ValidateType(data, mode_, "data");
+  EXT_ENFORCE_INVALID(output.data_type == data.data_type,
+                      "kernel::ReduceL1L2: output type must match data type.");
   EXT_ENFORCE_INVALID(axes.data_type == static_cast<int32_t>(DataType::INT64),
                       "kernel::ReduceL1L2: axes must be an INT64 tensor.");
   const int64_t rank = static_cast<int64_t>(data.shape.size());
@@ -235,7 +267,7 @@ void ReduceL1L2::operator()(const Tensor &data, const Tensor &axes, bool keepdim
       "kernel::ReduceL1L2 preallocated output shape does not match expected shape.");
   const int64_t out_count = output.element_count();
   EXT_ENFORCE_INVALID(
-      output.size_bytes() == static_cast<size_t>(out_count) * sizeof(float),
+      output.size_bytes() == static_cast<size_t>(out_count) * ElementSize(data.data_type),
       "kernel::ReduceL1L2 preallocated output buffer has unexpected size in bytes.");
 
   if (naxes == 0 && noop_with_empty_axes) {
@@ -243,7 +275,7 @@ void ReduceL1L2::operator()(const Tensor &data, const Tensor &axes, bool keepdim
     return;
   }
   const Shape out_shape_noreduce = ComputeOutputShape(data.shape, is_reduced, /*keepdims=*/false);
-  L1L2Reduce(data, is_reduced, out_shape_noreduce, mode_, output);
+  ReduceNorm(data, is_reduced, out_shape_noreduce, mode_, output);
 }
 
 void ReduceL1::Run(RuntimeContext &rt) {

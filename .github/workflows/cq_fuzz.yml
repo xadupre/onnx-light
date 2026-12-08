@@ -107,6 +107,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DONNX_LIGHT_FUZZER_SANITIZERS=address,undefined \
             -DONNX_LIGHT_BUILD_FUZZERS=ON \
+            -DONNX_LIGHT_BUILD_KERNELS=ON \
             -DONNX_LIGHT_BUILD_PYTHON=OFF \
             -DONNX_LIGHT_INSTALL=OFF
 
@@ -123,17 +124,19 @@ jobs:
             fuzz_external_data \
             fuzz_ort_flatbuffers \
             fuzz_inliner \
+            fuzz_reduction \
             make_seed_corpus
 
       - name: Generate seed corpora
         run: |
           mkdir -p /tmp/fuzz_seeds
-          mkdir -p crashes/{checker,model_loader,parser,shape_inference,optim_shape_inference,version_converter,compose,external_data,ort_flatbuffers,inliner}
+          mkdir -p crashes/{checker,model_loader,parser,shape_inference,optim_shape_inference,version_converter,compose,external_data,ort_flatbuffers,inliner,reduction}
           ./build-fuzz/make_seed_corpus \
             /tmp/fuzz_seeds/version_converter \
             /tmp/fuzz_seeds/parser \
             /tmp/fuzz_seeds/shape_inference \
-            /tmp/fuzz_seeds/external_data
+            /tmp/fuzz_seeds/external_data \
+            /tmp/fuzz_seeds/reduction
 
       - name: Run fuzz_checker (smoke)
         run: ./build-fuzz/fuzz_checker -runs=2000 -timeout=25 -artifact_prefix=crashes/checker/
@@ -164,6 +167,9 @@ jobs:
 
       - name: Run fuzz_inliner (smoke)
         run: ./build-fuzz/fuzz_inliner -runs=2000 -timeout=25 -artifact_prefix=crashes/inliner/
+
+      - name: Run fuzz_reduction (smoke)
+        run: ./build-fuzz/fuzz_reduction /tmp/fuzz_seeds/reduction -runs=2000 -max_len=263 -timeout=25 -artifact_prefix=crashes/reduction/
 
       - name: Print backtraces for crashes
         if: failure()

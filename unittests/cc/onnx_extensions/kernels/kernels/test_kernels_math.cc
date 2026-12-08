@@ -1008,6 +1008,47 @@ TEST(KernelClass, CumProdClassUsesAllocatorWhenRuntimeContextHasOne) {
   EXPECT_FLOAT_EQ(py[3], 12.0f);
 }
 
+TEST(KernelClass, CumProdLowPrecisionRoundsOnlyTheOutput) {
+  const KernelContext ctx{DefaultOpset(26)};
+  const CumProd kernel{ctx};
+  const Tensor axis = Tensor::FromInt64("", {}, {-1});
+  using core::runtime::MakeBfloat16Tensor;
+  using core::runtime::MakeFloat16Tensor;
+  for (const DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    auto make_tensor = [dtype](const Shape &shape, const std::vector<float> &values) {
+      return dtype == DataType::FLOAT16 ? MakeFloat16Tensor("", shape, values)
+                                        : MakeBfloat16Tensor("", shape, values);
+    };
+    const Tensor input = make_tensor({3}, {0.6f, 0.7f, 1.3f});
+    // Feeding the rounded second output back into the product would change the third.
+    const Tensor expected =
+        dtype == DataType::FLOAT16
+            ? make_tensor({3}, {0.60009765625f, 0.420166015625f, 0.54638671875f})
+            : make_tensor({3}, {0.6015625f, 0.419921875f, 0.546875f});
+    const Tensor result = kernel(input, axis);
+    EXPECT_EQ(result.data_type, dtype);
+    EXPECT_EQ(result.shape, expected.shape);
+    EXPECT_EQ(result.data, expected.data);
+
+    Tensor preallocated = make_tensor({3}, {99.0f, 99.0f, 99.0f});
+    const auto *preallocated_bytes = preallocated.bytes();
+    kernel(input, axis, false, false, preallocated);
+    EXPECT_EQ(preallocated.bytes(), preallocated_bytes);
+    EXPECT_EQ(preallocated.data, expected.data);
+
+    // Reverse-exclusive traverses [0.6, 0.7, 1.3] then emits the full prefix.
+    Tensor in_place = make_tensor({4}, {-2.0f, 1.3f, 0.7f, 0.6f});
+    const Tensor expected_reverse =
+        dtype == DataType::FLOAT16
+            ? make_tensor({4}, {0.54638671875f, 0.420166015625f, 0.60009765625f, 1.0f})
+            : make_tensor({4}, {0.546875f, 0.419921875f, 0.6015625f, 1.0f});
+    const auto *in_place_bytes = in_place.bytes();
+    kernel(in_place, axis, true, true, in_place);
+    EXPECT_EQ(in_place.bytes(), in_place_bytes);
+    EXPECT_EQ(in_place.data, expected_reverse.data);
+  }
+}
+
 TEST(KernelClass, LogSoftmaxClassMatchesReferenceAxis1) {
   const KernelContext ctx{DefaultOpset(13)};
   LogSoftmax logsoftmax_kernel{ctx};

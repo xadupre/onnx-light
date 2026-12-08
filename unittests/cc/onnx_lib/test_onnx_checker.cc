@@ -22,6 +22,7 @@
 #include "onnx_lib/checker.h"
 #include "onnx_lib/common/path.h"
 #include "onnx_lib/common/scoped_resource.h"
+#include "onnx_proto/onnx_verify.h"
 
 namespace fs = std::filesystem;
 
@@ -103,6 +104,140 @@ TEST(CHECKER, ValidatesDeclaredDataTypeEnums) {
   EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
   ctx.set_is_main_graph(false);
   EXPECT_NO_THROW(checker::check_value_info(value, ctx));
+#endif
+}
+
+TEST(CHECKER, ValidatesNestedStructDataTypeEnums) {
+#ifndef ONNX_NO_EXCEPTIONS
+  checker::CheckerContext ctx;
+  ValueInfoProto value;
+  value.set_name("x");
+  auto *field = value.mutable_type()->mutable_struct_type()->mutable_structure()->add_field();
+  field->set_name("field");
+  auto *tensor = field->mutable_type()->mutable_tensor_type();
+  tensor->set_elem_type(1000);
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+  tensor->set_elem_type(TensorProto::FLOAT);
+  EXPECT_NO_THROW(checker::check_value_info(value, ctx));
+
+  ModelProto model;
+  auto *declaration = model.add_struct_types();
+  declaration->set_type_id(uint64_t{1});
+  auto *element = declaration->mutable_array()->mutable_element_type()->mutable_tensor_type();
+  element->set_elem_type(TensorProto::FLOAT);
+  declaration->mutable_array()->set_dimension(1);
+  StructTypeCatalogue catalogue;
+  catalogue.Build(model);
+  ctx.set_struct_type_catalogue(catalogue);
+  value.mutable_type()->mutable_struct_type()->set_type_ref(uint64_t{1});
+  EXPECT_NO_THROW(checker::check_value_info(value, ctx));
+  element->set_elem_type(1000);
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+  element->set_elem_type(TensorProto::FLOAT6E2M3);
+  ctx.set_ir_version(13);
+  EXPECT_THROW(checker::check_value_info(value, ctx), checker::ValidationError);
+
+  model.set_ir_version(14);
+  model.add_opset_import()->set_version(21);
+  model.mutable_graph()->set_name("graph");
+  *model.mutable_graph()->add_input() = value;
+  EXPECT_NO_THROW(checker::check_model(model));
+  element->set_elem_type(1000);
+  EXPECT_THROW(checker::check_model(model), checker::ValidationError);
+
+  ValueInfoProto deep;
+  deep.set_name("deep");
+  auto *nested = deep.mutable_type();
+  for (size_t i = 0; i <= kMaxStructTypeDepth; ++i)
+    nested = nested->mutable_struct_type()->mutable_array()->mutable_element_type();
+  nested->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  EXPECT_THROW(checker::check_value_info(deep, ctx), checker::ValidationError);
+#endif
+}
+
+TEST(CHECKER, ValidatesUtf8InNativeExtensions) {
+#ifndef ONNX_NO_EXCEPTIONS
+  ModelProto model;
+  model.set_ir_version(10);
+  model.add_opset_import()->set_version(21);
+  model.mutable_graph()->set_name("graph");
+  auto *declaration = model.add_struct_types();
+  declaration->set_type_id(uint64_t{1});
+  auto *field = declaration->mutable_structure()->add_field();
+  field->set_name("field");
+  field->mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::INT8);
+  const std::string bad(1, static_cast<char>(0xff));
+  EXPECT_NO_THROW(checker::check_model(model));
+  auto expect_invalid = [&](std::string_view field_name) {
+    try {
+      checker::check_model(model);
+      ADD_FAILURE() << "expected invalid UTF-8 in " << field_name;
+    } catch (const checker::ValidationError &error) {
+      EXPECT_NE(std::string_view(error.what()).find(field_name), std::string_view::npos)
+          << error.what();
+    }
+  };
+  declaration->set_doc_string(bad);
+  expect_invalid("StructTypeProto.doc_string");
+  declaration->clear_doc_string();
+  field->set_doc_string(bad);
+  expect_invalid("StructTypeProto.Structure.Field.doc_string");
+  field->clear_doc_string();
+  declaration->mutable_decoder()->set_name(bad);
+  expect_invalid("FunctionProto.name");
+  declaration->clear_decoder();
+
+  auto *info = model.mutable_graph()->add_value_info();
+  info->set_name("v");
+  auto *inline_struct = info->mutable_type()->mutable_struct_type();
+  inline_struct->set_name(bad);
+  expect_invalid("StructTypeProto.name");
+  inline_struct->set_name("valid");
+  model.mutable_graph()->ref_value_info().clear();
+
+  auto *encoded = model.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
+  encoded->set_name("encoded");
+  encoded->mutable_struct_type()->mutable_array()->set_dimension(1);
+  encoded->mutable_struct_type()
+      ->mutable_array()
+      ->mutable_element_type()
+      ->mutable_tensor_type()
+      ->set_elem_type(TensorProto::INT8);
+  encoded->mutable_struct_type()
+      ->mutable_array()
+      ->mutable_element_type()
+      ->mutable_tensor_type()
+      ->mutable_shape();
+  encoded->set_raw_data(bad);
+  EXPECT_NO_THROW(checker::check_model(model));
+  encoded->set_parameter_ref(bad);
+  expect_invalid("EncodedValueProto.parameter_ref");
+  encoded->clear_parameter_ref();
+  encoded->mutable_struct_type()->set_doc_string(bad);
+  expect_invalid("StructTypeProto.doc_string");
+  model.mutable_graph()->ref_extended_initializer().clear();
+
+  auto *cache = model.mutable_graph()->add_extended_initializer()->mutable_paged_cache();
+  cache->set_name("cache");
+  auto *block = cache->add_blocks();
+  block->mutable_encoded_key()->mutable_affine()->mutable_scale()->set_doc_string(bad);
+  expect_invalid("TensorProto.doc_string");
+  model.mutable_graph()->ref_extended_initializer().clear();
+  model.mutable_graph()->add_persistent_bindings()->set_input_name(bad);
+  expect_invalid("PersistentBindingProto.input_name");
+  model.mutable_graph()->ref_persistent_bindings().clear();
+  model.ref_rewritings()["plan"].add_rewrites()->set_pattern_name(bad);
+  expect_invalid("LocalRewritingProto.pattern_name");
+#endif
+}
+
+TEST(CHECKER, BoundsUtf8TraversalThroughStructCodecs) {
+#ifndef ONNX_NO_EXCEPTIONS
+  ModelProto model;
+  auto *type = model.add_struct_types();
+  for (size_t i = 0; i < 110; ++i)
+    type = type->mutable_decoder()->add_attribute_proto()->mutable_tp()->mutable_struct_type();
+  EXPECT_THROW(checker::check_model(model), checker::ValidationError);
 #endif
 }
 

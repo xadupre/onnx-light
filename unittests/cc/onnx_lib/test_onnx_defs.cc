@@ -823,7 +823,8 @@ TEST(onnx_defs, DocStrings_ContainExpectedContent) {
   EXPECT_NE(strstr(kDoc_Relu_ver6, "max(0, x)"), nullptr);
   EXPECT_NE(strstr(kDoc_Sigmoid_ver6, "sigmoid"), nullptr);
   EXPECT_NE(strstr(kDoc_Tanh_ver6, "hyperbolic tangent"), nullptr);
-  EXPECT_NE(strstr(kDoc_MatMul_ver9, "matmul"), nullptr);
+  EXPECT_NE(strstr(kDoc_MatMul_ver9, "A zero-sized contracting dimension (`K = 0`) produces zeros"),
+            nullptr);
   const OpSchema *einsum_schema = OpSchemaRegistry::Schema("Einsum", 12, ONNX_DOMAIN);
   ASSERT_NE(einsum_schema, nullptr);
   EXPECT_NE(strstr(einsum_schema->doc(), "einsum"), nullptr);

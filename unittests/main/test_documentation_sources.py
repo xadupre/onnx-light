@@ -16,6 +16,20 @@ class TestDocumentationSources(unittest.TestCase):
         self.assertIn("release = onnx_light.__version__", config)
         self.assertIn('today_fmt = "%Y-%m-%d"', config)
 
+    def test_workflow_badges_link_to_matching_runs(self):
+        readme = (self.ROOT / "README.md").read_text(encoding="utf-8")
+        index = (self.ROOT / "docs/index.rst").read_text(encoding="utf-8")
+        for workflow, badge_filter, run_filter in (
+            ("build_release_cpp.yml", "event=release", "event%3Arelease"),
+            ("cq_fuzz.yml", "branch=main", "branch%3Amain"),
+        ):
+            with self.subTest(workflow=workflow):
+                url = f"https://github.com/xadupre/onnx-light/actions/workflows/{workflow}"
+                image = f"{url}/badge.svg?{badge_filter}"
+                target = f"{url}?query={run_filter}"
+                self.assertIn(f"]({image})]({target})", readme)
+                self.assertIn(f".. image:: {image}\n    :target: {target}\n", index)
+
     def test_internal_links_use_relative_paths(self):
         docs = self.ROOT / "docs"
         for source in sorted(docs.rglob("*")):

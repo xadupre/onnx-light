@@ -142,7 +142,8 @@ void SumReduceT(const Tensor &data, const Shape &is_reduced, const Shape &output
 void SumReduce(const Tensor &data, const Shape &is_reduced, const Shape &output_shape_noreduce,
                Tensor &output, int64_t minimum_elements) {
   if (core::runtime::IsHalfPrecision(data.data_type)) {
-    detail::ReduceHalf(data, is_reduced, detail::HalfReduction::Sum, output, minimum_elements);
+    reduction_detail::ReduceHalf(data, is_reduced, reduction_detail::HalfReduction::Sum, output,
+                                 minimum_elements);
   } else if (data.data_type == static_cast<int32_t>(DataType::DOUBLE)) {
     SumReduceT<double>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else if (data.data_type == static_cast<int32_t>(DataType::INT64)) {

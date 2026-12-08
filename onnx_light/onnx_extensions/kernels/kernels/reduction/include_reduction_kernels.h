@@ -134,14 +134,14 @@ public:
   static constexpr bool CanRunInPlace() noexcept { return false; }
 };
 
-namespace detail {
+namespace reduction_detail {
 
 enum class HalfReduction { Sum, L1, Product };
 
 void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, Tensor &output,
                 int64_t minimum_elements);
 
-} // namespace detail
+} // namespace reduction_detail
 
 /// Preserves numeric/BOOL input types for ``ReduceMax`` and ``ReduceMin``.
 class ReduceMinMax : public KernelBase {

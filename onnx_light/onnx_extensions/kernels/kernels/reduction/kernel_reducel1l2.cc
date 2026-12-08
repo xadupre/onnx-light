@@ -110,8 +110,8 @@ void L1L2Reduce(const Tensor &data, const Shape &is_reduced, const Shape &output
 void ReduceNorm(const Tensor &data, const Shape &is_reduced, const Shape &out_shape_noreduce,
                 ReduceL1L2::Mode mode, Tensor &output) {
   if (core::runtime::IsHalfPrecision(data.data_type)) {
-    detail::ReduceHalf(data, is_reduced, detail::HalfReduction::L1, output,
-                       std::numeric_limits<int64_t>::max());
+    reduction_detail::ReduceHalf(data, is_reduced, reduction_detail::HalfReduction::L1, output,
+                                 std::numeric_limits<int64_t>::max());
   } else {
     L1L2Reduce(data, is_reduced, out_shape_noreduce, mode, output);
   }

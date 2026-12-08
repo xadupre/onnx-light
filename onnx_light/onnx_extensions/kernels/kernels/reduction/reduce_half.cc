@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::detail {
+namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::reduction_detail {
 
 void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, Tensor &output,
                 int64_t minimum_elements) {
@@ -79,4 +79,4 @@ void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, T
       "ReduceHalf");
 }
 
-} // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::detail
+} // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::reduction_detail

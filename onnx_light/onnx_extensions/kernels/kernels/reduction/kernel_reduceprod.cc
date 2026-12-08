@@ -109,8 +109,8 @@ void ProdReduce(const Tensor &data, const Shape &is_reduced, const Shape &output
 void ReduceProduct(const Tensor &data, const Shape &is_reduced, const Shape &out_shape_noreduce,
                    Tensor &output) {
   if (core::runtime::IsHalfPrecision(data.data_type)) {
-    detail::ReduceHalf(data, is_reduced, detail::HalfReduction::Product, output,
-                       std::numeric_limits<int64_t>::max());
+    reduction_detail::ReduceHalf(data, is_reduced, reduction_detail::HalfReduction::Product, output,
+                                 std::numeric_limits<int64_t>::max());
   } else if (data.data_type == DataType::INT64) {
     ProdReduce<int64_t>(data, is_reduced, out_shape_noreduce, output);
   } else {

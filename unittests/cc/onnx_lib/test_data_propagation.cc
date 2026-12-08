@@ -742,6 +742,17 @@ agraph (int32[1,2,3,4,5,6] x) => (int32[2] w)
   EXPECT_TRUE(CompareShape(RunDataPropagation(code), expected));
 }
 
+TEST(DataPropagationImplTest, OversizedAxisIsNotTreatedAsZero) {
+  NodeProto node;
+  auto *axis = node.add_attribute();
+  axis->set_name("axis");
+  axis->set_type(AttributeProto::INT);
+  axis->set_i(int64_t{1} << 32);
+  DataValueMap values;
+  LocalDataPropagationContextImpl ctx(node, {}, {}, values);
+  EXPECT_FALSE(axisIsZero(ctx));
+}
+
 TEST(DataPropagationImplTest, SliceTest) {
   const char *code = R"ONNX(
 agraph (int32[1,2,3,4,5,6,7,8] x) => (int32[2] w)

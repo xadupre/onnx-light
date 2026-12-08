@@ -2666,6 +2666,60 @@ TEST(OnnxOptimShapesTensorSplit, UnevenSplitLastChunkSmaller) {
   EXPECT_EQ(ctx.Get("Y3").Shape(), (core::symbolic::SymShape{core::symbolic::SymDim(1)}));
 }
 
+TEST(OnnxOptimShapesTensorSplit, LargeDimensionsAndTruncatedOutputCounts) {
+  using namespace core::symbolic;
+  constexpr auto max_dim = std::numeric_limits<int64_t>::max();
+  for (const auto &[dim, count, first, second] : {
+           std::tuple{max_dim, int64_t{2}, max_dim / 2 + 1, max_dim / 2},
+           std::tuple{max_dim, max_dim, int64_t{1}, int64_t{1}},
+           std::tuple{int64_t{0}, max_dim, int64_t{0}, int64_t{0}},
+           std::tuple{int64_t{10}, int64_t{3}, int64_t{4}, int64_t{4}},
+       }) {
+    SCOPED_TRACE(::testing::Message() << "dim=" << dim << ", num_outputs=" << count);
+    NodeProto node;
+    node.set_op_type("Split");
+    node.add_input("X");
+    node.add_output("Y0");
+    node.add_output("Y1");
+    AddAttribute<int64_t>(node, "num_outputs", count);
+    core::shapes::ShapesContext ctx;
+    ctx.Set("X", SymTensor(nullptr, TensorType::kFloat, SymShape{SymDim(dim)}));
+
+    onnx_shapes::shapes::tensor::ComputeShapeSplit(ctx, node);
+
+    EXPECT_EQ(ctx.Get("Y0").Shape(), (SymShape{SymDim(first)}));
+    EXPECT_EQ(ctx.Get("Y1").Shape(), (SymShape{SymDim(second)}));
+  }
+}
+
+TEST(OnnxOptimShapesTensorSplit, NegativeLastChunkLeavesOnlySplitAxisUnknown) {
+  using namespace core::symbolic;
+  for (const auto &[dim, count] :
+       {std::pair{int64_t{5}, int64_t{4}},
+        std::pair{std::numeric_limits<int64_t>::max(), (int64_t{1} << 62) + 1}}) {
+    SCOPED_TRACE(::testing::Message() << "dim=" << dim << ", num_outputs=" << count);
+    NodeProto node;
+    node.set_op_type("Split");
+    node.add_input("X");
+    node.add_output("Y0");
+    node.add_output("Y1");
+    AddAttribute<int64_t>(node, "axis", -1);
+    AddAttribute<int64_t>(node, "num_outputs", count);
+    core::shapes::ShapesContext ctx;
+    ctx.Set("X", SymTensor(nullptr, TensorType::kFloat, SymShape{SymDim("batch"), SymDim(dim)}));
+
+    onnx_shapes::shapes::tensor::ComputeShapeSplit(ctx, node);
+
+    for (const char *name : {"Y0", "Y1"}) {
+      const SymTensor &out = ctx.Get(name);
+      ASSERT_EQ(out.Shape().Rank(), 2u);
+      EXPECT_EQ(out.Dtype(), TensorType::kFloat);
+      EXPECT_EQ(out.Shape()[0], SymDim("batch"));
+      EXPECT_FALSE(out.Shape()[1].IsInt());
+    }
+  }
+}
+
 TEST(OnnxOptimShapesTensorSplit, NegativeAxisIsResolvedFromRank) {
   NodeProto node;
   node.set_op_type("Split");
@@ -2703,6 +2757,23 @@ TEST(OnnxOptimShapesTensorSplit, VariablePartsViaSplitAttribute) {
 
   EXPECT_EQ(ctx.Get("Y0").Shape(), (core::symbolic::SymShape{core::symbolic::SymDim(2)}));
   EXPECT_EQ(ctx.Get("Y1").Shape(), (core::symbolic::SymShape{core::symbolic::SymDim(4)}));
+}
+
+TEST(OnnxOptimShapesTensorSplit, RejectsInvalidExplicitSizesForSymbolicAxis) {
+  using namespace core::symbolic;
+  for (const auto &sizes : {std::vector<int64_t>{-1, 2},
+                            std::vector<int64_t>{std::numeric_limits<int64_t>::max(), 1}}) {
+    NodeProto node;
+    node.set_op_type("Split");
+    node.add_input("X");
+    node.add_output("Y0");
+    node.add_output("Y1");
+    AddAttribute<std::vector<int64_t>>(node, "split", sizes);
+    core::shapes::ShapesContext ctx;
+    ctx.Set("X", SymTensor(nullptr, TensorType::kFloat, SymShape{SymDim("d")}));
+
+    EXPECT_THROW(onnx_shapes::shapes::tensor::ComputeShapeSplit(ctx, node), std::invalid_argument);
+  }
 }
 
 TEST(OnnxOptimShapesTensorSplit, RejectsAxisOutOfRange) {
@@ -2858,6 +2929,47 @@ TEST(OnnxOptimShapesTensorSplit, PropagatesValueAsShapeViaNumOutputsThreeWayUnev
   EXPECT_EQ(ctx.Get("Y2").ValueAsShape(), (core::symbolic::SymShape{core::symbolic::SymDim(7)}));
 }
 
+TEST(OnnxOptimShapesTensorSplit, PropagatesValueAsShapeAcrossUnnamedAndTruncatedOutputs) {
+  using namespace core::symbolic;
+  NodeProto node;
+  node.set_op_type("Split");
+  node.add_input("X");
+  node.add_output("");
+  node.add_output("Y1");
+  AddAttribute<int64_t>(node, "num_outputs", 3);
+  SymTensor x(nullptr, TensorType::kInt64, SymShape{SymDim(5)});
+  x.SetValueAsShape(SymShape{SymDim(1), SymDim(2), SymDim(3), SymDim(4), SymDim(5)});
+  core::shapes::ShapesContext ctx;
+  ctx.Set("X", std::move(x));
+
+  onnx_shapes::shapes::tensor::ComputeShapeSplit(ctx, node);
+
+  ASSERT_TRUE(ctx.Get("Y1").HasValueAsShape());
+  EXPECT_EQ(ctx.Get("Y1").ValueAsShape(), (SymShape{SymDim(3), SymDim(4)}));
+}
+
+TEST(OnnxOptimShapesTensorSplit, DoesNotSliceMismatchedValueAsShape) {
+  using namespace core::symbolic;
+  NodeProto node;
+  node.set_op_type("Split");
+  node.add_input("X");
+  node.add_output("Y0");
+  node.add_output("Y1");
+  AddAttribute<std::vector<int64_t>>(node, "split", {2, 2});
+  SymTensor x(nullptr, TensorType::kInt64, SymShape{SymDim(4)});
+  x.SetValueAsShape(SymShape{SymDim(1), SymDim(2), SymDim(3)});
+  core::shapes::ShapesContext ctx;
+  ctx.Set("X", std::move(x));
+
+  onnx_shapes::shapes::tensor::ComputeShapeSplit(ctx, node);
+
+  for (const char *name : {"Y0", "Y1"}) {
+    const SymTensor &out = ctx.Get(name);
+    EXPECT_EQ(out.Shape(), (SymShape{SymDim(2)}));
+    EXPECT_FALSE(out.HasValueAsShape());
+  }
+}
+
 TEST(OnnxOptimShapesTensorSplit, DoesNotPropagateValueAsShapeAlongNonZeroAxis) {
   // ``X`` is rank 2 and ``axis != 0``; even when it carries a value-as-shape
   // we do not slice it (the annotation only makes sense along axis 0).
@@ -2934,6 +3046,23 @@ TEST(OnnxOptimShapesTensorSplit, SymbolicAxisDimViaNumOutputsThree) {
   EXPECT_EQ(ctx.Get("Y1").Shape(), (core::symbolic::SymShape{core::symbolic::SymDim("(2+d)//3")}));
   EXPECT_EQ(ctx.Get("Y2").Shape(),
             (core::symbolic::SymShape{core::symbolic::SymDim("d-2*((2+d)//3)")}));
+}
+
+TEST(OnnxOptimShapesTensorSplit, SymbolicAxisDimWithTruncatedOutputCount) {
+  using namespace core::symbolic;
+  NodeProto node;
+  node.set_op_type("Split");
+  node.add_input("X");
+  node.add_output("Y0");
+  node.add_output("Y1");
+  AddAttribute<int64_t>(node, "num_outputs", 3);
+  core::shapes::ShapesContext ctx;
+  ctx.Set("X", SymTensor(nullptr, TensorType::kFloat, SymShape{SymDim("d")}));
+
+  onnx_shapes::shapes::tensor::ComputeShapeSplit(ctx, node);
+
+  EXPECT_EQ(ctx.Get("Y0").Shape(), (SymShape{SymDim("(2+d)//3")}));
+  EXPECT_EQ(ctx.Get("Y1").Shape(), (SymShape{SymDim("(2+d)//3")}));
 }
 
 TEST(OnnxOptimShapesTensorSplit, SymbolicAxisDimViaOutputCountNoNumOutputs) {

@@ -105,25 +105,61 @@ static void check_data_type_ir_version(int32_t data_type, std::string_view name,
 
 static void check_type_ir_version(const TypeProto &type, std::string_view name,
                                   const CheckerContext &ctx) {
-  switch (type.value_case()) {
-  case TypeProto::kTensorType:
-    check_data_type_ir_version(type.tensor_type().elem_type(), name, ctx);
-    break;
-  case TypeProto::kSparseTensorType:
-    check_data_type_ir_version(type.sparse_tensor_type().elem_type(), name, ctx);
-    break;
-  case TypeProto::kSequenceType:
-    check_type_ir_version(type.sequence_type().elem_type(), name, ctx);
-    break;
-  case TypeProto::kOptionalType:
-    check_type_ir_version(type.optional_type().elem_type(), name, ctx);
-    break;
-  case TypeProto::kMapType:
-    check_data_type_ir_version(type.map_type().key_type(), name, ctx);
-    check_type_ir_version(type.map_type().value_type(), name, ctx);
-    break;
-  default:
-    break;
+  const auto check = [&](int32_t data_type) {
+    if (!TensorProto::DataType_IsValid(data_type))
+      fail_check("Data type ", data_type, " used by '", name,
+                 "' is not a valid TensorProto::DataType.");
+    check_data_type_ir_version(data_type, name, ctx);
+  };
+  std::vector<std::pair<const TypeProto *, size_t>> pending{{&type, 0}};
+  std::unordered_set<const StructTypeProto *> visited;
+  while (!pending.empty()) {
+    const auto [root, depth] = pending.back();
+    pending.pop_back();
+    const auto *current = root;
+    for (;;) {
+      switch (current->value_case()) {
+      case TypeProto::kTensorType:
+        if (current->tensor_type().has_elem_type())
+          check(current->tensor_type().elem_type());
+        break;
+      case TypeProto::kSparseTensorType:
+        if (current->sparse_tensor_type().has_elem_type())
+          check(current->sparse_tensor_type().elem_type());
+        break;
+      case TypeProto::kSequenceType:
+        current = &current->sequence_type().elem_type();
+        continue;
+      case TypeProto::kOptionalType:
+        current = &current->optional_type().elem_type();
+        continue;
+      case TypeProto::kMapType:
+        if (current->map_type().key_type() != TypeProto_Map{}.key_type())
+          check(current->map_type().key_type());
+        current = &current->map_type().value_type();
+        continue;
+      case TypeProto::kStructType: {
+        if (depth >= kMaxStructTypeDepth)
+          fail_check("Struct type nesting depth exceeds the checker limit.");
+        const auto *structure = &current->struct_type();
+        if (structure->has_type_ref())
+          structure = ctx.get_struct_type_catalogue().Find(structure->type_ref());
+        if (structure != nullptr && visited.insert(structure).second) {
+          if (structure->has_array() && structure->array().has_element_type())
+            pending.emplace_back(&structure->array().element_type(), depth + 1);
+          if (structure->has_structure()) {
+            for (const auto &field : structure->structure().field())
+              if (field.has_type())
+                pending.emplace_back(&field.type(), depth + 1);
+          }
+        }
+        break;
+      }
+      default:
+        break;
+      }
+      break;
+    }
   }
 }
 
@@ -139,11 +175,9 @@ void check_value_info(const ValueInfoProto &value_info, const CheckerContext &ct
   case TypeProto::kTensorType: {
     const auto &type = value_info.type().tensor_type();
     enforce_has_field(type, elem_type);
+    if (type.elem_type() == TensorProto::UNDEFINED)
+      fail_check("Field 'elem_type' of 'tensor_type' must not be UNDEFINED.");
     enforce_has_field(type, shape);
-    if (type.elem_type() < 0)
-      fail_check("elem_type=", type.elem_type(), " cannot be negative");
-    if (type.elem_type() > 2048)
-      fail_check("elem_type=", type.elem_type(), " cannot be above 2048");
   } break;
   case TypeProto::kOptionalType: {
     const auto &type = value_info.type().optional_type();
@@ -155,12 +189,17 @@ void check_value_info(const ValueInfoProto &value_info, const CheckerContext &ct
   } break;
   case TypeProto::kMapType: {
     const auto &type = value_info.type().map_type();
-    enforce_has_field(type, key_type);
+    if (type.key_type() == TypeProto_Map{}.key_type())
+      fail_check("Field 'key_type' of 'map_type' is required but missing.");
+    if (type.key_type() == TensorProto::UNDEFINED)
+      fail_check("Field 'key_type' of 'map_type' must not be UNDEFINED.");
     enforce_has_field(type, value_type);
   } break;
   case TypeProto::kSparseTensorType: {
     const auto &type = value_info.type().sparse_tensor_type();
     enforce_has_field(type, elem_type);
+    if (type.elem_type() == TensorProto::UNDEFINED)
+      fail_check("Field 'elem_type' of 'sparse_tensor_type' must not be UNDEFINED.");
     enforce_has_field(type, shape);
   } break;
 
@@ -1756,7 +1795,330 @@ static void check_quantization_parameter_references(const ModelProto &model,
     graph(model.graph(), true, false, ctx.get_opset_imports());
 }
 
+namespace {
+
+bool is_valid_utf8(std::string_view value) {
+  size_t pos = 0;
+  while (pos < value.size()) {
+    const auto lead = static_cast<unsigned char>(value[pos++]);
+    if (lead <= 0x7F)
+      continue;
+    if (lead < 0xC2 || lead > 0xF4)
+      return false;
+
+    const size_t remaining = lead < 0xE0 ? 1 : (lead < 0xF0 ? 2 : 3);
+    if (value.size() - pos < remaining)
+      return false;
+    const auto first = static_cast<unsigned char>(value[pos]);
+    // Exclude overlong encodings, surrogate code points and values beyond U+10FFFF.
+    if ((lead == 0xE0 && first < 0xA0) || (lead == 0xED && first >= 0xA0) ||
+        (lead == 0xF0 && first < 0x90) || (lead == 0xF4 && first > 0x8F))
+      return false;
+    for (size_t end = pos + remaining; pos < end; ++pos) {
+      if ((static_cast<unsigned char>(value[pos]) & 0xC0) != 0x80)
+        return false;
+    }
+  }
+  return true;
+}
+
+void check_utf8(std::string_view value, std::string_view message, std::string_view field) {
+  if (!is_valid_utf8(value))
+    fail_check("Field '", message, ".", field, "' contains invalid UTF-8.");
+}
+
+template <typename Entries>
+void check_utf8_entries(const Entries &entries, std::string_view message) {
+  for (const auto &entry : entries) {
+    check_utf8(entry.key().sv(), message, "key");
+    check_utf8(entry.value().sv(), message, "value");
+  }
+}
+
+void check_utf8_tensor(const TensorProto &tensor) {
+  check_utf8(tensor.name().sv(), "TensorProto", "name");
+  check_utf8(tensor.doc_string().sv(), "TensorProto", "doc_string");
+  check_utf8_entries(tensor.external_data(), "TensorProto.external_data");
+  check_utf8_entries(tensor.metadata_props(), "TensorProto.metadata_props");
+}
+
+void check_utf8_sparse_tensor(const SparseTensorProto &tensor) {
+  check_utf8_tensor(tensor.values());
+  check_utf8_tensor(tensor.indices());
+}
+
+void check_utf8_shape(const TensorShapeProto &shape) {
+  for (const auto &dim : shape.dim()) {
+    check_utf8(dim.dim_param().sv(), "TensorShapeProto.Dimension", "dim_param");
+    check_utf8(dim.denotation().sv(), "TensorShapeProto.Dimension", "denotation");
+  }
+}
+
+constexpr size_t kMaxUtf8Depth = 100;
+
+void check_utf8_depth(size_t depth) {
+  if (depth > kMaxUtf8Depth)
+    fail_check("Model nesting depth exceeds the checker limit (", kMaxUtf8Depth, ").");
+}
+
+void check_utf8_struct(const StructTypeProto &type, size_t depth);
+void check_utf8_function(const FunctionProto &fn, size_t depth);
+
+void check_utf8_type(const TypeProto &type, size_t depth) {
+  for (const auto *current = &type;;) {
+    check_utf8_depth(depth++);
+    check_utf8(current->denotation().sv(), "TypeProto", "denotation");
+    switch (current->value_case()) {
+    case TypeProto::kTensorType:
+      return check_utf8_shape(current->tensor_type().shape());
+    case TypeProto::kSparseTensorType:
+      return check_utf8_shape(current->sparse_tensor_type().shape());
+    case TypeProto::kSequenceType:
+      current = &current->sequence_type().elem_type();
+      break;
+    case TypeProto::kOptionalType:
+      current = &current->optional_type().elem_type();
+      break;
+    case TypeProto::kMapType:
+      current = &current->map_type().value_type();
+      break;
+    case TypeProto::kOpaqueType:
+      check_utf8(current->opaque_type().domain().sv(), "TypeProto.Opaque", "domain");
+      check_utf8(current->opaque_type().name().sv(), "TypeProto.Opaque", "name");
+      return;
+    case TypeProto::kStructType:
+      return check_utf8_struct(current->struct_type(), depth);
+    default:
+      return;
+    }
+  }
+}
+
+void check_utf8_value_info(const ValueInfoProto &value_info, size_t depth) {
+  check_utf8(value_info.name().sv(), "ValueInfoProto", "name");
+  check_utf8(value_info.doc_string().sv(), "ValueInfoProto", "doc_string");
+  if (value_info.has_type())
+    check_utf8_type(value_info.type(), depth + 1);
+  check_utf8_entries(value_info.metadata_props(), "ValueInfoProto.metadata_props");
+}
+
+void check_utf8_struct(const StructTypeProto &type, size_t depth) {
+  check_utf8_depth(depth);
+  check_utf8(type.name().sv(), "StructTypeProto", "name");
+  check_utf8(type.doc_string().sv(), "StructTypeProto", "doc_string");
+  check_utf8_entries(type.metadata_props(), "StructTypeProto.metadata_props");
+  if (type.has_array() && type.array().has_element_type())
+    check_utf8_type(type.array().element_type(), depth + 1);
+  if (type.has_structure()) {
+    for (const auto &field : type.structure().field()) {
+      check_utf8(field.name().sv(), "StructTypeProto.Structure.Field", "name");
+      check_utf8(field.doc_string().sv(), "StructTypeProto.Structure.Field", "doc_string");
+      if (field.has_type())
+        check_utf8_type(field.type(), depth + 1);
+      if (field.has_constant())
+        check_utf8_tensor(field.constant());
+    }
+  }
+  if (type.has_bit_packing())
+    for (const auto &component : type.bit_packing().component())
+      check_utf8(component.name().sv(), "StructTypeProto.BitPacking.Component", "name");
+  if (type.has_decoder())
+    check_utf8_function(type.decoder(), depth + 1);
+  if (type.has_encoder())
+    check_utf8_function(type.encoder(), depth + 1);
+}
+
+void check_utf8_encoded(const EncodedValueProto &value, size_t depth) {
+  check_utf8_depth(depth);
+  check_utf8(value.name().sv(), "EncodedValueProto", "name");
+  check_utf8(value.doc_string().sv(), "EncodedValueProto", "doc_string");
+  check_utf8(value.parameter_ref().sv(), "EncodedValueProto", "parameter_ref");
+  check_utf8_entries(value.external_data(), "EncodedValueProto.external_data");
+  if (value.has_logical_type())
+    check_utf8_type(value.logical_type(), depth + 1);
+  if (value.has_struct_type())
+    check_utf8_struct(value.struct_type(), depth + 1);
+  if (value.has_affine()) {
+    if (value.affine().has_scale())
+      check_utf8_tensor(value.affine().scale());
+    if (value.affine().has_zero_point())
+      check_utf8_tensor(value.affine().zero_point());
+  }
+}
+
+void check_utf8_graph(const GraphProto &graph, size_t depth = 1);
+
+void check_utf8_attribute(const AttributeProto &attr, size_t graph_depth) {
+  check_utf8(attr.name().sv(), "AttributeProto", "name");
+  check_utf8(attr.ref_attr_name().sv(), "AttributeProto", "ref_attr_name");
+  check_utf8(attr.doc_string().sv(), "AttributeProto", "doc_string");
+  // AttributeProto.s/strings and tensor payloads are protobuf bytes, not string fields.
+  if (attr.has_t())
+    check_utf8_tensor(attr.t());
+  for (const auto &tensor : attr.tensors())
+    check_utf8_tensor(tensor);
+  if (attr.has_sparse_tensor())
+    check_utf8_sparse_tensor(attr.sparse_tensor());
+  for (const auto &tensor : attr.sparse_tensors())
+    check_utf8_sparse_tensor(tensor);
+  if (attr.has_g())
+    check_utf8_graph(attr.g(), graph_depth + 1);
+  for (const auto &graph : attr.graphs())
+    check_utf8_graph(graph, graph_depth + 1);
+  if (attr.has_tp())
+    check_utf8_type(attr.tp(), graph_depth + 1);
+  for (const auto &type : attr.type_protos())
+    check_utf8_type(type, graph_depth + 1);
+}
+
+void check_utf8_node(const NodeProto &node, size_t graph_depth) {
+  for (const auto &input : node.input())
+    check_utf8(input.sv(), "NodeProto", "input");
+  for (const auto &output : node.output())
+    check_utf8(output.sv(), "NodeProto", "output");
+  check_utf8(node.name().sv(), "NodeProto", "name");
+  check_utf8(node.op_type().sv(), "NodeProto", "op_type");
+  check_utf8(node.domain().sv(), "NodeProto", "domain");
+  check_utf8(node.overload().sv(), "NodeProto", "overload");
+  check_utf8(node.doc_string().sv(), "NodeProto", "doc_string");
+  for (const auto &attr : node.attribute())
+    check_utf8_attribute(attr, graph_depth);
+  check_utf8_entries(node.metadata_props(), "NodeProto.metadata_props");
+  for (const auto &config : node.device_configurations()) {
+    check_utf8(config.configuration_id().sv(), "NodeDeviceConfigurationProto", "configuration_id");
+    for (const auto &spec : config.sharding_spec()) {
+      check_utf8(spec.tensor_name().sv(), "ShardingSpecProto", "tensor_name");
+      for (const auto &dim : spec.sharded_dim())
+        for (const auto &simple : dim.simple_sharding())
+          check_utf8(simple.dim_param().sv(), "SimpleShardedDimProto", "dim_param");
+    }
+  }
+}
+
+void check_utf8_graph(const GraphProto &graph, size_t depth) {
+  // Directly constructed models need not go through either bounded parser.
+  check_utf8_depth(depth);
+  check_utf8(graph.name().sv(), "GraphProto", "name");
+  check_utf8(graph.doc_string().sv(), "GraphProto", "doc_string");
+  for (const auto &node : graph.node())
+    check_utf8_node(node, depth);
+  for (const auto &tensor : graph.initializer())
+    check_utf8_tensor(tensor);
+  for (const auto &tensor : graph.sparse_initializer())
+    check_utf8_sparse_tensor(tensor);
+  for (const auto &initializer : graph.extended_initializer()) {
+    if (initializer.has_encoded_value())
+      check_utf8_encoded(initializer.encoded_value(), depth + 1);
+    if (initializer.has_paged_cache()) {
+      const auto &cache = initializer.paged_cache();
+      check_utf8(cache.name().sv(), "PagedCacheProto", "name");
+      check_utf8(cache.doc_string().sv(), "PagedCacheProto", "doc_string");
+      for (const auto &block : cache.blocks()) {
+        if (block.has_key())
+          check_utf8_tensor(block.key());
+        if (block.has_value())
+          check_utf8_tensor(block.value());
+        if (block.has_encoded_key())
+          check_utf8_encoded(block.encoded_key(), depth + 1);
+        if (block.has_encoded_value())
+          check_utf8_encoded(block.encoded_value(), depth + 1);
+      }
+    }
+  }
+  for (const auto &input : graph.input())
+    check_utf8_value_info(input, depth);
+  for (const auto &output : graph.output())
+    check_utf8_value_info(output, depth);
+  for (const auto &value_info : graph.value_info())
+    check_utf8_value_info(value_info, depth);
+  for (const auto &annotation : graph.quantization_annotation()) {
+    check_utf8(annotation.tensor_name().sv(), "TensorAnnotation", "tensor_name");
+    check_utf8_entries(annotation.quant_parameter_tensor_names(),
+                       "TensorAnnotation.quant_parameter_tensor_names");
+  }
+  for (const auto &binding : graph.persistent_bindings()) {
+    check_utf8(binding.input_name().sv(), "PersistentBindingProto", "input_name");
+    check_utf8(binding.output_name().sv(), "PersistentBindingProto", "output_name");
+  }
+  check_utf8_entries(graph.metadata_props(), "GraphProto.metadata_props");
+}
+
+void check_utf8_function(const FunctionProto &fn, size_t depth) {
+  check_utf8_depth(depth);
+  check_utf8(fn.name().sv(), "FunctionProto", "name");
+  check_utf8(fn.domain().sv(), "FunctionProto", "domain");
+  check_utf8(fn.overload().sv(), "FunctionProto", "overload");
+  check_utf8(fn.doc_string().sv(), "FunctionProto", "doc_string");
+  for (const auto &input : fn.input())
+    check_utf8(input.sv(), "FunctionProto", "input");
+  for (const auto &output : fn.output())
+    check_utf8(output.sv(), "FunctionProto", "output");
+  for (const auto &attr : fn.attribute())
+    check_utf8(attr.sv(), "FunctionProto", "attribute");
+  for (const auto &attr : fn.attribute_proto())
+    check_utf8_attribute(attr, depth);
+  for (const auto &node : fn.node())
+    check_utf8_node(node, depth);
+  for (const auto &opset : fn.opset_import())
+    check_utf8(opset.domain().sv(), "FunctionProto.opset_import", "domain");
+  for (const auto &value_info : fn.value_info())
+    check_utf8_value_info(value_info, depth);
+  check_utf8_entries(fn.metadata_props(), "FunctionProto.metadata_props");
+}
+
+void check_utf8_strings(const ModelProto &model) {
+  check_utf8(model.producer_name().sv(), "ModelProto", "producer_name");
+  check_utf8(model.producer_version().sv(), "ModelProto", "producer_version");
+  check_utf8(model.domain().sv(), "ModelProto", "domain");
+  check_utf8(model.doc_string().sv(), "ModelProto", "doc_string");
+  for (const auto &opset : model.opset_import())
+    check_utf8(opset.domain().sv(), "ModelProto.opset_import", "domain");
+  check_utf8_entries(model.metadata_props(), "ModelProto.metadata_props");
+  if (model.has_graph())
+    check_utf8_graph(model.graph());
+  for (const auto &fn : model.functions())
+    check_utf8_function(fn, 1);
+  for (const auto &type : model.struct_types())
+    check_utf8_struct(type, 1);
+  for (const auto &entry : model.rewritings()) {
+    check_utf8(entry.first, "ModelProto.rewritings", "key");
+    const auto &plan = entry.second;
+    check_utf8_entries(plan.metadata_props(), "RewritingProto.metadata_props");
+    for (const auto &opset : plan.required_opset_imports())
+      check_utf8(opset.domain().sv(), "RewritingProto.required_opset_imports", "domain");
+    for (const auto &id : plan.replaced_function_ids())
+      check_utf8(id.sv(), "RewritingProto", "replaced_function_ids");
+    for (const auto &fn : plan.added_functions())
+      check_utf8_function(fn, 1);
+    for (const auto &move : plan.moved_nodes()) {
+      check_utf8(move.function_id().sv(), "MoveNodeProto", "function_id");
+      for (const auto &part : move.graph_path())
+        check_utf8(part.sv(), "MoveNodeProto", "graph_path");
+    }
+    for (const auto &rewrite : plan.rewrites()) {
+      check_utf8(rewrite.pattern_name().sv(), "LocalRewritingProto", "pattern_name");
+      for (const auto &part : rewrite.graph_path())
+        check_utf8(part.sv(), "LocalRewritingProto", "graph_path");
+      check_utf8_entries(rewrite.metadata_props(), "LocalRewritingProto.metadata_props");
+      for (const auto &node : rewrite.added_nodes())
+        check_utf8_node(node, 1);
+      for (const auto &node : rewrite.initializer_calls())
+        check_utf8_node(node, 1);
+      for (const auto &tensor : rewrite.added_initializers())
+        check_utf8_tensor(tensor);
+    }
+  }
+  for (const auto &config : model.configuration()) {
+    check_utf8(config.name().sv(), "DeviceConfigurationProto", "name");
+    for (const auto &device : config.device())
+      check_utf8(device.sv(), "DeviceConfigurationProto", "device");
+  }
+}
+
+} // namespace
+
 static void check_model(const ModelProto &model, CheckerContext &ctx) {
+  check_utf8_strings(model);
   if (!model.ir_version()) {
     fail_check_with_code(error_code::kIrVersionMissing,
                          "The model does not have an ir_version set properly.");

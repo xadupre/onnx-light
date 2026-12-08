@@ -634,7 +634,7 @@ private:
 
   Common::Status Parse(OpsetIdList &opsets);
 
-  bool NextIsType();
+  bool NextIsType(bool allow_undefined_name = false);
 
   bool NextIsIdentifier();
 

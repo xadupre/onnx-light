@@ -3385,9 +3385,9 @@ TEST(onnx_shape_inference, SplitNumOutputsFarAboveOutputCount) {
   ModelProto model;
   const auto status = OnnxParser::Parse(model, R"ONNX(
     <ir_version: 8, opset_import: [ "" : 18 ]>
-    split_graph (float[5] x) => (y, z)
+    split_graph (float[2, 5] x) => (y, z)
     {
-      y, z = Split <num_outputs = 1099511627776> (x)
+      y, z = Split <axis = 1, num_outputs = 1099511627776> (x)
     }
   )ONNX");
   ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
@@ -3395,8 +3395,140 @@ TEST(onnx_shape_inference, SplitNumOutputsFarAboveOutputCount) {
                                                ShapeInferenceOptions(false, 1, false)));
   for (int i = 0; i < 2; ++i) {
     const auto &shape = model.graph().output(i).type().tensor_type().shape();
-    ASSERT_EQ(shape.dim_size(), 1);
-    EXPECT_EQ(shape.dim(0).dim_value(), 1);
+    ASSERT_EQ(shape.dim_size(), 2);
+    EXPECT_EQ(shape.dim(0).dim_value(), 2);
+    EXPECT_FALSE(shape.dim(1).has_dim_value());
+  }
+}
+
+TEST(onnx_shape_inference, OversizedAxisIsRejectedBeforeNarrowing) {
+  RegisterAllOnnxOperatorSchemas();
+  for (const auto &[op, version] :
+       std::initializer_list<std::pair<const char *, int>>{{"Concat", 4},
+                                                           {"Concat", 13},
+                                                           {"Flatten", 1},
+                                                           {"Flatten", 25},
+                                                           {"LogSoftmax", 11},
+                                                           {"Softmax", 13},
+                                                           {"Split", 11},
+                                                           {"Split", 18},
+                                                           {"SplitToSequence", 11}}) {
+    for (const int64_t axis : {int64_t{1} << 32, -(int64_t{1} << 32)}) {
+      if (std::string_view(op) == "Concat" && version == 4 && axis < 0) {
+        continue; // Concat-4 skips inference for negative axes.
+      }
+      SCOPED_TRACE(::testing::Message() << op << "-" << version << ", axis=" << axis);
+      ModelProto model;
+      model.add_opset_import()->set_version(version);
+      auto *graph = model.mutable_graph();
+      auto *input = graph->add_input();
+      input->set_name("x");
+      auto *type = input->mutable_type()->mutable_tensor_type();
+      type->set_elem_type(TensorProto::FLOAT);
+      type->mutable_shape()->add_dim()->set_dim_value(2);
+      auto *node = graph->add_node();
+      node->set_op_type(op);
+      node->add_input("x");
+      node->add_output("y");
+      AddAttribute<int64_t>(*node, "axis", axis);
+      if (std::string_view(op) == "Split" && version == 18) {
+        AddAttribute<int64_t>(*node, "num_outputs", 1);
+      }
+      graph->add_output()->set_name("y");
+      EXPECT_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                                ShapeInferenceOptions(false, 1, false)),
+                   InferenceError);
+    }
+  }
+}
+
+TEST(onnx_shape_inference, SplitUsesInt64Dimensions) {
+  RegisterAllOnnxOperatorSchemas();
+  for (const int version : {2, 11, 13, 18}) {
+    SCOPED_TRACE(version);
+    ModelProto model;
+    const auto status = OnnxParser::Parse(model, R"ONNX(
+      <ir_version: 8, opset_import: [ "" : 18 ]>
+      split_graph (float[2, 1099511627776] x) => (y, z)
+      {
+        y, z = Split <axis = -1> (x)
+      }
+    )ONNX");
+    ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+    model.mutable_opset_import(0)->set_version(version);
+    if (version == 18) {
+      AddAttribute<int64_t>(*model.mutable_graph()->mutable_node(0), "num_outputs", 2);
+    }
+    ASSERT_NO_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                                 ShapeInferenceOptions(false, 1, false)));
+    for (const auto &output : model.ref_graph().ref_output()) {
+      const auto &shape = output.type().tensor_type().shape();
+      ASSERT_EQ(shape.dim_size(), 2);
+      EXPECT_EQ(shape.dim(0).dim_value(), 2);
+      EXPECT_EQ(shape.dim(1).dim_value(), int64_t{1} << 39);
+    }
+  }
+}
+
+TEST(onnx_shape_inference, SplitRejectsLengthsWhoseSumExceedsInt64) {
+  RegisterAllOnnxOperatorSchemas();
+  ModelProto model;
+  const auto status = OnnxParser::Parse(model, R"ONNX(
+    <ir_version: 8, opset_import: [ "" : 18 ]>
+    split_graph (float[10] x) => (a, b)
+    {
+      lengths = Constant <value = int64[2] {9223372036854775807, 11}> ()
+      a, b = Split (x, lengths)
+    }
+  )ONNX");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  EXPECT_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                            ShapeInferenceOptions(false, 1, false)),
+               InferenceError);
+}
+
+TEST(onnx_shape_inference, Split18RetainsOtherDimensionsWhenChunkingIsUnknown) {
+  RegisterAllOnnxOperatorSchemas();
+  for (const auto &[dim, count, expected_first, expected_last] :
+       std::initializer_list<std::tuple<int64_t, int64_t, int64_t, int64_t>>{
+           {4, 3, 2, 0},
+           {5, 4, -1, -1},
+           {std::numeric_limits<int64_t>::max(), (int64_t{1} << 62) + 1, -1, -1},
+           {0, std::numeric_limits<int64_t>::max(), 0, 0},
+           {-1, 3, -1, -1}}) {
+    SCOPED_TRACE(::testing::Message() << "dimension=" << dim << ", num_outputs=" << count);
+    ModelProto model;
+    const auto status = OnnxParser::Parse(model, R"ONNX(
+      <ir_version: 8, opset_import: [ "" : 18 ]>
+      split_graph (float[2, n, 7] x) => (a, b, c)
+      {
+        a, b, c = Split <axis = 1> (x)
+      }
+    )ONNX");
+    ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+    auto *graph = model.mutable_graph();
+    AddAttribute<int64_t>(*graph->mutable_node(0), "num_outputs", count);
+    if (dim >= 0) {
+      graph->mutable_input(0)
+          ->mutable_type()
+          ->mutable_tensor_type()
+          ->mutable_shape()
+          ->mutable_dim(1)
+          ->set_dim_value(dim);
+    }
+    ASSERT_NO_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                                 ShapeInferenceOptions(false, 1, false)));
+    for (int i = 0; i < graph->output_size(); ++i) {
+      const auto &shape = graph->output(i).type().tensor_type().shape();
+      ASSERT_EQ(shape.dim_size(), 3);
+      EXPECT_EQ(shape.dim(0).dim_value(), 2);
+      EXPECT_EQ(shape.dim(2).dim_value(), 7);
+      const int64_t expected = i == 2 ? expected_last : expected_first;
+      EXPECT_EQ(shape.dim(1).has_dim_value(), expected >= 0);
+      if (expected >= 0) {
+        EXPECT_EQ(shape.dim(1).dim_value(), expected);
+      }
+    }
   }
 }
 

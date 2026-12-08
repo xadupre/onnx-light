@@ -146,6 +146,19 @@ int main(int argc, char *argv[]) {
   try {
     // version_converter seeds: a handful of single-op models that
     // exercise the per-opset converter dispatch.
+    write_file(vc_dir, "average_pool_10.onnx",
+               text_to_serialized_model("<ir_version: 5, opset_import: [\"\" : 10]>\n"
+                                        "g (float[1, 1, 5, 5] X) => (float[1, 1, 2, 2] Y)\n"
+                                        "{ Y = AveragePool<kernel_shape=[2, 2], strides=[2, 2], "
+                                        "ceil_mode=0>(X) }"));
+    write_file(vc_dir, "depth_to_space_11.onnx",
+               text_to_serialized_model("<ir_version: 6, opset_import: [\"\" : 11]>\n"
+                                        "g (float[1, 8, 2, 2] X) => (float[1, 2, 4, 4] Y)\n"
+                                        "{ Y = DepthToSpace<blocksize=2, mode=\"DCR\">(X) }"));
+    write_file(vc_dir, "reshape_4_legacy_ir.onnx",
+               text_to_serialized_model("<ir_version: 3, opset_import: [\"\" : 4]>\n"
+                                        "g (float[2, 3] X) => (float[3, 2] Y)\n"
+                                        "{ Y = Reshape<shape=[3, -1]>(X) }"));
     write_file(vc_dir, "softmax_12.onnx",
                text_to_serialized_model("<\n"
                                         "  ir_version: 7,\n"

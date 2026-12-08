@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <vector>
@@ -102,8 +103,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       // ConvertError and friends are expected on malformed inputs.
       continue;
     }
-    if (valid)
+    if (valid) {
+      if (default_opset_version(converted) != target_version)
+        std::abort();
       ONNX_LIGHT_NAMESPACE::checker::check_model(converted, /*full_check=*/true);
+    }
   }
   return 0;
 }

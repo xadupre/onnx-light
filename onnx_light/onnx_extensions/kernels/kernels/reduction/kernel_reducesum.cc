@@ -4,6 +4,7 @@
 
 #include "onnx_extensions/kernels/kernels/reduction/include_reduction_kernels.h"
 
+#include "onnx_core/runtime/kernels/float16_promote.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/kernels/parallel_for.h"
 #include "onnx_core/runtime/runtime_context.h"
@@ -23,9 +24,10 @@ namespace {
 
 constexpr uint32_t kTuningAbi = 1;
 constexpr int64_t kPortableParallelMinimum = core::runtime::kParallelForGrainSize;
-constexpr std::array<int32_t, 4> kSupportedTypes = {
-    static_cast<int32_t>(DataType::FLOAT), static_cast<int32_t>(DataType::DOUBLE),
-    static_cast<int32_t>(DataType::INT64), static_cast<int32_t>(DataType::UINT32)};
+constexpr std::array<int32_t, 6> kSupportedTypes = {
+    static_cast<int32_t>(DataType::FLOAT),   static_cast<int32_t>(DataType::DOUBLE),
+    static_cast<int32_t>(DataType::INT64),   static_cast<int32_t>(DataType::UINT32),
+    static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)};
 
 // Resolves a possibly-negative axis (ONNX semantics: ``axis`` in
 // ``[-rank, rank - 1]``) to a non-negative axis. Throws on out-of-range.
@@ -73,7 +75,9 @@ void SumReduceT(const Tensor &data, const Shape &is_reduced, const Shape &output
   const Shape out_strides = RowMajorStrides(output_shape_noreduce);
 
   // Zero-initialize the output bytes so we can accumulate into it.
-  std::memset(output.mutable_bytes(), 0, output.size_bytes());
+  if (output.size_bytes() != 0) {
+    std::memset(output.mutable_bytes(), 0, output.size_bytes());
+  }
 
   const T *px = reinterpret_cast<const T *>(data.bytes());
   T *py = reinterpret_cast<T *>(output.mutable_bytes());
@@ -137,7 +141,10 @@ void SumReduceT(const Tensor &data, const Shape &is_reduced, const Shape &output
 
 void SumReduce(const Tensor &data, const Shape &is_reduced, const Shape &output_shape_noreduce,
                Tensor &output, int64_t minimum_elements) {
-  if (data.data_type == static_cast<int32_t>(DataType::DOUBLE)) {
+  if (core::runtime::IsHalfPrecision(data.data_type)) {
+    reduction_detail::ReduceHalf(data, is_reduced, reduction_detail::HalfReduction::Sum, output,
+                                 minimum_elements);
+  } else if (data.data_type == static_cast<int32_t>(DataType::DOUBLE)) {
     SumReduceT<double>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else if (data.data_type == static_cast<int32_t>(DataType::INT64)) {
     SumReduceT<int64_t>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
@@ -149,19 +156,10 @@ void SumReduce(const Tensor &data, const Shape &is_reduced, const Shape &output_
 }
 
 void ValidateReduceSumType(const Tensor &t, const char *name) {
-  EXT_ENFORCE_INVALID(t.data_type == static_cast<int32_t>(DataType::FLOAT) ||
-                          t.data_type == static_cast<int32_t>(DataType::DOUBLE) ||
-                          t.data_type == static_cast<int32_t>(DataType::INT64) ||
-                          t.data_type == static_cast<int32_t>(DataType::UINT32),
+  EXT_ENFORCE_INVALID(std::find(kSupportedTypes.begin(), kSupportedTypes.end(), t.data_type) !=
+                          kSupportedTypes.end(),
                       "kernel::ReduceSum: ", name,
-                      " must be a FLOAT, DOUBLE, INT64 or UINT32 tensor.");
-}
-
-size_t ReduceSumElementSize(const Tensor &data) {
-  return data.data_type == static_cast<int32_t>(DataType::FLOAT) ||
-                 data.data_type == static_cast<int32_t>(DataType::UINT32)
-             ? sizeof(uint32_t)
-             : sizeof(uint64_t);
+                      " must be a FLOAT, FLOAT16, BFLOAT16, DOUBLE, INT64 or UINT32 tensor.");
 }
 
 } // namespace
@@ -179,7 +177,7 @@ Tensor ReduceSum::operator()(const Tensor &data, bool keepdims, bool noop_with_e
                              RuntimeContext *rt) const {
   ValidateReduceSumType(data, "data");
   const int64_t rank = static_cast<int64_t>(data.shape.size());
-  const size_t elem_size = ReduceSumElementSize(data);
+  const size_t elem_size = ElementSize(data.data_type);
 
   Shape is_reduced;
   is_reduced.assign(static_cast<size_t>(rank), 0);
@@ -208,7 +206,7 @@ void ReduceSum::operator()(const Tensor &data, bool keepdims, bool noop_with_emp
   ValidateReduceSumType(data, "data");
   EXT_ENFORCE_INVALID(output.data_type == data.data_type,
                       "kernel::ReduceSum: output type must match data type.");
-  const size_t elem_size = ReduceSumElementSize(data);
+  const size_t elem_size = ElementSize(data.data_type);
   const int64_t rank = static_cast<int64_t>(data.shape.size());
 
   Shape is_reduced;
@@ -225,7 +223,11 @@ void ReduceSum::operator()(const Tensor &data, bool keepdims, bool noop_with_emp
                       "kernel::ReduceSum preallocated output buffer has unexpected size in bytes.");
 
   if (noop_with_empty_axes) {
-    std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    EXT_ENFORCE_INVALID(data.size_bytes() == output.size_bytes(),
+                        "kernel::ReduceSum: input buffer size mismatch.");
+    if (data.size_bytes() != 0) {
+      std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    }
     return;
   }
 
@@ -239,7 +241,7 @@ Tensor ReduceSum::operator()(const Tensor &data, const Tensor &axes, bool keepdi
   EXT_ENFORCE_INVALID(axes.data_type == static_cast<int32_t>(DataType::INT64),
                       "kernel::ReduceSum: axes must be an INT64 tensor.");
   const int64_t rank = static_cast<int64_t>(data.shape.size());
-  const size_t elem_size = ReduceSumElementSize(data);
+  const size_t elem_size = ElementSize(data.data_type);
 
   Shape is_reduced;
   is_reduced.assign(static_cast<size_t>(rank), 0);
@@ -276,7 +278,7 @@ void ReduceSum::operator()(const Tensor &data, const Tensor &axes, bool keepdims
   EXT_ENFORCE_INVALID(axes.data_type == static_cast<int32_t>(DataType::INT64),
                       "kernel::ReduceSum: axes must be an INT64 tensor.");
   const int64_t rank = static_cast<int64_t>(data.shape.size());
-  const size_t elem_size = ReduceSumElementSize(data);
+  const size_t elem_size = ElementSize(data.data_type);
 
   Shape is_reduced;
   is_reduced.assign(static_cast<size_t>(rank), 0);
@@ -301,7 +303,11 @@ void ReduceSum::operator()(const Tensor &data, const Tensor &axes, bool keepdims
                       "kernel::ReduceSum preallocated output buffer has unexpected size in bytes.");
 
   if (naxes == 0 && noop_with_empty_axes) {
-    std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    EXT_ENFORCE_INVALID(data.size_bytes() == output.size_bytes(),
+                        "kernel::ReduceSum: input buffer size mismatch.");
+    if (data.size_bytes() != 0) {
+      std::memcpy(output.mutable_bytes(), data.bytes(), data.size_bytes());
+    }
     return;
   }
 

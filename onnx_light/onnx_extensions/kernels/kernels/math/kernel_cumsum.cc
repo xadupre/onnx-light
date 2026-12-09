@@ -4,6 +4,8 @@
 
 #include "onnx_extensions/kernels/kernels/math/include_math_kernels.h"
 
+#include "onnx_core/runtime/kernels/cast_helper.h"
+#include "onnx_core/runtime/kernels/float16_promote.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include <cstdint>
@@ -157,6 +159,48 @@ struct ProdOp {
   template <typename T> static T Identity() { return static_cast<T>(1); }
 };
 
+void ValidateHalfCumProdInput(const Tensor &x) {
+  const auto count = x.shape.product(0, x.shape.size(), kCumProdName);
+  EXT_ENFORCE_INVALID(x.size_bytes() % sizeof(uint16_t) == 0 &&
+                          x.size_bytes() / sizeof(uint16_t) == static_cast<uint64_t>(count),
+                      kCumProdName, ": input buffer size mismatch.");
+}
+
+void DispatchCumProd(const Tensor &x, int64_t axis, bool exclusive, bool reverse, Tensor &output) {
+  if (!core::runtime::IsHalfPrecision(x.data_type)) {
+    DispatchCumulative(kCumProdName, x, axis, exclusive, reverse, output, ProdOp{});
+    return;
+  }
+  if (x.element_count() == 0) {
+    return;
+  }
+
+  const bool fp16 = x.data_type == DataType::FLOAT16;
+  const auto decode = fp16 ? Float16BitsToFloat : Bfloat16BitsToFloat;
+  const auto encode = fp16 ? FloatToFloat16Bits : FloatToBfloat16Bits;
+  const auto *src = reinterpret_cast<const uint16_t *>(x.bytes());
+  auto *dst = reinterpret_cast<uint16_t *>(output.mutable_bytes());
+  int64_t outer, dim, inner;
+  SplitShape(x.shape, axis, outer, dim, inner);
+  for (int64_t o = 0; o < outer; ++o) {
+    for (int64_t i = 0; i < inner; ++i) {
+      float acc = 1.0f;
+      for (int64_t k = 0; k < dim; ++k) {
+        const int64_t offset = (o * dim + (reverse ? dim - 1 - k : k)) * inner + i;
+        // Read before writing for in-place scans; never feed rounded output back in.
+        const float value = decode(src[offset]);
+        if (exclusive) {
+          dst[offset] = encode(acc);
+          acc *= value;
+        } else {
+          acc *= value;
+          dst[offset] = encode(acc);
+        }
+      }
+    }
+  }
+}
+
 } // namespace
 
 Tensor CumSum::operator()(const Tensor &x, const Tensor &axis, bool exclusive, bool reverse,
@@ -204,6 +248,9 @@ void CumSum::operator()(const Tensor &x, const Tensor &axis, bool exclusive, boo
 
 Tensor CumProd::operator()(const Tensor &x, const Tensor &axis, bool exclusive, bool reverse,
                            RuntimeContext *rt) const {
+  if (core::runtime::IsHalfPrecision(x.data_type)) {
+    ValidateHalfCumProdInput(x);
+  }
   if (rt != nullptr) {
     Tensor output = rt->MakeOutputTensor(
         0, x.data_type, x.shape, static_cast<size_t>(x.element_count()) * ElementSize(x.data_type));
@@ -216,6 +263,10 @@ Tensor CumProd::operator()(const Tensor &x, const Tensor &axis, bool exclusive, 
   RawBufferAllocator *allocator = nullptr;
   Tensor out;
   switch (x.data_type) {
+  case DataType::FLOAT16:
+  case DataType::BFLOAT16:
+    out = CumAlloc<uint16_t>(x, allocator);
+    break;
   case DataType::FLOAT:
     out = CumAlloc<float>(x, allocator);
     break;
@@ -230,9 +281,9 @@ Tensor CumProd::operator()(const Tensor &x, const Tensor &axis, bool exclusive, 
     break;
   default:
     EXT_THROW_INVALID(kCumProdName, ": unsupported data type ", x.data_type,
-                      ", only supports FLOAT, DOUBLE, INT32 and INT64 tensors.");
+                      ", only supports FLOAT, FLOAT16, BFLOAT16, DOUBLE, INT32 and INT64 tensors.");
   }
-  DispatchCumulative(kCumProdName, x, a, exclusive, reverse, out, ProdOp{});
+  DispatchCumProd(x, a, exclusive, reverse, out);
   return out;
 }
 
@@ -242,7 +293,10 @@ void CumProd::operator()(const Tensor &x, const Tensor &axis, bool exclusive, bo
   EXT_ENFORCE_INVALID(rank >= 1, kCumProdName, " requires a non-scalar input.");
   const int64_t a = ResolveAxis(kCumProdName, ReadAxisScalar(kCumProdName, axis), rank);
   ValidateOutput(kCumProdName, x, output);
-  DispatchCumulative(kCumProdName, x, a, exclusive, reverse, output, ProdOp{});
+  if (core::runtime::IsHalfPrecision(x.data_type)) {
+    ValidateHalfCumProdInput(x);
+  }
+  DispatchCumProd(x, a, exclusive, reverse, output);
 }
 
 void CumSum::Run(RuntimeContext &rt) {

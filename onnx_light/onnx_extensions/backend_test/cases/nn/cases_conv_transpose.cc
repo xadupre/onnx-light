@@ -302,6 +302,25 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
            });
   }
 
+  // Two groups with one input channel and two individually biased output channels each.
+  {
+    NodeProto node = MakeConvTransposeNode({"X", "W", "B"}, {"Y"});
+    AddAttribute<int64_t>(node, "group", 2);
+    Expect(registry, std::move(node), "test_cc_convtranspose_group_2_distinct_bias", {opset},
+           []() -> IoData {
+             Tensor X = Tensor::FromFloat("X", {2, 2, 2},
+                                          {1.0f, 2.0f, -1.0f, 3.0f, 3.0f, -1.0f, 2.0f, 1.0f});
+             Tensor W = Tensor::FromFloat("W", {2, 2, 2},
+                                          {2.0f, -1.0f, -1.0f, 3.0f, 1.0f, 2.0f, 4.0f, -2.0f});
+             Tensor B = Tensor::FromFloat("B", {4}, {10.0f, -20.0f, 30.0f, -40.0f});
+             Tensor Y = Tensor::FromFloat(
+                 "Y", {2, 4, 3}, {12.0f,  13.0f,  8.0f,   -21.0f, -19.0f, -14.0f, 29.0f,  31.0f,
+                                  36.0f,  -44.0f, -26.0f, -46.0f, 16.0f,  5.0f,   11.0f,  -23.0f,
+                                  -10.0f, -23.0f, 32.0f,  35.0f,  32.0f,  -32.0f, -40.0f, -42.0f});
+             return IoData{{std::move(X), std::move(W), std::move(B)}, {std::move(Y)}};
+           });
+  }
+
   // -------------------------------------------------------------------
   // Case 9: ConvTranspose with group=2 and batch=3
   // (mirrors ``test_convtranspose_group_2_image_3``).

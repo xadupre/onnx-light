@@ -19,6 +19,7 @@ and rewritten directly against the onnx-light C++ API.
 | `fuzz_external_data.cc`           | External-data checking, tensor/model reads, single/multi-tensor writes, and external-data conversion | Six-byte header + bounded payload + disposable filesystem |
 | `fuzz_ort_flatbuffers.cc`         | `ModelProto::ParseFromString` with `SerializeFormat::kOrtFlatbuffers`    | Raw bytes → ORT flatbuffer parser   |
 | `fuzz_inliner.cc`                 | Local and selected function inlining, including schema functions         | Raw model bytes or a bounded function fixture, selected by the final byte |
+| `fuzz_reduction.cc`               | Native float32 `ReduceSum`, `ReduceMean`, `ReduceL1`, and `ReduceMax` kernels | Bounded shape, axes, attributes, and tensor values |
 | `make_seed_corpus.cc`             | *(seed generator, not a fuzzer)*                                         | Writes seed files for OSS-Fuzz      |
 
 ## Building
@@ -71,6 +72,7 @@ Each harness is a standard libFuzzer executable:
 ./build-fuzz/fuzz_external_data -runs=1000
 ./build-fuzz/fuzz_ort_flatbuffers -runs=1000
 ./build-fuzz/fuzz_inliner -runs=1000
+./build-fuzz/fuzz_reduction -runs=1000 -max_len=263
 ```
 
 To generate seed corpora that OSS-Fuzz uses as starting inputs:
@@ -80,18 +82,22 @@ To generate seed corpora that OSS-Fuzz uses as starting inputs:
     /tmp/fuzz_seeds/version_converter \
     /tmp/fuzz_seeds/parser \
     /tmp/fuzz_seeds/shape_inference \
-    /tmp/fuzz_seeds/external_data
+    /tmp/fuzz_seeds/external_data \
+    /tmp/fuzz_seeds/reduction
 ```
 
 The fourth output directory is optional, preserving existing three-output
 invocations. It contains 21 external-data seeds adapted from
 [onnx/onnx#8659](https://github.com/onnx/onnx/pull/8659).
+The optional fifth directory contains six compact float32 reduction seeds.
+`fuzz_reduction` is built only when `ONNX_LIGHT_BUILD_KERNELS=ON` (the default).
 
 The harnesses accept a seed-corpus directory as a positional
 argument:
 
 ```bash
 ./build-fuzz/fuzz_shape_inference /tmp/fuzz_seeds/shape_inference -runs=1000
+./build-fuzz/fuzz_reduction /tmp/fuzz_seeds/reduction -runs=1000 -max_len=263
 ```
 
 ## How OSS-Fuzz uses these files
@@ -143,12 +149,27 @@ real bugs.
 | `fuzz_model_loader.cc`, `fuzz_parser.cc` | Printed text reparses through the matching entry point and prints identically. This is a text invariant, not lossless protobuf serialization; it skips unsupported tensor payloads and native grammar limitations such as extended initializers and nonempty lists of graph, tensor, or type attributes. |
 | `fuzz_version_converter.cc` | A successful conversion of a fully checked model also passes a full check and imports the requested default-domain opset. Refusing a conversion is allowed. |
 | `fuzz_inliner.cc` | Inlining all functions from the acyclic, matching-opset fixture leaves no local function definitions or calls, including calls inside subgraphs. |
+| `fuzz_reduction.cc` | The returned tensor has float32 type, the reference shape and byte count, and values matching an independent coordinate-based reduction. |
 
 ### Why `LLVMFuzzerTestOneInput`?
 
 `LLVMFuzzerTestOneInput` is the [standard libFuzzer entry point](https://llvm.org/docs/LibFuzzer.html#fuzz-target).
 Each harness defines it with `extern "C"` so libFuzzer's runtime can
 call it directly without name mangling.
+
+### `fuzz_reduction.cc` structured inputs
+
+Inspired by [onnx/onnx#8893](https://github.com/onnx/onnx/pull/8893), this target
+calls opset 18 kernels directly rather than passing models through a runner.
+The seven-byte header selects the operator, rank, `keepdims`,
+`noop_with_empty_axes`, axis order, and omitted versus explicit empty axes.
+Axis masks keep axes unique and in range, with optional negative indexing.
+Rank and each dimension are in `[1, 4]`, so there are at most 256 elements.
+Payload bytes supply finite quarter-integer values, repeated when short, and
+any bytes beyond the tensor are ignored. Sum, L1, and max are exact on this
+domain; mean allows float32 rounding. With empty axes and the no-op flag,
+L1 still computes elementwise absolute values. Since every generated case is
+valid, the harness does not suppress exceptions.
 
 ### `fuzz_external_data.cc` filesystem boundary
 

@@ -105,6 +105,34 @@ void RegisterReduceProdCases(std::vector<TestCase> &registry, TestMode mode) {
     return;
   }
 
+  for (DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    const std::string suffix = dtype == DataType::FLOAT16 ? "float16" : "bfloat16";
+    for (bool explicit_axes : {false, true}) {
+      NodeProto node;
+      node.set_op_type("ReduceProd");
+      node.add_input("data");
+      if (explicit_axes) {
+        node.add_input("axes");
+      }
+      node.add_output("reduced");
+      AddAttribute<int64_t>(node, "keepdims", 0);
+      Expect(registry, std::move(node),
+             "test_cc_reduceprod_" +
+                 std::string(explicit_axes ? "negative_axis_" : "default_axes_") + suffix,
+             {DefaultOpset(18)}, [dtype, explicit_axes]() -> IoData {
+               const auto make_tensor =
+                   dtype == DataType::FLOAT16 ? MakeFloat16Tensor : MakeBfloat16Tensor;
+               Tensor data =
+                   make_tensor("", {2, 3}, {1.5f, -2.0f, 4.0f, -0.5f, 2.0f, 2.5f}, nullptr);
+               if (explicit_axes) {
+                 return IoData{{std::move(data), Tensor::FromInt64("", {1}, {-1})},
+                               {make_tensor("", {2}, {-12.0f, -2.5f}, nullptr)}};
+               }
+               return IoData{{std::move(data)}, {make_tensor("", {}, {30.0f}, nullptr)}};
+             });
+    }
+  }
+
   const std::vector<int64_t> shape = {3, 2, 2};
   // Same ``[3, 2, 2]`` ``arange(1, 13)`` payload used by the sibling
   // ``cases_reducesum.cc`` / ``cases_reducel1l2.cc`` files and by the upstream

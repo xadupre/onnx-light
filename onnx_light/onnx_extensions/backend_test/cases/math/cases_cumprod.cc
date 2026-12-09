@@ -7,6 +7,7 @@
 #include "onnx_extensions/kernels/kernels/math/include_math_kernels.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_backend_test {
@@ -60,6 +61,28 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
              return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
            });
     return;
+  }
+
+  for (DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    const std::string suffix = dtype == DataType::FLOAT16 ? "float16" : "bfloat16";
+    for (bool reverse_exclusive : {false, true}) {
+      NodeProto node = MakeCumProdNode(reverse_exclusive, reverse_exclusive);
+      Expect(registry, std::move(node),
+             "test_cc_cumprod_" +
+                 std::string(reverse_exclusive ? "reverse_exclusive_" : "inclusive_") + suffix,
+             {opset}, [dtype, reverse_exclusive]() -> IoData {
+               const auto make_tensor =
+                   dtype == DataType::FLOAT16 ? MakeFloat16Tensor : MakeBfloat16Tensor;
+               Tensor x = make_tensor("", {3, 2}, {0.5f, -2.0f, -3.0f, 4.0f, 2.0f, 0.0f}, nullptr);
+               Tensor axis = Tensor::FromInt64("", {}, {-2});
+               Tensor y =
+                   reverse_exclusive
+                       ? make_tensor("", {3, 2}, {-6.0f, 0.0f, 2.0f, 0.0f, 1.0f, 1.0f}, nullptr)
+                       : make_tensor("", {3, 2}, {0.5f, -2.0f, -1.5f, -8.0f, -3.0f, -0.0f},
+                                     nullptr);
+               return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
+             });
+    }
   }
 
   // 1-D inclusive cumulative product (axis = 0).

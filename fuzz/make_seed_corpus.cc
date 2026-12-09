@@ -12,7 +12,7 @@
 //   make_seed_corpus <version_converter_out_dir>
 //                    <parser_out_dir>
 //                    <shape_inference_out_dir>
-//                    [external_data_out_dir]
+//                    [external_data_out_dir [reduction_out_dir]]
 //
 // Model seeds are authored in ONNX text format and serialized to bytes
 // via ``OnnxParser``, so the seed bodies stay close to what a human
@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -130,13 +131,27 @@ std::string external_data_seed(uint8_t operation, uint8_t location, uint8_t flag
   return std::string(header, sizeof(header)) + payload;
 }
 
+void write_reduction_seeds(const std::filesystem::path &dir) {
+  const auto seed = [&](const char *name, std::initializer_list<uint8_t> bytes) {
+    write_file(dir, name, std::string(bytes.begin(), bytes.end()));
+  };
+  // See fuzz_reduction.cc for the seven-byte header. The tail is repeated to
+  // fill the selected shape.
+  seed("sum_last_axis.bin", {0x04, 1, 0x22, 2, 3, 0, 0, 5, 128, 250, 40});
+  seed("mean_nonadjacent_axes.bin", {0x09, 4, 0x45, 1, 2, 3, 0, 150, 99, 201});
+  seed("max_omitted_axes.bin", {0x0f, 8, 0, 1, 0, 3, 2, 255, 7, 170});
+  seed("l1_empty_axes_noop.bin", {0x0a, 2, 0, 2, 3, 0, 0, 31, 184, 0});
+  seed("mean_empty_axes_reduce_all.bin", {0x05, 1, 0, 2, 1, 0, 0, 127, 135, 204});
+  seed("l1_explicit_full_axes.bin", {0x06, 3, 0x13, 1, 2, 0, 0, 10, 147, 30});
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
-  if (argc != 4 && argc != 5) {
+  if (argc < 4 || argc > 6) {
     std::cerr << "Usage: " << (argc > 0 ? argv[0] : "make_seed_corpus")
               << " <version_converter_out_dir> <parser_out_dir>"
-                 " <shape_inference_out_dir> [external_data_out_dir]\n";
+                 " <shape_inference_out_dir> [external_data_out_dir [reduction_out_dir]]\n";
     return 2;
   }
   const std::filesystem::path vc_dir = argv[1];
@@ -359,7 +374,7 @@ agraph (string[3] X) => (Y) {
 }
 )"));
 #endif
-    if (argc == 5) {
+    if (argc >= 5) {
       const std::filesystem::path external_dir = argv[4];
       write_file(external_dir, "metadata_duplicates_unknown.bin",
                  external_data_seed(0, 0, 0x0f, 3, 10));
@@ -384,6 +399,9 @@ agraph (string[3] X) => (Y) {
       write_file(external_dir, "save_model_traversal.bin", external_data_seed(6, 3));
       write_file(external_dir, "save_model_regular.bin", external_data_seed(6, 0));
       write_file(external_dir, "model_roundtrip.bin", external_data_seed(7, 0));
+    }
+    if (argc == 6) {
+      write_reduction_seeds(argv[5]);
     }
   } catch (const std::exception &ex) {
     std::cerr << "make_seed_corpus: " << ex.what() << "\n";

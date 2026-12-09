@@ -198,6 +198,43 @@ void RegisterReduceL1Cases(std::vector<TestCase> &registry, TestMode mode) {
            });
     return;
   }
+  const OpsetId opset = DefaultOpset(18);
+  auto emit_low_precision = [&](DataType dtype, const std::string &variant, bool explicit_axes,
+                                bool noop, Shape output_shape, std::vector<float> expected) {
+    NodeProto node;
+    node.set_op_type("ReduceL1");
+    node.add_input("data");
+    if (explicit_axes) {
+      node.add_input("axes");
+    }
+    node.add_output("reduced");
+    AddAttribute<int64_t>(node, "keepdims", 0);
+    if (noop) {
+      AddAttribute<int64_t>(node, "noop_with_empty_axes", 1);
+    }
+    const std::string suffix = dtype == DataType::FLOAT16 ? "float16" : "bfloat16";
+    Expect(registry, std::move(node), "test_cc_reducel1_" + variant + "_" + suffix, {opset},
+           [dtype, explicit_axes, noop, output_shape, expected]() -> IoData {
+             const auto make_tensor =
+                 dtype == DataType::FLOAT16 ? MakeFloat16Tensor : MakeBfloat16Tensor;
+             Tensor data = make_tensor("", {2, 3}, {1.5f, -2.0f, 4.0f, -0.5f, 2.0f, 2.5f}, nullptr);
+             Tensor reduced = make_tensor("", output_shape, expected, nullptr);
+             if (explicit_axes) {
+               Tensor axes =
+                   noop ? Tensor::FromInt64("", {0}, {}) : Tensor::FromInt64("", {1}, {-1});
+               return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
+             }
+             return IoData{{std::move(data)}, {std::move(reduced)}};
+           });
+  };
+  for (DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    emit_low_precision(dtype, "negative_axis", true, false, {2}, {7.5f, 5.0f});
+    emit_low_precision(dtype, "default_axes", false, false, {}, {12.5f});
+    // Empty axes skip the sum, but not the elementwise absolute value.
+    emit_low_precision(dtype, "empty_axes_input_noop", true, true, {2, 3},
+                       {1.5f, 2.0f, 4.0f, 0.5f, 2.0f, 2.5f});
+  }
+
   RegisterReduceL1L2Cases<onnx_kernels::kernel::ReduceL1>(registry, "ReduceL1", "reducel1");
   RegisterReduceL1L2OnnxCases<onnx_kernels::kernel::ReduceL1>(registry, "ReduceL1", "reduce_l1");
 }

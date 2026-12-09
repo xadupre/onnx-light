@@ -101,10 +101,11 @@ public:
   explicit ArgMin(const KernelContext &ctx) : ArgReduce(ctx, ArgReduce::Mode::kMin) {}
 };
 
-/// Sum reduction of a FLOAT, DOUBLE, INT64 or UINT32 input ``data`` along the dimensions listed in
-/// the optional ``axes`` int64 tensor. If ``axes`` is omitted (or empty), the kernel reduces over
-/// all dimensions unless ``noop_with_empty_axes`` is true in which case it performs an identity
-/// copy.
+/// Sum reduction of a FLOAT, FLOAT16, BFLOAT16, DOUBLE, INT64 or UINT32 input ``data`` along the
+/// dimensions listed in the optional ``axes`` int64 tensor. FLOAT16 and BFLOAT16 inputs
+/// accumulate in FLOAT and round back to the input dtype. If ``axes`` is omitted (or empty),
+/// the kernel reduces over all dimensions unless ``noop_with_empty_axes`` is true, in which
+/// case it performs an identity copy.
 class ReduceSum : public tuning::ParallelTunableKernel {
 public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:ReduceSum";
@@ -132,6 +133,15 @@ public:
   /// buffer cannot in general alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return false; }
 };
+
+namespace reduction_detail {
+
+enum class HalfReduction { Sum, L1, Product };
+
+void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, Tensor &output,
+                int64_t minimum_elements);
+
+} // namespace reduction_detail
 
 /// Preserves numeric/BOOL input types for ``ReduceMax`` and ``ReduceMin``.
 class ReduceMinMax : public KernelBase {
@@ -172,7 +182,9 @@ public:
   explicit ReduceMin(const KernelContext &ctx) : ReduceMinMax(ctx, ReduceMinMax::Mode::kMin) {}
 };
 
-/// Shared FLOAT kernel for ``ReduceL1``, ``ReduceL2`` and ``ReduceSumSquare``.
+/// Shared kernel for ``ReduceL1``, ``ReduceL2`` and ``ReduceSumSquare``.
+/// All three support FLOAT; ReduceL1 also accepts FLOAT16 and BFLOAT16,
+/// accumulating in FLOAT and rounding back to the input dtype.
 ///
 /// ``ReduceL1`` computes the sum of absolute values along the reduced axes:
 /// ``y = sum(|x|, axes)``. ``ReduceL2`` computes the Euclidean (L2) norm:
@@ -318,8 +330,10 @@ public:
   static constexpr bool CanRunInPlace() noexcept { return false; }
 };
 
-/// Product reduction of a FLOAT or INT64 input ``data`` along the dimensions
-/// listed in the optional ``axes`` int64 tensor. ``ReduceProd`` computes
+/// Product reduction of a FLOAT, FLOAT16, BFLOAT16 or INT64 input ``data``
+/// along the dimensions listed in the optional ``axes`` int64 tensor.
+/// FLOAT16 and BFLOAT16 inputs accumulate in FLOAT and round back to the input
+/// dtype. ``ReduceProd`` computes
 /// ``y = prod(x, axes)``; the empty-set identity is ``1`` (so reducing over a
 /// size-0 axis yields a one-filled output, and ``noop_with_empty_axes`` skips
 /// the reduction entirely).

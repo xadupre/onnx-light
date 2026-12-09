@@ -5,11 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.2.14] – Unreleased
 
-- Bumped the release version to `0.2.14`.
-
 ## [0.2.13] – Unreleased
-
-- Bumped the release version to `0.2.13`.
 
 ### New Features
 
@@ -17,11 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.2.12] – Unreleased
 
-- Bumped the release version to `0.2.12`.
-
 ## [0.2.11] – Unreleased
-
-- Bumped the release version to `0.2.11`.
 
 ### New Features
 
@@ -49,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Centralized the package and CMake version, bumped it to `0.2.10`, and removed the disabled mbext and yobx integration workflows and the shape inference coverage failure reporting workflow ([#6041](https://github.com/xadupre/onnx-light/pull/6041)).
+- Centralized the package and CMake version and removed the disabled mbext and yobx integration workflows and the shape inference coverage failure reporting workflow ([#6041](https://github.com/xadupre/onnx-light/pull/6041)).
 - Expanded native fuzz coverage for ONNX utilities and shape inference, including repeated inference and generated nested control-flow graphs ([#6047](https://github.com/xadupre/onnx-light/pull/6047), [#6050](https://github.com/xadupre/onnx-light/pull/6050), [#6057](https://github.com/xadupre/onnx-light/pull/6057)).
 - Made the version-header rebuild test portable on macOS ([#6060](https://github.com/xadupre/onnx-light/pull/6060)).
 
@@ -94,7 +86,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Bumped the release version to `0.2.9`.
 - Added finite-range `LpNormalization`, portable `Pack`/`Unpack` empty-row and FLOAT4/FLOAT6 `Cast` conformance coverage from ONNX ([#5996](https://github.com/xadupre/onnx-light/pull/5996), [#6002](https://github.com/xadupre/onnx-light/pull/6002), [#5989](https://github.com/xadupre/onnx-light/pull/5989), [#5980](https://github.com/xadupre/onnx-light/pull/5980)).
 - Fixed ONNX and ONNX Runtime comparison suites, skipping the `GroupedMatMul` schema sync only for ONNX < 1.24, and removed per-operator tests already covered by the all-cases backend runners ([#6013](https://github.com/xadupre/onnx-light/pull/6013), [#5988](https://github.com/xadupre/onnx-light/pull/5988), [#6016](https://github.com/xadupre/onnx-light/pull/6016)).
 - Split upstream ONNX and ONNX Runtime comparisons out of `ci-1-core` into weekly workflows that open an issue on failure, and raised the Ubuntu core job timeout ([#6014](https://github.com/xadupre/onnx-light/pull/6014), [#6019](https://github.com/xadupre/onnx-light/pull/6019), [#6015](https://github.com/xadupre/onnx-light/pull/6015)).
@@ -148,7 +139,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Displayed the documentation generation date alongside the release version, used relative local documentation/source links, and documented the `merge_models` producer-name default ([#5894](https://github.com/xadupre/onnx-light/pull/5894), [#5877](https://github.com/xadupre/onnx-light/pull/5877), [#5871](https://github.com/xadupre/onnx-light/pull/5871)).
 - Shipped `NOTICE` in Python and native packages alongside the new packed-weight decoder ([#5941](https://github.com/xadupre/onnx-light/pull/5941)).
 - Updated Ruff from `0.17.3` to `0.17.4`, pyrefly from `1.4.0` to `1.4.1`, and clang-format from `23.1.3` to `23.1.5` ([#5914](https://github.com/xadupre/onnx-light/pull/5914), [#5912](https://github.com/xadupre/onnx-light/pull/5912), [#5913](https://github.com/xadupre/onnx-light/pull/5913)).
-- Bumped the release version to `0.2.8`.
 
 ## [0.2.7] – Unreleased
 
@@ -193,7 +183,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Added weekly/manual Pixi lockfile updates for OpenSSL and CMake, opening or updating a PR only when dependencies change ([#5821](https://github.com/xadupre/onnx-light/pull/5821)).
 - Made sccache installation optional in cache-enabled core and clang-tidy CI jobs, warning and clearing compiler launchers when setup fails while keeping compilation, tests and analysis mandatory ([#5858](https://github.com/xadupre/onnx-light/pull/5858)).
 - Updated mypy from `2.4.0` to `2.4.1` and `prefix-dev/setup-pixi` from `0.11.2` to `0.11.3` ([#5808](https://github.com/xadupre/onnx-light/pull/5808), [#5807](https://github.com/xadupre/onnx-light/pull/5807)).
-- Bumped the release version to `0.2.7`.
 
 ## [0.2.6] – Unreleased
 
@@ -204,10 +193,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixes
 
 - Recognized dotted symbolic names in expression variable extraction and renaming, allowing qualified dimensions such as `component.model.past_sequence_len` to be replaced inside arithmetic expressions without changing division or function-call handling ([#5797](https://github.com/xadupre/onnx-light/pull/5797)).
-
-### Documentation & CI
-
-- Bumped the release version to `0.2.6`.
 
 ## [0.2.5] – Unreleased
 
@@ -227,13 +212,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Documentation & CI
 
 - Installed and verified Ninja explicitly before Windows x64 and x86 core builds ([#5770](https://github.com/xadupre/onnx-light/pull/5770)).
-- Bumped the release version to `0.2.5`.
 
 ## [0.2.4.1] – Unreleased
 
 ### Documentation & CI
 
-- Bumped the release version to `0.2.4.1`.
 - Removed stale native build directories before each Linux release wheel build to prevent disk exhaustion.
 
 ## [0.2.4] – Unreleased
@@ -267,7 +250,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Made shared test helpers importable in reduced-wheel CI without shadowing the installed wheel ([#5730](https://github.com/xadupre/onnx-light/pull/5730)).
 - Updated cibuildwheel from `4.3.2` to `4.3.5` ([#5727](https://github.com/xadupre/onnx-light/pull/5727)).
 - Updated Ruff to `0.17.3` ([#5726](https://github.com/xadupre/onnx-light/pull/5726)).
-- Bumped the release version to `0.2.4`.
 
 ## [0.2.3] – 2026-10-30
 
@@ -296,7 +278,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Added external-data fuzzing for overlapping writes and save/load round trips, and ported upstream schema-registry checks ([#5710](https://github.com/xadupre/onnx-light/pull/5710), [#5708](https://github.com/xadupre/onnx-light/pull/5708)).
 - Displayed the package version on the documentation homepage ([#5705](https://github.com/xadupre/onnx-light/pull/5705)).
-- Bumped the release version to `0.2.3`.
 
 ## [0.2.2] – Unreleased
 
@@ -328,7 +309,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Raised the minimum supported CMake version to `4.0` across builds, packaging, examples, and CI, removing CMake 3 coverage ([#5672](https://github.com/xadupre/onnx-light/pull/5672)).
 - Shared the shape-inference test harness across operator, data-propagation, and function-inference suites without changing their comparison policies ([#5663](https://github.com/xadupre/onnx-light/pull/5663)).
-- Bumped the release version to `0.2.2`.
 
 ## [0.2.1] – Unreleased
 
@@ -383,7 +363,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Added tensor-statistics gallery examples and expanded the Python tensor-statistics API documentation ([#5530](https://github.com/xadupre/onnx-light/pull/5530), [#5532](https://github.com/xadupre/onnx-light/pull/5532)).
 - Moved Sphinx and Doxygen builds to weekly schedules with manual dispatch and automatic failure issues ([#5548](https://github.com/xadupre/onnx-light/pull/5548)).
 - Ran native shape inference on every backend case, added native `WhereInPlaceTyped` and sequence-state `Loop` reachability coverage, and corrected optional ONNX Runtime dependency handling and quantization selection in Pixi tests ([#5522](https://github.com/xadupre/onnx-light/pull/5522), [#5577](https://github.com/xadupre/onnx-light/pull/5577), [#5575](https://github.com/xadupre/onnx-light/pull/5575), [#5581](https://github.com/xadupre/onnx-light/pull/5581)).
-- Bumped the release version to `0.2.1`.
 
 ## [0.2.0] – 2026-10-22
 
@@ -422,7 +401,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Adding `ParseOptions::graph_callback` and `ParseOptions::function_callback` changes the C++ layout of `ParseOptions`. Rebuild downstream C++ libraries and extensions against matching onnx-light headers and binaries; mixing prebuilt consumers of the old structure with this release is unsupported ([#5515](https://github.com/xadupre/onnx-light/pull/5515)).
 - Removed the ORT plugin roadmap after moving it to the separate `xadupre/onnx-light-ort` project ([#5499](https://github.com/xadupre/onnx-light/pull/5499)).
-- Bumped the release version to `0.2.0`.
 
 ## [0.1.32] – 2026-10-15
 
@@ -444,7 +422,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Documentation & CI
 
 - Created GitHub issues automatically when the shape-inference coverage workflow finds missing operators ([#5277](https://github.com/xadupre/onnx-light/pull/5277)).
-- Bumped the release version to `0.1.32`.
 
 ## [0.1.31] – 2026-10-14
 
@@ -479,7 +456,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Documentation & CI
 
 - Documented Python ABI compatibility, added weekly Dependabot updates, gated free-threaded builds on preflight success, and propagated compiler hardening options ([#5152](https://github.com/xadupre/onnx-light/pull/5152), [#5178](https://github.com/xadupre/onnx-light/pull/5178), [#5215](https://github.com/xadupre/onnx-light/pull/5215), [#5221](https://github.com/xadupre/onnx-light/pull/5221)).
-- Bumped the release version to `0.1.31`.
 
 ## [0.1.30] – 2026-10-04
 
@@ -503,7 +479,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Made the Python stable ABI optional through `ONNX_LIGHT_PYTHON_STABLE_ABI`, retaining it as the default ([#5128](https://github.com/xadupre/onnx-light/pull/5128)).
 - Added a gallery benchmark comparing `GraphBuilder` with onnxscript ([#5119](https://github.com/xadupre/onnx-light/pull/5119)).
-- Bumped the release version to `0.1.30`.
 
 ## [0.1.29] – 2026-10-02
 
@@ -530,7 +505,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Added a completion roadmap for native kernel parallelization, documented seeded random generators as intentionally serial, completed the custom/quantized/persistent-value roadmap, and retired the proposed split-wheel refactoring ([#5099](https://github.com/xadupre/onnx-light/pull/5099)).
 - Added persistent-feedback decode validation and revision-stamped measurements, plus guidance to reduce wasted CI runs ([#5070](https://github.com/xadupre/onnx-light/pull/5070), [#5078](https://github.com/xadupre/onnx-light/pull/5078)).
-- Bumped the release version to `0.1.29`.
 
 ## [0.1.28] – 2026-09-30
 
@@ -578,7 +552,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   regressions, and synchronization checks for the compact operator-input schema snapshot.
 - Updated proto-library binary-size budgets to account for the native ORT codec while
   retaining installed-size, code-size, dynamic-symbol, and shared-dependency checks.
-- Bumped the release version to `0.1.28`.
 
 ## [0.1.27] – 2026-09-16
 
@@ -680,7 +653,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Increased core CI timeouts to 90 minutes on Windows x64 and 60 minutes on macOS,
   leaving room for tests after cold builds.
-- Bumped the release version to `0.1.27`.
 - Reduced the release wheel matrix while retaining CPython 3.12–3.14 coverage.
 - Refreshed the project goals, fuzzing, pattern optimization, and no-copy ownership
   documentation.
@@ -749,7 +721,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Bumped the release version to `0.1.21`.
 - Added runnable guides and galleries for `GraphBuilder`, pattern optimization, runtime
   execution, kernel tuning, compute analyses, and ONNX Runtime benchmark comparisons.
 - Documented CPU thread-pool dispatch, split the fast-loading work into ordered roadmaps,
@@ -806,7 +777,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Documented the plans for session-owned CPU execution pools and for faster model loading,
   and closed the execution pool roadmap once every step was implemented.
 - Fixed a doxygen warning caused by the unexpanded `FIELD_BYTES` macro.
-- Bumped the release version to `0.1.20`.
 
 ## [0.1.19] – 2026-08-18
 
@@ -838,7 +808,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Bumped the release version to `0.1.18`.
 - Added a design page for buffer-reuse arenas and marked the I/O arena plan complete.
 - Reorganized the design documentation and runtime examples.
 
@@ -872,7 +841,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Bumped the release version to `0.1.17`.
 - Added next-steps design pages for profiling and async execution, parallel model initialization with prepacking, prepared execution, a buffer-reuse arena allocator, processor-aware kernel thresholds, and wheel packaging.
 - Documented the kernel tuning workflow and graph pattern integration.
 - Added a benchmark for cold kernel tuning resolution and characterized allocator-backed output lifetime.
@@ -892,7 +860,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Bumped the release version to `0.1.16`.
 - Added a next-steps design page for a C++ pattern-based `GraphBuilder` optimizer.
 - Added last-updated dates to the gallery examples and split `plot_onnx_time` into three separate figures.
 - Added backend run-model tests for previously untested logical kernels.
@@ -916,7 +883,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Bumped the release version to `0.1.15`.
 - Annotated `onnx.h` with the canonical ONNX proto definitions.
 - Added a gallery example benchmarking model initialization (ONNX Runtime vs onnx-light).
 - Added a `register_custom_kernel` example in both C++ and Python.
@@ -977,7 +943,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Added a descriptive-statistics-over-ND-initializers example and persisted the ONNX graphs built by gallery examples to disk.
 - Added a `--run-cpp-tests` option to `setup.py` to build and run the C++ tests, and ran the C++ tests in the Windows x86 CI job.
 - Enabled the `modernize-concat-nested-namespaces` check (propagated from onnx/onnx#8150) and the clang-tidy math-parentheses and consistent-parameter-name checks (propagated from onnx/onnx#8259).
-- Bumped the release version to `0.1.14`.
 
 ## [0.1.12] – 2026-08-05
 
@@ -999,7 +964,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Split the `plot_onnx_time` benchmark chart into dedicated Python-API and C++-API graphs alongside the existing combined chart.
 - Raised the Windows CI build timeout to 60 minutes.
-- Bumped the release version to `0.1.12`.
 
 ## [0.1.11] – 2026-08-03
 
@@ -1030,7 +994,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Bumped the release version to `0.1.11`.
 - Fixed the macOS C++ release build by raising the deployment target to 13.3.
 - Dropped the Python 3.10 wheels and fixed the Windows release wheel repair.
 - Enabled ASan container-overflow detection in CI (propagated from onnx/onnx#8213).
@@ -1064,7 +1027,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Documented how to run and verify `clang-format` in the Copilot guidelines.
 - Fixed the release wheel build by dropping the unsupported `cp313t` cibuildwheel selector.
-- Bumped the release version to `0.1.10`.
 
 ## [0.1.9] – 2026-07-29
 
@@ -1087,7 +1049,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Refreshed the design-page links and shape-inference docs to match the current library layout, showed all top-level navigation links, renamed "Operators" to "Ops" on the documentation main page, and bumped the release version to `0.1.9`.
+- Refreshed the design-page links and shape-inference docs to match the current library layout, showed all top-level navigation links, and renamed "Operators" to "Ops" on the documentation main page.
 - Enabled `sccache` on the Ubuntu CI jobs, bumped the GitHub Actions versions, and enabled ASan container-overflow detection.
 
 ## [0.1.8] – 2026-07-22
@@ -1117,7 +1079,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Synced the Python API docs with the current public modules, renamed the example galleries (`core` → `proto`, `optimization` → `core`), refreshed documentation, and bumped the release version to `0.1.8`.
+- Synced the Python API docs with the current public modules, renamed the example galleries (`core` → `proto`, `optimization` → `core`), and refreshed documentation.
 
 ## [0.1.7] – 2026-07-21
 
@@ -1152,7 +1114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Documentation & CI
 
-- Added the changelog and string-types documentation, bumped the release version to `0.1.7` across canonical metadata.
+- Added the changelog and string-types documentation.
 - Sped up CI (`sccache` for `clang-tidy`, trimmed Windows jobs, parallel preflights, C++-build skips in style/typing jobs).
 
 ## [0.1.4] – 2026-07-07

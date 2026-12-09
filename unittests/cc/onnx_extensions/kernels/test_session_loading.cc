@@ -125,15 +125,27 @@ class RuntimeSessionLoading : public testing::Test {
 protected:
   void SetUp() override {
     onnx_kernels::RegisterKernelFunctions();
-    static std::atomic<size_t> sequence{0};
-    directory = std::filesystem::current_path() /
-                ("session-loading-" +
-                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
-                 std::to_string(sequence++));
-    std::filesystem::create_directory(directory);
+    const auto root = std::filesystem::current_path();
+    const auto *name = testing::UnitTest::GetInstance()->current_test_info()->name();
+    const std::string prefix = std::string("session-loading-") + name + "-";
+    for (size_t slot = 0; slot < 100; ++slot) {
+      auto candidate = root / (prefix + std::to_string(slot));
+      if (std::filesystem::create_directory(candidate)) {
+        directory = std::move(candidate);
+        break;
+      }
+    }
+    ASSERT_FALSE(directory.empty()) << "Cannot create a loader fixture directory for " << name;
     WriteModel();
   }
-  void TearDown() override { std::filesystem::remove_all(directory); }
+  void TearDown() override { RemoveFixtureDirectory(); }
+
+  void RemoveFixtureDirectory() {
+    if (!directory.empty()) {
+      std::filesystem::remove_all(directory);
+      directory.clear();
+    }
+  }
 
   void WriteModel() {
     ModelProto model;
@@ -166,9 +178,7 @@ protected:
       node->add_input("B" + suffix);
       node->add_output("Y" + suffix);
     }
-    std::ofstream output(directory / "model.onnx", std::ios::binary);
-    const auto bytes = model.SerializeAsString();
-    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    SaveModel(model);
   }
 
   std::vector<float> Run(RuntimeSession &session, RuntimeContext &rt) {
@@ -189,9 +199,13 @@ protected:
     return model;
   }
   void SaveModel(const ModelProto &model) const {
-    std::ofstream output(Path(), std::ios::binary);
+    const auto path = Path();
+    std::ofstream output(path, std::ios::binary);
     const auto bytes = model.SerializeAsString();
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    output.close();
+    if (!output)
+      throw std::runtime_error("Cannot write loader fixture: " + path);
   }
 
   PipelineProto MakePipeline(bool embedded = true) const {
@@ -305,7 +319,7 @@ TEST_F(RuntimeSessionLoading, PipelineSerialAndOverlapGenerateFromOwnedStages) {
   EXPECT_EQ(
       (std::vector<int64_t>{expected.AsInt64(), expected.AsInt64() + expected.element_count()}),
       (std::vector<int64_t>{1, 1, 1}));
-  std::filesystem::remove_all(directory);
+  RemoveFixtureDirectory();
   for (auto *loaded : {&serial, &overlap}) {
     RuntimeContext &rt = loaded == &serial ? serial_rt : overlap_rt;
     const size_t prepared = loaded->session_options().value_store->prepared_bytes();
@@ -719,7 +733,7 @@ TEST_F(RuntimeSessionLoading, SerialOverlapExplicitAndLazyAgreeAndOwnSource) {
   const auto expected = Run(lazy_session, lazy_rt);
   EXPECT_EQ(Run(explicit_session, explicit_rt), expected);
   // The writer's model was destroyed in SetUp and files are no longer needed.
-  std::filesystem::remove_all(directory);
+  RemoveFixtureDirectory();
   EXPECT_EQ(Run(serial_loaded.session(), serial_rt), expected);
   EXPECT_EQ(Run(overlap_loaded.session(), overlap_rt), expected);
 }

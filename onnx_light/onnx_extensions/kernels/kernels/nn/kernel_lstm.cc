@@ -9,7 +9,6 @@
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_extensions/kernels/kernels/nn/recurrent_common.h"
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -32,20 +31,30 @@ const float *AsFloatOrNull(const Tensor &t, const char *role) {
   return t.AsFloat();
 }
 
-inline float Sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
-
 } // namespace
 
 std::tuple<Tensor, Tensor, Tensor>
 LSTM::operator()(const Tensor &x_in, const Tensor &w, const Tensor &r, const Tensor &b,
                  const Tensor &initial_h_in, const Tensor &initial_c_in, const Tensor &p,
                  int64_t layout, const std::string &direction, RuntimeContext *rt) const {
+  return Compute(x_in, w, r, b, initial_h_in, initial_c_in, p, layout, direction, rt, nullptr);
+}
+
+std::tuple<Tensor, Tensor, Tensor> LSTM::Compute(const Tensor &x_in, const Tensor &w,
+                                                 const Tensor &r, const Tensor &b,
+                                                 const Tensor &initial_h_in,
+                                                 const Tensor &initial_c_in, const Tensor &p,
+                                                 int64_t layout, const std::string &direction,
+                                                 RuntimeContext *rt, const NodeProto *node) const {
   EXT_ENFORCE_INVALID(layout == 0 || layout == 1, "kernel::LSTM: layout must be 0 or 1, got ",
                       std::to_string(layout), ".");
   // ``direction`` selects the recurrence order: ``forward`` and ``reverse``
   // use a single direction (``num_directions == 1``); ``bidirectional``
   // concatenates a forward and a reverse pass (``num_directions == 2``).
   const int64_t num_directions = recurrent::RecurrentNumDirections("LSTM", direction);
+  using recurrent::ActivationKind;
+  const auto activations = recurrent::RecurrentActivations(
+      node, num_directions, {ActivationKind::Sigmoid, ActivationKind::Tanh, ActivationKind::Tanh});
   EXT_ENFORCE_INVALID(x_in.data_type == static_cast<int32_t>(DataType::FLOAT),
                       "kernel::LSTM: X must be FLOAT.");
   EXT_ENFORCE_INVALID(w.data_type == static_cast<int32_t>(DataType::FLOAT),
@@ -235,6 +244,9 @@ LSTM::operator()(const Tensor &x_in, const Tensor &w, const Tensor &r, const Ten
   float *acc_c = acc_c_buf.data();
 
   for (int64_t d = 0; d < num_directions; ++d) {
+    const auto &activate_gates = activations[3 * static_cast<size_t>(d)];
+    const auto &activate_candidate = activations[3 * static_cast<size_t>(d) + 1];
+    const auto &activate_cell = activations[3 * static_cast<size_t>(d) + 2];
     // For ``bidirectional`` the second direction (d == 1) runs in reverse;
     // ``reverse`` runs its single direction in reverse.
     const bool reverse = (direction == "reverse") || (direction == "bidirectional" && d == 1);
@@ -343,15 +355,15 @@ LSTM::operator()(const Tensor &x_in, const Tensor &w, const Tensor &r, const Ten
         // ``o`` depends on the *new* ``Ct``, so it is computed last.
         for (int64_t h = 0; h < hidden_size; ++h) {
           const float c_prev_h = c_row[h];
-          const float it =
-              Sigmoid(acc_i[static_cast<size_t>(h)] + peep_i[static_cast<size_t>(h)] * c_prev_h);
-          const float ft =
-              Sigmoid(acc_f[static_cast<size_t>(h)] + peep_f[static_cast<size_t>(h)] * c_prev_h);
-          const float ct = std::tanh(acc_c[static_cast<size_t>(h)]);
+          const float it = activate_gates(acc_i[static_cast<size_t>(h)] +
+                                          peep_i[static_cast<size_t>(h)] * c_prev_h);
+          const float ft = activate_gates(acc_f[static_cast<size_t>(h)] +
+                                          peep_f[static_cast<size_t>(h)] * c_prev_h);
+          const float ct = activate_candidate(acc_c[static_cast<size_t>(h)]);
           const float Ct = ft * c_prev_h + it * ct;
           const float ot =
-              Sigmoid(acc_o[static_cast<size_t>(h)] + peep_o[static_cast<size_t>(h)] * Ct);
-          const float Ht = ot * std::tanh(Ct);
+              activate_gates(acc_o[static_cast<size_t>(h)] + peep_o[static_cast<size_t>(h)] * Ct);
+          const float Ht = ot * activate_cell(Ct);
           c_out[h] = Ct;
           h_out[h] = Ht;
         }
@@ -403,16 +415,7 @@ void LSTM::Run(RuntimeContext &rt) {
                       node.op_type(), "' expects between 1 and 3 output(s), got ",
                       node.output_size(), ".");
 
-  // Unsupported attributes: only the default ``Sigmoid``/``Tanh``/``Tanh``
-  // activations, no ``clip`` and ``input_forget == 0`` are implemented;
-  // ``direction`` may be ``forward``, ``reverse`` or ``bidirectional``;
-  // ``layout=0`` and ``layout=1`` are both supported.
   const std::string direction = GetAttributeStringOrDefault(node, "direction", "forward");
-  EXT_ENFORCE_INVALID(FindAttribute(node, "activations") == nullptr,
-                      "RunNode: op 'LSTM' does not support the 'activations' attribute.");
-  EXT_ENFORCE_INVALID(!(FindAttribute(node, "activation_alpha") != nullptr ||
-                        FindAttribute(node, "activation_beta") != nullptr),
-                      "RunNode: op 'LSTM' does not support 'activation_alpha'/'activation_beta'.");
   EXT_ENFORCE_INVALID(FindAttribute(node, "clip") == nullptr,
                       "RunNode: op 'LSTM' does not support the 'clip' attribute.");
   EXT_ENFORCE_INVALID(GetAttributeIntOrDefault(node, "input_forget", 0) == 0,
@@ -448,11 +451,10 @@ void LSTM::Run(RuntimeContext &rt) {
     }
   }
 
-  onnx_kernels::kernel::LSTM kernel(rt.kernel_ctx());
   auto [y, y_h, y_c] =
-      kernel(x, w, r, b != nullptr ? *b : Tensor{}, initial_h != nullptr ? *initial_h : Tensor{},
-             initial_c != nullptr ? *initial_c : Tensor{}, p != nullptr ? *p : Tensor{}, layout,
-             direction, &rt);
+      Compute(x, w, r, b != nullptr ? *b : Tensor{}, initial_h != nullptr ? *initial_h : Tensor{},
+              initial_c != nullptr ? *initial_c : Tensor{}, p != nullptr ? *p : Tensor{}, layout,
+              direction, &rt, &node);
 
   auto set_optional_output = [&node, &rt](int index, Tensor output) {
     if (index >= node.output_size()) {

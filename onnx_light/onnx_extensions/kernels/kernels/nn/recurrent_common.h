@@ -6,7 +6,11 @@
 
 #include "onnx_core/runtime/memory/simple_tensor.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 
 namespace ONNX_LIGHT_NAMESPACE {
@@ -19,6 +23,59 @@ namespace recurrent {
 // ``2`` for ``"bidirectional"``. Any other value is rejected. ``op`` is used
 // only to build the diagnostic message.
 int64_t RecurrentNumDirections(const char *op, const std::string &direction);
+
+enum class ActivationKind {
+  Tanh,
+  Sigmoid,
+  Relu,
+  Affine,
+  LeakyRelu,
+  ThresholdedRelu,
+  ScaledTanh,
+  HardSigmoid,
+  Elu,
+  Softsign,
+  Softplus,
+};
+
+struct Activation {
+  ActivationKind kind = ActivationKind::Tanh;
+  float alpha = 0.0f;
+  float beta = 0.0f;
+
+  float operator()(float x) const {
+    switch (kind) {
+    case ActivationKind::Tanh:
+      return std::tanh(x);
+    case ActivationKind::Sigmoid:
+      return 1.0f / (1.0f + std::exp(-x));
+    case ActivationKind::Relu:
+      return std::max(x, 0.0f);
+    case ActivationKind::Affine:
+      return alpha * x + beta;
+    case ActivationKind::LeakyRelu:
+      return x >= 0.0f ? x : alpha * x;
+    case ActivationKind::ThresholdedRelu:
+      return x >= alpha ? x : 0.0f;
+    case ActivationKind::ScaledTanh:
+      return alpha * std::tanh(beta * x);
+    case ActivationKind::HardSigmoid:
+      return std::clamp(alpha * x + beta, 0.0f, 1.0f);
+    case ActivationKind::Elu:
+      return x >= 0.0f ? x : alpha * std::expm1(x);
+    case ActivationKind::Softsign:
+      return x / (1.0f + std::abs(x));
+    case ActivationKind::Softplus:
+      return std::max(x, 0.0f) + std::log1p(std::exp(-std::abs(x)));
+    }
+    return x;
+  }
+};
+
+// Returns the activation functions in gate order for the forward (or only)
+// direction, followed by those for the reverse direction if bidirectional.
+std::array<Activation, 6> RecurrentActivations(const NodeProto *node, int64_t num_directions,
+                                               std::initializer_list<ActivationKind> defaults);
 
 // Transposes an initial state tensor from the ``layout=1`` shape
 // ``[batch_size, num_directions, hidden_size]`` to the time-major

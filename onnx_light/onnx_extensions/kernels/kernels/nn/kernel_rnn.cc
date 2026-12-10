@@ -9,7 +9,6 @@
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_extensions/kernels/kernels/nn/recurrent_common.h"
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -37,12 +36,21 @@ std::pair<Tensor, Tensor> RNN::operator()(const Tensor &x_in, const Tensor &w, c
                                           const Tensor &b, const Tensor &initial_h_in,
                                           int64_t layout, const std::string &direction,
                                           RuntimeContext *rt) const {
+  return Compute(x_in, w, r, b, initial_h_in, layout, direction, rt, nullptr);
+}
+
+std::pair<Tensor, Tensor> RNN::Compute(const Tensor &x_in, const Tensor &w, const Tensor &r,
+                                       const Tensor &b, const Tensor &initial_h_in, int64_t layout,
+                                       const std::string &direction, RuntimeContext *rt,
+                                       const NodeProto *node) const {
   EXT_ENFORCE_INVALID(layout == 0 || layout == 1, "kernel::RNN: layout must be 0 or 1, got ",
                       std::to_string(layout), ".");
   // ``direction`` selects the recurrence order: ``forward`` and ``reverse``
   // use a single direction (``num_directions == 1``); ``bidirectional``
   // concatenates a forward and a reverse pass (``num_directions == 2``).
   const int64_t num_directions = recurrent::RecurrentNumDirections("RNN", direction);
+  const auto activations =
+      recurrent::RecurrentActivations(node, num_directions, {recurrent::ActivationKind::Tanh});
   EXT_ENFORCE_INVALID(x_in.data_type == static_cast<int32_t>(DataType::FLOAT),
                       "kernel::RNN: X must be FLOAT.");
   EXT_ENFORCE_INVALID(w.data_type == static_cast<int32_t>(DataType::FLOAT),
@@ -162,6 +170,7 @@ std::pair<Tensor, Tensor> RNN::operator()(const Tensor &x_in, const Tensor &w, c
   float *bias = bias_buf.data();
 
   for (int64_t d = 0; d < num_directions; ++d) {
+    const auto &activate = activations[static_cast<size_t>(d)];
     // For ``bidirectional`` the second direction (d == 1) runs in reverse;
     // ``reverse`` runs its single direction in reverse.
     const bool reverse = (direction == "reverse") || (direction == "bidirectional" && d == 1);
@@ -191,7 +200,7 @@ std::pair<Tensor, Tensor> RNN::operator()(const Tensor &x_in, const Tensor &w, c
       const int64_t t = reverse ? seq_length - 1 - step : step;
       const float *x_t = px + t * batch_size * input_size;
       // For each batch row and each output unit, accumulate X_t @ W^T plus
-      // H_{t-1} @ R^T plus the per-unit bias, then apply tanh.
+      // H_{t-1} @ R^T plus the per-unit bias, then apply the activation.
       for (int64_t n = 0; n < batch_size; ++n) {
         const float *x_row = x_t + n * input_size;
         const float *h_row = h_prev + n * hidden_size;
@@ -206,7 +215,7 @@ std::pair<Tensor, Tensor> RNN::operator()(const Tensor &x_in, const Tensor &w, c
           for (int64_t k = 0; k < hidden_size; ++k) {
             acc += h_row[k] * r_row[k];
           }
-          out_row[h] = std::tanh(acc);
+          out_row[h] = activate(acc);
         }
       }
       // Copy h_curr into Y at [t, d] and swap into h_prev for the next step.
@@ -246,19 +255,7 @@ void RNN::Run(RuntimeContext &rt) {
   EXT_ENFORCE_INVALID(!(node.output_size() < 1 || node.output_size() > 2), "RunNode: op '",
                       node.op_type(), "' expects 1 or 2 output(s), got ", node.output_size(), ".");
 
-  // Only the default ``Tanh`` activation and no ``clip`` are
-  // implemented; ``direction`` may be ``forward``, ``reverse`` or
-  // ``bidirectional``; ``layout=0`` and ``layout=1`` are both supported.
   const std::string direction = GetAttributeStringOrDefault(node, "direction", "forward");
-  if (const AttributeProto *activations = FindAttribute(node, "activations");
-      activations != nullptr) {
-    const std::vector<std::string> values = GetAttributeStringsOrDefault(node, "activations", {});
-    EXT_ENFORCE_INVALID(!(values.size() != 1 || values[0] != "Tanh"),
-                        "RunNode: op 'RNN' only supports the default activations=['Tanh'].");
-  }
-  EXT_ENFORCE_INVALID(!(FindAttribute(node, "activation_alpha") != nullptr ||
-                        FindAttribute(node, "activation_beta") != nullptr),
-                      "RunNode: op 'RNN' does not support 'activation_alpha'/'activation_beta'.");
   EXT_ENFORCE_INVALID(FindAttribute(node, "clip") == nullptr,
                       "RunNode: op 'RNN' does not support the 'clip' attribute.");
   const int64_t layout = GetAttributeIntOrDefault(node, "layout", 0);
@@ -276,9 +273,9 @@ void RNN::Run(RuntimeContext &rt) {
   const Tensor *b = GetOptionalInput(node, 3, rt);
   const Tensor *initial_h = GetOptionalInput(node, 5, rt);
 
-  onnx_kernels::kernel::RNN kernel(rt.kernel_ctx());
-  auto [y, y_h] = kernel(x, w, r, b != nullptr ? *b : Tensor{},
-                         initial_h != nullptr ? *initial_h : Tensor{}, layout, direction, &rt);
+  auto [y, y_h] =
+      Compute(x, w, r, b != nullptr ? *b : Tensor{}, initial_h != nullptr ? *initial_h : Tensor{},
+              layout, direction, &rt, &node);
 
   auto set_optional_output = [&node, &rt](int index, Tensor output) {
     if (index >= node.output_size()) {

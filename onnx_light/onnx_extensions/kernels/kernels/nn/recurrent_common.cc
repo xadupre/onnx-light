@@ -4,11 +4,13 @@
 
 #include "onnx_extensions/kernels/kernels/nn/recurrent_common.h"
 
-#include "onnx_core/runtime/runtime_context.h"
+#include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_light_helpers.h"
 
 #include <cstddef>
 #include <cstring>
+#include <iterator>
+#include <string_view>
 
 namespace ONNX_LIGHT_NAMESPACE {
 namespace onnx_kernels {
@@ -27,6 +29,79 @@ int64_t RecurrentNumDirections(const char *op, const std::string &direction) {
   EXT_ENFORCE_INVALID("kernel::", op, ": direction must be 'forward', 'reverse' or 'bidirectional'",
                       ", got '", direction, "'.");
   return 1; // unreachable
+}
+
+std::array<Activation, 6> RecurrentActivations(const NodeProto *node, int64_t num_directions,
+                                               std::initializer_list<ActivationKind> defaults) {
+  struct Spec {
+    std::string_view name;
+    Activation activation;
+    bool takes_alpha = false;
+    bool takes_beta = false;
+  };
+  static constexpr Spec specs[] = {
+      {"tanh", {ActivationKind::Tanh}},
+      {"sigmoid", {ActivationKind::Sigmoid}},
+      {"relu", {ActivationKind::Relu}},
+      {"affine", {ActivationKind::Affine, 1.0f, 0.0f}, true, true},
+      {"leakyrelu", {ActivationKind::LeakyRelu, 0.01f}, true},
+      {"thresholdedrelu", {ActivationKind::ThresholdedRelu, 1.0f}, true},
+      {"scaledtanh", {ActivationKind::ScaledTanh, 1.0f, 1.0f}, true, true},
+      {"hardsigmoid", {ActivationKind::HardSigmoid, 0.2f, 0.5f}, true, true},
+      {"elu", {ActivationKind::Elu, 1.0f}, true},
+      {"softsign", {ActivationKind::Softsign}},
+      {"softplus", {ActivationKind::Softplus}},
+  };
+  std::array<Activation, 6> result{};
+  EXT_ENFORCE_INVALID((num_directions == 1 || num_directions == 2) &&
+                          defaults.size() <= result.size() / 2,
+                      "Invalid recurrent activation configuration.");
+  const size_t count = defaults.size() * static_cast<size_t>(num_directions);
+  const auto get_attribute = [node](const char *name, AttributeProto::AttributeType type) {
+    const auto *attr = node != nullptr ? core::runtime::FindAttribute(*node, name) : nullptr;
+    EXT_ENFORCE_INVALID(attr == nullptr || attr->type() == type, "RunNode: attribute '", name,
+                        "' of op '", node->op_type(), "' has incorrect type.");
+    return attr;
+  };
+  const auto *names = get_attribute("activations", AttributeProto::STRINGS);
+  const auto *alphas = get_attribute("activation_alpha", AttributeProto::FLOATS);
+  const auto *betas = get_attribute("activation_beta", AttributeProto::FLOATS);
+  const size_t names_count = names != nullptr ? names->strings().size() : 0;
+  if (names_count == 0) {
+    auto out = result.begin();
+    for (int64_t d = 0; d < num_directions; ++d) {
+      for (auto kind : defaults) {
+        *out++ = Activation{kind};
+      }
+    }
+    return result;
+  }
+  // The RNN schema lists two default activations even for a single direction.
+  const bool rnn_schema_default = count == 1 && names_count == 2 && node->op_type() == "RNN";
+  EXT_ENFORCE_INVALID(names_count == count || rnn_schema_default, "RunNode: op '", node->op_type(),
+                      "' expects ", count, " activation function(s), got ", names_count, ".");
+  // Consume each parameter list independently, only for functions using it.
+  size_t alpha_index = 0;
+  size_t beta_index = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const auto &name = names->strings()[i];
+    const auto *spec = std::find_if(std::begin(specs), std::end(specs), [&name](const Spec &s) {
+      return std::equal(name.begin(), name.end(), s.name.begin(), s.name.end(),
+                        [](char ch, char lower) {
+                          return (ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch) == lower;
+                        });
+    });
+    EXT_ENFORCE_INVALID(spec != std::end(specs), "RunNode: op '", node->op_type(),
+                        "' has unknown activation function '", name, "'.");
+    result[i] = spec->activation;
+    if (spec->takes_alpha && alphas != nullptr && alpha_index < alphas->floats().size()) {
+      result[i].alpha = alphas->floats()[alpha_index++];
+    }
+    if (spec->takes_beta && betas != nullptr && beta_index < betas->floats().size()) {
+      result[i].beta = betas->floats()[beta_index++];
+    }
+  }
+  return result;
 }
 
 Tensor RecurrentTransposeInitialState(const Tensor &state, int64_t num_directions,

@@ -803,7 +803,7 @@ public:
   static constexpr bool CanRunInPlace() noexcept { return false; }
 };
 
-/// One-layer RNN on FLOAT tensors using the ``Tanh`` activation.
+/// One-layer RNN on FLOAT tensors using ``Tanh`` by default.
 /// Implements the upstream ONNX ``RNN`` formula
 ///
 ///   ``H_t = tanh(X_t @ W^T + W_b + H_{t-1} @ R^T + R_b)``
@@ -815,9 +815,8 @@ public:
 /// ``initial_h.shape = [num_directions, batch_size, hidden_size]``,
 /// defaulting to zeros. ``layout=1`` (batch-major) is also supported: the
 /// kernel transposes ``X``/``initial_h`` on entry and the outputs on exit
-/// so the core time-major loop is unchanged. The ``activations``
-/// attribute, if present, must be either empty or the single value
-/// ``"Tanh"``; ``direction`` may be ``"forward"``, ``"reverse"`` or
+/// so the core time-major loop is unchanged. ``Run`` supports ONNX activation
+/// names and parameters per direction. ``direction`` may be ``"forward"``, ``"reverse"`` or
 /// ``"bidirectional"`` (``num_directions`` is ``2`` for the last, ``1``
 /// otherwise); ``sequence_lens`` is not supported (every batch must share
 /// the same sequence length); ``clip`` is not supported.
@@ -849,6 +848,12 @@ public:
   /// Output shape generally differs from the input shape, so storage
   /// cannot in general be shared.
   static constexpr bool CanRunInPlace() noexcept { return false; }
+
+private:
+  std::pair<Tensor, Tensor> Compute(const Tensor &x, const Tensor &w, const Tensor &r,
+                                    const Tensor &b, const Tensor &initial_h, int64_t layout,
+                                    const std::string &direction, RuntimeContext *rt,
+                                    const NodeProto *node) const;
 };
 
 /// One-layer GRU on FLOAT tensors using the default ``Sigmoid``/``Tanh``
@@ -872,7 +877,8 @@ public:
 /// 6 * hidden_size]`` (``[Wb, Rb]`` each with 3 gate blocks in the ONNX
 /// gate order ``z, r, h``); ``initial_h`` defaults to zeros.
 /// ``sequence_lens`` is not supported (every batch must share the same
-/// sequence length); ``activations`` and ``clip`` are not supported.
+/// sequence length); ``clip`` is not supported. ``Run`` supports ONNX
+/// activation names and parameters per gate and direction.
 /// ``direction`` may be ``"forward"``, ``"reverse"`` or
 /// ``"bidirectional"`` (``num_directions`` is ``2`` for the last, ``1``
 /// otherwise).
@@ -907,6 +913,13 @@ public:
   /// Output shape generally differs from the input shape, so storage
   /// cannot in general be shared.
   static constexpr bool CanRunInPlace() noexcept { return false; }
+
+private:
+  std::pair<Tensor, Tensor> Compute(const Tensor &x, const Tensor &w, const Tensor &r,
+                                    const Tensor &b, const Tensor &initial_h,
+                                    int64_t linear_before_reset, int64_t layout,
+                                    const std::string &direction, RuntimeContext *rt,
+                                    const NodeProto *node) const;
 };
 
 /// One-layer LSTM on FLOAT tensors using the default
@@ -926,8 +939,9 @@ public:
 /// 4 gate blocks in the ONNX gate order ``i, o, f, c``); optional
 /// ``P.shape = [num_directions, 3 * hidden_size]`` (peephole weights in
 /// gate order ``i, o, f``). ``sequence_lens`` is not supported (every
-/// batch must share the same sequence length); ``activations``, ``clip``
-/// and ``input_forget`` are not supported. ``direction`` may be
+/// batch must share the same sequence length); ``clip`` and ``input_forget``
+/// are not supported. ``Run`` supports ONNX activation names and parameters
+/// per gate and direction. ``direction`` may be
 /// ``"forward"``, ``"reverse"`` or ``"bidirectional"`` (``num_directions``
 /// is ``2`` for the last, ``1`` otherwise).
 ///
@@ -969,6 +983,13 @@ public:
   /// Output shape generally differs from the input shape, so storage
   /// cannot in general be shared.
   static constexpr bool CanRunInPlace() noexcept { return false; }
+
+private:
+  std::tuple<Tensor, Tensor, Tensor> Compute(const Tensor &x, const Tensor &w, const Tensor &r,
+                                             const Tensor &b, const Tensor &initial_h,
+                                             const Tensor &initial_c, const Tensor &p,
+                                             int64_t layout, const std::string &direction,
+                                             RuntimeContext *rt, const NodeProto *node) const;
 };
 
 /// Reference implementation of ``ai.onnx::Attention`` (v23 / v24).

@@ -47,13 +47,21 @@ void ComputeShapeBatchNormalization(ShapesContext &ctx, const NodeProto &node, c
                                     const char *input_mean) {
   CheckNodeOpAndOutput(node, "BatchNormalization", "ComputeShapeBatchNormalization");
 
+  const int opset = GetOnnxOpsetVersion(ctx);
+  const int n_outputs = node.output_size();
+  if (opset >= 9 && opset < 14) {
+    EXT_ENFORCE_INVALID(n_outputs == 1 || n_outputs == 5,
+                        "ComputeShapeBatchNormalization: BatchNormalization-9 expects 1 or 5 "
+                        "outputs, got ",
+                        n_outputs, ".");
+  }
+
   const SymTensor &input = ctx.Get(x);
   const SymShape &in_shape = input.Shape();
 
   // Output 0 (Y) always mirrors X.
   ctx.Set(node.output(0), SymTensor(nullptr, input.Dtype(), in_shape));
 
-  const int n_outputs = node.output_size();
   if (n_outputs <= 1) {
     return;
   }
@@ -62,7 +70,6 @@ void ComputeShapeBatchNormalization(ShapesContext &ctx, const NodeProto &node, c
   // mean/var inputs carry a (potentially) different element type; for older
   // opsets every output shares the dtype of X.
   TensorType secondary_dtype = input.Dtype();
-  const int opset = GetOnnxOpsetVersion(ctx);
   if (opset >= 14 && input_mean != nullptr) {
     secondary_dtype = ctx.Get(input_mean).Dtype();
   }

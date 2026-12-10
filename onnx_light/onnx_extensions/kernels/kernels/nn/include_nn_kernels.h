@@ -377,7 +377,9 @@ public:
 /// using NumPy-style broadcasting along the channel axis. Training mode
 /// (``training_mode = 1``, opset 14+) is also supported via
 /// ``TrainingForward``: it normalizes ``X`` with the per-channel batch
-/// statistics and returns the updated running mean / variance.
+/// statistics and returns the updated running mean / variance. Models using
+/// the opset-9 schema request training with five outputs, including the saved
+/// batch mean and variance.
 class BatchNormalization : public tuning::ParallelTunableKernel {
 public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:BatchNormalization";
@@ -411,6 +413,12 @@ public:
   /// Output ``Y`` has the same shape as ``X`` so the output buffer may
   /// alias the input ``X`` buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+
+private:
+  std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor>
+  TrainingForwardImpl(const Tensor &x, const Tensor &scale, const Tensor &bias,
+                      const Tensor &input_mean, const Tensor &input_var, float epsilon,
+                      float momentum, RuntimeContext *rt, bool legacy_outputs) const;
 };
 
 /// Reference implementation of ``InstanceNormalization`` (opset 1, 6, 22).

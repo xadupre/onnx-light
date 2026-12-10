@@ -8,6 +8,7 @@
 #include "onnx_proto/onnx_helper.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_backend_test {
@@ -62,6 +63,54 @@ void RegisterBatchNormalizationCases(std::vector<TestCase> &registry, TestMode m
                  {std::move(y)}};
            });
     return;
+  }
+
+  for (const bool training : {false, true}) {
+    for (const bool explicit_momentum : {false, true}) {
+      NodeProto node;
+      node.set_op_type("BatchNormalization");
+      for (const char *name : {"x", "scale", "B", "input_mean", "input_var"}) {
+        node.add_input(name);
+      }
+      node.add_output("y");
+      AddAttribute<float>(node, "epsilon", 0.0f);
+      if (training) {
+        for (const char *name : {"running_mean", "running_var", "saved_mean", "saved_var"}) {
+          node.add_output(name);
+        }
+      }
+      if (explicit_momentum) {
+        AddAttribute<float>(node, "momentum", 0.5f);
+      }
+      Expect(
+          registry, std::move(node),
+          std::string(training ? "test_cc_batchnorm_opset9_training"
+                               : "test_cc_batchnorm_opset9_inference") +
+              (explicit_momentum ? "_explicit_momentum" : "_default_momentum"),
+          {DefaultOpset(9)}, [training, explicit_momentum]() -> IoData {
+            const Shape x_shape{1, 2, 4};
+            // Batch mean/variance are {3, 12}/{4, 16}, not the running inputs.
+            // With zero epsilon, the normalized values are exactly representable.
+            const std::vector<float> y =
+                training ? std::vector<float>{-1.5f, 2.5f, 2.5f, -1.5f, -2, 0, 0, -2}
+                         : std::vector<float>{-4, -2, -2, -4, 3, 7, 7, 3};
+            IoData data{{Tensor::FromFloat("", x_shape, {1, 5, 5, 1, 8, 16, 16, 8}),
+                         Tensor::FromFloat("", {2}, {2, 1}), Tensor::FromFloat("", {2}, {0.5f, -1}),
+                         Tensor::FromFloat("", {2}, {10, 0}), Tensor::FromFloat("", {2}, {16, 4})},
+                        {Tensor::FromFloat("", x_shape, y)}};
+            if (training) {
+              const float momentum = explicit_momentum ? 0.5f : 0.9f;
+              const float batch_weight = 1.0f - momentum;
+              data.outputs.push_back(Tensor::FromFloat(
+                  "", {2}, {10 * momentum + 3 * batch_weight, 12 * batch_weight}));
+              data.outputs.push_back(Tensor::FromFloat(
+                  "", {2}, {16 * momentum + 4 * batch_weight, 4 * momentum + 16 * batch_weight}));
+              data.outputs.push_back(Tensor::FromFloat("", {2}, {3, 12}));
+              data.outputs.push_back(Tensor::FromFloat("", {2}, {4, 16}));
+            }
+            return data;
+          });
+    }
   }
 
   // ``batchnorm_example``: a tiny 1x2x1x3 input where C=2 lets us see the

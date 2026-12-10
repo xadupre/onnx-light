@@ -161,19 +161,19 @@ void RegisterWhisper4LayersLikeShapeInferenceCases(std::vector<TestCase> &regist
       AddInitializer<int64_t>(graph, "split_heads", {4}, {0, 0, kHeads, kHeadSize});
       AddInitializer<int64_t>(graph, "merge_heads", {3}, {0, 0, kHidden});
       AddInitializer<float>(graph, "attention_scale", {}, {1.0f / std::sqrt(float(kHeadSize))});
-      AddInitializer<int64_t>(graph, "sequence_axis", {}, {1});
-      AddInitializer<int64_t>(graph, "range_start", {}, {0});
-      AddInitializer<int64_t>(graph, "range_step", {}, {1});
       AddInitializer<int64_t>(graph, "row_axis", {1}, {1});
       AddInitializer<int64_t>(graph, "column_axis", {1}, {0});
       AddInitializer<float>(graph, "mask_zero", {}, {0.0f});
       AddInitializer<float>(graph, "mask_negative", {}, {-1e9f});
-      AddNode(graph, "Shape", {"decoder_input_ids"}, {"decoder.shape"});
-      AddNode(graph, "Gather", {"decoder.shape", "sequence_axis"}, {"decoder.length"});
-      AddNode(graph, "Range", {"range_start", "decoder.length", "range_step"}, {"decoder.range"});
-      AddNode(graph, "Unsqueeze", {"decoder.range", "row_axis"}, {"decoder.rows"});
-      AddNode(graph, "Unsqueeze", {"decoder.range", "column_axis"}, {"decoder.columns"});
-      AddNode(graph, "GreaterOrEqual", {"decoder.rows", "decoder.columns"}, {"decoder.allowed"});
+      // Broadcast an all-true position vector to preserve both sequence axes in shape inference.
+      // Causality depends on token order, not the values of the position IDs.
+      AddNode(graph, "Equal", {"decoder_position_ids", "decoder_position_ids"},
+              {"decoder.valid_positions"});
+      AddNode(graph, "Unsqueeze", {"decoder.valid_positions", "row_axis"}, {"decoder.rows"});
+      AddNode(graph, "Unsqueeze", {"decoder.valid_positions", "column_axis"}, {"decoder.columns"});
+      AddNode(graph, "And", {"decoder.rows", "decoder.columns"}, {"decoder.valid_pairs"});
+      auto &lower = AddNode(graph, "Trilu", {"decoder.valid_pairs"}, {"decoder.allowed"});
+      AddAttribute<int64_t>(lower, "upper", 0);
       AddNode(graph, "Where", {"decoder.allowed", "mask_zero", "mask_negative"}, {"causal_mask"});
     }
 

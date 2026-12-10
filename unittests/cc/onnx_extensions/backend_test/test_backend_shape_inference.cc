@@ -2855,12 +2855,12 @@ TEST(BackendTestCaseShapeInference, WhisperCasesInferSymbolicAndConcreteShapes) 
     TestCaseUnloadGuard unload_guard(tc);
     SCOPED_TRACE(tc.name);
     for (bool native : {false, true}) {
-      for (int64_t length : {0, 1, 5, 16}) {
+      for (int64_t length : {-1, 0, 1, 5, 16}) {
         SCOPED_TRACE(native);
         SCOPED_TRACE(length);
         ModelProto model = DeepCopyModel(tc.model(), tc.name);
         auto &graph = *model.mutable_graph();
-        if (length != 0) {
+        if (length >= 0) {
           for (auto &input : graph.ref_input()) {
             auto *shape = input.mutable_type()->mutable_tensor_type()->mutable_shape();
             shape->mutable_dim(0)->clear_dim_param();
@@ -2884,19 +2884,16 @@ TEST(BackendTestCaseShapeInference, WhisperCasesInferSymbolicAndConcreteShapes) 
         for (int output = 0; output < 2; ++output) {
           const auto &shape = graph.output(output).type().tensor_type().shape();
           ASSERT_EQ(shape.dim_size(), 3);
-          if (length == 0)
+          if (length < 0)
             EXPECT_EQ(shape.dim(0).dim_param(), "batch_size");
           else
             EXPECT_EQ(shape.dim(0).dim_value(), 2);
-          // The ONNX-compatible engine may lose the target dimension through
-          // the Range-based causal mask; native inference must preserve it.
-          if (output == 1 && !native && !tc.name.ends_with("_fused") &&
-              !shape.dim(1).has_dim_value())
-            EXPECT_TRUE(shape.dim(1).has_dim_param());
-          else if (output == 1 && length == 0)
+          if (output == 1 && length < 0) {
             EXPECT_EQ(shape.dim(1).dim_param(), "sequence_length");
-          else
+          } else {
+            EXPECT_TRUE(shape.dim(1).has_dim_value());
             EXPECT_EQ(shape.dim(1).dim_value(), output == 0 ? 16 : length);
+          }
           EXPECT_EQ(shape.dim(2).dim_value(), output == 0 ? 16 : 32);
         }
       }

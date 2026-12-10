@@ -514,6 +514,23 @@ TEST(BackendRunModel, UpstreamHammingWindowAndZeroContractionCases) {
   EXPECT_TRUE(remaining.empty());
 }
 
+TEST(BackendRunModel, BatchNormalization9OutputModes) {
+  auto cases = core::backend_test::CollectTestCasesByName("^test_cc_batchnorm_opset9_");
+  ASSERT_EQ(cases.size(), 4u);
+  for (auto &tc : cases) {
+    SCOPED_TRACE(tc.name);
+    const auto &data = tc.data_sets().at(0);
+    RuntimeContext rt;
+    for (const auto &input : data.inputs) {
+      rt.Set(input.name, input);
+    }
+    ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt));
+    for (const auto &expected : data.outputs) {
+      ExpectTensorBitEqual(rt.Get(expected.name), expected);
+    }
+  }
+}
+
 TEST(BackendRunModel, WindowSmallTypesRemainFinite) {
   for (const std::string op : {"HannWindow", "HammingWindow"}) {
     size_t checked = 0;

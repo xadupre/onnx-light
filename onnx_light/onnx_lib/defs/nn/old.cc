@@ -3015,6 +3015,22 @@ ONNX_OPERATOR_SET_SCHEMA(
                         "Constrain input and output types to float tensors.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
           propagateShapeAndTypeFromFirstInput(ctx);
+          if (ctx.getNumOutputs() == 5) {
+            TensorShapeProto stats_shape;
+            auto *channels = stats_shape.add_dim();
+            if (hasInputShape(ctx, 0)) {
+              const auto &x_shape = getInputShape(ctx, 0);
+              if (x_shape.dim_size() >= 2) {
+                *channels = x_shape.dim(1);
+              } else if (x_shape.dim_size() == 1) {
+                channels->set_dim_value(1);
+              }
+            }
+            for (size_t i = 1; i < ctx.getNumOutputs(); ++i) {
+              propagateElemTypeFromInputToOutput(ctx, 0, i);
+              updateOutputShape(ctx, i, stats_shape);
+            }
+          }
         }));
 
 ONNX_OPERATOR_SET_SCHEMA(

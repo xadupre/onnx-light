@@ -151,6 +151,16 @@ std::tuple<Tensor, Tensor, Tensor>
 BatchNormalization::TrainingForward(const Tensor &x, const Tensor &scale, const Tensor &bias,
                                     const Tensor &input_mean, const Tensor &input_var,
                                     float epsilon, float momentum, RuntimeContext *rt) const {
+  auto [y, running_mean, running_var, saved_mean, saved_var] =
+      TrainingForwardImpl(x, scale, bias, input_mean, input_var, epsilon, momentum, rt, false);
+  return {std::move(y), std::move(running_mean), std::move(running_var)};
+}
+
+std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor>
+BatchNormalization::TrainingForwardImpl(const Tensor &x, const Tensor &scale, const Tensor &bias,
+                                        const Tensor &input_mean, const Tensor &input_var,
+                                        float epsilon, float momentum, RuntimeContext *rt,
+                                        bool legacy_outputs) const {
   EXT_ENFORCE_INVALID(x.data_type == static_cast<int32_t>(DataType::FLOAT),
                       "kernel::BatchNormalization: X must be FLOAT.");
   EXT_ENFORCE_INVALID(!x.shape.empty(), "kernel::BatchNormalization: X must have rank >= 1.");
@@ -178,16 +188,21 @@ BatchNormalization::TrainingForward(const Tensor &x, const Tensor &scale, const 
   // axis except the channel axis, matching the ONNX reference. The batch
   // statistics are written straight into the allocator-backed result tensors
   // so no extra scratch storage is required.
-  const size_t saved_mean_t_n_bytes = static_cast<size_t>(C) * sizeof(float);
-  Tensor saved_mean_t =
-      rt ? rt->MakeTemporaryTensor(static_cast<int32_t>(DataType::FLOAT), {C}, saved_mean_t_n_bytes)
-         : MakeOutputTensor(static_cast<int32_t>(DataType::FLOAT), {C}, saved_mean_t_n_bytes,
-                            nullptr);
-  const size_t saved_var_t_n_bytes = static_cast<size_t>(C) * sizeof(float);
-  Tensor saved_var_t =
-      rt ? rt->MakeTemporaryTensor(static_cast<int32_t>(DataType::FLOAT), {C}, saved_var_t_n_bytes)
-         : MakeOutputTensor(static_cast<int32_t>(DataType::FLOAT), {C}, saved_var_t_n_bytes,
-                            nullptr);
+  const size_t stats_bytes = static_cast<size_t>(C) * sizeof(float);
+  const int32_t dtype = static_cast<int32_t>(DataType::FLOAT);
+  const auto make_stat = [&](int slot) {
+    if (rt == nullptr) {
+      return MakeOutputTensor(dtype, {C}, stats_bytes, nullptr);
+    }
+    const auto &roles = rt->output_slot_io_roles();
+    const bool is_output =
+        legacy_outputs ? !node_->output(slot).empty()
+                       : slot < 3 && (roles.empty() || static_cast<size_t>(slot) < roles.size());
+    return is_output ? rt->MakeOutputTensor(slot, dtype, {C}, stats_bytes)
+                     : rt->MakeTemporaryTensor(dtype, {C}, stats_bytes);
+  };
+  Tensor saved_mean_t = make_stat(3);
+  Tensor saved_var_t = make_stat(4);
   float *saved_mean = saved_mean_t.AsFloat();
   float *saved_var = saved_var_t.AsFloat();
   if (x.shape.size() == 1u) {
@@ -215,26 +230,8 @@ BatchNormalization::TrainingForward(const Tensor &x, const Tensor &scale, const 
   Tensor y = (*this)(x, scale, bias, saved_mean_t, saved_var_t, epsilon, rt);
 
   // Update the running estimates: running = input * momentum + saved * (1 - m).
-  const bool has_running_mean_output =
-      rt == nullptr || rt->output_slot_io_roles().empty() || rt->output_slot_io_roles().size() > 1;
-  const bool has_running_var_output =
-      rt == nullptr || rt->output_slot_io_roles().empty() || rt->output_slot_io_roles().size() > 2;
-  const size_t running_mean_n_bytes = static_cast<size_t>(C) * sizeof(float);
-  Tensor running_mean =
-      rt ? (has_running_mean_output ? rt->MakeOutputTensor(1, static_cast<int32_t>(DataType::FLOAT),
-                                                           {C}, running_mean_n_bytes)
-                                    : rt->MakeTemporaryTensor(static_cast<int32_t>(DataType::FLOAT),
-                                                              {C}, running_mean_n_bytes))
-         : MakeOutputTensor(static_cast<int32_t>(DataType::FLOAT), {C}, running_mean_n_bytes,
-                            nullptr);
-  const size_t running_var_n_bytes = static_cast<size_t>(C) * sizeof(float);
-  Tensor running_var =
-      rt ? (has_running_var_output ? rt->MakeOutputTensor(2, static_cast<int32_t>(DataType::FLOAT),
-                                                          {C}, running_var_n_bytes)
-                                   : rt->MakeTemporaryTensor(static_cast<int32_t>(DataType::FLOAT),
-                                                             {C}, running_var_n_bytes))
-         : MakeOutputTensor(static_cast<int32_t>(DataType::FLOAT), {C}, running_var_n_bytes,
-                            nullptr);
+  Tensor running_mean = make_stat(1);
+  Tensor running_var = make_stat(2);
   float *p_run_mean = running_mean.AsFloat();
   float *p_run_var = running_var.AsFloat();
   ParallelFor(
@@ -249,32 +246,50 @@ BatchNormalization::TrainingForward(const Tensor &x, const Tensor &scale, const 
       },
       "BatchNormalizationRunningStats");
 
-  return {std::move(y), std::move(running_mean), std::move(running_var)};
+  return {std::move(y), std::move(running_mean), std::move(running_var), std::move(saved_mean_t),
+          std::move(saved_var_t)};
 }
 
 void BatchNormalization::Run(RuntimeContext &rt) {
   const NodeProto &node = *node_;
   RequireInputCount(node, 5);
-  RequireOutputRange(node, 1, 3);
+  const bool legacy = ctx_.opset.version >= 9 && ctx_.opset.version < 14;
+  const int outputs = node.output_size();
+  if (legacy) {
+    EXT_ENFORCE_INVALID(outputs == 1 || outputs == 5,
+                        "RunNode: BatchNormalization-9 expects 1 or 5 outputs, got ", outputs, ".");
+  } else {
+    RequireOutputRange(node, 1, 3);
+  }
   const Tensor &x = GetInput(node, 0, rt);
   const Tensor &scale = GetInput(node, 1, rt);
   const Tensor &bias = GetInput(node, 2, rt);
   const Tensor &input_mean = GetInput(node, 3, rt);
   const Tensor &input_var = GetInput(node, 4, rt);
-  if (GetAttributeIntOrDefault(node, "training_mode", 0) != 0) {
+  const bool training =
+      legacy ? outputs == 5 : GetAttributeIntOrDefault(node, "training_mode", 0) != 0;
+  if (training) {
     const float momentum = GetAttributeFloatOrDefault(node, "momentum", 0.9f);
-    auto [y, running_mean, running_var] =
-        TrainingForward(x, scale, bias, input_mean, input_var, GetEpsilon(node), momentum, &rt);
+    auto [y, running_mean, running_var, saved_mean, saved_var] = TrainingForwardImpl(
+        x, scale, bias, input_mean, input_var, GetEpsilon(node), momentum, &rt, legacy);
     SetOutput(node, 0, std::move(y), rt);
-    if (node.output_size() >= 2) {
+    if (outputs >= 2 && (!legacy || !node.output(1).empty())) {
       SetOutput(node, 1, std::move(running_mean), rt);
     }
-    if (node.output_size() >= 3) {
+    if (outputs >= 3 && (!legacy || !node.output(2).empty())) {
       SetOutput(node, 2, std::move(running_var), rt);
+    }
+    if (legacy) {
+      if (!node.output(3).empty()) {
+        SetOutput(node, 3, std::move(saved_mean), rt);
+      }
+      if (!node.output(4).empty()) {
+        SetOutput(node, 4, std::move(saved_var), rt);
+      }
     }
     return;
   }
-  EXT_ENFORCE_INVALID(node.output_size() == 1,
+  EXT_ENFORCE_INVALID(outputs == 1,
                       "RunNode: op 'BatchNormalization' only supports a single output "
                       "(running_mean / running_var require training_mode=1).");
   SetOutput(node, 0, (*this)(x, scale, bias, input_mean, input_var, GetEpsilon(node), &rt), rt);

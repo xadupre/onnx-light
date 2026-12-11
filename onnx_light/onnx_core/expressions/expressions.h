@@ -14,7 +14,7 @@
  * ## Overview
  *
  * Shape expressions are strings that contain integer constants, symbolic
- * variable names, and the arithmetic operators `+`, `-`, `*`, `//`, `%`,
+ * variable names, and the arithmetic operators `+`, `-`, `*`, `**`, `//`, `%`,
  * `^` (encodes `max`), and `&` (encodes `min`).
  * Variable names start with a letter or underscore and may contain letters,
  * digits, underscores, and dots (e.g. `component.model.past_sequence_len`).
@@ -76,6 +76,7 @@ enum class BinOpKind {
   Mod,      ///< Modulo: `a % b`.
   BitXor,   ///< Encodes `max(a, b)` using the `^` syntax.
   BitAnd,   ///< Encodes `min(a, b)` using the `&` syntax.
+  Pow,      ///< Integer exponentiation: `a ** b` with `b >= 0`.
 };
 
 /**
@@ -487,7 +488,7 @@ ExpressionComparison compare_expressions(const std::string &expr1, const std::st
  *  - Signed 64-bit integer constants.
  *  - Variable references resolved via @p context.
  *  - Binary operators `+`, `-`, `*`, `//` (floor division), `%` (modulo),
- *    `^` (max), `&` (min).
+ *    `**` (power with a non-negative integer exponent), `^` (max), `&` (min).
  *  - Unary `-`.
  *  - `CeilToInt(n, div)` — ceiling division: `(n % div == 0) ? n/div : n/div + 1`.
  *  - `//` follows Python floor-division semantics and rounds down toward
@@ -497,7 +498,7 @@ ExpressionComparison compare_expressions(const std::string &expr1, const std::st
  * @param context A map from variable name to its integer value.
  * @returns The integer result of evaluating the expression.
  * @throws std::runtime_error if the expression has a syntax error, references
- *         an unknown variable, or contains an unsupported node type.
+ *         an unknown variable, contains an unsupported construct, or overflows.
  *
  * @code{.cpp}
  * int64_t v = evaluate_expression("x - y", {{"x", 5}, {"y", 6}});

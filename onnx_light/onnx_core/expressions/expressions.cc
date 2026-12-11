@@ -29,6 +29,7 @@ enum class TokenKind {
   Plus,
   Minus,
   Star,
+  DoubleStar,
   DoubleSlash,
   SlashColon,
   Percent,
@@ -122,6 +123,10 @@ public:
     case '-':
       return ReturnToken(token, {TokenKind::Minus, "-"});
     case '*':
+      if (pos_ < input_.size() && input_[pos_] == '*') {
+        ++pos_;
+        return ReturnToken(token, {TokenKind::DoubleStar, "**"});
+      }
       return ReturnToken(token, {TokenKind::Star, "*"});
     case '%':
       return ReturnToken(token, {TokenKind::Percent, "%"});
@@ -176,8 +181,9 @@ private:
 //   ^ (BitXor / max)  lowest
 //   & (BitAnd / min)
 //   + -
-//   * // %
+//   * // /: %
 //   unary - +
+//   **               right-associative, with a unary right operand
 //   atoms            highest
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -338,7 +344,19 @@ private:
                  ? std::make_unique<UnaryOp>(UnaryOpKind::UAdd, std::move(operand))
                  : nullptr;
     }
-    return parse_atom();
+    return parse_power();
+  }
+
+  NodePtr parse_power() {
+    NodePtr lhs = parse_atom();
+    if (!ok_ || cur_.kind != TokenKind::DoubleStar)
+      return lhs;
+    if (!advance())
+      return nullptr;
+    NodePtr rhs = parse_unary();
+    return ok_ && rhs != nullptr
+               ? std::make_unique<BinOp>(std::move(lhs), BinOpKind::Pow, std::move(rhs))
+               : nullptr;
   }
 
   NodePtr parse_atom() {
@@ -421,6 +439,8 @@ bool try_parse(const std::string &expr, NodePtr &tree, std::string *error_messag
 
 namespace {
 
+constexpr int kUnaryPrecedence = 5;
+
 // Python precedence values (higher == tighter binding)
 constexpr int binop_prec(BinOpKind op) {
   switch (op) {
@@ -436,6 +456,8 @@ constexpr int binop_prec(BinOpKind op) {
   case BinOpKind::ExactDiv:
   case BinOpKind::Mod:
     return 4;
+  case BinOpKind::Pow:
+    return 6;
   }
   return 0;
 }
@@ -453,6 +475,8 @@ constexpr const char *binop_sym(BinOpKind op) {
     return "-";
   case BinOpKind::Mult:
     return "*";
+  case BinOpKind::Pow:
+    return "**";
   case BinOpKind::FloorDiv:
     return "//";
   case BinOpKind::ExactDiv:
@@ -468,12 +492,14 @@ constexpr const char *binop_sym(BinOpKind op) {
 }
 
 // Effective precedence when used as a child operand.
-// Name/Constant/Call never need parentheses (very high precedence).
+// Negative constants unparse as unary minus.
 int node_prec(const Node &node) {
   if (const auto *b = dynamic_cast<const BinOp *>(&node))
     return binop_prec(b->op);
   if (dynamic_cast<const UnaryOp *>(&node))
-    return 5; // unary > all binary ops
+    return kUnaryPrecedence;
+  if (const auto *c = dynamic_cast<const Constant *>(&node); c && c->value < 0)
+    return kUnaryPrecedence;
   return 100; // Constant, Name, Call: atomic
 }
 
@@ -489,20 +515,20 @@ std::string unparse_node(const Node &node) {
   if (const auto *b = dynamic_cast<const BinOp *>(&node)) {
     int prec = binop_prec(b->op);
     bool comm = binop_commutative(b->op);
+    bool power = b->op == BinOpKind::Pow;
 
-    // Left operand: parenthesise when its precedence is strictly lower.
+    // Power also needs parentheses around an equally binding left operand.
     int lp = node_prec(*b->left);
     std::string ls;
-    if (lp < prec)
+    if (lp < prec || (power && lp == prec))
       ls = "(" + unparse_node(*b->left) + ")";
     else
       ls = unparse_node(*b->left);
 
-    // Right operand: parenthesise when strictly lower, or equal for
-    // non-commutative operators (right-associativity would change meaning).
+    // Power accepts a unary operand on the right, including another power.
     int rp = node_prec(*b->right);
     std::string rs;
-    bool rpar = (rp < prec) || (!comm && rp == prec);
+    bool rpar = power ? rp < kUnaryPrecedence : (rp < prec) || (!comm && rp == prec);
     if (rpar)
       rs = "(" + unparse_node(*b->right) + ")";
     else
@@ -516,7 +542,7 @@ std::string unparse_node(const Node &node) {
     // Wrap operand in parens when it is itself a BinOp (lower prec).
     int op = node_prec(*u->operand);
     std::string operand_s;
-    if (op < 5)
+    if (op < kUnaryPrecedence)
       operand_s = "(" + unparse_node(*u->operand) + ")";
     else
       operand_s = unparse_node(*u->operand);
@@ -1980,8 +2006,24 @@ ExpressionComparison compare_expressions(const std::string &expr1, const std::st
 
 // ─────────────────────────────────────────────────────────────────────────
 
-static int64_t eval_node(const Node &node, const std::unordered_map<std::string, int64_t> &ctx,
-                         const std::string &expr);
+[[noreturn]] static void throw_eval_overflow(const std::string &expr) {
+  throw std::runtime_error("Integer overflow in expression '" + expr + "'");
+}
+
+static int64_t eval_power(int64_t base, int64_t exponent, const std::string &expr) {
+  if (exponent < 0)
+    throw std::runtime_error("Power requires a non-negative integer exponent in expression '" +
+                             expr + "'");
+  int64_t result = 1;
+  while (exponent != 0) {
+    if ((exponent & 1) != 0 && checked_mul_overflow(result, base, &result))
+      throw_eval_overflow(expr);
+    exponent >>= 1;
+    if (exponent != 0 && checked_mul_overflow(base, base, &base))
+      throw_eval_overflow(expr);
+  }
+  return result;
+}
 
 static int64_t eval_node(const Node &node, const std::unordered_map<std::string, int64_t> &ctx,
                          const std::string &expr) {
@@ -1998,27 +2040,41 @@ static int64_t eval_node(const Node &node, const std::unordered_map<std::string,
   if (const auto *b = dynamic_cast<const BinOp *>(&node)) {
     int64_t l = eval_node(*b->left, ctx, expr);
     int64_t r = eval_node(*b->right, ctx, expr);
+    int64_t result = 0;
+    const bool division_overflows = l == std::numeric_limits<int64_t>::min() && r == -1;
     switch (b->op) {
     case BinOpKind::Add:
-      return l + r;
+      if (checked_add_overflow(l, r, &result))
+        throw_eval_overflow(expr);
+      return result;
     case BinOpKind::Sub:
-      return l - r;
+      if (checked_sub_overflow(l, r, &result))
+        throw_eval_overflow(expr);
+      return result;
     case BinOpKind::Mult:
-      return l * r;
+      if (checked_mul_overflow(l, r, &result))
+        throw_eval_overflow(expr);
+      return result;
+    case BinOpKind::Pow:
+      return eval_power(l, r, expr);
     case BinOpKind::FloorDiv:
       if (r == 0)
         throw std::runtime_error("Division by zero in expression '" + expr + "'");
+      if (division_overflows)
+        throw_eval_overflow(expr);
       return floor_div_i64(l, r);
     case BinOpKind::ExactDiv:
       if (r == 0)
         throw std::runtime_error("Division by zero in expression '" + expr + "'");
+      if (division_overflows)
+        throw_eval_overflow(expr);
       if (l % r != 0)
         throw std::runtime_error("Exact division has remainder in expression '" + expr + "'");
       return l / r;
     case BinOpKind::Mod:
       if (r == 0)
         throw std::runtime_error("Modulo by zero in expression '" + expr + "'");
-      return l % r;
+      return division_overflows ? 0 : l % r;
     case BinOpKind::BitXor:
       return std::max(l, r);
     case BinOpKind::BitAnd:
@@ -2028,6 +2084,8 @@ static int64_t eval_node(const Node &node, const std::unordered_map<std::string,
 
   if (const auto *u = dynamic_cast<const UnaryOp *>(&node)) {
     int64_t v = eval_node(*u->operand, ctx, expr);
+    if (u->op == UnaryOpKind::USub && v == std::numeric_limits<int64_t>::min())
+      throw_eval_overflow(expr);
     return (u->op == UnaryOpKind::USub) ? -v : v;
   }
 
@@ -2037,6 +2095,8 @@ static int64_t eval_node(const Node &node, const std::unordered_map<std::string,
       int64_t d = eval_node(*call->args[1], ctx, expr);
       if (d == 0)
         throw std::runtime_error("Division by zero in CeilToInt in expression '" + expr + "'");
+      if (n == std::numeric_limits<int64_t>::min() && d == -1)
+        throw_eval_overflow(expr);
       return (n % d == 0) ? n / d : n / d + 1;
     }
     throw std::runtime_error("Unsupported function '" + call->func + "' in expression '" + expr +

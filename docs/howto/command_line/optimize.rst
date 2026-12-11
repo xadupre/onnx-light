@@ -36,6 +36,24 @@ by optimization are saved inline in the output model. This command optimizes
 a model, not a pipeline. Models containing ``training_info`` are rejected
 before parsing because their training graphs cannot currently be preserved.
 
+Constants inside local functions
+--------------------------------
+
+ONNX local functions cannot store initializers, so a constant value in a
+function body may still be exported as a ``Constant`` node. To allow
+``ConstantToInitializer`` to move those values into graph initializers, inline
+the input model's local functions before optimizing:
+
+.. code-block:: bash
+
+    onnx-light optimize model.onnx -o model.opt.onnx --inline-local-functions
+
+This is opt-in because it can expand the model and replace calls that a backend
+would otherwise execute as fused operators. Incompatible opsets are rejected
+rather than converted. The flag does not inline functions created later by
+optimization or force conversion of unread external payloads. If you select
+patterns explicitly, include ``ConstantToInitializer``.
+
 Pattern selection
 -----------------
 

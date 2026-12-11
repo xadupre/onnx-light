@@ -64,6 +64,76 @@ def _make_model():
 
 
 class TestMainOptimize(ExtTestCase):
+    def test_inline_local_functions_removes_function_constants(self):
+        from onnx_light.onnx.checker import check_model
+        from onnx_light.onnx.parser import parse_model
+
+        evaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")
+        model = parse_model("""
+            <ir_version: 8, opset_import: ["" : 18, "local" : 1]>
+            g (float[1] X) => (float[1] Y, float[1] C) {
+                Y, C = local.AddConstant(X)
+            }
+            <opset_import: ["" : 18], domain: "local">
+            AddConstant (x) => (y, c) {
+                c = Constant <value_floats: floats = [2.0]> ()
+                y = Add(x, c)
+            }
+        """)
+        feeds = {"X": numpy.array([3], dtype=numpy.float32)}
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "model.onnx"
+            save(model, source)
+            for inline in (False, True):
+                with self.subTest(inline=inline):
+                    output = Path(tmp) / f"optimized-{inline}.onnx"
+                    args = [
+                        "optimize",
+                        str(source),
+                        "-o",
+                        str(output),
+                        "--patterns",
+                        "ConstantToInitializer",
+                    ]
+                    if inline:
+                        args.append("--inline-local-functions")
+                    main(args)
+                    result = load(output)
+                    check_model(result)
+                    local_functions = {f.name: f for f in result.functions if f.domain == "local"}
+                    if inline:
+                        self.assertFalse(local_functions)
+                        self.assertEqual([n.op_type for n in result.graph.node], ["Add"])
+                        self.assertIn("C", [i.name for i in result.graph.initializer])
+                        self.assertNotIn(
+                            "Constant", [n.op_type for f in result.functions for n in f.node]
+                        )
+                    else:
+                        self.assertIn(
+                            "Constant", [n.op_type for n in local_functions["AddConstant"].node]
+                        )
+                    for expected, actual in zip(
+                        evaluator(model).run(None, feeds), evaluator(result).run(None, feeds)
+                    ):
+                        self.assertEqualArray(expected, actual)
+
+    def test_inline_local_functions_rejects_opset_mismatch(self):
+        from onnx_light.onnx.parser import parse_model
+
+        model = parse_model("""
+            <ir_version: 8, opset_import: ["" : 18, "local" : 1]>
+            g (float[1] X) => (float[1] Y) { Y = local.Keep(X) }
+            <opset_import: ["" : 17], domain: "local">
+            Keep (x) => (y) { y = Identity(x) }
+        """)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "model.onnx"
+            output = Path(tmp) / "optimized.onnx"
+            save(model, source)
+            with self.assertRaisesRegex(ValueError, "incompatible opsets: local::Keep"):
+                main(["optimize", str(source), "-o", str(output), "--inline-local-functions"])
+            self.assertFalse(output.exists())
+
     def test_text_function_pattern_preserves_selection_and_execution(self):
         from onnx_light.onnx.checker import check_model
         from onnx_light.onnx_core.optimization import registered_pattern_names

@@ -30,29 +30,24 @@ locations, offsets and lengths. Existing weight files are neither copied nor
 rewritten. Numeric external tensors smaller than 128 bytes are loaded inline
 for shape inference, including textproto inputs and tensors without explicit
 length metadata. Reads are bounded to the tensor's size, not the remaining
-weight file; inline weights are retained. Folding and Constant-to-initializer
-conversion skip external payloads that were not loaded. Constants introduced
-by optimization are saved inline in the output model. This command optimizes
+weight file; inline weights are retained. Folding skips external payloads that
+were not loaded. Constant-to-initializer cleanup preserves their references
+without reading them. Constants introduced by optimization are saved inline
+in the output model. This command optimizes
 a model, not a pipeline. Models containing ``training_info`` are rejected
 before parsing because their training graphs cannot currently be preserved.
 
-Constants inside local functions
---------------------------------
+Constant nodes
+--------------
 
-ONNX local functions cannot store initializers, so a constant value in a
-function body may still be exported as a ``Constant`` node. To allow
-``ConstantToInitializer`` to move those values into graph initializers, inline
-the input model's local functions before optimizing:
+Optimizer cleanup converts dense default-domain ``Constant`` nodes into graph
+initializers in the main graph and its nested subgraphs, independently of pattern
+selection, constant-folding settings and target device. This includes scalar
+and list attributes such as ``value_int``. It does not need a CPU or GPU kernel
+and preserves the output names and external tensor references.
 
-.. code-block:: bash
-
-    onnx-light optimize model.onnx -o model.opt.onnx --inline-local-functions
-
-This is opt-in because it can expand the model and replace calls that a backend
-would otherwise execute as fused operators. Incompatible opsets are rejected
-rather than converted. The flag does not inline functions created later by
-optimization or force conversion of unread external payloads. If you select
-patterns explicitly, include ``ConstantToInitializer``.
+ONNX local functions cannot store initializers, so their constant values can
+still be exported as ``Constant`` nodes without changing the function interface.
 
 Pattern selection
 -----------------

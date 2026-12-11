@@ -2718,6 +2718,27 @@ RewritingProto GraphGraph::OptimizeImpl(
 
 std::size_t GraphGraph::Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &rewrites,
                                 bool remove_unused, detail::RewritingUndoState &undo) {
+  LocalRewritingProto constants;
+  constants.set_pattern_name("ConstantToInitializer");
+  if (!builder_.is_local_function_) {
+    for (std::size_t index = 0; index < builder_.nodes_.size(); ++index) {
+      const auto &node = builder_.nodes_[index];
+      auto tensor = core::compute::ConstantTensor(node);
+      if (!tensor)
+        continue;
+      tensor->set_name(node.output(0).value());
+      constants.add_matched_nodes(index);
+      constants.add_added_initializer_positions(builder_.initializers_.size() +
+                                                constants.added_initializers().size());
+      constants.ref_added_initializers().push_back(std::move(*tensor));
+    }
+  }
+  const std::size_t converted = constants.matched_nodes().size();
+  if (converted != 0) {
+    builder_.ApplyRewriting(constants, utils::RepeatedProtoField<FunctionProto>{});
+    rewrites.push_back(std::move(constants));
+    undo.edits.emplace_back();
+  }
   const auto original_nodes = utils::CopyWithSharedTensorStorage(builder_.nodes_);
   const auto initializer_names = [](const auto &initializers) {
     std::vector<std::string> names;
@@ -2827,7 +2848,7 @@ std::size_t GraphGraph::Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &
     builder_.RefreshAncestors();
   }
   Rebuild();
-  return cleaned;
+  return cleaned + converted;
 }
 
 void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,

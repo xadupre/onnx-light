@@ -198,6 +198,20 @@ TEST(ConstantToInitializerPattern, RejectsUnloadedExternalConstant) {
   }
 }
 
+TEST(ConstantToInitializerPattern, RejectsConstantsWithInputs) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 24}});
+  core::builder::GraphGraph graph(builder);
+  NodeProto node = MakeNode("Constant", {"unexpected"}, {"cst"});
+  auto &value = *node.add_attribute();
+  value.set_name("value_int");
+  value.set_type(AttributeProto::INT);
+  value.set_i(5);
+  onnx_patterns::ConstantToInitializerPattern pattern;
+  EXPECT_EQ(pattern.Match(graph, node).pattern, nullptr);
+  EXPECT_THROW(pattern.Apply(graph, {&node}), core::builder::BuilderError);
+  EXPECT_TRUE(builder.Initializers().empty());
+}
+
 TEST(ConstantToInitializerPattern, IgnoresIdentityFunctionRegistration) {
   for (const std::string domain : {"", "ai.onnx", "onnx.ai"}) {
     SCOPED_TRACE(domain);

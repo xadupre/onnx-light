@@ -45,6 +45,98 @@ core::builder::GraphBuilder ApplyCapturedRewritings(const core::builder::GraphBu
   return source.ApplyRewritings(source.CaptureRewritings(plan));
 }
 
+TEST(GraphGraph, ConvertsConstantsWithoutPatternsOrDeviceKernels) {
+  for (const auto device : {core::symbolic::Device::kCPU, core::symbolic::Device::kGPU0}) {
+    core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 24}});
+    builder.set_device(device);
+    builder.MakeInput("X", core::symbolic::TensorType::kInt64, MakeShape({2}));
+    utils::RepeatedProtoField<AttributeProto> attributes;
+    auto &value = attributes.add();
+    value.set_name("value_int");
+    value.set_type(AttributeProto::INT);
+    value.set_i(5);
+    builder.MakeNode("Constant", {}, {"v_model.Constant_5"}, "", "model/Constant_node_5",
+                     attributes);
+    builder.MakeNode("Add", {"X", "v_model.Constant_5"}, {"Y"});
+    builder.MakeOutput("Y");
+    ModelProto original;
+    original.add_opset("", 24);
+    *original.mutable_graph() = builder.BuildGraph();
+
+    core::builder::GraphGraph graph(
+        builder, std::vector<std::unique_ptr<core::builder::PatternOptimization>>{});
+    core::builder::ConstantFoldingOptions folding;
+    folding.enabled = false;
+    const auto plan = graph.Optimize(1, nullptr, folding, false);
+
+    ASSERT_EQ(builder.Nodes().size(), 1u);
+    EXPECT_EQ(builder.Nodes()[0].op_type(), "Add");
+    ASSERT_EQ(builder.Initializers().size(), 1u);
+    const auto &initializer = builder.Initializers()[0];
+    EXPECT_EQ(initializer.name(), "v_model.Constant_5");
+    EXPECT_EQ(initializer.data_type(), TensorProto::INT64);
+    EXPECT_TRUE(initializer.dims().empty());
+    ASSERT_EQ(initializer.int64_data().size(), 1u);
+    EXPECT_EQ(initializer.int64_data()[0], 5);
+    EXPECT_EQ(graph.NodeBefore("v_model.Constant_5"), nullptr);
+    EXPECT_TRUE(graph.IsConstant("v_model.Constant_5"));
+    EXPECT_EQ(builder.GetShape("v_model.Constant_5").Shape().Rank(), 0u);
+    auto replay = core::builder::GraphBuilder(original, SchemaLookup()).ApplyRewritings(plan);
+    EXPECT_TRUE(replay.BuildGraph().Equals(builder.BuildGraph()));
+    EXPECT_TRUE(builder.UndoRewritings(plan).BuildGraph().Equals(original.graph()));
+  }
+}
+
+TEST(GraphGraph, ConvertsConstantsInNestedGraphsWithoutLoadingExternalData) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 24}});
+  builder.set_device(core::symbolic::Device::kGPU0);
+  builder.MakeInput("condition", core::symbolic::TensorType::kBool, MakeShape({}));
+  utils::RepeatedProtoField<AttributeProto> branches;
+  for (const auto *name : {"then_branch", "else_branch"}) {
+    auto &branch = builder.MakeSubgraph(name);
+    TensorProto external;
+    external.set_data_type(TensorProto::FLOAT);
+    external.add_dims(1024);
+    external.set_data_location(TensorProto::EXTERNAL);
+    auto *location = external.add_external_data();
+    location->set_key("location");
+    location->set_value("unavailable.bin");
+    utils::RepeatedProtoField<AttributeProto> values;
+    auto &value = values.add();
+    value.set_name("value");
+    value.set_type(AttributeProto::TENSOR);
+    *value.mutable_t() = external;
+    branch.MakeNode("Constant", {}, {"result"}, "", "", values);
+    branch.MakeOutput("result");
+    auto &reference = branches.add();
+    reference.set_name(std::string(name) + "_ref");
+    reference.set_type(AttributeProto::STRING);
+    reference.set_s(name);
+  }
+  builder.MakeNode("If", {"condition"}, {"Y"}, "", "", branches);
+  builder.MakeOutput("Y");
+  ModelProto original;
+  original.add_opset("", 24);
+  *original.mutable_graph() = builder.BuildGraph();
+  core::builder::GraphGraph graph(
+      builder, std::vector<std::unique_ptr<core::builder::PatternOptimization>>{});
+  const auto plan = graph.Optimize();
+  for (const auto *name : {"then_branch", "else_branch"}) {
+    const auto &branch = builder.Subgraph(name);
+    EXPECT_TRUE(branch.Nodes().empty());
+    ASSERT_EQ(branch.Initializers().size(), 1u);
+    const auto &tensor = branch.Initializers()[0];
+    EXPECT_EQ(tensor.name(), "result");
+    EXPECT_EQ(tensor.data_location(), TensorProto::EXTERNAL);
+    EXPECT_FALSE(tensor.has_raw_data());
+    ASSERT_EQ(tensor.external_data().size(), 1u);
+    EXPECT_EQ(tensor.external_data()[0].value(), "unavailable.bin");
+  }
+  auto replay = core::builder::GraphBuilder(original, SchemaLookup()).ApplyRewritings(plan);
+  EXPECT_TRUE(replay.BuildGraph().Equals(builder.BuildGraph()));
+  EXPECT_TRUE(builder.UndoRewritings(plan).BuildGraph().Equals(original.graph()));
+}
+
 // Exercises dependency ordering independently of any production pattern's ordering.
 class ReverseReplacementOrder : public core::builder::PatternOptimization {
 public:

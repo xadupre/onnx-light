@@ -1688,15 +1688,6 @@ def _cmd_optimize_with_destination(
     if not isinstance(model, ModelProto):
         raise ValueError("optimize requires an ONNX model, not a pipeline.")
     _prepare_optimization_external_data(model, model_path, output_path, report_path)
-    if args.inline_local_functions and model.functions:
-        from .onnx.inliner import inline_local_functions
-
-        model = inline_local_functions(model)
-        if model.functions:
-            remaining = ", ".join(f"{f.domain}::{f.name}" for f in model.functions)
-            raise ValueError(
-                f"Cannot inline local functions with incompatible opsets: {remaining}."
-            )
     builder = GraphBuilder(model)
     for pattern in custom_patterns:
         builder.register_pattern(pattern)
@@ -2400,14 +2391,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--report",
         metavar="PATH",
         help="Export the optimization report as UTF-8 text to a new file.",
-    )
-    optimize_parser.add_argument(
-        "--inline-local-functions",
-        action="store_true",
-        help=(
-            "Inline input-model local functions before optimization so their constants can "
-            "become graph initializers. Requires compatible opsets; can replace fused calls."
-        ),
     )
     optimize_parser.add_argument(
         "--function-pattern",

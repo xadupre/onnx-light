@@ -604,9 +604,9 @@ public:
   /// its operator is deterministic. Every such node is evaluated once through
   /// the process-wide runtime kernel registry
   /// (:cpp:func:`core::runtime::KernelDispatchTable`, populated by
-  /// ``onnx_kernels``) and replaced by initializers carrying its computed
-  /// outputs; the freshly materialized constants let the nodes that only fed it
-  /// fold in the same pass.
+  /// ``onnx_kernels``) on the CPU regardless of the builder's target device,
+  /// and replaced by host initializers carrying its computed outputs. The
+  /// freshly materialized constants let downstream nodes fold in the same pass.
   ///
   /// A node's outputs are classified by their inferred value tag. Outputs
   /// tagged ``"shape"`` (shape-carrying values, e.g. the output of

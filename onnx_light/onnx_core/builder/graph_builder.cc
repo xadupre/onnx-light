@@ -3543,8 +3543,7 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
   folded.reserve(num_nodes);
   std::vector<std::string> folded_order;
 
-  const std::string device_suffix = core::symbolic::DeviceKeySuffix(device_);
-  const auto &kernel_table = core::runtime::KernelDispatchTable();
+  constexpr auto folding_device = core::symbolic::Device::kCPU;
   const auto &global_custom_kernels = core::runtime::GlobalCustomKernels();
 
   utils::RepeatedProtoField<NodeProto> kept;
@@ -3633,7 +3632,7 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
 
     const std::string dispatch_key = normalised_domain + ":" + op_type;
     const bool have_kernel =
-        kernel_table.find(dispatch_key + device_suffix) != kernel_table.end() ||
+        core::runtime::FindKernelFn(dispatch_key, folding_device) != nullptr ||
         global_custom_kernels.find(dispatch_key) != global_custom_kernels.end();
     if (!have_kernel) {
       if (is_shape_result) {
@@ -3656,9 +3655,10 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
     // constants and run the registered kernel.
     std::unordered_map<std::string, TensorProto> loaded_deferred_tensors;
     const int opset = OpsetVersion(domain);
-    core::runtime::RuntimeContext rt(core::runtime::KernelContext(core::runtime::DefaultOpset(
-                                         opset > 0 ? static_cast<int64_t>(opset) : 0)),
-                                     core::runtime::RuntimeContextOptions{.device = device_});
+    core::runtime::RuntimeContext rt(
+        core::runtime::KernelContext(
+            core::runtime::DefaultOpset(opset > 0 ? static_cast<int64_t>(opset) : 0)),
+        core::runtime::RuntimeContextOptions{.device = folding_device});
     const bool forwarding_identity =
         IsForwardingIdentity(node) && node.overload().empty() && node.attribute().empty();
     std::shared_ptr<TensorProto> identity_storage;

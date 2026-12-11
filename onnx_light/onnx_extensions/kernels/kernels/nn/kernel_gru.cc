@@ -9,7 +9,6 @@
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_extensions/kernels/kernels/nn/recurrent_common.h"
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -31,20 +30,29 @@ const float *AsFloatOrNull(const Tensor &t, const char *role) {
   return t.AsFloat();
 }
 
-inline float Sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
-
 } // namespace
 
 std::pair<Tensor, Tensor> GRU::operator()(const Tensor &x_in, const Tensor &w, const Tensor &r,
                                           const Tensor &b, const Tensor &initial_h_in,
                                           int64_t linear_before_reset, int64_t layout,
                                           const std::string &direction, RuntimeContext *rt) const {
+  return Compute(x_in, w, r, b, initial_h_in, linear_before_reset, layout, direction, rt, nullptr);
+}
+
+std::pair<Tensor, Tensor> GRU::Compute(const Tensor &x_in, const Tensor &w, const Tensor &r,
+                                       const Tensor &b, const Tensor &initial_h_in,
+                                       int64_t linear_before_reset, int64_t layout,
+                                       const std::string &direction, RuntimeContext *rt,
+                                       const NodeProto *node) const {
   EXT_ENFORCE_INVALID(layout == 0 || layout == 1, "kernel::GRU: layout must be 0 or 1, got ",
                       std::to_string(layout), ".");
   // ``direction`` selects the recurrence order: ``forward`` and ``reverse``
   // use a single direction (``num_directions == 1``); ``bidirectional``
   // concatenates a forward and a reverse pass (``num_directions == 2``).
   const int64_t num_directions = recurrent::RecurrentNumDirections("GRU", direction);
+  using recurrent::ActivationKind;
+  const auto activations = recurrent::RecurrentActivations(
+      node, num_directions, {ActivationKind::Sigmoid, ActivationKind::Tanh});
   EXT_ENFORCE_INVALID(x_in.data_type == static_cast<int32_t>(DataType::FLOAT),
                       "kernel::GRU: X must be FLOAT.");
   EXT_ENFORCE_INVALID(w.data_type == static_cast<int32_t>(DataType::FLOAT),
@@ -174,6 +182,8 @@ std::pair<Tensor, Tensor> GRU::operator()(const Tensor &x_in, const Tensor &w, c
   float *h_tilde = h_tilde_buf.data();
 
   for (int64_t d = 0; d < num_directions; ++d) {
+    const auto &activate_gates = activations[2 * static_cast<size_t>(d)];
+    const auto &activate_candidate = activations[2 * static_cast<size_t>(d) + 1];
     // For ``bidirectional`` the second direction (d == 1) runs in reverse;
     // ``reverse`` runs its single direction in reverse.
     const bool reverse = (direction == "reverse") || (direction == "bidirectional" && d == 1);
@@ -239,7 +249,7 @@ std::pair<Tensor, Tensor> GRU::operator()(const Tensor &x_in, const Tensor &w, c
           for (int64_t k = 0; k < hidden_size; ++k) {
             acc_z += h_row[k] * rz_row[k];
           }
-          z_gate[static_cast<size_t>(h)] = Sigmoid(acc_z);
+          z_gate[static_cast<size_t>(h)] = activate_gates(acc_z);
 
           const float *wr_row = wr_ + h * input_size;
           const float *rr_row = rr_ + h * hidden_size;
@@ -250,7 +260,7 @@ std::pair<Tensor, Tensor> GRU::operator()(const Tensor &x_in, const Tensor &w, c
           for (int64_t k = 0; k < hidden_size; ++k) {
             acc_r += h_row[k] * rr_row[k];
           }
-          r_gate[static_cast<size_t>(h)] = Sigmoid(acc_r);
+          r_gate[static_cast<size_t>(h)] = activate_gates(acc_r);
         }
 
         // h_tilde (candidate state). The reset gate is applied either to
@@ -279,7 +289,7 @@ std::pair<Tensor, Tensor> GRU::operator()(const Tensor &x_in, const Tensor &w, c
               acc_h += rbh[h];
             }
           }
-          h_tilde[static_cast<size_t>(h)] = std::tanh(acc_x + acc_h);
+          h_tilde[static_cast<size_t>(h)] = activate_candidate(acc_x + acc_h);
         }
 
         // H_t = (1 - z) (.) h_tilde + z (.) H_{t-1}.
@@ -329,16 +339,7 @@ void GRU::Run(RuntimeContext &rt) {
   EXT_ENFORCE_INVALID(!(node.output_size() < 1 || node.output_size() > 2), "RunNode: op '",
                       node.op_type(), "' expects 1 or 2 output(s), got ", node.output_size(), ".");
 
-  // Unsupported attributes: only the default ``Sigmoid``/``Tanh``
-  // activations and no ``clip`` are implemented; ``direction`` may be
-  // ``forward``, ``reverse`` or ``bidirectional``; ``layout=0`` and
-  // ``layout=1`` are both supported.
   const std::string direction = GetAttributeStringOrDefault(node, "direction", "forward");
-  EXT_ENFORCE_INVALID(FindAttribute(node, "activations") == nullptr,
-                      "RunNode: op 'GRU' does not support the 'activations' attribute.");
-  EXT_ENFORCE_INVALID(!(FindAttribute(node, "activation_alpha") != nullptr ||
-                        FindAttribute(node, "activation_beta") != nullptr),
-                      "RunNode: op 'GRU' does not support 'activation_alpha'/'activation_beta'.");
   EXT_ENFORCE_INVALID(FindAttribute(node, "clip") == nullptr,
                       "RunNode: op 'GRU' does not support the 'clip' attribute.");
   const int64_t layout = GetAttributeIntOrDefault(node, "layout", 0);
@@ -358,10 +359,9 @@ void GRU::Run(RuntimeContext &rt) {
 
   const int64_t linear_before_reset = GetAttributeIntOrDefault(node, "linear_before_reset", 0);
 
-  onnx_kernels::kernel::GRU kernel(rt.kernel_ctx());
   auto [y, y_h] =
-      kernel(x, w, r, b != nullptr ? *b : Tensor{}, initial_h != nullptr ? *initial_h : Tensor{},
-             linear_before_reset, layout, direction, &rt);
+      Compute(x, w, r, b != nullptr ? *b : Tensor{}, initial_h != nullptr ? *initial_h : Tensor{},
+              linear_before_reset, layout, direction, &rt, &node);
 
   auto set_optional_output = [&node, &rt](int index, Tensor output) {
     if (index >= node.output_size()) {

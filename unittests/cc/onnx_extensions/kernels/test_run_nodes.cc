@@ -4392,6 +4392,113 @@ TEST(RunModel, DelegatedControlFlowResolvesModelLocalFunction) {
   EXPECT_FLOAT_EQ(context.Get("y").AsFloat()[0], -2);
 }
 
+TEST(RunNodes, RNNBidirectionalActivations) {
+  RuntimeContext rt(KernelContext(DefaultOpset(14)));
+  rt.tensors()["X"] = Tensor::FromFloat("X", {2, 1, 1}, {-2, 1});
+  rt.tensors()["W"] = Tensor::FromFloat("W", {2, 1, 1}, {1, 1});
+  rt.tensors()["R"] = Tensor::FromFloat("R", {2, 1, 1}, {1, 1});
+
+  NodeProto node = MakeNode("RNN", {"X", "W", "R"}, {"Y", "Y_h"});
+  AddAttribute(node, "direction", std::string("bidirectional"));
+  AddAttribute(node, "activations", std::vector<std::string>{"Relu", "Affine"});
+  AddAttribute(node, "activation_alpha", std::vector<float>{0.5f});
+  AddAttribute(node, "activation_beta", std::vector<float>{1.0f});
+
+  RunNode(node, rt);
+  const Tensor &y = rt.tensors().at("Y");
+  ASSERT_EQ(y.shape, (core::runtime::Shape{2, 2, 1, 1}));
+  EXPECT_FLOAT_EQ(y.AsFloat()[0], 0);
+  EXPECT_FLOAT_EQ(y.AsFloat()[1], 0.75f);
+  EXPECT_FLOAT_EQ(y.AsFloat()[2], 1);
+  EXPECT_FLOAT_EQ(y.AsFloat()[3], 1.5f);
+  const Tensor &y_h = rt.tensors().at("Y_h");
+  ASSERT_EQ(y_h.shape, (core::runtime::Shape{2, 1, 1}));
+  EXPECT_FLOAT_EQ(y_h.AsFloat()[0], 1);
+  EXPECT_FLOAT_EQ(y_h.AsFloat()[1], 0.75f);
+}
+
+TEST(RunNodes, RNNActivationDefaultsAndValidation) {
+  RuntimeContext rt(KernelContext(DefaultOpset(14)));
+  rt.tensors()["X"] = Tensor::FromFloat("X", {1, 1, 1}, {1});
+  rt.tensors()["W"] = Tensor::FromFloat("W", {1, 1, 1}, {1});
+  rt.tensors()["R"] = Tensor::FromFloat("R", {1, 1, 1}, {0});
+  NodeProto node = MakeNode("RNN", {"X", "W", "R"}, {"", "Y_h"});
+
+  RunNode(node, rt);
+  EXPECT_FLOAT_EQ(rt.tensors().at("Y_h").AsFloat()[0], std::tanh(1.0f));
+
+  auto *activations = AddAttribute(node, "activations", std::vector<std::string>{"Tanh", "Tanh"});
+  RunNode(node, rt);
+  EXPECT_FLOAT_EQ(rt.tensors().at("Y_h").AsFloat()[0], std::tanh(1.0f));
+
+  activations->strings().resize(1);
+  activations->strings()[0] = "Unknown";
+  EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+  activations->strings()[0] = "Tanh";
+  activations->add_strings("Tanh");
+  activations->add_strings("Tanh");
+  EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
+}
+
+TEST(RunNodes, RNNActivationFunctionDefaults) {
+  RuntimeContext rt(KernelContext(DefaultOpset(14)));
+  rt.tensors()["X"] = Tensor::FromFloat("X", {2, 1, 1}, {-1, 1});
+  rt.tensors()["W"] = Tensor::FromFloat("W", {1, 1, 1}, {1});
+  rt.tensors()["R"] = Tensor::FromFloat("R", {1, 1, 1}, {0});
+  NodeProto node = MakeNode("RNN", {"X", "W", "R"}, {"Y"});
+  auto *activations = AddAttribute(node, "activations", std::vector<std::string>{""});
+  struct Case {
+    const char *name;
+    float negative;
+    float positive;
+  };
+  for (const auto &[name, negative, positive] :
+       {Case{"SIGMOID", 0.26894142f, 0.73105858f}, Case{"ThresholdedRelu", 0, 1},
+        Case{"ScaledTanh", -std::tanh(1.0f), std::tanh(1.0f)}, Case{"HardSigmoid", 0.3f, 0.7f},
+        Case{"LeakyRelu", -0.01f, 1}, Case{"Elu", -0.63212056f, 1}, Case{"Softsign", -0.5f, 0.5f},
+        Case{"Softplus", 0.31326169f, 1.31326169f}}) {
+    SCOPED_TRACE(name);
+    activations->strings()[0] = name;
+    RunNode(node, rt);
+    const Tensor &y = rt.tensors().at("Y");
+    ASSERT_EQ(y.element_count(), 2);
+    EXPECT_NEAR(y.AsFloat()[0], negative, 1e-6f);
+    EXPECT_NEAR(y.AsFloat()[1], positive, 1e-6f);
+  }
+}
+
+TEST(RunNodes, GRUCustomGateAndCandidateActivations) {
+  RuntimeContext rt(KernelContext(DefaultOpset(14)));
+  rt.tensors()["X"] = Tensor::FromFloat("X", {1, 1, 1}, {1});
+  rt.tensors()["W"] = Tensor::FromFloat("W", {1, 3, 1}, {-1, 1, 1});
+  rt.tensors()["R"] = Tensor::FromFloat("R", {1, 3, 1}, {0, 0, 2});
+  rt.tensors()["H0"] = Tensor::FromFloat("H0", {1, 1, 1}, {2});
+  NodeProto node = MakeNode("GRU", {"X", "W", "R", "", "", "H0"}, {"", "Y_h"});
+  AddAttribute(node, "activations", std::vector<std::string>{"HardSigmoid", "Relu"});
+  AddAttribute(node, "activation_alpha", std::vector<float>{0.25f});
+
+  RunNode(node, rt);
+  // z = 0.25, r = 0.75, candidate = Relu(1 + 2 * r * 2) = 4.
+  EXPECT_FLOAT_EQ(rt.tensors().at("Y_h").AsFloat()[0], 3.5f);
+}
+
+TEST(RunNodes, LSTMCustomActivationsUseIndependentParameterLists) {
+  RuntimeContext rt(KernelContext(DefaultOpset(14)));
+  rt.tensors()["X"] = Tensor::FromFloat("X", {1, 1, 1}, {1});
+  rt.tensors()["W"] = Tensor::FromFloat("W", {1, 4, 1}, {1, -1, 2, -2});
+  rt.tensors()["R"] = Tensor::FromFloat("R", {1, 4, 1}, {0, 0, 0, 0});
+  rt.tensors()["C0"] = Tensor::FromFloat("C0", {1, 1, 1}, {2});
+  NodeProto node = MakeNode("LSTM", {"X", "W", "R", "", "", "", "C0"}, {"", "Y_h", "Y_c"});
+  AddAttribute(node, "activations", std::vector<std::string>{"HardSigmoid", "LeakyRelu", "Affine"});
+  AddAttribute(node, "activation_alpha", std::vector<float>{0.25f, 0.5f});
+  AddAttribute(node, "activation_beta", std::vector<float>{0.5f, 0.25f});
+
+  RunNode(node, rt);
+  // i = 0.75, o = 0.25, f = 1, candidate = -1; Affine uses its default alpha of 1.
+  EXPECT_FLOAT_EQ(rt.tensors().at("Y_c").AsFloat()[0], 1.25f);
+  EXPECT_FLOAT_EQ(rt.tensors().at("Y_h").AsFloat()[0], 0.375f);
+}
+
 TEST(RunNodes, RunNodeGRUFromDispatchTable) {
   // Single-step (seq_length=1) GRU with X/W/R only: requests Y_h as the
   // only output via an empty Y output name, mirroring the ``gru_defaults``

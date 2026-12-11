@@ -102,8 +102,19 @@ core::builder::MatchResult ConstantToInitializerPattern::Match(core::builder::Gr
     return NoMatch(candidate, "candidate is not a default-domain Constant");
   }
   const TensorProto *value = graph.GetConstantMetadata(candidate.output()[0].value());
-  if (value == nullptr && ConstantAttributeTensor(candidate).has_value()) {
-    return core::builder::MatchResult{this, {&candidate}, &candidate};
+  if (value == nullptr && candidate.attribute_size() == 1) {
+    const AttributeProto &attribute = candidate.attribute(0);
+    const auto &name = attribute.ref_name();
+    const auto type = attribute.type();
+    if (attribute.ref_attr_name().empty() &&
+        ((name == "value_int" && type == AttributeProto::AttributeType::INT) ||
+         (name == "value_ints" && type == AttributeProto::AttributeType::INTS) ||
+         (name == "value_float" && type == AttributeProto::AttributeType::FLOAT) ||
+         (name == "value_floats" && type == AttributeProto::AttributeType::FLOATS) ||
+         (name == "value_string" && type == AttributeProto::AttributeType::STRING) ||
+         (name == "value_strings" && type == AttributeProto::AttributeType::STRINGS))) {
+      return core::builder::MatchResult{this, {&candidate}, &candidate};
+    }
   }
   if (value == nullptr || (!value->has_raw_data() && !value->HasDeferredWeight() &&
                            (value->has_external_data() ||

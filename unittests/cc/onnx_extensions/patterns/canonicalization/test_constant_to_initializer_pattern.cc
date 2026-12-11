@@ -8,6 +8,7 @@
 #include "onnx_proto/onnx_helper.h"
 
 #include <memory>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -70,6 +71,79 @@ TEST(ConstantToInitializerPattern, ProducesInitializerAndIdentity) {
     }
   }
   EXPECT_FALSE(has_constant);
+}
+
+TEST(ConstantToInitializerPattern, ConvertsAttributeConstants) {
+  struct Case {
+    const char *name;
+    AttributeProto::AttributeType type;
+    TensorProto::DataType data_type;
+    std::vector<int64_t> dims;
+  };
+  for (const Case &c : std::vector<Case>{
+           {"value_int", AttributeProto::AttributeType::INT, TensorProto::DataType::INT64, {}},
+           {"value_ints", AttributeProto::AttributeType::INTS, TensorProto::DataType::INT64, {2}},
+           {"value_float", AttributeProto::AttributeType::FLOAT, TensorProto::DataType::FLOAT, {}},
+           {"value_floats",
+            AttributeProto::AttributeType::FLOATS,
+            TensorProto::DataType::FLOAT,
+            {2}},
+           {"value_string",
+            AttributeProto::AttributeType::STRING,
+            TensorProto::DataType::STRING,
+            {}},
+           {"value_strings",
+            AttributeProto::AttributeType::STRINGS,
+            TensorProto::DataType::STRING,
+            {2}}}) {
+    SCOPED_TRACE(c.name);
+    core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 18}});
+    utils::RepeatedProtoField<AttributeProto> attributes;
+    AttributeProto &attribute = attributes.add();
+    attribute.set_name(c.name);
+    attribute.set_type(c.type);
+    switch (c.type) {
+    case AttributeProto::AttributeType::INT:
+      attribute.set_i(1);
+      break;
+    case AttributeProto::AttributeType::INTS:
+      attribute.add_ints(1);
+      attribute.add_ints(2);
+      break;
+    case AttributeProto::AttributeType::FLOAT:
+      attribute.set_f(1.5f);
+      break;
+    case AttributeProto::AttributeType::FLOATS:
+      attribute.add_floats(1.5f);
+      attribute.add_floats(2.5f);
+      break;
+    case AttributeProto::AttributeType::STRING:
+      attribute.set_s("a");
+      break;
+    default:
+      attribute.add_strings("a");
+      attribute.add_strings("b");
+      break;
+    }
+    builder.MakeNode("Constant", {}, {"cst"}, "", "", attributes);
+    builder.MakeOutput("cst");
+
+    std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;
+    patterns.push_back(std::make_unique<onnx_patterns::ConstantToInitializerPattern>());
+    core::builder::GraphGraph graph(builder, std::move(patterns));
+    graph.Optimize();
+
+    for (const auto &node : builder.Nodes()) {
+      EXPECT_NE(node.op_type().value(), "Constant");
+    }
+    const auto &initializers = builder.Initializers();
+    ASSERT_EQ(initializers.size(), 1u);
+    EXPECT_EQ(initializers[0].data_type(), c.data_type);
+    ASSERT_EQ(static_cast<std::size_t>(initializers[0].dims().size()), c.dims.size());
+    for (std::size_t i = 0; i < c.dims.size(); ++i) {
+      EXPECT_EQ(initializers[0].dims()[i], c.dims[i]);
+    }
+  }
 }
 
 TEST(ConstantToInitializerPattern, RejectsNonConstantNode) {

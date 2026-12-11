@@ -43,9 +43,10 @@ The parser accepts a subset of Python arithmetic expressions:
     expr     ::= xor_expr ('^' xor_expr)*
     xor_expr ::= and_expr ('&' and_expr)*
     and_expr ::= add_expr (('+' | '-') add_expr)*
-    add_expr ::= mul_expr (('*' | '//' | '/: ' | '%') mul_expr)*
+    add_expr ::= mul_expr (('*' | '//' | '/:' | '%') mul_expr)*
     mul_expr ::= unary
-    unary    ::= ('+' | '-') unary | atom
+    unary    ::= ('+' | '-') unary | power
+    power    ::= atom ('**' unary)?
     atom     ::= INTEGER | NAME | '(' expr ')' | NAME '(' arg_list ')'
     arg_list ::= expr (',' expr)*
 
@@ -72,6 +73,14 @@ Operator precedence (low → high):
 +----------+--------------------------------------------------+
 | Unary    | Unary ``-`` / ``+``                              |
 +----------+--------------------------------------------------+
+| ``**``   | Integer power                                    |
++----------+--------------------------------------------------+
+
+Power associates to the right and binds more tightly than a unary operator
+on its left: ``2**3**2`` is ``2**(3**2)``, and ``-2**2`` is ``-(2**2)``.
+The exponent must evaluate to a non-negative integer. Evaluation rejects
+arithmetic overflow outside the signed 64-bit range, including in intermediate
+results.
 
 ``^`` and ``&`` borrow Python's bitwise-xor and bitwise-and syntax and
 re-interpret them as *max* and *min* respectively, following the

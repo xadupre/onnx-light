@@ -277,12 +277,43 @@ TEST(EvaluateExpressions, EvaluateExpression_SyntaxError) {
   EXPECT_THROW(evaluate_expression("x +", {}), std::runtime_error);
 }
 
+TEST(EvaluateExpressions, IntegerPowers) {
+  EXPECT_EQ(evaluate_expression("side**2", {{"side", 3}}), 9);
+  EXPECT_NE(evaluate_expression("side**2", {{"side", 3}}), 0);
+  EXPECT_EQ(evaluate_expression("side**2", {{"side", 0}}), 0);
+  EXPECT_EQ(evaluate_expression("2*3**2^12", {}), 18);
+  EXPECT_EQ(evaluate_expression("2**3**2", {}), 512);
+  EXPECT_EQ(evaluate_expression("-2**2", {}), -4);
+  EXPECT_EQ(evaluate_expression("(-2)**+2", {}), 4);
+  EXPECT_EQ(evaluate_expression("0**0", {}), 1);
+  EXPECT_EQ(evaluate_expression("(-2)**63", {}), std::numeric_limits<int64_t>::min());
+  EXPECT_EQ(evaluate_expression("(-1)**n", {{"n", std::numeric_limits<int64_t>::max()}}), -1);
+}
+
+TEST(EvaluateExpressions, InvalidIntegerPowers) {
+  EXPECT_THROW(evaluate_expression("2**-1", {}), std::runtime_error);
+  EXPECT_THROW(evaluate_expression("2**0.5", {}), std::runtime_error);
+  EXPECT_THROW(evaluate_expression("2**63", {}), std::runtime_error);
+  EXPECT_THROW(evaluate_expression("1**(9223372036854775807+1)", {}), std::runtime_error);
+  EXPECT_THROW(evaluate_expression("-((-2)**63)", {}), std::runtime_error);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // test_rename_expressions.py (adapted)
 // ═══════════════════════════════════════════════════════════════════════════
 
 TEST(RenameExpressions, RenameExpression2) {
   EXPECT_EQ(rename_expression("s52+seq_length", {{"s52", "B"}}), "B+seq_length");
+}
+
+TEST(RenameExpressions, IntegerPowers) {
+  EXPECT_EQ(parse_expression_tokens("side**2"), (std::unordered_set<std::string>{"side"}));
+  EXPECT_EQ(parse_expression_tokens("side**n"), (std::unordered_set<std::string>{"side", "n"}));
+  EXPECT_EQ(rename_expression("side**2", {{"side", "width"}}), "width**2");
+  EXPECT_EQ(rename_expression("(side**2)**3", {{"side", "width"}}), "(width**2)**3");
+  EXPECT_EQ(rename_expression("side**(2**3)", {{"side", "width"}}), "width**2**3");
+  EXPECT_EQ(rename_expression("(-side)**2", {{"side", "width"}}), "(-width)**2");
+  EXPECT_EQ(rename_expression("-side**2", {{"side", "width"}}), "-width**2");
 }
 
 TEST(RenameExpressions, RenameExpression_Max) {

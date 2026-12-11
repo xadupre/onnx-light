@@ -162,18 +162,19 @@ def evaluate_expression(expression: str, context: "dict[str, int]") -> int:
     """Evaluates an expression given variable assignments.
 
     Supports signed 64-bit integer constants, variable references resolved
-    via *context*, binary operators ``+``, ``-``, ``*``, ``//`` (floor
-    division), ``%`` (modulo), ``^`` (max), ``&`` (min), unary ``-``, and
-    the built-in ``CeilToInt(n, div)`` function (ceiling division). Floor
+    via *context*, binary operators ``+``, ``-``, ``*``, ``**`` (power),
+    ``//`` (floor division), ``%`` (modulo), ``^`` (max), ``&`` (min),
+    unary ``-``, and the built-in ``CeilToInt(n, div)`` function (ceiling division). Floor
     division follows Python semantics and rounds down toward negative infinity,
-    so ``-1//2 == -1``.
+    so ``-1//2 == -1``. Power follows Python precedence and associativity and
+    requires a non-negative integer exponent.
 
     :param expression: The expression string to evaluate.
     :param context: A mapping from variable name to its integer value.
     :returns: The integer result of evaluating the expression.
     :rtype: int
     :raises RuntimeError: If the expression has a syntax error, references an
-        unknown variable, or contains an unsupported construct.
+        unknown variable, contains an unsupported construct, or overflows.
 
     Examples::
 

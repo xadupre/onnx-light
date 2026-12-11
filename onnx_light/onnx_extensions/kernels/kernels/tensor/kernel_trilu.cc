@@ -83,15 +83,14 @@ void Trilu::operator()(const Tensor &input, const Tensor *k, const Trilu::Attrib
 
   const std::size_t elem_size = is_string ? 0 : ElementSize(input.data_type);
 
-  // A position (i, j) is kept when:
-  //   upper == true  -> j >= i + k
-  //   upper == false -> j <= i + k
+  // Compare j - i to k: subtracting two nonnegative indices cannot overflow.
   for (int64_t b = 0; b < batch; ++b) {
     const int64_t base = b * plane;
     for (int64_t i = 0; i < N; ++i) {
       for (int64_t j = 0; j < M; ++j) {
         const int64_t flat = base + i * M + j;
-        const bool keep = upper ? (j >= i + k_val) : (j <= i + k_val);
+        const int64_t diagonal = j - i;
+        const bool keep = upper ? (diagonal >= k_val) : (diagonal <= k_val);
         if (is_string) {
           output.string_data[static_cast<std::size_t>(flat)] =
               keep ? input.string_data[static_cast<std::size_t>(flat)] : std::string();

@@ -2418,6 +2418,31 @@ TEST(KernelClass, TriluLowerWithNegativeK) {
   }
 }
 
+TEST(KernelClass, TriluExtremeDiagonalOffsets) {
+  const KernelContext ctx{DefaultOpset(14)};
+  onnx_kernels::kernel::Trilu trilu{ctx};
+  const Tensor x = Tensor::FromInt64("", {2, 3}, {1, 2, 3, 4, 5, 6});
+  const std::vector<int64_t> all{1, 2, 3, 4, 5, 6};
+  const std::vector<int64_t> zeros(6, 0);
+  const auto check = [&](int64_t offset, int64_t upper, const std::vector<int64_t> &expected) {
+    SCOPED_TRACE(::testing::Message() << "k=" << offset << ", upper=" << upper);
+    const Tensor k = Tensor::FromInt64("", {}, {offset});
+    onnx_kernels::kernel::Trilu::Attributes attrs;
+    attrs.upper = upper;
+    const Tensor y = trilu(x, &k, attrs);
+    ASSERT_EQ(y.shape, x.shape);
+    ASSERT_EQ(y.data_type, x.data_type);
+    const int64_t *values = y.AsInt64();
+    EXPECT_EQ(std::vector<int64_t>(values, values + expected.size()), expected);
+  };
+  check(std::numeric_limits<int64_t>::min(), 1, all);
+  check(std::numeric_limits<int64_t>::min(), 0, zeros);
+  check(std::numeric_limits<int64_t>::max(), 1, zeros);
+  check(std::numeric_limits<int64_t>::max(), 0, all);
+  check(1, 1, {0, 2, 3, 0, 0, 6});
+  check(1, 0, {1, 2, 0, 4, 5, 6});
+}
+
 TEST(KernelClass, TriluBatchedAppliesPerMatrix) {
   const KernelContext ctx{DefaultOpset(14)};
   onnx_kernels::kernel::Trilu trilu{ctx};

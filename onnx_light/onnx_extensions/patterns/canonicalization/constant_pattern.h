@@ -28,6 +28,8 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_patterns {
  *
  * The rewrite applies only when the Constant value can be materialised as a
  * :cpp:class:`TensorProto` and retains the original Constant output name.
+ * Constants defined through ``value_int``, ``value_ints``, ``value_float``,
+ * ``value_floats``, ``value_string`` or ``value_strings`` are converted as well.
  */
 class ConstantToInitializerPattern final : public core::builder::PatternOptimization {
 public:

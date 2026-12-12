@@ -2720,7 +2720,9 @@ std::size_t GraphGraph::Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &
                                 bool remove_unused, detail::RewritingUndoState &undo) {
   LocalRewritingProto constants;
   constants.set_pattern_name("ConstantToInitializer");
-  if (!builder_.is_local_function_) {
+  const auto &model = builder_.ModelBuilder().model_template_;
+  if (!builder_.is_local_function_ &&
+      (!model.has_ir_version() || model.ir_version() >= 4)) {
     for (std::size_t index = 0; index < builder_.nodes_.size(); ++index) {
       const auto &node = builder_.nodes_[index];
       if (!node.device_configurations().empty())

@@ -2723,6 +2723,8 @@ std::size_t GraphGraph::Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &
   if (!builder_.is_local_function_) {
     for (std::size_t index = 0; index < builder_.nodes_.size(); ++index) {
       const auto &node = builder_.nodes_[index];
+      if (!node.device_configurations().empty())
+        continue;
       auto tensor = core::compute::ConstantTensor(node);
       if (!tensor)
         continue;

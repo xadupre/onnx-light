@@ -54,7 +54,7 @@ TEST(OnnxKernelsDispatchTable, RegisterKernelFunctionsPopulatesCoreDispatchTable
   EXPECT_NE(table.find("ai.onnx.ml:Binarizer"), table.end());
 }
 
-TEST(OnnxKernelsDispatchTable, ConstantFoldingRunsRegisteredIdentityFactory) {
+TEST(OnnxKernelsDispatchTable, ConstantFoldingRunsCpuIdentityFactoryForGpuTarget) {
   struct IdentityState {
     int factory_calls = 0;
     int runs = 0;
@@ -99,7 +99,7 @@ TEST(OnnxKernelsDispatchTable, ConstantFoldingRunsRegisteredIdentityFactory) {
         "identity_factory",
         [](const std::string &op) { return onnx_op::GetAllOnnxOpSchemasWithHistory(op, false); },
         {{"", 22}});
-    builder.set_device(core::symbolic::Device::kCPU);
+    builder.set_device(core::symbolic::Device::kGPU0);
     const std::array<float, 2> values{1.0f, 2.0f};
     TensorProto weight;
     weight.set_name("weight");
@@ -112,6 +112,8 @@ TEST(OnnxKernelsDispatchTable, ConstantFoldingRunsRegisteredIdentityFactory) {
     builder.MakeOutput("Y");
 
     ASSERT_EQ(builder.ConstantFold(), 1u);
+    EXPECT_EQ(builder.device(), core::symbolic::Device::kGPU0);
+    EXPECT_EQ(builder.Nodes().size(), 0u);
     EXPECT_EQ(state->factory_calls, 1);
     EXPECT_EQ(state->runs, 1);
     ASSERT_EQ(builder.Initializers().size(), 2u);

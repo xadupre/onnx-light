@@ -349,24 +349,20 @@ TEST(GraphBuilderConstantFold, ShapeResultIsFoldedWhenFoldWeightsDisabled) {
 }
 
 TEST(GraphBuilderConstantFold, MissingWeightKernelIsSkippedByDefault) {
-  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
-  builder.set_device(core::symbolic::Device::kGPU8191);
+  core::builder::GraphBuilder builder("g", {}, {{"", 28}});
   builder.MakeInitializer(MakeInitializer<float>("a", {2}, {1.0f, 2.0f}));
-  builder.MakeInitializer(MakeInitializer<float>("b", {2}, {3.0f, 4.0f}));
-  const std::vector<std::string> sum = builder.MakeNode("Add", {"a", "b"}, {"s"});
-  builder.MakeOutput(sum[0]);
+  builder.MakeNode("MissingFoldKernel", {"a"}, {"s"});
+  builder.MakeOutput("s");
 
   EXPECT_EQ(builder.ConstantFold(), 0u);
   EXPECT_EQ(builder.Nodes().size(), 1u);
 }
 
 TEST(GraphBuilderConstantFold, MissingWeightKernelRaisesWhenRequested) {
-  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
-  builder.set_device(core::symbolic::Device::kGPU8191);
+  core::builder::GraphBuilder builder("g", {}, {{"", 28}});
   builder.MakeInitializer(MakeInitializer<float>("a", {2}, {1.0f, 2.0f}));
-  builder.MakeInitializer(MakeInitializer<float>("b", {2}, {3.0f, 4.0f}));
-  const std::vector<std::string> sum = builder.MakeNode("Add", {"a", "b"}, {"s"});
-  builder.MakeOutput(sum[0]);
+  builder.MakeNode("MissingFoldKernel", {"a"}, {"s"});
+  builder.MakeOutput("s");
 
   core::builder::ConstantFoldingOptions options;
   options.raise_on_missing_weight_kernel = true;
@@ -375,11 +371,11 @@ TEST(GraphBuilderConstantFold, MissingWeightKernelRaisesWhenRequested) {
 
 TEST(GraphBuilderConstantFold, MissingShapeKernelAlwaysRaises) {
   core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
-  builder.set_device(core::symbolic::Device::kGPU8191);
-  builder.MakeInitializer(
-      MakeInitializer<float>("a", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
-  const std::vector<std::string> shape = builder.MakeNode("Shape", {"a"}, {"sh"});
-  builder.MakeOutput(shape[0]);
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
+  builder.MakeInitializer(MakeInitializer<int64_t>("a", {2}, {3, 2}));
+  builder.MakeNode("MissingFoldKernel", {"a"}, {"sh"});
+  builder.MakeNode("Reshape", {"x", "sh"}, {"y"});
+  builder.MakeOutput("y");
 
   EXPECT_THROW(builder.ConstantFold(), core::builder::BuilderError);
 }

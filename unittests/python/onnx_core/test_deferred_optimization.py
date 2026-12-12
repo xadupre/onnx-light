@@ -649,6 +649,30 @@ class TestDeferredOptimization(unittest.TestCase):
                             rss_bytes, 3 * payload_bytes // 4, f"{name}: allocated {rss_bytes}"
                         )
 
+    def test_constant_to_initializer_pattern_does_not_read_deferred_scalar(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.onnx"
+            model = _model(
+                [
+                    oh.make_node(
+                        "Constant", [], ["y"], value=onh.from_array(numpy.array(5, numpy.int64))
+                    )
+                ],
+                [],
+                [oh.make_tensor_value_info("y", TensorProto.INT64, [])],
+                [],
+            )
+            save(model, path)
+            source = load(path, defer_weights=True, raw_data_threshold=0)
+            path.unlink()
+            builder = optim.GraphBuilder(source)
+            folding = ConstantFoldingOptions()
+            folding.enabled = False
+            optim.GraphGraph(builder, ["ConstantToInitializer"]).optimize(folding_options=folding)
+            result = builder.to_model()
+            self.assertEqual(len(result.graph.initializer), 1)
+            self.assertFalse(result.is_weight_loaded(result.graph.initializer[0].name))
+
     @unittest.skipUnless(Path("/proc/self/io").exists(), "Requires Linux process I/O accounting")
     def test_constant_to_initializer_does_not_read_large_deferred_weights(self):
         def metric(path, name):

@@ -30,11 +30,26 @@ locations, offsets and lengths. Existing weight files are neither copied nor
 rewritten. Numeric external tensors smaller than 128 bytes are loaded inline
 for shape inference, including textproto inputs and tensors without explicit
 length metadata. Reads are bounded to the tensor's size, not the remaining
-weight file; inline weights are retained. Folding and Constant-to-initializer
-conversion skip external payloads that were not loaded. Constants introduced
-by optimization are saved inline in the output model. This command optimizes
+weight file; inline weights are retained. Folding skips external payloads that
+were not loaded. Constant-to-initializer cleanup preserves their references
+without reading them. Constants introduced by optimization are saved inline
+in the output model. This command optimizes
 a model, not a pipeline. Models containing ``training_info`` are rejected
 before parsing because their training graphs cannot currently be preserved.
+
+Constant nodes
+--------------
+
+Optimizer cleanup converts dense default-domain ``Constant`` nodes into graph
+initializers in the main graph and its nested subgraphs, independently of pattern
+selection, constant-folding settings and target device. This includes scalar
+and list attributes such as ``value_int``. It does not need a CPU or GPU kernel
+and preserves the output names and unloaded tensor references without reading
+the payloads. Cleanup leaves ``Constant`` nodes unchanged in IR version 3 or
+earlier and when a node carries ``device_configurations``.
+
+ONNX local functions cannot store initializers, so their constant values can
+still be exported as ``Constant`` nodes without changing the function interface.
 
 Pattern selection
 -----------------

@@ -900,13 +900,8 @@ class TestMainOptimize(ExtTestCase):
                 self.assertEqual(
                     [node.op_type for node in result.graph.node].count("Transpose"), 1
                 )
-                tensor = (
-                    next(node for node in result.graph.node if node.op_type == "Constant")
-                    .attribute[0]
-                    .t
-                    if constant_node
-                    else result.graph.initializer[0]
-                )
+                self.assertNotIn("Constant", [node.op_type for node in result.graph.node])
+                tensor = next(tensor for tensor in result.graph.initializer if tensor.name == "W")
                 self.assertEqual(tensor.data_location, TensorProto.EXTERNAL)
                 self.assertFalse((Path(tmp) / "missing.bin").exists())
                 values = numpy.arange(256, dtype=numpy.float32).reshape(16, 16)

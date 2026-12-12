@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "onnx_core/builder/graph_graph.h"
+#include "onnx_core/compute/constant_info.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
+#include "onnx_proto/deferred_weight_policy.h"
 #include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_patterns {
@@ -21,7 +23,8 @@ using core::builder::BuilderError;
 
 bool IsDefaultConstant(const NodeProto &node) {
   return node.op_type().value() == "Constant" &&
-         NormaliseDomain(node.domain().value()) == kDefaultOnnxDomain && node.output_size() == 1;
+         NormaliseDomain(node.domain().value()) == kDefaultOnnxDomain && node.input_size() == 0 &&
+         node.output_size() == 1 && !node.output(0).empty();
 }
 
 // Re-encodes a numeric constant tensor so its payload lives in ``raw_data``, the
@@ -36,6 +39,7 @@ TensorProto CanonicaliseInitializer(const TensorProto &value, const std::string 
   if (static_cast<TensorProto::DataType>(value.data_type()) == TensorProto::DataType::STRING ||
       value.has_raw_data() || value.HasDeferredWeight()) {
     TensorProto proto = utils::CopyWithSharedTensorStorage(value);
+    KeepDeferredWeightOpaqueToShapeInference(proto);
     proto.set_name(name);
     return proto;
   }
@@ -50,48 +54,6 @@ TensorProto CanonicaliseInitializer(const TensorProto &value, const std::string 
   return proto;
 }
 
-// Materialises the scalar and list attributes accepted by ``Constant``
-// (``value_int``, ``value_ints``, ``value_float``, ``value_floats``,
-// ``value_string``, ``value_strings``) as a tensor, or returns nothing when the
-// node carries no such attribute or references a parent function attribute.
-std::optional<TensorProto> ConstantAttributeTensor(const NodeProto &node) {
-  if (node.attribute_size() != 1) {
-    return std::nullopt;
-  }
-  const AttributeProto &attribute = node.attribute(0);
-  if (!attribute.ref_attr_name().empty()) {
-    return std::nullopt;
-  }
-  const std::string name(attribute.ref_name());
-  const auto type = attribute.type();
-  if (name == "value_int" && type == AttributeProto::AttributeType::INT) {
-    return MakeInitializer<int64_t>("", {}, {attribute.ref_i()});
-  }
-  if (name == "value_ints" && type == AttributeProto::AttributeType::INTS) {
-    std::vector<int64_t> values(attribute.ref_ints().begin(), attribute.ref_ints().end());
-    return MakeInitializer<int64_t>("", {static_cast<int64_t>(values.size())}, values);
-  }
-  if (name == "value_float" && type == AttributeProto::AttributeType::FLOAT) {
-    return MakeInitializer<float>("", {}, {attribute.ref_f()});
-  }
-  if (name == "value_floats" && type == AttributeProto::AttributeType::FLOATS) {
-    std::vector<float> values(attribute.ref_floats().begin(), attribute.ref_floats().end());
-    return MakeInitializer<float>("", {static_cast<int64_t>(values.size())}, values);
-  }
-  if (name == "value_string" && type == AttributeProto::AttributeType::STRING) {
-    return MakeInitializer<std::string>("", {}, {std::string(attribute.ref_s())});
-  }
-  if (name == "value_strings" && type == AttributeProto::AttributeType::STRINGS) {
-    std::vector<std::string> values;
-    values.reserve(attribute.ref_strings().size());
-    for (const auto &value : attribute.ref_strings()) {
-      values.emplace_back(value);
-    }
-    return MakeInitializer<std::string>("", {static_cast<int64_t>(values.size())}, values);
-  }
-  return std::nullopt;
-}
-
 } // namespace
 
 std::set<std::string> ConstantToInitializerPattern::FastOpType() const { return {"Constant"}; }
@@ -100,6 +62,10 @@ core::builder::MatchResult ConstantToInitializerPattern::Match(core::builder::Gr
                                                                const NodeProto &candidate) const {
   if (!IsDefaultConstant(candidate)) {
     return NoMatch(candidate, "candidate is not a default-domain Constant");
+  }
+  if (!graph.Builder().SupportsStandaloneInitializers() ||
+      !candidate.device_configurations().empty()) {
+    return NoMatch(candidate, "the Constant cannot be represented as a standalone initializer");
   }
   const TensorProto *value = graph.GetConstantMetadata(candidate.output()[0].value());
   if (value == nullptr && candidate.attribute_size() == 1) {
@@ -138,7 +104,9 @@ ConstantToInitializerPattern::Apply(core::builder::GraphGraph &graph,
   const TensorProto *value = graph.GetConstantMetadata(node.output()[0].value());
   std::optional<TensorProto> attribute_value;
   if (value == nullptr) {
-    attribute_value = ConstantAttributeTensor(node);
+    attribute_value = core::compute::ConstantTensor(node);
+    if (!attribute_value)
+      throw BuilderError("ConstantToInitializerPattern::Apply cannot extract the Constant value.");
     value = &*attribute_value;
   }
   core::builder::GraphBuilder &builder = graph.Builder();

@@ -370,9 +370,9 @@ TEST(IfIdenticalBranchesPattern, ForwardsBranchLocalInitializer) {
     *branch->add_output() = Value(name);
   }
   const auto optimized = OptimizeAndCheck(Model(first, second));
-  ASSERT_EQ(optimized.graph().node_size(), 1);
-  EXPECT_EQ(optimized.graph().node(0).op_type(), "Constant");
-  EXPECT_EQ(optimized.graph().node(0).output(0), "y0");
+  EXPECT_EQ(optimized.graph().node_size(), 0);
+  ASSERT_EQ(optimized.graph().initializer_size(), 1);
+  EXPECT_EQ(optimized.graph().initializer(0).name(), "y0");
 }
 
 TEST(IfIdenticalBranchesPattern, PreservesNestedGraphAttributeNamesDuringInlining) {

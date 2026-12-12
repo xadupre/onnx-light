@@ -59,6 +59,7 @@ remain in ``onnx_light`` and are unchanged.
     onnx_ort_flatbuffers
     onnx_mapped_payload
     onnx_io_policy
+    deferred_weight_policy
     stream_class
     stream
     simple_string

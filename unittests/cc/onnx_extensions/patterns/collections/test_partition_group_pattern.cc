@@ -243,10 +243,12 @@ TEST(PartitionGroupPattern, TagsSmallConstantProducersSelectedForInternalization
   core::builder::ConstantFoldingOptions folding;
   folding.enabled = false;
   EXPECT_FALSE(graph.Optimize(-1, nullptr, folding).rewrites().empty());
-  ASSERT_EQ(builder.Nodes().size(), 3u);
+  ASSERT_EQ(builder.Nodes().size(), 2u);
   EXPECT_TRUE(builder.LocalFunctions().empty());
   EXPECT_EQ(builder.OpsetVersion("ai.rt"), 2);
-  ASSERT_EQ(builder.Nodes()[0].op_type(), "Constant");
+  ASSERT_EQ(builder.Initializers().size(), 1u);
+  EXPECT_EQ(builder.Initializers()[0].name(), "weight");
+  ASSERT_EQ(builder.Nodes()[0].op_type(), "Add");
   EXPECT_TRUE(std::any_of(builder.Nodes()[0].metadata_props().begin(),
                           builder.Nodes()[0].metadata_props().end(),
                           [](const StringStringEntryProto &entry) {

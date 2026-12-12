@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -41,6 +42,10 @@ enum class ConstantInfo : uint8_t {
   kNotConstant = 0,
   kConstant = 1,
 };
+
+/// Returns a dense Constant's tensor declaration without loading external data.
+/// Returns nothing for non-Constant nodes, sparse values, or attribute references.
+std::optional<TensorProto> ConstantTensor(const NodeProto &node);
 
 /// Returns whether ``op_type`` (in the default ONNX domain) is
 /// non-deterministic and therefore never produces a constant output, even when

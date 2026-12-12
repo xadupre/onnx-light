@@ -564,6 +564,12 @@ GraphBuilder::GraphBuilder(const ModelProto &model, SchemaLookupFn schema_lookup
 }
 
 GraphBuilder::~GraphBuilder() = default;
+
+bool GraphBuilder::SupportsStandaloneInitializers() const noexcept {
+  const auto &model = ModelBuilder().model_template_;
+  return !model.has_ir_version() || model.ir_version() >= IR_VERSION_2019_1_22;
+}
+
 GraphBuilder::GraphBuilder(GraphBuilder &&other) noexcept : GraphBuilder(std::string()) {
   *this = std::move(other);
 }

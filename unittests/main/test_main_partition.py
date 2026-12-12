@@ -822,8 +822,11 @@ class TestMainPartition(ExtTestCase):
                 verify_model(result)
                 calls = [node for node in result.graph.node if node.domain == "ai.rt"]
                 self.assertEqual(len(calls), 3)
-                self.assertEqual(len(result.graph.initializer), 0 if constants else 3)
-                self.assertEqual({str(node.input[1]) for node in calls}, {"W0", "W1", "W2"})
+                weight_names = {"W0", "W1", "W2"}
+                self.assertEqual(
+                    {str(tensor.name) for tensor in result.graph.initializer}, weight_names
+                )
+                self.assertEqual({str(node.input[1]) for node in calls}, weight_names)
                 feeds = {"X": numpy.arange(16, dtype=numpy.float32).reshape(1, 16)}
                 expected = ReferenceEvaluator(model).run(None, feeds)
                 actual = ReferenceEvaluator(result).run(None, feeds)

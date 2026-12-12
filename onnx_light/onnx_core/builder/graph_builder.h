@@ -653,6 +653,9 @@ public:
     return *root;
   }
 
+  /// Returns whether the owning model's IR allows initializers outside the graph inputs.
+  bool SupportsStandaloneInitializers() const noexcept;
+
   /// Creates and returns a nested builder for a local function named ``name``.
   /// The nested builder is appended to this builder's local function list;
   /// local functions are emitted into the produced :cpp:class:`ModelProto`.

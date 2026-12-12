@@ -44,7 +44,9 @@ Optimizer cleanup converts dense default-domain ``Constant`` nodes into graph
 initializers in the main graph and its nested subgraphs, independently of pattern
 selection, constant-folding settings and target device. This includes scalar
 and list attributes such as ``value_int``. It does not need a CPU or GPU kernel
-and preserves the output names and external tensor references.
+and preserves the output names and unloaded tensor references without reading
+the payloads. Cleanup leaves ``Constant`` nodes unchanged in IR version 3 or
+earlier and when a node carries ``device_configurations``.
 
 ONNX local functions cannot store initializers, so their constant values can
 still be exported as ``Constant`` nodes without changing the function interface.

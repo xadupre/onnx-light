@@ -212,6 +212,26 @@ TEST(ConstantToInitializerPattern, RejectsConstantsWithInputs) {
   EXPECT_TRUE(builder.Initializers().empty());
 }
 
+TEST(ConstantToInitializerPattern, RejectsLegacyAndDeviceConfiguredConstants) {
+  for (const bool legacy : {false, true}) {
+    SCOPED_TRACE(legacy);
+    core::builder::GraphBuilder source("g", SchemaLookup(), {{"", legacy ? 8 : 24}});
+    AddConstant(source, "Y");
+    source.MakeOutput("Y");
+    auto model = source.ToModel(legacy ? 3 : 0);
+    if (!legacy) {
+      model.mutable_graph()->mutable_node(0)->add_device_configurations()->set_configuration_id(
+          "sharded");
+    }
+
+    core::builder::GraphBuilder builder(model, SchemaLookup());
+    core::builder::GraphGraph graph(builder);
+    onnx_patterns::ConstantToInitializerPattern pattern;
+    EXPECT_EQ(pattern.Match(graph, builder.Nodes()[0]).pattern, nullptr);
+    EXPECT_THROW(pattern.Apply(graph, {&builder.Nodes()[0]}), core::builder::BuilderError);
+  }
+}
+
 TEST(ConstantToInitializerPattern, IgnoresIdentityFunctionRegistration) {
   for (const std::string domain : {"", "ai.onnx", "onnx.ai"}) {
     SCOPED_TRACE(domain);

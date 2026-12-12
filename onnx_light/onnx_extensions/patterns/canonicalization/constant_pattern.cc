@@ -12,6 +12,7 @@
 #include "onnx_core/builder/graph_graph.h"
 #include "onnx_core/compute/constant_info.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
+#include "onnx_proto/deferred_weight_policy.h"
 #include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_patterns {
@@ -38,6 +39,7 @@ TensorProto CanonicaliseInitializer(const TensorProto &value, const std::string 
   if (static_cast<TensorProto::DataType>(value.data_type()) == TensorProto::DataType::STRING ||
       value.has_raw_data() || value.HasDeferredWeight()) {
     TensorProto proto = utils::CopyWithSharedTensorStorage(value);
+    KeepDeferredWeightOpaqueToShapeInference(proto);
     proto.set_name(name);
     return proto;
   }
@@ -60,6 +62,10 @@ core::builder::MatchResult ConstantToInitializerPattern::Match(core::builder::Gr
                                                                const NodeProto &candidate) const {
   if (!IsDefaultConstant(candidate)) {
     return NoMatch(candidate, "candidate is not a default-domain Constant");
+  }
+  if (!graph.Builder().SupportsStandaloneInitializers() ||
+      !candidate.device_configurations().empty()) {
+    return NoMatch(candidate, "the Constant cannot be represented as a standalone initializer");
   }
   const TensorProto *value = graph.GetConstantMetadata(candidate.output()[0].value());
   if (value == nullptr && candidate.attribute_size() == 1) {

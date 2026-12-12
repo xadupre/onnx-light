@@ -32,6 +32,7 @@
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_lib/common/scoped_resource.h"
+#include "onnx_proto/deferred_weight_policy.h"
 #include "onnx_proto/onnx_helper.h"
 #include "onnx_threads/parallel_for.h"
 
@@ -2720,16 +2721,16 @@ std::size_t GraphGraph::Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &
                                 bool remove_unused, detail::RewritingUndoState &undo) {
   LocalRewritingProto constants;
   constants.set_pattern_name("ConstantToInitializer");
-  const auto &model = builder_.ModelBuilder().model_template_;
-  if (!builder_.is_local_function_ &&
-      (!model.has_ir_version() || model.ir_version() >= 4)) {
+  if (!builder_.is_local_function_ && builder_.SupportsStandaloneInitializers()) {
     for (std::size_t index = 0; index < builder_.nodes_.size(); ++index) {
       const auto &node = builder_.nodes_[index];
-      if (!node.device_configurations().empty())
+      if (node.op_type() != "Constant" || !node.device_configurations().empty() ||
+          (do_not_remove_ && do_not_remove_(node)))
         continue;
       auto tensor = core::compute::ConstantTensor(node);
       if (!tensor)
         continue;
+      KeepDeferredWeightOpaqueToShapeInference(*tensor);
       tensor->set_name(node.output(0).value());
       constants.add_matched_nodes(index);
       constants.add_added_initializer_positions(builder_.initializers_.size() +

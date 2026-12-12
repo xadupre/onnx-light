@@ -10,10 +10,13 @@
 #include "onnx_extensions/shapes/dispatch_table.h"
 #include "onnx_helper.h"
 #include "onnx_op/operator_sets.h"
+#include "onnx_proto/deferred_weight_policy.h"
 #include "onnx_proto/onnx_verify.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <map>
 #include <unordered_map>
@@ -38,6 +41,16 @@ core::symbolic::SymShape MakeShape(std::initializer_list<int64_t> dims) {
     shape.PushBack(core::symbolic::SymDim(d));
   }
   return shape;
+}
+
+void MakeTensorConstant(core::builder::GraphBuilder &builder, const char *output,
+                        TensorProto tensor) {
+  utils::RepeatedProtoField<AttributeProto> attributes;
+  auto &value = attributes.add();
+  value.set_name("value");
+  value.set_type(AttributeProto::TENSOR);
+  *value.mutable_t() = std::move(tensor);
+  builder.MakeNode("Constant", {}, {output}, "", "", attributes);
 }
 
 core::builder::GraphBuilder ApplyCapturedRewritings(const core::builder::GraphBuilder &source,
@@ -135,6 +148,146 @@ TEST(GraphGraph, ConvertsConstantsInNestedGraphsWithoutLoadingExternalData) {
   auto replay = core::builder::GraphBuilder(original, SchemaLookup()).ApplyRewritings(plan);
   EXPECT_TRUE(replay.BuildGraph().Equals(builder.BuildGraph()));
   EXPECT_TRUE(builder.UndoRewritings(plan).BuildGraph().Equals(original.graph()));
+}
+
+TEST(GraphGraph, RetainsConstantsInLegacyModelAndSubgraphs) {
+  core::builder::GraphBuilder source("legacy", SchemaLookup(), {{"", 8}});
+  const auto make_constant = [](core::builder::GraphBuilder &scope, const char *output) {
+    MakeTensorConstant(scope, output, MakeInitializer<float>("", {}, {2.0f}));
+  };
+  source.MakeInput("condition", core::symbolic::TensorType::kBool, MakeShape({}));
+  make_constant(source, "bias");
+  utils::RepeatedProtoField<AttributeProto> branches;
+  for (const auto *name : {"then_branch", "else_branch"}) {
+    auto &branch = source.MakeSubgraph(name);
+    make_constant(branch, "result");
+    branch.MakeOutput("result");
+    auto &reference = branches.add();
+    reference.set_name(std::string(name) + "_ref");
+    reference.set_type(AttributeProto::STRING);
+    reference.set_s(name);
+  }
+  source.MakeNode("If", {"condition"}, {"selected"}, "", "", branches);
+  source.MakeNode("Add", {"selected", "bias"}, {"Y"});
+  source.MakeOutput("Y");
+  auto original = source.ToModel(/*ir_version=*/3);
+  ASSERT_NO_THROW(VerifyModel(original));
+  core::builder::GraphBuilder builder(original, SchemaLookup());
+  core::builder::GraphGraph graph(
+      builder, std::vector<std::unique_ptr<core::builder::PatternOptimization>>{});
+  core::builder::ConstantFoldingOptions folding;
+  folding.enabled = false;
+  graph.Optimize(1, nullptr, folding, false);
+
+  const auto optimized = builder.ToModel();
+  EXPECT_EQ(optimized.ir_version(), 3);
+  EXPECT_NO_THROW(VerifyModel(optimized));
+  EXPECT_TRUE(optimized.graph().initializer().empty());
+  EXPECT_EQ(optimized.graph().node(0).op_type(), "Constant");
+  for (const auto &attribute : optimized.graph().node(1).attribute()) {
+    ASSERT_TRUE(attribute.has_g());
+    EXPECT_TRUE(attribute.g().initializer().empty());
+    ASSERT_EQ(attribute.g().node_size(), 1);
+    EXPECT_EQ(attribute.g().node(0).op_type(), "Constant");
+  }
+}
+
+TEST(GraphGraph, RetainsConstantDeviceConfiguration) {
+  core::builder::GraphBuilder source("configured", SchemaLookup(), {{"", 24}});
+  MakeTensorConstant(source, "Y", MakeInitializer<float>("", {}, {2.0f}));
+  source.MakeOutput("Y");
+  auto original = source.ToModel();
+  auto *configuration = original.mutable_graph()->mutable_node(0)->add_device_configurations();
+  configuration->set_configuration_id("sharded");
+  configuration->set_pipeline_stage(2);
+  auto *sharding = configuration->add_sharding_spec();
+  sharding->set_tensor_name("Y");
+  sharding->add_device(0);
+
+  core::builder::GraphBuilder builder(original, SchemaLookup());
+  core::builder::GraphGraph graph(
+      builder, std::vector<std::unique_ptr<core::builder::PatternOptimization>>{});
+  core::builder::ConstantFoldingOptions folding;
+  folding.enabled = false;
+  graph.Optimize(1, nullptr, folding, false);
+
+  EXPECT_TRUE(builder.Initializers().empty());
+  ASSERT_EQ(builder.Nodes().size(), 1u);
+  EXPECT_TRUE(builder.Nodes()[0].Equals(original.graph().node(0)));
+}
+
+TEST(GraphGraph, ConvertsAndReplaysDeferredIntegerConstantWithoutReadingBackingFile) {
+  core::builder::GraphBuilder source("deferred", SchemaLookup(), {{"", 24}});
+  source.MakeInput("condition", core::symbolic::TensorType::kBool, MakeShape({}));
+  TensorProto tensor;
+  tensor.set_data_type(TensorProto::INT64);
+  const int64_t number = 5;
+  tensor.set_raw_data(&number, sizeof(number));
+  MakeTensorConstant(source, "root_result", tensor);
+  source.MakeOutput("root_result");
+  utils::RepeatedProtoField<AttributeProto> branches;
+  for (const auto *name : {"then_branch", "else_branch"}) {
+    auto &branch = source.MakeSubgraph(name);
+    MakeTensorConstant(branch, "result", tensor);
+    branch.MakeOutput("result");
+    auto &reference = branches.add();
+    reference.set_name(std::string(name) + "_ref");
+    reference.set_type(AttributeProto::STRING);
+    reference.set_s(name);
+  }
+  source.MakeNode("If", {"condition"}, {"Y"}, "", "", branches);
+  source.MakeOutput("Y");
+  const auto path =
+      std::filesystem::temp_directory_path() /
+      ("onnx_light_deferred_constant_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".onnx");
+  ASSERT_TRUE(source.ToModel().SerializeToFile(path.string()));
+  ModelProto deferred;
+  bool parsed;
+  {
+    utils::FileStream stream(path.string());
+    ParseOptions options;
+    options.defer_weights = true;
+    options.raw_data_threshold = 0;
+    parsed = deferred.ParseFromStream(stream, options);
+  }
+  ASSERT_TRUE(std::filesystem::remove(path));
+  ASSERT_TRUE(parsed);
+  const auto &original = deferred.graph().node(0).attribute(0).t();
+  ASSERT_TRUE(CanReadDeferredWeightForShapeInference(original));
+
+  core::builder::GraphBuilder builder(deferred, SchemaLookup());
+  core::builder::GraphGraph graph(
+      builder, std::vector<std::unique_ptr<core::builder::PatternOptimization>>{});
+  core::builder::ConstantFoldingOptions folding;
+  folding.enabled = false;
+  const auto plan = graph.Optimize(1, nullptr, folding, false);
+  auto replay = core::builder::GraphBuilder(deferred, SchemaLookup()).ApplyRewritings(plan);
+  const auto check_initializer = [](const auto &scope, const char *name,
+                                    const TensorProto *source = nullptr) {
+    ASSERT_EQ(scope.Initializers().size(), 1u);
+    const auto &initializer = scope.Initializers()[0];
+    EXPECT_EQ(initializer.name(), name);
+    EXPECT_TRUE(initializer.HasDeferredWeight());
+    EXPECT_FALSE(initializer.has_raw_data());
+    EXPECT_FALSE(CanReadDeferredWeightForShapeInference(initializer));
+    EXPECT_EQ(scope.GetShape(name).Dtype(), core::symbolic::TensorType::kInt64);
+    EXPECT_EQ(scope.GetShape(name).Shape().Rank(), 0u);
+    if (source) {
+      EXPECT_TRUE(HaveSameDeferredWeightSource(initializer, *source));
+    }
+  };
+  for (const auto *result : {&builder, &replay}) {
+    ASSERT_EQ(result->Nodes().size(), 1u);
+    EXPECT_EQ(result->Nodes()[0].op_type(), "If");
+    check_initializer(*result, "root_result", &original);
+    for (const auto *name : {"then_branch", "else_branch"}) {
+      const auto &branch = result->Subgraph(name);
+      EXPECT_TRUE(branch.Nodes().empty());
+      check_initializer(branch, "result");
+    }
+  }
+  EXPECT_TRUE(CanReadDeferredWeightForShapeInference(original));
 }
 
 // Exercises dependency ordering independently of any production pattern's ordering.

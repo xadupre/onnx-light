@@ -1,6 +1,7 @@
 #include "external_data_internal.h"
 #include "onnx.h"
 #include "onnx_helper.h"
+#include "onnx_proto/deferred_weight_policy.h"
 #include <charconv>
 #include <filesystem>
 #include <limits>
@@ -15,6 +16,7 @@ struct DeferredWeightSource {
   int64_t offset;
   int64_t length;
   int64_t alignment;
+  bool shape_read_allowed = true;
 };
 
 namespace {
@@ -194,6 +196,19 @@ bool HaveSameDeferredWeightSource(const TensorProto &left, const TensorProto &ri
   const auto &a = *left.deferred_weight_source;
   const auto &b = *right.deferred_weight_source;
   return a.identity == b.identity && a.offset == b.offset && a.length == b.length;
+}
+
+void KeepDeferredWeightOpaqueToShapeInference(TensorProto &tensor) {
+  if (!CanReadDeferredWeightForShapeInference(tensor))
+    return;
+  auto source = std::make_shared<DeferredWeightSource>(*tensor.deferred_weight_source);
+  source->shape_read_allowed = false;
+  tensor.deferred_weight_source = std::move(source);
+}
+
+bool CanReadDeferredWeightForShapeInference(const TensorProto &tensor) {
+  return tensor.HasDeferredWeight() && !tensor.has_raw_data() &&
+         tensor.deferred_weight_source->shape_read_allowed;
 }
 
 bool TensorProto::LoadDeferredWeight() {

@@ -18,6 +18,7 @@
 #include "onnx_core/symbolic/sym_tensor.h"
 
 #include "onnx_core/shapes/shapes_context.h"
+#include "onnx_proto/deferred_weight_policy.h"
 #include "onnx_proto/onnx_helper.h"
 
 #include <algorithm>
@@ -705,8 +706,8 @@ bool SymTensorFromTensorProto(const TensorProto &tp, SymTensor &out) {
     count *= d.AsInt();
   }
 
-  if (tp.HasDeferredWeight() && !tp.has_raw_data() && count_known && IsIntegerTensorType(dtype) &&
-      tensor.Shape().Rank() <= 1 && count < kOptimValueAsShapeMaxElements) {
+  if (count_known && IsIntegerTensorType(dtype) && tensor.Shape().Rank() <= 1 &&
+      count < kOptimValueAsShapeMaxElements && CanReadDeferredWeightForShapeInference(tp)) {
     auto loaded = utils::CopyWithSharedTensorStorage(tp);
     loaded.LoadDeferredWeight();
     return SymTensorFromTensorProto(loaded, out);

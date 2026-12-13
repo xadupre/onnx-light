@@ -202,10 +202,23 @@ void ComputeShapeIf(ShapesContext &ctx, const NodeProto &node) {
     const bool else_type_only =
         else_ctx.HasType(else_name) && !else_ctx.Has(else_name) && !else_ctx.HasSequence(else_name);
     if (then_type_only || else_type_only) {
-      EXT_ENFORCE_INVALID(then_type_only && else_type_only &&
-                              core::shapes::SameDeclaredType(then_ctx.GetType(then_name),
-                                                             else_ctx.GetType(else_name)),
-                          "ComputeShapeIf: type-only outputs must have matching types.");
+      if (then_type_only != else_type_only) {
+        const auto &unranked =
+            then_type_only ? then_ctx.GetType(then_name) : else_ctx.GetType(else_name);
+        const auto &ranked_ctx = then_type_only ? else_ctx : then_ctx;
+        const auto &ranked_name = then_type_only ? else_name : then_name;
+        EXT_ENFORCE_INVALID(
+            unranked.has_tensor_type() && !unranked.tensor_type().has_shape() &&
+                ranked_ctx.Has(ranked_name) &&
+                unranked.tensor_type().elem_type() ==
+                    core::symbolic::TensorTypeToDataType(ranked_ctx.Get(ranked_name).Dtype()),
+            "ComputeShapeIf: ranked and unranked outputs must have matching tensor types.");
+        ctx.SetType(out_name, unranked);
+        continue;
+      }
+      EXT_ENFORCE_INVALID(
+          core::shapes::SameDeclaredType(then_ctx.GetType(then_name), else_ctx.GetType(else_name)),
+          "ComputeShapeIf: type-only outputs must have matching types.");
       ctx.SetType(out_name, then_ctx.GetType(then_name));
       continue;
     }

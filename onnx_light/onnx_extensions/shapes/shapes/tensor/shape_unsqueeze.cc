@@ -41,7 +41,6 @@ void ComputeShapeUnsqueeze(ShapesContext &ctx, const NodeProto &node) {
                       "ComputeShapeUnsqueeze: Unsqueeze requires exactly one input before "
                       "opset 13, and data and axes inputs otherwise.");
 
-  const SymTensor &data = ctx.Get(node.input(0));
   SymTensor attribute_axes;
   if (legacy) {
     const AttributeProto *axes_attr = nullptr;
@@ -57,6 +56,24 @@ void ComputeShapeUnsqueeze(ShapesContext &ctx, const NodeProto &node) {
       axes.PushBack(SymDim(axis));
     }
     attribute_axes.SetValueAsShape(std::move(axes));
+  }
+  const std::string data_name = node.input(0);
+  const auto type_only = [&](const std::string &name) {
+    return !ctx.Has(name) && ctx.HasType(name) && ctx.GetType(name).has_tensor_type();
+  };
+  if (type_only(data_name)) {
+    ctx.CopyValueFrom(node.output(0), ctx, data_name);
+    return;
+  }
+  const SymTensor &data = ctx.Get(data_name);
+  const auto set_unranked = [&]() {
+    TypeProto type;
+    type.mutable_tensor_type()->set_elem_type(core::symbolic::TensorTypeToDataType(data.Dtype()));
+    ctx.SetType(node.output(0), type);
+  };
+  if (!legacy && type_only(node.input(1))) {
+    set_unranked();
+    return;
   }
   const SymTensor &axes_tensor = legacy ? attribute_axes : ctx.Get(node.input(1));
   const int64_t input_rank = static_cast<int64_t>(data.Shape().Rank());
@@ -87,14 +104,18 @@ void ComputeShapeUnsqueeze(ShapesContext &ctx, const NodeProto &node) {
       }
     }
   } else if (axes_tensor.Shape().Rank() == 1 && axes_tensor.Shape()[0].IsInt()) {
-    const int64_t output_rank = input_rank + axes_tensor.Shape()[0].AsInt();
-    EXT_ENFORCE_INVALID(output_rank >= 0,
-                        "ComputeShapeUnsqueeze: inferred output rank must be non-negative.");
+    const int64_t axes_count = axes_tensor.Shape()[0].AsInt();
+    EXT_ENFORCE_INVALID(axes_count >= 0 &&
+                            axes_count <=
+                                static_cast<int64_t>(core::symbolic::kMaxOptimRank) - input_rank,
+                        "ComputeShapeUnsqueeze: invalid axes count for the input rank.");
+    const int64_t output_rank = input_rank + axes_count;
     for (int64_t i = 0; i < output_rank; ++i) {
       out_shape.PushBack(SymDim("Unsqueeze_dim" + std::to_string(i)));
     }
   } else {
-    out_shape.PushBack(SymDim("Unsqueeze_dim0"));
+    set_unranked();
+    return;
   }
 
   SymTensor out_tensor(nullptr, data.Dtype(), std::move(out_shape));

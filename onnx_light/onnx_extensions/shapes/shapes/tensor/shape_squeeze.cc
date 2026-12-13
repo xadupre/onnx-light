@@ -39,7 +39,24 @@ void ComputeShapeSqueeze(ShapesContext &ctx, const NodeProto &node) {
   EXT_ENFORCE_INVALID(node.input_size() >= 1,
                       "ComputeShapeSqueeze: Squeeze requires at least one input.");
 
-  const SymTensor &data = ctx.Get(node.input(0));
+  const std::string data_name = node.input(0);
+  const auto type_only = [&](const std::string &name) {
+    return !ctx.Has(name) && ctx.HasType(name) && ctx.GetType(name).has_tensor_type();
+  };
+  if (type_only(data_name)) {
+    ctx.CopyValueFrom(node.output(0), ctx, data_name);
+    return;
+  }
+  const SymTensor &data = ctx.Get(data_name);
+  const auto set_unranked = [&]() {
+    TypeProto type;
+    type.mutable_tensor_type()->set_elem_type(core::symbolic::TensorTypeToDataType(data.Dtype()));
+    ctx.SetType(node.output(0), type);
+  };
+  if (node.input_size() >= 2 && !node.input(1).empty() && type_only(node.input(1))) {
+    set_unranked();
+    return;
+  }
   const SymShape &input_shape = data.Shape();
   const int64_t rank = static_cast<int64_t>(input_shape.Rank());
 
@@ -99,7 +116,8 @@ void ComputeShapeSqueeze(ShapesContext &ctx, const NodeProto &node) {
       out_shape.PushBack(SymDim("Squeeze_dim" + std::to_string(i)));
     }
   } else {
-    out_shape.PushBack(SymDim("Squeeze_dim0"));
+    set_unranked();
+    return;
   }
 
   SymTensor out_tensor(nullptr, data.Dtype(), std::move(out_shape));

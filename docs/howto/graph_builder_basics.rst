@@ -97,6 +97,10 @@ The compact helpers delegate to the explicit
 Those ``make_*`` methods are the complete low-level contract for generated code
 and advanced authoring.
 
+Use ``g.shapes.has_shape(name)`` to check whether the builder has recorded a
+tensor shape for a value. This includes scalars and shapes with symbolic
+dimensions.
+
 Use ``g.unique_dimension_name()`` to allocate a symbolic dimension before
 declaring a shape, for example ``g.inp("x", FLOAT, [g.unique_dimension_name("batch"), 4])``.
 The builder reserves the name immediately, even before it appears in a shape.

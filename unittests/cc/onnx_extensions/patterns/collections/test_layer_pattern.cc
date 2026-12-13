@@ -2279,7 +2279,13 @@ TEST(RepeatedLayerPattern, RejectsAnnotationsUnsupportedByInferenceFallback) {
       }
     }
     core::builder::GraphGraph graph(builder);
-    ASSERT_TRUE(graph.HasType("y0"));
+    if (map_output) {
+      ASSERT_TRUE(builder.Shapes().HasType("y0"));
+      EXPECT_TRUE(builder.Shapes().GetType("y0").has_map_type());
+      EXPECT_FALSE(graph.HasShape("y0"));
+    } else {
+      ASSERT_TRUE(graph.HasType("y0"));
+    }
     const GraphProto before = builder.BuildGraph();
     EXPECT_NO_THROW({
       EXPECT_TRUE(OptimizeLayers(builder).rewrites().empty());

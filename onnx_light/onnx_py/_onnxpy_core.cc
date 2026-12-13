@@ -2207,6 +2207,35 @@ void AddOnnxPyBuilder(nb::module_ &m) {
            nb::arg("value"), "Appends a validated paged cache initializer.")
       .def_prop_ro("shapes", &GraphBuilder::Shapes, nb::rv_policy::reference_internal,
                    "Returns the builder's shape, type and encoded-layout context.")
+      .def_prop_ro("name", &GraphBuilder::name, "Returns the name of the graph or function.")
+      .def_prop_ro("inputs", &GraphBuilder::Inputs, nb::rv_policy::reference_internal,
+                   "Returns the declared graph inputs in declaration order without copying or "
+                   "building the graph. The view is owned by the builder and must not be "
+                   "modified.")
+      .def_prop_ro("outputs", &GraphBuilder::Outputs, nb::rv_policy::reference_internal,
+                   "Returns the declared graph outputs in declaration order without copying or "
+                   "building the graph. The view is owned by the builder and must not be "
+                   "modified.")
+      .def_prop_ro("nodes", &GraphBuilder::Nodes, nb::rv_policy::reference_internal,
+                   "Returns the accumulated nodes in insertion order without copying or "
+                   "building the graph. Subgraph attributes may still reference nested "
+                   "builders; use :meth:`build_graph` to materialize them. The view is owned by "
+                   "the builder and must not be modified.")
+      .def_prop_ro("initializers", &GraphBuilder::Initializers, nb::rv_policy::reference_internal,
+                   "Returns the graph initializers in declaration order without copying or "
+                   "building the graph. The view is owned by the builder and must not be "
+                   "modified.")
+      .def_prop_ro(
+          "local_functions",
+          [](nb::handle self) {
+            const GraphBuilder &builder = nb::cast<const GraphBuilder &>(self);
+            nb::list functions;
+            for (const std::unique_ptr<GraphBuilder> &function : builder.LocalFunctions())
+              functions.append(nb::cast(function.get(), nb::rv_policy::reference_internal, self));
+            return functions;
+          },
+          "Returns the nested builders of the local functions in declaration order without "
+          "exporting them. The builders are owned by this builder.")
       .def(
           "make_external_initializer",
           [](GraphBuilder &self, const std::string &name, int dtype,

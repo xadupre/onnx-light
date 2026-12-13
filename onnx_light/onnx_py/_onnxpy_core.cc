@@ -44,14 +44,6 @@ struct LocalFunctionView {
   const auto &Functions() const { return nb::cast<const GraphBuilder &>(parent).LocalFunctions(); }
 };
 
-nb::typed<nb::object, GraphBuilder> WrapLocalFunction(const std::shared_ptr<GraphBuilder> &function,
-                                                      nb::handle parent) {
-  // Own the function independently of its collection and retain its enclosing scope.
-  nb::object result = nb::cast(function);
-  nb::keep_alive_obj(result, parent);
-  return result;
-}
-
 constexpr const char *InPlaceReuseKindName(core::compute::InPlaceReuseKind kind) {
   switch (kind) {
   case core::compute::InPlaceReuseKind::kEqual:
@@ -2139,16 +2131,18 @@ void AddOnnxPyBuilder(nb::module_ &m) {
   // exposed by the ``_onnxpyprotoop`` extension).
   nb::class_<LocalFunctionView>(builder_mod, "LocalFunctionView", "Live view of local functions.")
       .def("__len__", [](const LocalFunctionView &self) { return self.Functions().size(); })
-      .def("__getitem__",
-           [](const LocalFunctionView &self, Py_ssize_t index) {
-             const auto &functions = self.Functions();
-             const auto size = static_cast<Py_ssize_t>(functions.size());
-             if (index < 0)
-               index += size;
-             if (index < 0 || index >= size)
-               throw nb::index_error();
-             return WrapLocalFunction(functions[static_cast<std::size_t>(index)], self.parent);
-           })
+      .def(
+          "__getitem__",
+          [](const LocalFunctionView &self, Py_ssize_t index) -> std::shared_ptr<GraphBuilder> {
+            const auto &functions = self.Functions();
+            const auto size = static_cast<Py_ssize_t>(functions.size());
+            if (index < 0)
+              index += size;
+            if (index < 0 || index >= size)
+              throw nb::index_error();
+            return functions[static_cast<std::size_t>(index)];
+          },
+          nb::keep_alive<0, 1>())
       .def("__iter__", [](nb::handle self) -> nb::typed<nb::iterator, GraphBuilder> {
         nb::iterator iterator = nb::steal<nb::iterator>(PySeqIter_New(self.ptr()));
         if (!iterator.is_valid())
@@ -2430,12 +2424,12 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "Applies the requested named plan, rejecting unavailable implementations.")
       .def(
           "make_local_function",
-          [](nb::handle self, const std::string &name, const std::string &domain) {
-            auto &builder = nb::cast<GraphBuilder &>(self);
+          [](GraphBuilder &builder, const std::string &name,
+             const std::string &domain) -> std::shared_ptr<GraphBuilder> {
             builder.MakeLocalFunction(name, domain);
-            return WrapLocalFunction(builder.LocalFunctions().back(), self);
+            return builder.LocalFunctions().back();
           },
-          nb::arg("name"), nb::arg("domain") = "",
+          nb::arg("name"), nb::arg("domain") = "", nb::keep_alive<0, 1>(),
           "Creates and returns a nested builder for a local function; local functions are "
           "emitted into the produced ModelProto.")
       .def("has_local_function",

@@ -1005,6 +1005,85 @@ class TestGraphBuilder(ExtTestCase):
         self.assertTrue(builder.has_shape("x"))
         builder.make_output("x")
 
+    def test_update_input_reinfers_only_affected_consumers(self):
+        calls = []
+
+        def infer(ctx, node):
+            calls.append(node.name)
+            ctx.set(str(node.output[0]), ctx.get(str(node.input[0])))
+
+        registry = OperatorRegistry()
+        registry.register_shape_inference("", "Neg", infer)
+        builder = GraphBuilder("g", opsets=18, local_registry=registry)
+        builder.make_input(oh.make_tensor_value_info("x", FLOAT, ["batch", 2], "keep me"))
+        builder.make_input("other", FLOAT, [4])
+        builder.op.Neg("x", outputs="y", name="direct")
+        builder.op.Neg("other", outputs="untouched", name="independent")
+        builder.op.Neg("y", outputs="z", name="transitive")
+        builder.make_output("z")
+        calls.clear()
+
+        double = onnxl.TensorProto.DOUBLE
+        annotation = oh.make_tensor_value_info("x", double, [3, 2])
+        builder.update_input(annotation)
+        builder.update_input(annotation)
+        self.assertEqual(calls, ["direct", "transitive"])
+        for name in ("x", "y", "z"):
+            self.assertEqual(list(builder.get_shape(name).shape), [3, 2])
+        self.assertEqual(list(builder.get_shape("untouched").shape), [4])
+
+        graph = builder.to_graph()
+        self.assertEqual([value.name for value in graph.input], ["x", "other"])
+        self.assertEqual(graph.input[0].doc_string, "keep me")
+        self.assertEqual(graph.input[0].type.tensor_type.elem_type, double)
+        self.assertEqual(graph.output[0].type.tensor_type.elem_type, double)
+
+    def test_update_input_refreshes_captured_values(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, ["batch", 2])
+        for name in ("then", "else"):
+            branch = builder.make_subgraph(name)
+            branch.op.Identity("x", outputs=f"{name}_copy")
+            branch.make_output(f"{name}_copy")
+        builder.make_node(
+            "If",
+            ["condition"],
+            ["y"],
+            attributes={"then_branch_ref": "then", "else_branch_ref": "else"},
+        )
+        builder.op.Neg("y", outputs="z")
+        detached = builder.make_subgraph("detached")
+        detached.op.Identity("x", outputs="captured")
+
+        builder.update_input(oh.make_tensor_value_info("x", FLOAT, [3, 2]))
+        self.assertEqual(list(builder.get_shape("z").shape), [3, 2])
+        self.assertEqual(list(branch.get_shape("else_copy").shape), [3, 2])
+        self.assertEqual(list(detached.get_shape("captured").shape), [3, 2])
+
+    def test_update_input_adds_rank_to_type_only_annotation(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input(oh.make_tensor_value_info("x", FLOAT, None))
+        builder.op.Identity("x", outputs="y")
+        self.assertFalse(builder.has_shape("y"))
+
+        builder.update_input(oh.make_tensor_value_info("x", FLOAT, []))
+        self.assertTrue(builder.has_shape("y"))
+        self.assertEqual(list(builder.get_shape("y").shape), [])
+
+    def test_update_input_rejects_non_inputs_and_incompatible_defaults(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("x", FLOAT, ["batch"])
+        builder.make_initializer(oh.make_tensor("x", FLOAT, [2], [1.0, 2.0]))
+        builder.op.Neg("x", outputs="y")
+        for name, shape in (("y", [2]), ("missing", [2]), ("x", [3])):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                builder.update_input(oh.make_tensor_value_info(name, FLOAT, shape))
+        self.assertEqual(list(builder.get_shape("x").shape), ["batch"])
+        self.assertEqual(list(builder.get_shape("y").shape), ["batch"])
+        builder.update_input(oh.make_tensor_value_info("x", FLOAT, [2]))
+        self.assertEqual(list(builder.get_shape("y").shape), [2])
+
     def test_shape_context_queries(self):
         builder = GraphBuilder("g", opsets=18)
         builder.make_input(oh.make_tensor_value_info("unranked", FLOAT, None))

@@ -1101,17 +1101,29 @@ bool GraphBuilder::RefreshDependentNodes(
   for (std::size_t index = 0; index < nodes_.size(); ++index) {
     const NodeProto &stored = nodes_[index];
     const bool directly_affected = is_affected(stored, affected_values);
-    if (!directly_affected && affected_values.empty()) {
-      continue;
+    const auto consumes_affected = [&](const auto &references) {
+      return std::any_of(references.begin(), references.end(),
+                         [&](const auto &name) { return affected_values.contains(name); });
+    };
+    if (!directly_affected) {
+      if (affected_values.empty()) {
+        continue;
+      }
+      if (!consumes_affected(compute_.NodeReferences(index))) {
+        // An unfinished referenced builder can acquire a capture before
+        // its owner's cached references are refreshed.
+        const auto children = ReferencedSubgraphs(stored);
+        if (std::none_of(children.begin(), children.end(), [&](const GraphBuilder *child) {
+              return consumes_affected(child->inherited_names_);
+            })) {
+          continue;
+        }
+      }
     }
     NodeProto materialized = utils::CopyWithSharedTensorStorage(stored);
     MaterializeGraphReferences(materialized, /*share_initializers=*/true);
-    std::vector<std::string> references;
-    CollectNodeReferences(materialized, references);
-    const bool consumes_affected =
-        std::any_of(references.begin(), references.end(),
-                    [&](const std::string &name) { return affected_values.count(name) != 0; });
-    if (!directly_affected && !consumes_affected) {
+    auto references = core::graph::CollectNodeInputs(materialized);
+    if (!directly_affected && !consumes_affected(references)) {
       continue;
     }
     affected = true;
@@ -1690,6 +1702,124 @@ const std::string &GraphBuilder::MakeInput(const std::string &name, const SymTen
 const std::string &GraphBuilder::MakeInput(const std::string &name, TensorType dtype,
                                            const SymShape &shape) {
   return MakeInput(name, SymTensor(nullptr, dtype, shape));
+}
+
+void GraphBuilder::UpdateInput(const ValueInfoProto &annotation) {
+  const std::string name = annotation.name().value();
+  const auto named = [&](const auto &value) { return value.name() == name; };
+  const auto input = std::find_if(inputs_.begin(), inputs_.end(), named);
+  if (input == inputs_.end() || !annotation.has_type()) {
+    throw BuilderError("GraphBuilder: updating input '" + name +
+                       "' requires a declared graph input and a type annotation.");
+  }
+  const auto &type = annotation.type();
+  if (input->has_type() && input->type().Equals(type)) {
+    return;
+  }
+
+  const auto check_tensor_default = [&](const auto &value, const auto &dims) {
+    if (!type.has_tensor_type() || (type.tensor_type().elem_type() != TensorProto::UNDEFINED &&
+                                    type.tensor_type().elem_type() != value.data_type())) {
+      throw BuilderError("GraphBuilder: incompatible initializer type for input '" + name + "'.");
+    }
+    const auto &tensor = type.tensor_type();
+    if (tensor.has_shape()) {
+      const auto &shape = tensor.shape().dim();
+      if (shape.size() != dims.size()) {
+        throw BuilderError("GraphBuilder: incompatible initializer rank for input '" + name + "'.");
+      }
+      for (std::size_t i = 0; i < dims.size(); ++i) {
+        if (shape[i].has_dim_value() && shape[i].dim_value() != dims[i]) {
+          throw BuilderError("GraphBuilder: incompatible initializer shape for input '" + name +
+                             "'.");
+        }
+      }
+    }
+  };
+  if (const auto it = std::find_if(initializers_.begin(), initializers_.end(), named);
+      it != initializers_.end()) {
+    check_tensor_default(*it, it->dims());
+  }
+  for (const auto &initializer : graph_template_.sparse_initializer()) {
+    if (named(initializer.values())) {
+      check_tensor_default(initializer.values(), initializer.dims());
+    }
+  }
+  ShapesContext validated;
+  if (HasStructuredType(type)) {
+    validated.SetStructTypes(Shapes().StructTypes());
+  }
+  SeedDeclaredValueInfo(validated, annotation);
+  for (const auto &initializer : extended_initializers_) {
+    if (!named(initializer)) {
+      continue;
+    }
+    if (initializer.has_encoded_value()) {
+      const auto &value = initializer.encoded_value();
+      validated.SetStructTypes(Shapes().StructTypes());
+      validated.SetEncodedValue(name, value);
+      const auto &actual = value.has_logical_type() && type.has_tensor_type()
+                               ? value.logical_type()
+                               : validated.GetType(name);
+      if (!CompatibleEncodedDefault(type, actual)) {
+        throw BuilderError("GraphBuilder: incompatible encoded default for input '" + name + "'.");
+      }
+    } else {
+      StructTypeCatalogue catalogue;
+      catalogue.Build(Shapes().StructTypes());
+      catalogue.ValidatePagedCache(initializer.paged_cache(), true, &type);
+    }
+  }
+
+  *input->mutable_type() = type;
+  auto &shapes = compute_.Shapes();
+  shapes.Remove(name);
+  SeedDeclaredValueInfo(shapes, *input);
+  for (auto &output : outputs_) {
+    if (named(output) && output.has_type()) {
+      *output.mutable_type() = input->type();
+    }
+  }
+  RefreshInputDependents({name});
+  RefreshAfterMutation();
+}
+
+void GraphBuilder::RefreshInputDependents(std::unordered_set<std::string> affected_values) {
+  std::vector<std::size_t> refreshed_subgraph_nodes;
+  RefreshDependentNodes(
+      [](const NodeProto &, const std::unordered_set<std::string> &) { return false; },
+      affected_values, /*propagate_to_parent=*/false, &refreshed_subgraph_nodes);
+
+  // Referenced branches receive captures from the enclosing node's inference.
+  // Builders without such an inference context still need their captures refreshed.
+  std::unordered_set<std::string> synchronized;
+  for (const auto index : refreshed_subgraph_nodes) {
+    const auto &node = nodes_[index];
+    for (const auto &attribute : node.attribute()) {
+      if (IsGraphReference(node, attribute) && attribute.has_s() &&
+          Shapes().HasSubgraphContext(static_cast<int64_t>(index), GraphAttributeName(attribute))) {
+        synchronized.insert(attribute.s().value());
+      }
+    }
+  }
+  for (const auto &child : subgraphs_) {
+    if (synchronized.contains(child->name())) {
+      continue;
+    }
+    std::unordered_set<std::string> changed_captures;
+    for (const auto &name : affected_values) {
+      if (child->inherited_names_.contains(name)) {
+        child->compute_.Shapes().Remove(name);
+        child->SeedInheritedValue(name);
+        changed_captures.insert(name);
+      }
+    }
+    if (!changed_captures.empty()) {
+      child->RefreshInputDependents(std::move(changed_captures));
+      child->compute_.ClearMemoryProfiles();
+      child->InvalidateRewritings();
+    }
+  }
 }
 
 void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {

@@ -398,6 +398,12 @@ public:
   /// Declares a graph input with element type ``dtype`` and shape ``shape``.
   const std::string &MakeInput(const std::string &name, TensorType dtype, const SymShape &shape);
 
+  /// Replaces the declared type of an existing local input and re-infers its
+  /// affected consumers. The annotation must carry a type; other input
+  /// metadata and the declaration order are preserved. Inference failures
+  /// indicate an invalid mutation and are not rolled back.
+  void UpdateInput(const ValueInfoProto &annotation);
+
   /// Declares a graph output from a ready-made :cpp:class:`ValueInfoProto`.
   /// Rejects tensor declarations incompatible with an existing inferred descriptor
   /// and uses the inferred tensor type and shape for compatible declarations.
@@ -1013,6 +1019,7 @@ private:
   void RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent = true);
   bool RefreshOpsetVersion(const std::string &domain, int version,
                            const std::unordered_set<std::string> &inherited_values = {});
+  void RefreshInputDependents(std::unordered_set<std::string> affected_values);
   bool RefreshDependentNodes(
       const std::function<bool(const NodeProto &, const std::unordered_set<std::string> &)>
           &is_affected,

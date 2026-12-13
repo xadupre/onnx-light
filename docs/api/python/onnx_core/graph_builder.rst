@@ -116,14 +116,21 @@ then global inference. A local callback failure propagates without retrying
 the global implementation. Callbacks receive the current ``ShapesContext``
 and node, so they can inspect the selected opset.
 
-Builders snapshot the registry before importing any nodes. Subgraphs, local
-functions, optimization copies and replay/undo copies inherit that snapshot.
-Editing the original registry affects only builders constructed afterwards;
-``builder.local_registry()`` returns an independent copy. Callback captures
-retain ordinary Python callable / C++ ``std::function`` ownership semantics.
-Registrations are not serialized into ONNX: pass the registry again when
-importing a saved model. The standalone ONNX checker keeps its own schema
-registry and is not modified by these builder-local registrations.
+Builders snapshot the input registry before importing any nodes. To register a
+callback after construction, use
+``builder.shapes.set_custom_shape_inference_function(domain, op_type, callback)``.
+New subgraphs, local functions, optimization copies and replay/undo copies inherit
+the source builder's current callbacks. Changing callbacks does not update
+already-created nested builders or retroactively infer existing nodes.
+
+``builder.local_registry()`` returns an independent snapshot of the builder's
+schemas and current callbacks, including those registered directly on its shape
+context. For a model re-import, use
+``GraphBuilder(model, local_registry=builder.local_registry())`` to install the
+callbacks before inference. Registrations are not serialized into ONNX.
+Callback captures retain ordinary Python callable / C++ ``std::function``
+ownership semantics. The standalone ONNX checker keeps its own schema registry
+and is not modified by these builder-local registrations.
 
 .. automodule:: onnx_light.onnx_core.graph_builder
     :members:

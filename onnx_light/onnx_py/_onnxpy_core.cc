@@ -2191,7 +2191,7 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "when omitted no schema-based validation is performed. ``opsets`` maps domains "
           "to explicit versions.")
       .def("local_registry", &GraphBuilder::LocalRegistry,
-           "Returns an independent copy of the builder-local registry snapshot.")
+           "Returns an independent snapshot of local schemas and current shape callbacks.")
       .def(
           "find_schema",
           [](const GraphBuilder &self, const std::string &op_type,

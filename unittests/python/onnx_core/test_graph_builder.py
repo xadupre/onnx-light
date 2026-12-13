@@ -838,7 +838,9 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual([o.name for o in builder.outputs], [top])
         self.assertEqual([n.op_type for n in builder.nodes], ["Mul", "MyFct"])
         self.assertEqual([t.name for t in builder.initializers], ["w"])
-        self.assertEqual([f.name for f in functions], ["MyFct"])
+        self.assertEqual(
+            [(f.domain, f.name, f.overload) for f in functions], [("custom", "MyFct", "")]
+        )
         self.assertIs(functions[-1], fct)
         self.assertEqual([n.op_type for n in functions[0].nodes], ["Neg"])
 
@@ -853,6 +855,34 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(nodes[0].op_type, "Mul")
         del nodes
         self.assertEqual(functions[0].nodes[0].op_type, "Neg")
+
+    def test_imported_local_function_keys(self):
+        x = oh.make_tensor_value_info("x", FLOAT, [2])
+        opsets = [oh.make_opsetid("", 28)]
+        keys = [("custom", "MyFct", ""), ("custom", "MyFct", "variant"), ("other", "MyFct", "")]
+        model = oh.make_model(
+            oh.make_graph([], "g", [x], [x]),
+            opset_imports=[*opsets, oh.make_opsetid("custom", 1), oh.make_opsetid("other", 1)],
+            functions=[
+                oh.make_function(
+                    domain,
+                    name,
+                    ["x"],
+                    ["y"],
+                    [oh.make_node("Neg", ["x"], ["y"])],
+                    opsets,
+                    overload=overload or None,
+                )
+                for domain, name, overload in keys
+            ],
+        )
+        builder = GraphBuilder(model)
+        self.assertEqual((builder.domain, builder.overload), ("", ""))
+        self.assertEqual([(f.domain, f.name, f.overload) for f in builder.local_functions], keys)
+        function = builder.local_functions[1]
+        for attr in ("domain", "overload"):
+            with self.subTest(attr=attr), self.assertRaises(AttributeError):
+                setattr(function, attr, "changed")
 
     def test_local_functions_view_after_inlining(self):
         builder = GraphBuilder("g", opsets=28)

@@ -240,6 +240,12 @@ public:
   /// Name given to the produced graph / function.
   const std::string &name() const noexcept { return name_; }
 
+  /// Domain given to the local function, or empty for a graph.
+  const std::string &domain() const noexcept { return function_domain_; }
+
+  /// Overload given to the local function, or empty when unset.
+  const std::string &overload() const noexcept { return function_template_.overload().value(); }
+
   /// Returns ``true`` when this builder represents the identified local function.
   bool IsLocalFunction(const std::string &name, const std::string &domain,
                        const std::string &overload = "") const noexcept {

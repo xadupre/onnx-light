@@ -2248,6 +2248,10 @@ void AddOnnxPyBuilder(nb::module_ &m) {
       .def_prop_ro("shapes", &GraphBuilder::Shapes, nb::rv_policy::reference_internal,
                    "Returns the builder's shape, type and encoded-layout context.")
       .def_prop_ro("name", &GraphBuilder::name, "Returns the name of the graph or function.")
+      .def_prop_ro("domain", &GraphBuilder::domain,
+                   "Returns the local function's domain, or an empty string for a graph.")
+      .def_prop_ro("overload", &GraphBuilder::overload,
+                   "Returns the local function's overload, or an empty string when unset.")
       .def_prop_ro("inputs", &GraphBuilder::Inputs, nb::rv_policy::reference_internal,
                    "Returns the declared graph inputs in declaration order without copying or "
                    "building the graph. The view is owned by the builder and must not be "

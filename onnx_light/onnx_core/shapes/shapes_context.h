@@ -284,6 +284,19 @@ public:
   ShapesContext(ShapesContext &&) noexcept = default;
   ShapesContext &operator=(ShapesContext &&) noexcept = default;
 
+  /// Enables dimension name tracking before any shapes are stored.
+  void EnableDimensionNameTracking();
+  /// Merges reservations into the enclosing builder's namespace and shares it.
+  void ShareDimensionNames(const ShapesContext &parent);
+  /// Copies inferred symbol assignments when adopting descriptors from another scope.
+  void CopyInferredDimensionNamesFrom(const ShapesContext &source);
+  /// Returns and reserves a fresh symbol in the tracked dimension namespace.
+  std::string UniqueDimensionName(const std::string &prefix);
+  /// Returns the preferred inferred symbol or reserves a stable, unused alternative.
+  std::string InferredDimensionName(const std::string &preferred);
+  /// Records symbols from a declared type, even when it has no inferred descriptor.
+  void RecordDimensionNames(const TypeProto &type);
+
   /// Returns this context's cache used by shape and memory expression simplification.
   expressions::SimplifiedExpressionCache &ExpressionCache() const noexcept {
     return expression_cache_;
@@ -291,12 +304,12 @@ public:
 
   /// Creates an inference context containing configuration and only the parent
   /// values visible as formal or captured inputs of ``graph``.
-  ShapesContext MakeChildContext(const GraphProto &graph) const;
+  ShapesContext MakeChildContext(const GraphProto &graph, const std::string &attribute = {}) const;
 
   /// Creates an inference context containing configuration but no inferred values
   /// or expression-cache entries. Callback registrations are copied; changes to
   /// either context's registrations do not affect the other context.
-  ShapesContext MakeChildContext() const;
+  ShapesContext MakeChildContext(const std::string &scope = {}) const;
 
   /// Copies and validates model-local structured declarations.
   void SetStructTypes(const utils::RepeatedProtoField<StructTypeProto> &types);
@@ -334,7 +347,10 @@ public:
     current_node_index_ = -1;
     current_subgraph_node_index_ = -1;
     current_subgraph_attr_name_.clear();
-    topk_k_dims_.clear();
+    if (!dimension_names_) {
+      topk_k_dims_.clear();
+      next_topk_k_dim_ = 0;
+    }
     dim_values_.clear();
   }
   /// Stores an owned encoded value without interpreting its codes as decoded data.
@@ -364,6 +380,9 @@ public:
   void Set(const std::string &name, SymTensor &&tensor) {
     if (events_enabled_) {
       LogSetEvent(name, tensor);
+    }
+    if (dimension_names_) {
+      RecordDimensionNames(tensor);
     }
     tensors_[name] = std::move(tensor);
     types_.erase(name);
@@ -403,25 +422,16 @@ public:
     ClearConstraints();
     subgraph_contexts_.clear();
     topk_k_dims_.clear();
+    next_topk_k_dim_ = 0;
     dim_values_.clear();
   }
 
   /// Returns (and records) the symbolic dimension name to use for the TopK
   /// output axis driven by the K input named ``k_input_name``. The first
   /// unique K input seen returns ``"TopK_k"``; each subsequent distinct K
-  /// input gets ``"TopK_k_2"``, ``"TopK_k_3"``, and so on. Calling this
-  /// method twice with the same ``k_input_name`` always returns the same
-  /// string.
-  const std::string &TopKKDimName(const std::string &k_input_name) {
-    auto it = topk_k_dims_.find(k_input_name);
-    if (it != topk_k_dims_.end()) {
-      return it->second;
-    }
-    const std::size_t count = topk_k_dims_.size();
-    std::string dim_name =
-        count == 0 ? std::string("TopK_k") : "TopK_k_" + std::to_string(count + 1);
-    return topk_k_dims_.emplace(k_input_name, std::move(dim_name)).first->second;
-  }
+  /// input gets ``"TopK_k_2"``, ``"TopK_k_3"``, and so on, skipping reserved
+  /// symbols. Re-inference for the same K input keeps its assigned symbol.
+  const std::string &TopKKDimName(const std::string &k_input_name);
 
   /// Read-only access to the underlying map (useful for iteration).
   const std::unordered_map<std::string, SymTensor> &Tensors() const noexcept { return tensors_; }
@@ -462,6 +472,9 @@ public:
   /// named ``name``. ``sequence`` is consumed; callers must pass an
   /// rvalue (use ``std::move``).
   void SetSequence(const std::string &name, SymSequence &&sequence) {
+    if (dimension_names_) {
+      RecordDimensionNames(sequence);
+    }
     sequences_[name] = std::move(sequence);
     tensors_.erase(name);
     types_.erase(name);
@@ -513,6 +526,9 @@ public:
   /// replaced.
   void RegisterSubgraphContext(int64_t node_index, const std::string &attr_name,
                                ShapesContext context);
+
+  /// Shares the retained inference snapshot from ``source`` without copying it.
+  void ShareSubgraphContextFrom(const ShapesContext &source, const SubgraphContextKey &key);
 
   /// Returns ``true`` when a child context was registered for the
   /// subgraph ``attr_name`` of the control-flow node at ``node_index``.
@@ -700,8 +716,7 @@ public:
       return false;
     }
     Constraint c = (a < b) ? Constraint(a, b) : Constraint(b, a);
-    const bool inserted = constraints_.insert(c).second;
-    RecordConstraint(c, false);
+    const bool inserted = RecordConstraint(constraint_owner_, c, false);
     if (inserted && events_enabled_) {
       LogConstraintEvent(ShapeEventAction::kConstraint, c.first, c.second);
     }
@@ -763,8 +778,7 @@ public:
     if (lhs == rhs || lhs.empty() || rhs.empty()) {
       return false;
     }
-    const auto [constraint, inserted] = le_constraints_.emplace(lhs, rhs);
-    RecordConstraint(*constraint, true);
+    const bool inserted = RecordConstraint(constraint_owner_, {lhs, rhs}, true);
     if (inserted && events_enabled_) {
       LogConstraintEvent(ShapeEventAction::kConstraintMax, lhs, rhs);
     }
@@ -793,6 +807,9 @@ public:
   /// Removes only constraints contributed by ``node`` during shape inference.
   /// Retains constraints also contributed by other nodes or explicit callers.
   void RemoveNodeConstraints(const NodeProto &node);
+
+  /// Synchronizes the constraints contributed by ``node`` with its inferred snapshot.
+  void CopyNodeConstraintsFrom(const NodeProto &node, const ShapesContext &source);
 
   // ── Shape-inference entry points ────────────────────────────────────
   //
@@ -910,8 +927,26 @@ public:
                               std::vector<std::string> inputs);
 
 private:
+  struct DimensionScopeRoot {};
+  using DimensionScope = std::pair<std::shared_ptr<const DimensionScopeRoot>, std::string>;
+  using InferredNamesByScope =
+      std::map<DimensionScope, std::unordered_map<std::string, std::string>>;
+  struct DimensionNames {
+    std::unordered_set<std::string> used;
+    std::unordered_map<std::string, std::uint64_t> next_suffix;
+    InferredNamesByScope inferred;
+    InferredNamesByScope child_topk;
+    std::size_t next_child_topk = 0;
+  };
+  std::shared_ptr<DimensionNames> dimension_names_;
+  DimensionScope dimension_scope_;
+  bool RecordDimensionName(const std::string &expr);
+  void RecordDimensionNames(const SymShape &shape);
+  void RecordDimensionNames(const SymTensor &tensor);
+  void RecordDimensionNames(const SymSequence &sequence);
+
   static std::string ConstraintOwner(const NodeProto &node);
-  void RecordConstraint(const Constraint &constraint, bool less_equal);
+  bool RecordConstraint(const std::string &owner, const Constraint &constraint, bool less_equal);
   void ClearConstraints() noexcept;
 
   /// Appends a :cpp:enumerator:`ShapeEventAction::kAdd` /
@@ -977,6 +1012,7 @@ private:
   /// Tracks the mapping from TopK K-input names to the symbolic dimension
   /// name assigned by :cpp:func:`TopKKDimName`. Populated lazily.
   std::unordered_map<std::string, std::string> topk_k_dims_;
+  std::size_t next_topk_k_dim_ = 0;
 };
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::shapes

@@ -506,6 +506,223 @@ class TestGraphBuilder(ExtTestCase):
         self.assertTrue(builder.has_name(a))
         self.assertTrue(builder.has_name(b))
 
+    def test_unique_dimension_name_reserves_symbols_separately_from_values(self):
+        builder = GraphBuilder("g")
+        builder.make_input("x", FLOAT, ["dim_0", "2*dim_1"])
+        builder.make_input(oh.make_tensor_value_info("unknown_rank", FLOAT, None))
+        builder.make_input("dim_2", FLOAT, [""])
+
+        first = builder.unique_dimension_name()
+        self.assertEqual(first, "dim_2")
+        builder.make_input("y", FLOAT, ["dim_3"])
+        second = builder.unique_dimension_name("")
+        self.assertEqual(second, "dim_4")
+        self.assertFalse(builder.has_name(second))
+        self.assertEqual(builder.unique_dimension_name(prefix="batch"), "batch_0")
+        self.assertEqual(builder.unique_dimension_name("batch"), "batch_1")
+        builder.make_input("z", FLOAT, [second])
+        self.assertEqual(list(builder.get_shape("z").shape), [second])
+
+    def test_unique_dimension_name_avoids_imported_and_nested_symbols(self):
+        graph = oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["y"])],
+            "g",
+            [oh.make_tensor_value_info("x", FLOAT, ["batch_0"])],
+            [oh.make_tensor_value_info("y", FLOAT, ["batch_0"])],
+            value_info=[oh.make_tensor_value_info("y", FLOAT, ["batch_1"])],
+        )
+        builder = GraphBuilder(oh.make_model(graph))
+        child = builder.make_subgraph("body")
+        child.make_input("nested", FLOAT, ["batch_2"])
+        self.assertEqual(builder.unique_dimension_name("batch"), "batch_3")
+        self.assertEqual(child.unique_dimension_name("batch"), "batch_4")
+        self.assertEqual(GraphBuilder("independent").unique_dimension_name("batch"), "batch_0")
+
+    def test_unique_dimension_name_avoids_inferred_symbols(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("x", FLOAT, [5])
+        for name in ("k1", "k2"):
+            builder.make_input(name, onnxl.TensorProto.INT64, [1])
+            values, _ = builder.make_node(
+                "TopK", ["x", name], [f"{name}_values", f"{name}_indices"]
+            )
+        self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_2"])
+        names = [builder.unique_dimension_name("TopK_k") for _ in range(3)]
+        self.assertEqual(names, ["TopK_k_0", "TopK_k_1", "TopK_k_3"])
+        builder.make_input("other", FLOAT, [names[-1]])
+        builder.make_input("k3", onnxl.TensorProto.INT64, [1])
+        values, _ = builder.make_node("TopK", ["x", "k3"], ["v3", "i3"])
+        repeated, _ = builder.make_node("TopK", ["x", "k3"], ["repeat_v", "repeat_i"])
+        self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_4"])
+        self.assertEqual(list(builder.get_shape(repeated).shape), ["TopK_k_4"])
+        builder.constant_fold()
+        self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_4"])
+        self.assertEqual(list(builder.get_shape(repeated).shape), ["TopK_k_4"])
+
+    def test_if_inference_respects_reserved_dimension_names(self):
+        builder = GraphBuilder("g", opsets=20)
+        self.assertEqual(builder.unique_dimension_name("TopK_k"), "TopK_k_0")
+        self.assertEqual(builder.unique_dimension_name("TopK_k"), "TopK_k_1")
+        reserved = builder.unique_dimension_name("TopK_k")
+        self.assertEqual(reserved, "TopK_k_2")
+        builder.make_input("unrelated", FLOAT, [reserved])
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [5])
+        for name in ("k1", "k2"):
+            builder.make_input(name, onnxl.TensorProto.INT64, [1])
+        branch = oh.make_graph(
+            [
+                oh.make_node("TopK", ["x", "k1"], ["v1", "i1"]),
+                oh.make_node("TopK", ["x", "k2"], ["v2", "i2"]),
+            ],
+            "branch",
+            [],
+            [oh.make_tensor_value_info("v2", FLOAT, [None])],
+        )
+        builder.op.If("condition", outputs="y", then_branch=branch, else_branch=branch)
+
+        def inferred_dims():
+            return [
+                builder.shapes.subgraph_context(0, attr).get("v2").shape[0]
+                for attr in ("then_branch", "else_branch")
+            ]
+
+        before = inferred_dims()
+        self.assertNotIn(reserved, before)
+        self.assertNotEqual(*before)
+        builder.constant_fold()
+        self.assertEqual(inferred_dims(), before)
+
+    def test_dft_inference_respects_reserved_dimension_names(self):
+        builder = GraphBuilder("g", opsets=20)
+        reserved = builder.unique_dimension_name("DFT_y_axis")
+        self.assertEqual(reserved, "DFT_y_axis_0")
+        builder.make_input("unrelated", FLOAT, [reserved])
+        builder.make_input("x", FLOAT, [2, 3, 1])
+        builder.make_input("axis", onnxl.TensorProto.INT64, [])
+        builder.make_node("DFT", ["x", "", "axis"], ["y"])
+        before = list(builder.get_shape("y").shape)
+        self.assertNotIn(reserved, before)
+        self.assertEqual(before[1:], ["DFT_y_axis_1", 2])
+        builder.constant_fold()
+        self.assertEqual(list(builder.get_shape("y").shape), before)
+
+    def test_attached_subgraph_reuses_inferred_topk_assignments(self):
+        builder = GraphBuilder("g", opsets=20)
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [5])
+        builder.make_input("k", onnxl.TensorProto.INT64, [1])
+        branch = builder.make_subgraph("branch")
+        branch.make_node("TopK", ["x", "k"], ["v", "i"])
+        branch.make_output("v")
+        other = oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["copy"])],
+            "other",
+            [],
+            [oh.make_tensor_value_info("copy", FLOAT, [5])],
+        )
+        builder.make_node(
+            "If",
+            ["condition"],
+            ["y"],
+            attributes={"then_branch_ref": "branch", "else_branch": other},
+        )
+        branch.make_node("TopK", ["x", "k"], ["next_v", "next_i"])
+        self.assertEqual(
+            list(branch.get_shape("v").shape), list(branch.get_shape("next_v").shape)
+        )
+        inferred = builder.shapes.subgraph_context(0, "then_branch")
+        self.assertEqual(list(inferred.get("v").shape), list(branch.get_shape("v").shape))
+
+    def test_nested_if_synchronizes_topk_symbols_on_attachment_and_refresh(self):
+        builder = GraphBuilder("g", opsets=20)
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [5])
+        builder.make_input("k", onnxl.TensorProto.INT64, [1])
+        builder.make_input("next_k", onnxl.TensorProto.INT64, [1])
+        branch = builder.make_subgraph("branch")
+        leaf = branch.make_subgraph("leaf")
+        leaf.make_node("TopK", ["x", "k"], ["v", "i"])
+        leaf.make_output("v")
+        other = oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["copy"])],
+            "other",
+            [],
+            [oh.make_tensor_value_info("copy", FLOAT, [5])],
+        )
+        branch.make_node(
+            "If",
+            ["condition"],
+            ["branch_y"],
+            attributes={"then_branch_ref": "leaf", "else_branch": other},
+        )
+        branch.make_output("branch_y")
+        before = leaf.get_shape("v").shape[0]
+        builder.make_node(
+            "If",
+            ["condition"],
+            ["y"],
+            attributes={"then_branch_ref": "branch", "else_branch": other},
+        )
+
+        def check_leaf_symbol(name):
+            retained_branch = builder.shapes.subgraph_context(0, "then_branch")
+            symbol = retained_branch.subgraph_context(0, "then_branch").get(name).shape[0]
+            self.assertEqual(leaf.get_shape(name).shape[0], symbol)
+            retained_leaf = branch.shapes.subgraph_context(0, "then_branch")
+            self.assertEqual(retained_leaf.get(name).shape[0], symbol)
+            return symbol
+
+        first = check_leaf_symbol("v")
+        self.assertNotEqual(first, before)
+        self.assertEqual(check_leaf_symbol("i"), first)
+        self.assertCountEqual(
+            branch.shapes.less_equal_constraints(),
+            builder.shapes.subgraph_context(0, "then_branch").less_equal_constraints(),
+        )
+        leaf.make_node("TopK", ["x", "next_k"], ["next_v", "next_i"])
+        second = check_leaf_symbol("next_v")
+        self.assertNotEqual(second, first)
+        self.assertEqual(check_leaf_symbol("v"), first)
+        leaf.make_node("TopK", ["x", "next_k"], ["repeat_v", "repeat_i"])
+        self.assertEqual(check_leaf_symbol("repeat_v"), second)
+        self.assertEqual(check_leaf_symbol("repeat_i"), second)
+        builder.remove_identity_nodes()
+        self.assertEqual(check_leaf_symbol("repeat_v"), second)
+
+    def test_local_function_scoped_dft_symbol_respects_reservations(self):
+        function = oh.make_function(
+            "local",
+            "Transform",
+            ["x", "axis"],
+            ["z"],
+            [oh.make_node("DFT", ["x", "", "axis"], ["z"])],
+            [oh.make_opsetid("", 20)],
+        )
+        graph = oh.make_graph(
+            [],
+            "g",
+            [
+                oh.make_tensor_value_info("x", FLOAT, [2, 3, 1]),
+                oh.make_tensor_value_info("axis", onnxl.TensorProto.INT64, []),
+            ],
+            [],
+        )
+        builder = GraphBuilder(
+            oh.make_model(
+                graph,
+                opset_imports=[oh.make_opsetid("", 20), oh.make_opsetid("local", 1)],
+                functions=[function],
+            )
+        )
+        reserved = builder.unique_dimension_name("Function_1_79_DFT_z_axis")
+        builder.make_input("unrelated", FLOAT, [reserved])
+        builder.make_node("Transform", ["x", "axis"], ["y"], domain="local")
+        before = list(builder.get_shape("y").shape)
+        self.assertNotIn(reserved, before)
+        builder.constant_fold()
+        self.assertEqual(list(builder.get_shape("y").shape), before)
+
     def test_reserve_names_for_generation(self):
         builder = GraphBuilder("g", opsets=18)
         builder.make_input("x", FLOAT, [2])

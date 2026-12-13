@@ -2124,6 +2124,16 @@ std::unordered_set<std::string> parse_expression_tokens(const std::string &expr)
   return out;
 }
 
+void collect_expression_names(const std::string &expr, std::unordered_set<std::string> &names) {
+  Tokenizer tokenizer(expr);
+  Token token;
+  while (tokenizer.next(token) && token.kind != TokenKind::Eof) {
+    if (token.kind == TokenKind::Name) {
+      names.insert(std::move(token.text));
+    }
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 
 std::string rename_expression(const std::string &expr,

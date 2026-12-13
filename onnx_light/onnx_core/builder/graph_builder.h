@@ -233,7 +233,7 @@ public:
   ~GraphBuilder();
 
   GraphBuilder(GraphBuilder &&) noexcept;
-  GraphBuilder &operator=(GraphBuilder &&) noexcept;
+  GraphBuilder &operator=(GraphBuilder &&);
   GraphBuilder(const GraphBuilder &) = delete;
   GraphBuilder &operator=(const GraphBuilder &) = delete;
 
@@ -327,6 +327,12 @@ public:
   /// Returns a fresh name with the active prefixes joined by ``__``.
   /// When ``reserve_only`` is true, the name can still be defined explicitly.
   std::string UniqueName(const std::string &prefix = "n", bool reserve_only = false);
+
+  /// Returns and reserves a fresh symbolic dimension name starting with ``prefix``.
+  /// The dimension namespace is separate from value names and shared with subgraphs.
+  std::string UniqueDimensionName(const std::string &prefix = "dim") {
+    return compute_.Shapes().UniqueDimensionName(prefix);
+  }
 
   // ── Initializers ─────────────────────────────────────────────────────
 
@@ -992,9 +998,11 @@ private:
   // Seeds the owned ShapesContext with the descriptor of ``name``.
   void SeedShape(const std::string &name, SymTensor tensor);
   void SeedInheritedValue(const std::string &name);
-  void CopyInferredValuesFrom(const ShapesContext &source);
-  void RefreshInferredInputsFrom(const ShapesContext &source,
+  bool SyncInferredValuesFrom(const ShapesContext &source,
+                              const std::unordered_set<std::string> &changed_captures);
+  bool SyncInferredSubgraphsFrom(std::size_t index, const ShapesContext &source,
                                  const std::unordered_set<std::string> &changed_captures);
+  void RefreshInferredOutputTypes(const std::unordered_set<std::string> &changed_values);
 
   template <typename Tensor> const std::string &MakeInitializerImpl(Tensor &&tensor);
 
@@ -1008,7 +1016,8 @@ private:
   bool RefreshDependentNodes(
       const std::function<bool(const NodeProto &, const std::unordered_set<std::string> &)>
           &is_affected,
-      std::unordered_set<std::string> &affected_values, bool propagate_to_parent = true);
+      std::unordered_set<std::string> &affected_values, bool propagate_to_parent = true,
+      std::vector<std::size_t> *refreshed_subgraph_nodes = nullptr);
   void RefreshAfterRewriting(const std::vector<std::size_t> &old_indices,
                              std::unordered_set<std::string> affected_values);
   void RebuildMetadata();
@@ -1030,6 +1039,7 @@ private:
   // inference, including direct optimizer edits to nested builders. Ordinary
   // operators do not refresh. Copied contexts retain their owned snapshots.
   void RefreshLocalFunctions();
+  void ShareSubgraphDimensionNames(const ShapesContext &parent);
 
   // Builds a function without running inference on its unspecialized body.
   FunctionProto BuildFunction(const std::string &domain,

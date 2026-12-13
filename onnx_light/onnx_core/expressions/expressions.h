@@ -535,6 +535,9 @@ int64_t evaluate_expression(const std::string &expr,
  */
 std::unordered_set<std::string> parse_expression_tokens(const std::string &expr);
 
+/// Collects identifier tokens without building a recursive expression tree.
+void collect_expression_names(const std::string &expr, std::unordered_set<std::string> &names);
+
 /**
  * @brief Renames variables in @p expr according to @p mapping.
  *

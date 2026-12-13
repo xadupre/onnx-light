@@ -35,7 +35,7 @@ namespace {
 // set to ``branch_name``.
 const ShapesContext &InferSubgraph(ShapesContext &parent_ctx, const char *branch_name,
                                    const GraphProto &subgraph) {
-  ShapesContext local = parent_ctx.MakeChildContext(subgraph);
+  ShapesContext local = parent_ctx.MakeChildContext(subgraph, branch_name);
   local.set_current_subgraph(local.current_node_index(), branch_name);
   for (const auto &input : subgraph.input()) {
     if (input.has_type() && input.type().value_case() != TypeProto::VALUE_NOT_SET) {
@@ -279,7 +279,7 @@ void ComputeShapeLoop(ShapesContext &ctx, const NodeProto &node) {
   // condition (BOOL scalar); the remaining N are the loop-carried
   // dependency values, inherited from the matching ``v_initial`` outer
   // descriptor.
-  ShapesContext local = ctx.MakeChildContext(body);
+  ShapesContext local = ctx.MakeChildContext(body, "body");
   local.set_current_subgraph(local.current_node_index(), "body");
   for (int i = 0; i < static_cast<int>(body.initializer().size()); ++i) {
     const TensorProto &init = body.initializer()[i];
@@ -518,7 +518,7 @@ void ComputeShapeScan(ShapesContext &ctx, const NodeProto &node) {
   // dimension B. The body inputs are batch-stripped (rank reduced by one):
   //   state input [B, D...] → body input [D...]
   //   scan input  [B, T, D...] → body input [D...]  (B and T stripped)
-  ShapesContext local = ctx.MakeChildContext(body);
+  ShapesContext local = ctx.MakeChildContext(body, "body");
   local.set_current_subgraph(local.current_node_index(), "body");
   for (int i = 0; i < static_cast<int>(body.initializer().size()); ++i) {
     const TensorProto &init = body.initializer()[i];

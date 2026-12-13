@@ -4,6 +4,7 @@
 
 #include "onnx_core/shapes/shapes_context.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -12,6 +13,203 @@
 #include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
+
+void ShapesContext::EnableDimensionNameTracking() {
+  EXT_ENFORCE_INVALID(Empty() && !dimension_names_,
+                      "Dimension name tracking must be enabled on an empty context.");
+  dimension_names_ = std::make_shared<DimensionNames>();
+  dimension_scope_.first = std::make_shared<DimensionScopeRoot>();
+}
+
+void ShapesContext::ShareDimensionNames(const ShapesContext &parent) {
+  EXT_ENFORCE_INVALID(parent.dimension_names_, "The enclosing dimension namespace is not tracked.");
+  if (dimension_names_ == parent.dimension_names_) {
+    return;
+  }
+  if (dimension_names_) {
+    auto &target = *parent.dimension_names_;
+    // An adopted scope keeps its identity even if another donor used the same path.
+    const auto merge_assignments = [&](auto &destination, const auto &source) {
+      for (const auto &[scope, assignments] : source) {
+        auto &merged = destination[scope];
+        for (const auto &[key, name] : assignments) {
+          if (!target.used.contains(name)) {
+            merged.try_emplace(key, name);
+          }
+        }
+      }
+    };
+    merge_assignments(target.inferred, dimension_names_->inferred);
+    merge_assignments(target.child_topk, dimension_names_->child_topk);
+    target.used.insert(dimension_names_->used.begin(), dimension_names_->used.end());
+    for (const auto &[prefix, suffix] : dimension_names_->next_suffix) {
+      auto &next = target.next_suffix[prefix];
+      next = std::max(next, suffix);
+    }
+    target.next_child_topk = std::max(target.next_child_topk, dimension_names_->next_child_topk);
+  }
+  dimension_names_ = parent.dimension_names_;
+}
+
+void ShapesContext::CopyInferredDimensionNamesFrom(const ShapesContext &source) {
+  if (!dimension_names_ || dimension_names_ != source.dimension_names_ ||
+      dimension_scope_ == source.dimension_scope_) {
+    return;
+  }
+  const auto copy = [&](auto &scopes) {
+    const auto other = scopes.find(source.dimension_scope_);
+    if (other != scopes.end()) {
+      auto &assignments = scopes[dimension_scope_];
+      for (const auto &[key, name] : other->second) {
+        assignments.insert_or_assign(key, name);
+      }
+    }
+  };
+  copy(dimension_names_->inferred);
+  copy(dimension_names_->child_topk);
+}
+
+void ShapesContext::ShareSubgraphContextFrom(const ShapesContext &source,
+                                             const SubgraphContextKey &key) {
+  if (this != &source) {
+    subgraph_contexts_.insert_or_assign(key, source.subgraph_contexts_.at(key));
+  }
+}
+
+const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) {
+  if (dimension_names_) {
+    auto &names = *dimension_names_;
+    auto [it, inserted] = names.child_topk[dimension_scope_].try_emplace(k_input_name);
+    if (inserted) {
+      do {
+        const auto index = ++names.next_child_topk;
+        it->second = index == 1 ? "TopK_k" : "TopK_k_" + std::to_string(index);
+      } while (!RecordDimensionName(it->second));
+    }
+    return it->second;
+  }
+  const auto it = topk_k_dims_.find(k_input_name);
+  if (it != topk_k_dims_.end()) {
+    return it->second;
+  }
+  const auto index = ++next_topk_k_dim_;
+  std::string candidate = index == 1 ? "TopK_k" : "TopK_k_" + std::to_string(index);
+  return topk_k_dims_.emplace(k_input_name, std::move(candidate)).first->second;
+}
+
+std::string ShapesContext::InferredDimensionName(const std::string &preferred) {
+  if (!dimension_names_) {
+    return preferred;
+  }
+  auto [it, inserted] = dimension_names_->inferred[dimension_scope_].try_emplace(preferred);
+  if (inserted) {
+    it->second = RecordDimensionName(preferred) ? preferred : UniqueDimensionName(preferred);
+  }
+  return it->second;
+}
+
+std::string ShapesContext::UniqueDimensionName(const std::string &prefix) {
+  EXT_ENFORCE_INVALID(dimension_names_, "Dimension name tracking is not enabled.");
+  const std::string base = prefix.empty() ? "dim" : prefix;
+  auto &suffix = dimension_names_->next_suffix[base];
+  std::string candidate;
+  do {
+    candidate = base + "_" + std::to_string(suffix++);
+  } while (!RecordDimensionName(candidate));
+  return candidate;
+}
+
+bool ShapesContext::RecordDimensionName(const std::string &expr) {
+  if (expr.empty() || !dimension_names_->used.insert(expr).second) {
+    return false;
+  }
+  expressions::collect_expression_names(expr, dimension_names_->used);
+  return true;
+}
+
+void ShapesContext::RecordDimensionNames(const SymShape &shape) {
+  for (const auto &dim : shape.Dims()) {
+    if (dim.IsExpr()) {
+      RecordDimensionName(dim.AsExpr());
+    }
+  }
+}
+
+void ShapesContext::RecordDimensionNames(const SymTensor &tensor) {
+  RecordDimensionNames(tensor.Shape());
+  if (tensor.HasValueAsShape()) {
+    RecordDimensionNames(tensor.ValueAsShape());
+  }
+}
+
+void ShapesContext::RecordDimensionNames(const SymSequence &sequence) {
+  if (sequence.Length().IsExpr()) {
+    RecordDimensionName(sequence.Length().AsExpr());
+  }
+  for (const auto &shape : sequence.ElemShapes()) {
+    RecordDimensionNames(shape);
+  }
+}
+
+void ShapesContext::RecordDimensionNames(const TypeProto &type) {
+  if (!dimension_names_) {
+    return;
+  }
+  const auto record_shape = [this](const TensorShapeProto &shape) {
+    for (const auto &dim : shape.dim()) {
+      if (dim.has_dim_param()) {
+        RecordDimensionName(dim.dim_param().value());
+      }
+    }
+  };
+  if (type.has_tensor_type()) {
+    record_shape(type.tensor_type().shape());
+    return;
+  }
+  std::vector<const TypeProto *> pending{&type};
+  std::unordered_set<uint64_t> visited;
+  while (!pending.empty()) {
+    const TypeProto *current = pending.back();
+    pending.pop_back();
+    if (current->has_sequence_type()) {
+      pending.push_back(&current->sequence_type().elem_type());
+    } else if (current->has_optional_type()) {
+      pending.push_back(&current->optional_type().elem_type());
+    } else if (current->has_map_type()) {
+      pending.push_back(&current->map_type().value_type());
+    } else if (current->has_tensor_type()) {
+      record_shape(current->tensor_type().shape());
+    } else if (current->has_sparse_tensor_type()) {
+      record_shape(current->sparse_tensor_type().shape());
+    } else if (current->has_struct_type()) {
+      const StructTypeProto *structure = &current->struct_type();
+      if (structure->has_type_ref()) {
+        const auto id = structure->ref_type_ref();
+        if (!visited.insert(id).second) {
+          continue;
+        }
+        const auto &declarations = StructTypes();
+        const auto found =
+            std::find_if(declarations.begin(), declarations.end(),
+                         [id](const auto &entry) { return entry.ref_type_id() == id; });
+        // Standalone type descriptors can have unresolved references.
+        if (found == declarations.end()) {
+          continue;
+        }
+        structure = &*found;
+      }
+      if (structure->has_structure()) {
+        for (const auto &field : structure->structure().field()) {
+          if (field.has_type()) {
+            pending.push_back(&field.type());
+          }
+        }
+      } else if (structure->has_array()) {
+        pending.push_back(&structure->array().element_type());
+      }
+    }
+  }
+}
 
 std::string ShapesContext::ConstraintOwner(const NodeProto &node) {
   for (const auto &output : node.output()) {
@@ -22,13 +220,16 @@ std::string ShapesContext::ConstraintOwner(const NodeProto &node) {
   return {};
 }
 
-void ShapesContext::RecordConstraint(const Constraint &constraint, bool less_equal) {
-  auto &contributions = node_constraints_[constraint_owner_];
+bool ShapesContext::RecordConstraint(const std::string &owner, const Constraint &constraint,
+                                     bool less_equal) {
+  const bool inserted = (less_equal ? le_constraints_ : constraints_).insert(constraint).second;
+  auto &contributions = node_constraints_[owner];
   auto &constraints = less_equal ? contributions.less_equal : contributions.equal;
   if (constraints.insert(constraint).second) {
     auto &counts = less_equal ? le_constraint_counts_ : constraint_counts_;
     ++counts[constraint];
   }
+  return inserted;
 }
 
 void ShapesContext::RemoveNodeConstraints(const NodeProto &node) {
@@ -54,6 +255,31 @@ void ShapesContext::RemoveNodeConstraints(const NodeProto &node) {
   node_constraints_.erase(contributed);
 }
 
+void ShapesContext::CopyNodeConstraintsFrom(const NodeProto &node, const ShapesContext &source) {
+  const std::string owner = ConstraintOwner(node);
+  if (owner.empty() || this == &source) {
+    return;
+  }
+  const auto inferred = source.node_constraints_.find(owner);
+  const auto current = node_constraints_.find(owner);
+  if (current != node_constraints_.end() && inferred != source.node_constraints_.end() &&
+      current->second.equal == inferred->second.equal &&
+      current->second.less_equal == inferred->second.less_equal) {
+    return;
+  }
+  if (current != node_constraints_.end()) {
+    RemoveNodeConstraints(node);
+  }
+  if (inferred != source.node_constraints_.end()) {
+    for (const auto &constraint : inferred->second.equal) {
+      RecordConstraint(owner, constraint, false);
+    }
+    for (const auto &constraint : inferred->second.less_equal) {
+      RecordConstraint(owner, constraint, true);
+    }
+  }
+}
+
 void ShapesContext::ClearConstraints() noexcept {
   constraints_.clear();
   le_constraints_.clear();
@@ -62,8 +288,15 @@ void ShapesContext::ClearConstraints() noexcept {
   le_constraint_counts_.clear();
 }
 
-ShapesContext ShapesContext::MakeChildContext() const {
+ShapesContext ShapesContext::MakeChildContext(const std::string &scope) const {
   ShapesContext child;
+  child.dimension_names_ = dimension_names_;
+  child.dimension_scope_ = dimension_scope_;
+  if (dimension_names_ && !scope.empty()) {
+    const auto &owner = constraint_owner_;
+    child.dimension_scope_.second +=
+        std::to_string(owner.size()) + ":" + owner + std::to_string(scope.size()) + ":" + scope;
+  }
   child.struct_types_model_ = struct_types_model_;
   child.opsets_ = opsets_;
   child.local_functions_ = local_functions_;
@@ -78,8 +311,9 @@ ShapesContext ShapesContext::MakeChildContext() const {
   return child;
 }
 
-ShapesContext ShapesContext::MakeChildContext(const GraphProto &graph) const {
-  ShapesContext child = MakeChildContext();
+ShapesContext ShapesContext::MakeChildContext(const GraphProto &graph,
+                                              const std::string &attribute) const {
+  ShapesContext child = MakeChildContext(attribute);
   std::unordered_set<std::string> local_initializers;
   for (const auto &initializer : graph.initializer()) {
     local_initializers.insert(initializer.name());
@@ -229,6 +463,7 @@ void ShapesContext::SetType(const std::string &name, const TypeProto &type) {
     catalogue.Build(*struct_types_model_);
   }
   catalogue.ValidateType(type);
+  RecordDimensionNames(type);
   TypeProto owned = type;
   const TypeProto *descriptor_type = &owned;
   while (descriptor_type->has_optional_type()) {
@@ -266,6 +501,9 @@ void ShapesContext::SetTensorWithType(const std::string &name, SymTensor &&tenso
                       "' must carry a tensor descriptor.");
   EXT_ENFORCE_INVALID(Get(name).Dtype() == tensor.Dtype(), "SetTensorWithType: dtype for '", name,
                       "' does not match the declared type.");
+  if (dimension_names_) {
+    RecordDimensionNames(tensor);
+  }
   tensors_[name] = std::move(tensor);
 }
 
@@ -308,6 +546,9 @@ void ShapesContext::SetSequenceWithType(const std::string &name, SymSequence &&s
                   descriptor_type->sequence_type().elem_type().tensor_type().elem_type()),
       "SetSequenceWithType: element dtype for '", name, "' does not match the declared type.");
   SetType(name, type);
+  if (dimension_names_) {
+    RecordDimensionNames(sequence);
+  }
   sequences_[name] = std::move(sequence);
 }
 
@@ -363,6 +604,9 @@ void ShapesContext::CopyValueFrom(const std::string &name, const ShapesContext &
     } else if (source.Has(source_name)) {
       SymTensor tensor(source.Get(source_name));
       SetType(name, source.GetType(source_name));
+      if (dimension_names_) {
+        RecordDimensionNames(tensor);
+      }
       tensors_[name] = std::move(tensor);
     } else {
       SetType(name, source.GetType(source_name));

@@ -2223,6 +2223,8 @@ void AddOnnxPyBuilder(nb::module_ &m) {
            nb::arg("reserve_only") = false,
            "Returns and records a fresh name with the active prefixes joined by ``__``. "
            "When ``reserve_only`` is True, the name can still be defined explicitly.")
+      .def("unique_dimension_name", &GraphBuilder::UniqueDimensionName, nb::arg("prefix") = "dim",
+           "Returns and reserves a fresh symbolic dimension name starting with ``prefix``.")
       .def("make_initializer", &GraphBuilder::MakeInitializer, nb::arg("tensor"),
            "Copies ``tensor`` (which may carry external data) as an initializer and "
            "returns its name.")

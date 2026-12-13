@@ -2047,6 +2047,50 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
     }
     compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value), nodes_);
   }
+  std::unordered_map<std::string, const ValueInfoProto *> declared_values;
+  declared_values.reserve(value_infos_.size() + graph.output().size());
+  for (const auto &value : value_infos_) {
+    declared_values.emplace(value.name().value(), &value);
+  }
+  for (const auto &value : graph.output()) {
+    declared_values.emplace(value.name().value(), &value);
+  }
+  for (const auto &node : graph.node()) {
+    if (node.op_type() != "TopK" || node.input_size() < 2) {
+      continue;
+    }
+    const std::string domain = node.domain().empty() ? std::string() : node.domain().value();
+    if (!domain.empty() && domain != "ai.onnx") {
+      continue;
+    }
+    for (const auto &output_name : node.output()) {
+      const auto declared = declared_values.find(output_name);
+      if (declared == declared_values.end() || !declared->second->has_type() ||
+          !declared->second->type().has_tensor_type() ||
+          !declared->second->type().tensor_type().has_shape()) {
+        continue;
+      }
+      const auto &dimensions = declared->second->type().tensor_type().shape().dim();
+      const int64_t rank = static_cast<int64_t>(dimensions.size());
+      const AttributeProto *axis_attribute = FindAttribute(node, "axis");
+      if (axis_attribute != nullptr &&
+          axis_attribute->type() != AttributeProto::AttributeType::INT) {
+        continue;
+      }
+      int64_t axis = axis_attribute == nullptr ? -1 : axis_attribute->ref_i();
+      if (axis < 0) {
+        axis += rank;
+      }
+      if (axis < 0 || axis >= rank) {
+        continue;
+      }
+      const auto &dimension = dimensions[static_cast<std::size_t>(axis)];
+      if (dimension.has_dim_param() && !dimension.dim_param().empty()) {
+        compute_.Shapes().SeedTopKKDimName(node.input(1), dimension.dim_param().value());
+        break;
+      }
+    }
+  }
   for (const auto &input : graph.input()) {
     MakeInput(input);
   }

@@ -3054,6 +3054,34 @@ TEST(GraphBuilder, ImportsModelAndRootGraphMetadata) {
   EXPECT_TRUE(empty_export.graph().name().empty());
 }
 
+TEST(GraphBuilder, PreservesImportedTopKDimensionNames) {
+  core::builder::GraphBuilder source("topk", SchemaLookup(), {{"", 18}});
+  core::symbolic::SymShape input_shape;
+  input_shape.PushBack(core::symbolic::SymDim("N"));
+  input_shape.PushBack(core::symbolic::SymDim("D"));
+  source.MakeInput("X", core::symbolic::TensorType::kFloat, input_shape);
+  source.MakeInput("K", core::symbolic::TensorType::kInt64, MakeShape({1}));
+  const auto outputs = source.MakeNode("TopK", {"X", "K"}, {"values", "indices"});
+  source.MakeNode("Identity", {outputs[0]}, {"Y"});
+  source.MakeOutput("Y");
+  ModelProto original = source.ToModel();
+  ValueInfoProto value_info = original.graph().output()[0];
+  value_info.set_name(outputs[0]);
+  original.mutable_graph()->add_value_info(value_info);
+
+  core::builder::GraphBuilder imported(original, SchemaLookup());
+  const ModelProto rebuilt = imported.ToModel();
+  core::builder::GraphBuilder imported_again(rebuilt, SchemaLookup());
+  const ModelProto rebuilt_again = imported_again.ToModel();
+
+  const auto output_dimension = [](const ModelProto &model) {
+    return model.graph().output()[0].type().tensor_type().shape().dim()[1].dim_param().value();
+  };
+  EXPECT_EQ(output_dimension(original), "TopK_k");
+  EXPECT_EQ(output_dimension(rebuilt), output_dimension(original));
+  EXPECT_EQ(output_dimension(rebuilt_again), output_dimension(original));
+}
+
 TEST(GraphBuilder, BuildsTranslatedLinearModel) {
   core::builder::GraphBuilder builder("linear", SchemaLookup());
   builder.SetOpsetVersion("", 18);

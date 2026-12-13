@@ -76,6 +76,16 @@ void ShapesContext::ShareSubgraphContextFrom(const ShapesContext &source,
   }
 }
 
+void ShapesContext::SeedTopKKDimName(const std::string &k_input_name, const std::string &dim_name) {
+  if (!dimension_names_ || k_input_name.empty() || dim_name.empty()) {
+    return;
+  }
+  auto &names = dimension_names_->child_topk[dimension_scope_];
+  if (names.try_emplace(k_input_name, dim_name).second) {
+    RecordDimensionName(dim_name);
+  }
+}
+
 const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) {
   if (dimension_names_) {
     auto &names = *dimension_names_;

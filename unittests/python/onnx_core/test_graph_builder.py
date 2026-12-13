@@ -1044,7 +1044,7 @@ class TestGraphBuilder(ExtTestCase):
         builder.make_input("x", FLOAT, ["batch", 2])
         for name in ("then", "else"):
             branch = builder.make_subgraph(name)
-            branch.op.Identity("x", outputs=f"{name}_copy")
+            branch.make_node("Identity", ["x"], [f"{name}_copy"])
             branch.make_output(f"{name}_copy")
         builder.make_node(
             "If",
@@ -1054,7 +1054,7 @@ class TestGraphBuilder(ExtTestCase):
         )
         builder.op.Neg("y", outputs="z")
         detached = builder.make_subgraph("detached")
-        detached.op.Identity("x", outputs="captured")
+        detached.make_node("Identity", ["x"], ["captured"])
 
         builder.update_input(oh.make_tensor_value_info("x", FLOAT, [3, 2]))
         self.assertEqual(list(builder.get_shape("z").shape), [3, 2])

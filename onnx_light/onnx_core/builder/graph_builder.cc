@@ -790,50 +790,15 @@ void GraphBuilder::SeedInheritedValue(const std::string &name) {
   }
 }
 
-void GraphBuilder::CopyInferredValuesFrom(const ShapesContext &source) {
-  compute_.Shapes().CopyInferredDimensionNamesFrom(source);
-  std::unordered_set<std::string> names;
-  for (const auto &input : inputs_) {
-    names.insert(input.name().value());
-  }
-  for (const auto &initializer : initializers_) {
-    names.insert(initializer.name().value());
-  }
-  for (const auto &initializer : extended_initializers_) {
-    names.insert(initializer.name().value());
-  }
-  for (const auto &node : nodes_) {
-    names.insert(node.output().begin(), node.output().end());
-  }
-  for (const auto &output : outputs_) {
-    names.insert(output.name().value());
-  }
-  for (const auto &name : names) {
-    if (!name.empty() && (source.Has(name) || source.HasSequence(name) || source.HasType(name) ||
-                          source.HasEncodedValue(name))) {
-      compute_.Shapes().CopyValueFrom(name, source, name);
-    }
-  }
-}
-
-void GraphBuilder::RefreshInferredInputsFrom(
-    const ShapesContext &source, const std::unordered_set<std::string> &changed_captures) {
-  std::unordered_set<std::string> candidates;
-  for (const auto &input : inputs_) {
-    candidates.insert(input.name().value());
-  }
-  for (const auto &name : changed_captures) {
-    if (inherited_names_.count(name) != 0) {
-      candidates.insert(name);
-    }
-  }
+bool GraphBuilder::SyncInferredValuesFrom(const ShapesContext &source,
+                                          const std::unordered_set<std::string> &changed_captures) {
   auto &shapes = compute_.Shapes();
   shapes.CopyInferredDimensionNamesFrom(source);
   std::unordered_set<std::string> changed_values;
-  for (const auto &name : candidates) {
-    if (!source.Has(name) && !source.HasType(name) && !source.HasSequence(name) &&
-        !source.HasEncodedValue(name)) {
-      continue;
+  const auto update = [&](const std::string &name) {
+    if (name.empty() || (!source.Has(name) && !source.HasType(name) && !source.HasSequence(name) &&
+                         !source.HasEncodedValue(name))) {
+      return;
     }
     const bool unchanged =
         shapes.Has(name) == source.Has(name) &&
@@ -850,12 +815,81 @@ void GraphBuilder::RefreshInferredInputsFrom(
       shapes.CopyValueFrom(name, source, name);
       changed_values.insert(name);
     }
+  };
+  for (const auto &name : changed_captures) {
+    if (inherited_names_.contains(name)) {
+      update(name);
+    }
+  }
+  for (const auto &input : inputs_) {
+    update(input.name().value());
+  }
+  for (const auto &initializer : initializers_) {
+    update(initializer.name().value());
+  }
+  for (const auto &initializer : extended_initializers_) {
+    update(initializer.name().value());
+  }
+  for (const auto &node : nodes_) {
+    for (const auto &output : node.output()) {
+      update(output.value());
+    }
+    shapes.CopyNodeConstraintsFrom(node, source);
+  }
+  for (const auto &output : outputs_) {
+    update(output.name().value());
+  }
+
+  // The enclosing inference already computed these branches in its own dimension scope.
+  // Keep its retained contexts rather than inferring the same descendants again locally.
+  if (!source.SubgraphContexts().empty()) {
+    auto nested_captures = changed_captures;
+    nested_captures.insert(changed_values.begin(), changed_values.end());
+    int64_t previous_index = -1;
+    for (const auto &entry : source.SubgraphContexts()) {
+      const auto index = entry.first.first;
+      if (index < 0 || index == previous_index ||
+          static_cast<std::size_t>(index) >= nodes_.size()) {
+        continue;
+      }
+      previous_index = index;
+      if (SyncInferredSubgraphsFrom(static_cast<std::size_t>(index), source, nested_captures)) {
+        for (const auto &output : nodes_[static_cast<std::size_t>(index)].output()) {
+          if (!output.empty()) {
+            changed_values.insert(output.value());
+          }
+        }
+      }
+    }
   }
   if (!changed_values.empty()) {
-    RefreshDependentNodes(
-        [](const NodeProto &, const std::unordered_set<std::string> &) { return false; },
-        changed_values, /*propagate_to_parent=*/false);
+    RefreshInferredOutputTypes(changed_values);
+    compute_.RefreshNodes(nodes_, {}, shapes, changed_values, device_, MemoryNodeMaterializer());
+    return true;
   }
+  return false;
+}
+
+bool GraphBuilder::SyncInferredSubgraphsFrom(
+    std::size_t index, const ShapesContext &source,
+    const std::unordered_set<std::string> &changed_captures) {
+  bool changed = false;
+  const auto &node = nodes_[index];
+  const auto node_index = static_cast<int64_t>(index);
+  for (const auto &attribute : node.attribute()) {
+    if (!IsGraphReference(node, attribute) ||
+        attribute.type() != AttributeProto::AttributeType::STRING || !attribute.has_s()) {
+      continue;
+    }
+    const auto attr_name = GraphAttributeName(attribute);
+    if (source.HasSubgraphContext(node_index, attr_name)) {
+      compute_.Shapes().ShareSubgraphContextFrom(source, {node_index, attr_name});
+      auto &child = NamedBuilderOrThrow(subgraphs_, attribute.s().value(), "subgraph");
+      changed |= child.SyncInferredValuesFrom(source.GetSubgraphContext(node_index, attr_name),
+                                              changed_captures);
+    }
+  }
+  return changed;
 }
 
 void GraphBuilder::set_device(Device device) {
@@ -1051,7 +1085,8 @@ void GraphBuilder::RefreshNestedDependency(GraphBuilder &child, bool propagate_t
 bool GraphBuilder::RefreshDependentNodes(
     const std::function<bool(const NodeProto &, const std::unordered_set<std::string> &)>
         &is_affected,
-    std::unordered_set<std::string> &affected_values, bool propagate_to_parent) {
+    std::unordered_set<std::string> &affected_values, bool propagate_to_parent,
+    std::vector<std::size_t> *refreshed_subgraph_nodes) {
   bool affected = false;
   std::map<std::size_t, std::vector<std::string>> refreshed_references;
   const auto declarations = StructuredDeclarations(value_infos_);
@@ -1086,17 +1121,9 @@ bool GraphBuilder::RefreshDependentNodes(
     if (ready) {
       compute_.Shapes().set_current_node_index(static_cast<int64_t>(index));
       compute_.Shapes().ComputeShapeNode(materialized);
-      for (const auto &attribute : stored.attribute()) {
-        if (IsGraphReference(stored, attribute) &&
-            attribute.type() == AttributeProto::AttributeType::STRING && attribute.has_s()) {
-          const std::string attribute_name = GraphAttributeName(attribute);
-          if (compute_.Shapes().HasSubgraphContext(static_cast<int64_t>(index), attribute_name)) {
-            NamedBuilderOrThrow(subgraphs_, attribute.s().value(), "subgraph")
-                .RefreshInferredInputsFrom(compute_.Shapes().GetSubgraphContext(
-                                               static_cast<int64_t>(index), attribute_name),
-                                           affected_values);
-          }
-        }
+      SyncInferredSubgraphsFrom(index, compute_.Shapes(), affected_values);
+      if (refreshed_subgraph_nodes != nullptr && NodeCarriesSubgraph(stored)) {
+        refreshed_subgraph_nodes->push_back(index);
       }
     }
     SeedDeclaredOutputs(compute_.Shapes(), stored, declarations);
@@ -1108,16 +1135,7 @@ bool GraphBuilder::RefreshDependentNodes(
     refreshed_references.emplace(index, std::move(references));
     compute_.AppendNodeConstant(stored, index);
   }
-  for (auto &output : outputs_) {
-    const std::string name = output.name().value();
-    if (affected_values.count(name) != 0 && output.has_type() && output.type().has_tensor_type() &&
-        Shapes().Has(name)) {
-      ValueInfoProto inferred;
-      if (SymTensorToValueInfo(Shapes().Get(name), inferred)) {
-        *output.mutable_type() = inferred.type();
-      }
-    }
-  }
+  RefreshInferredOutputTypes(affected_values);
   compute_.RefreshNodes(nodes_, refreshed_references, compute_.Shapes(), affected_values, device_,
                         MemoryNodeMaterializer());
   if (propagate_to_parent && !ancestor_refresh_suppressed_ && parent_ != nullptr &&
@@ -1128,6 +1146,20 @@ bool GraphBuilder::RefreshDependentNodes(
     parent_->RefreshNestedDependency(*this);
   }
   return affected;
+}
+
+void GraphBuilder::RefreshInferredOutputTypes(
+    const std::unordered_set<std::string> &changed_values) {
+  for (auto &output : outputs_) {
+    const std::string name = output.name().value();
+    if (changed_values.contains(name) && output.has_type() && output.type().has_tensor_type() &&
+        Shapes().Has(name)) {
+      ValueInfoProto inferred;
+      if (SymTensorToValueInfo(Shapes().Get(name), inferred)) {
+        *output.mutable_type() = inferred.type();
+      }
+    }
+  }
 }
 
 void GraphBuilder::RefreshAfterRewriting(const std::vector<std::size_t> &old_indices,
@@ -1261,12 +1293,14 @@ void GraphBuilder::RefreshAfterRewriting(const std::vector<std::size_t> &old_ind
     }
   }
   compute_.RefreshValueTags(nodes_, affected_values);
+  std::vector<std::size_t> refreshed_subgraph_nodes;
   RefreshDependentNodes(
       [&](const NodeProto &node, const std::unordered_set<std::string> &) {
         return std::any_of(node.output().begin(), node.output().end(),
                            [&](const auto &name) { return affected_values.count(name) != 0; });
       },
-      affected_values, /*propagate_to_parent=*/false);
+      affected_values, /*propagate_to_parent=*/false, &refreshed_subgraph_nodes);
+  bool refreshed_child_captures = false;
   for (const auto &child : subgraphs_) {
     std::unordered_set<std::string> captures;
     child->CollectImplicitInputs(captures);
@@ -1285,6 +1319,13 @@ void GraphBuilder::RefreshAfterRewriting(const std::vector<std::size_t> &old_ind
       std::vector<std::size_t> child_indices(child->nodes_.size());
       std::iota(child_indices.begin(), child_indices.end(), 0);
       child->RefreshAfterRewriting(child_indices, std::move(changed_captures));
+      refreshed_child_captures = true;
+    }
+  }
+  if (refreshed_child_captures) {
+    // Child rewrites can have inferred their nested nodes in a different scope.
+    for (const auto index : refreshed_subgraph_nodes) {
+      SyncInferredSubgraphsFrom(index, shapes, affected_values);
     }
   }
   RefreshAfterMutation();
@@ -1418,6 +1459,9 @@ void GraphBuilder::RebuildStructuredState(bool refresh_ancestors) {
   }
   for (const auto &child : subgraphs_) {
     child->RebuildStructuredState(/*refresh_ancestors=*/false);
+  }
+  for (std::size_t i = 0; i < nodes_.size(); ++i) {
+    SyncInferredSubgraphsFrom(i, shapes, {});
   }
   RebuildMetadata();
   if (refresh_ancestors) {
@@ -2482,17 +2526,7 @@ GraphBuilder::MakeNodeImpl(const std::string &op_type, const std::vector<std::st
 
   NodeProto &stored = nodes_.add();
   stored = std::move(node);
-  const int64_t index = static_cast<int64_t>(nodes_.size() - 1);
-  for (const auto &attribute : stored.attribute()) {
-    if (IsGraphReference(stored, attribute) &&
-        attribute.type() == AttributeProto::AttributeType::STRING && attribute.has_s()) {
-      const std::string attribute_name = GraphAttributeName(attribute);
-      if (compute_.Shapes().HasSubgraphContext(index, attribute_name)) {
-        NamedBuilderOrThrow(subgraphs_, attribute.s().value(), "subgraph")
-            .CopyInferredValuesFrom(compute_.Shapes().GetSubgraphContext(index, attribute_name));
-      }
-    }
-  }
+  SyncInferredSubgraphsFrom(nodes_.size() - 1, compute_.Shapes(), {});
 
   // Keep the semantic value / node tags ("shape_tag") and the in-place buffer
   // reuse up to date with the graph built so far. Both are maintained

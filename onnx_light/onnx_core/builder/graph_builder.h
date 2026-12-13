@@ -998,9 +998,11 @@ private:
   // Seeds the owned ShapesContext with the descriptor of ``name``.
   void SeedShape(const std::string &name, SymTensor tensor);
   void SeedInheritedValue(const std::string &name);
-  void CopyInferredValuesFrom(const ShapesContext &source);
-  void RefreshInferredInputsFrom(const ShapesContext &source,
+  bool SyncInferredValuesFrom(const ShapesContext &source,
+                              const std::unordered_set<std::string> &changed_captures);
+  bool SyncInferredSubgraphsFrom(std::size_t index, const ShapesContext &source,
                                  const std::unordered_set<std::string> &changed_captures);
+  void RefreshInferredOutputTypes(const std::unordered_set<std::string> &changed_values);
 
   template <typename Tensor> const std::string &MakeInitializerImpl(Tensor &&tensor);
 
@@ -1014,7 +1016,8 @@ private:
   bool RefreshDependentNodes(
       const std::function<bool(const NodeProto &, const std::unordered_set<std::string> &)>
           &is_affected,
-      std::unordered_set<std::string> &affected_values, bool propagate_to_parent = true);
+      std::unordered_set<std::string> &affected_values, bool propagate_to_parent = true,
+      std::vector<std::size_t> *refreshed_subgraph_nodes = nullptr);
   void RefreshAfterRewriting(const std::vector<std::size_t> &old_indices,
                              std::unordered_set<std::string> affected_values);
   void RebuildMetadata();

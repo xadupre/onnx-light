@@ -69,6 +69,13 @@ void ShapesContext::CopyInferredDimensionNamesFrom(const ShapesContext &source) 
   copy(dimension_names_->child_topk);
 }
 
+void ShapesContext::ShareSubgraphContextFrom(const ShapesContext &source,
+                                             const SubgraphContextKey &key) {
+  if (this != &source) {
+    subgraph_contexts_.insert_or_assign(key, source.subgraph_contexts_.at(key));
+  }
+}
+
 const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) {
   if (dimension_names_) {
     auto &names = *dimension_names_;
@@ -213,13 +220,16 @@ std::string ShapesContext::ConstraintOwner(const NodeProto &node) {
   return {};
 }
 
-void ShapesContext::RecordConstraint(const Constraint &constraint, bool less_equal) {
-  auto &contributions = node_constraints_[constraint_owner_];
+bool ShapesContext::RecordConstraint(const std::string &owner, const Constraint &constraint,
+                                     bool less_equal) {
+  const bool inserted = (less_equal ? le_constraints_ : constraints_).insert(constraint).second;
+  auto &contributions = node_constraints_[owner];
   auto &constraints = less_equal ? contributions.less_equal : contributions.equal;
   if (constraints.insert(constraint).second) {
     auto &counts = less_equal ? le_constraint_counts_ : constraint_counts_;
     ++counts[constraint];
   }
+  return inserted;
 }
 
 void ShapesContext::RemoveNodeConstraints(const NodeProto &node) {
@@ -243,6 +253,31 @@ void ShapesContext::RemoveNodeConstraints(const NodeProto &node) {
   remove(contributed->second.equal, constraint_counts_, constraints_);
   remove(contributed->second.less_equal, le_constraint_counts_, le_constraints_);
   node_constraints_.erase(contributed);
+}
+
+void ShapesContext::CopyNodeConstraintsFrom(const NodeProto &node, const ShapesContext &source) {
+  const std::string owner = ConstraintOwner(node);
+  if (owner.empty() || this == &source) {
+    return;
+  }
+  const auto inferred = source.node_constraints_.find(owner);
+  const auto current = node_constraints_.find(owner);
+  if (current != node_constraints_.end() && inferred != source.node_constraints_.end() &&
+      current->second.equal == inferred->second.equal &&
+      current->second.less_equal == inferred->second.less_equal) {
+    return;
+  }
+  if (current != node_constraints_.end()) {
+    RemoveNodeConstraints(node);
+  }
+  if (inferred != source.node_constraints_.end()) {
+    for (const auto &constraint : inferred->second.equal) {
+      RecordConstraint(owner, constraint, false);
+    }
+    for (const auto &constraint : inferred->second.less_equal) {
+      RecordConstraint(owner, constraint, true);
+    }
+  }
 }
 
 void ShapesContext::ClearConstraints() noexcept {

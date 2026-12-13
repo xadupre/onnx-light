@@ -523,6 +523,9 @@ public:
   void RegisterSubgraphContext(int64_t node_index, const std::string &attr_name,
                                ShapesContext context);
 
+  /// Shares the retained inference snapshot from ``source`` without copying it.
+  void ShareSubgraphContextFrom(const ShapesContext &source, const SubgraphContextKey &key);
+
   /// Returns ``true`` when a child context was registered for the
   /// subgraph ``attr_name`` of the control-flow node at ``node_index``.
   bool HasSubgraphContext(int64_t node_index, const std::string &attr_name) const {
@@ -709,8 +712,7 @@ public:
       return false;
     }
     Constraint c = (a < b) ? Constraint(a, b) : Constraint(b, a);
-    const bool inserted = constraints_.insert(c).second;
-    RecordConstraint(c, false);
+    const bool inserted = RecordConstraint(constraint_owner_, c, false);
     if (inserted && events_enabled_) {
       LogConstraintEvent(ShapeEventAction::kConstraint, c.first, c.second);
     }
@@ -772,8 +774,7 @@ public:
     if (lhs == rhs || lhs.empty() || rhs.empty()) {
       return false;
     }
-    const auto [constraint, inserted] = le_constraints_.emplace(lhs, rhs);
-    RecordConstraint(*constraint, true);
+    const bool inserted = RecordConstraint(constraint_owner_, {lhs, rhs}, true);
     if (inserted && events_enabled_) {
       LogConstraintEvent(ShapeEventAction::kConstraintMax, lhs, rhs);
     }
@@ -802,6 +803,9 @@ public:
   /// Removes only constraints contributed by ``node`` during shape inference.
   /// Retains constraints also contributed by other nodes or explicit callers.
   void RemoveNodeConstraints(const NodeProto &node);
+
+  /// Synchronizes the constraints contributed by ``node`` with its inferred snapshot.
+  void CopyNodeConstraintsFrom(const NodeProto &node, const ShapesContext &source);
 
   // ── Shape-inference entry points ────────────────────────────────────
   //
@@ -938,7 +942,7 @@ private:
   void RecordDimensionNames(const SymSequence &sequence);
 
   static std::string ConstraintOwner(const NodeProto &node);
-  void RecordConstraint(const Constraint &constraint, bool less_equal);
+  bool RecordConstraint(const std::string &owner, const Constraint &constraint, bool less_equal);
   void ClearConstraints() noexcept;
 
   /// Appends a :cpp:enumerator:`ShapeEventAction::kAdd` /

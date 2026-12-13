@@ -633,6 +633,62 @@ class TestGraphBuilder(ExtTestCase):
         inferred = builder.shapes.subgraph_context(0, "then_branch")
         self.assertEqual(list(inferred.get("v").shape), list(branch.get_shape("v").shape))
 
+    def test_nested_if_synchronizes_topk_symbols_on_attachment_and_refresh(self):
+        builder = GraphBuilder("g", opsets=20)
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [5])
+        builder.make_input("k", onnxl.TensorProto.INT64, [1])
+        builder.make_input("next_k", onnxl.TensorProto.INT64, [1])
+        branch = builder.make_subgraph("branch")
+        leaf = branch.make_subgraph("leaf")
+        leaf.make_node("TopK", ["x", "k"], ["v", "i"])
+        leaf.make_output("v")
+        other = oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["copy"])],
+            "other",
+            [],
+            [oh.make_tensor_value_info("copy", FLOAT, [5])],
+        )
+        branch.make_node(
+            "If",
+            ["condition"],
+            ["branch_y"],
+            attributes={"then_branch_ref": "leaf", "else_branch": other},
+        )
+        branch.make_output("branch_y")
+        before = leaf.get_shape("v").shape[0]
+        builder.make_node(
+            "If",
+            ["condition"],
+            ["y"],
+            attributes={"then_branch_ref": "branch", "else_branch": other},
+        )
+
+        def check_leaf_symbol(name):
+            retained_branch = builder.shapes.subgraph_context(0, "then_branch")
+            symbol = retained_branch.subgraph_context(0, "then_branch").get(name).shape[0]
+            self.assertEqual(leaf.get_shape(name).shape[0], symbol)
+            retained_leaf = branch.shapes.subgraph_context(0, "then_branch")
+            self.assertEqual(retained_leaf.get(name).shape[0], symbol)
+            return symbol
+
+        first = check_leaf_symbol("v")
+        self.assertNotEqual(first, before)
+        self.assertEqual(check_leaf_symbol("i"), first)
+        self.assertCountEqual(
+            branch.shapes.less_equal_constraints(),
+            builder.shapes.subgraph_context(0, "then_branch").less_equal_constraints(),
+        )
+        leaf.make_node("TopK", ["x", "next_k"], ["next_v", "next_i"])
+        second = check_leaf_symbol("next_v")
+        self.assertNotEqual(second, first)
+        self.assertEqual(check_leaf_symbol("v"), first)
+        leaf.make_node("TopK", ["x", "next_k"], ["repeat_v", "repeat_i"])
+        self.assertEqual(check_leaf_symbol("repeat_v"), second)
+        self.assertEqual(check_leaf_symbol("repeat_i"), second)
+        builder.remove_identity_nodes()
+        self.assertEqual(check_leaf_symbol("repeat_v"), second)
+
     def test_local_function_scoped_dft_symbol_respects_reservations(self):
         function = oh.make_function(
             "local",

@@ -3292,17 +3292,7 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
         if (!output.empty())
           pending->second.insert(output.value());
     node.ref_attribute() = ImportAttributes(node, pending->second);
-    for (const auto &attribute : node.attribute()) {
-      if (IsGraphReference(node, attribute) && attribute.type() == AttributeProto::STRING) {
-        const auto attribute_name = GraphAttributeName(attribute);
-        if (Shapes().HasSubgraphContext(static_cast<int64_t>(index), attribute_name)) {
-          auto &child = Subgraph(attribute.s().value());
-          AncestorRefreshGuard guard(child);
-          child.RefreshInferredInputsFrom(
-              Shapes().GetSubgraphContext(static_cast<int64_t>(index), attribute_name), {});
-        }
-      }
-    }
+    SyncInferredSubgraphsFrom(index, Shapes(), {});
   }
 }
 

@@ -2180,6 +2180,8 @@ void AddOnnxPyBuilder(nb::module_ &m) {
            "Returns True when ``name`` has already been handed out.")
       .def("unique_name", &GraphBuilder::UniqueName, nb::arg("prefix") = "n",
            "Returns and records a fresh, unused name starting with ``prefix``.")
+      .def("unique_dimension_name", &GraphBuilder::UniqueDimensionName, nb::arg("prefix") = "dim",
+           "Returns and reserves a fresh symbolic dimension name starting with ``prefix``.")
       .def("make_initializer", &GraphBuilder::MakeInitializer, nb::arg("tensor"),
            "Copies ``tensor`` (which may carry external data) as an initializer and "
            "returns its name.")

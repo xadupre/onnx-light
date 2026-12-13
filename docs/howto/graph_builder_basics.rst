@@ -97,6 +97,11 @@ The compact helpers delegate to the explicit
 Those ``make_*`` methods are the complete low-level contract for generated code
 and advanced authoring.
 
+Use ``g.unique_dimension_name()`` to allocate a symbolic dimension before
+declaring a shape, for example ``g.inp("x", FLOAT, [g.unique_dimension_name("batch"), 4])``.
+The builder reserves the name immediately, even before it appears in a shape.
+Dimension names are separate from value names and shared with nested subgraphs.
+
 Borrow a NumPy initializer without copying
 -----------------------------------------
 

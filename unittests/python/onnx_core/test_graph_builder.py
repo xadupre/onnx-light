@@ -505,6 +505,50 @@ class TestGraphBuilder(ExtTestCase):
         self.assertTrue(builder.has_name(a))
         self.assertTrue(builder.has_name(b))
 
+    def test_unique_dimension_name_reserves_symbols_separately_from_values(self):
+        builder = GraphBuilder("g")
+        builder.make_input("x", FLOAT, ["dim_0", "2*dim_1"])
+        builder.make_input(oh.make_tensor_value_info("unknown_rank", FLOAT, None))
+        builder.make_input("dim_2", FLOAT, [""])
+
+        first = builder.unique_dimension_name()
+        self.assertEqual(first, "dim_2")
+        builder.make_input("y", FLOAT, ["dim_3"])
+        second = builder.unique_dimension_name("")
+        self.assertEqual(second, "dim_4")
+        self.assertFalse(builder.has_name(second))
+        self.assertEqual(builder.unique_dimension_name(prefix="batch"), "batch_0")
+        self.assertEqual(builder.unique_dimension_name("batch"), "batch_1")
+        builder.make_input("z", FLOAT, [second])
+        self.assertEqual(list(builder.get_shape("z").shape), [second])
+
+    def test_unique_dimension_name_avoids_imported_and_nested_symbols(self):
+        graph = oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["y"])],
+            "g",
+            [oh.make_tensor_value_info("x", FLOAT, ["batch_0"])],
+            [oh.make_tensor_value_info("y", FLOAT, ["batch_0"])],
+            value_info=[oh.make_tensor_value_info("y", FLOAT, ["batch_1"])],
+        )
+        builder = GraphBuilder(oh.make_model(graph))
+        child = builder.make_subgraph("body")
+        child.make_input("nested", FLOAT, ["batch_2"])
+        self.assertEqual(builder.unique_dimension_name("batch"), "batch_3")
+        self.assertEqual(child.unique_dimension_name("batch"), "batch_4")
+        self.assertEqual(GraphBuilder("independent").unique_dimension_name("batch"), "batch_0")
+
+    def test_unique_dimension_name_avoids_inferred_symbols(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("x", FLOAT, [5])
+        for name in ("k1", "k2"):
+            builder.make_input(name, onnxl.TensorProto.INT64, [1])
+            values, _ = builder.make_node(
+                "TopK", ["x", name], [f"{name}_values", f"{name}_indices"]
+            )
+        self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_2"])
+        names = [builder.unique_dimension_name("TopK_k") for _ in range(3)]
+        self.assertEqual(names, ["TopK_k_0", "TopK_k_1", "TopK_k_3"])
+
     def test_make_node_uses_explicit_opset_and_infers_shape(self):
         builder = GraphBuilder("g", opsets=28)
         builder.make_input("x", FLOAT, [2, 3])

@@ -284,6 +284,15 @@ public:
   ShapesContext(ShapesContext &&) noexcept = default;
   ShapesContext &operator=(ShapesContext &&) noexcept = default;
 
+  /// Enables dimension name tracking before any shapes are stored.
+  void EnableDimensionNameTracking();
+  /// Shares the dimension namespace with an enclosing builder before storing shapes.
+  void ShareDimensionNames(const ShapesContext &parent);
+  /// Returns and reserves a fresh symbol in the tracked dimension namespace.
+  std::string UniqueDimensionName(const std::string &prefix);
+  /// Records symbols from a declared type, even when it has no inferred descriptor.
+  void RecordDimensionNames(const TypeProto &type);
+
   /// Returns this context's cache used by shape and memory expression simplification.
   expressions::SimplifiedExpressionCache &ExpressionCache() const noexcept {
     return expression_cache_;
@@ -364,6 +373,9 @@ public:
   void Set(const std::string &name, SymTensor &&tensor) {
     if (events_enabled_) {
       LogSetEvent(name, tensor);
+    }
+    if (dimension_names_) {
+      RecordDimensionNames(tensor);
     }
     tensors_[name] = std::move(tensor);
     types_.erase(name);
@@ -458,6 +470,9 @@ public:
   /// named ``name``. ``sequence`` is consumed; callers must pass an
   /// rvalue (use ``std::move``).
   void SetSequence(const std::string &name, SymSequence &&sequence) {
+    if (dimension_names_) {
+      RecordDimensionNames(sequence);
+    }
     sequences_[name] = std::move(sequence);
     tensors_.erase(name);
     types_.erase(name);
@@ -906,6 +921,16 @@ public:
                               std::vector<std::string> inputs);
 
 private:
+  struct DimensionNames {
+    std::unordered_set<std::string> used;
+    std::unordered_map<std::string, std::uint64_t> next_suffix;
+  };
+  std::shared_ptr<DimensionNames> dimension_names_;
+  bool RecordDimensionName(const std::string &expr);
+  void RecordDimensionNames(const SymShape &shape);
+  void RecordDimensionNames(const SymTensor &tensor);
+  void RecordDimensionNames(const SymSequence &sequence);
+
   static std::string ConstraintOwner(const NodeProto &node);
   void RecordConstraint(const Constraint &constraint, bool less_equal);
   void ClearConstraints() noexcept;

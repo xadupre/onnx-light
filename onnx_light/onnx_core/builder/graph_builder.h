@@ -311,6 +311,12 @@ public:
   /// Returns a fresh, unused name starting with ``prefix`` and records it.
   std::string UniqueName(const std::string &prefix = "n");
 
+  /// Returns and reserves a fresh symbolic dimension name starting with ``prefix``.
+  /// The dimension namespace is separate from value names and shared with subgraphs.
+  std::string UniqueDimensionName(const std::string &prefix = "dim") {
+    return compute_.Shapes().UniqueDimensionName(prefix);
+  }
+
   // ── Initializers ─────────────────────────────────────────────────────
 
   /// Snapshots ``tensor`` as a graph initializer, sharing owned payload storage

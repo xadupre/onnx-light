@@ -13,6 +13,91 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
 
+void ShapesContext::EnableDimensionNameTracking() {
+  EXT_ENFORCE_INVALID(Empty() && !dimension_names_,
+                      "Dimension name tracking must be enabled on an empty context.");
+  dimension_names_ = std::make_shared<DimensionNames>();
+}
+
+void ShapesContext::ShareDimensionNames(const ShapesContext &parent) {
+  EXT_ENFORCE_INVALID(Empty() && parent.dimension_names_,
+                      "Dimension name tracking requires an empty child and a tracking parent.");
+  dimension_names_ = parent.dimension_names_;
+}
+
+std::string ShapesContext::UniqueDimensionName(const std::string &prefix) {
+  EXT_ENFORCE_INVALID(dimension_names_, "Dimension name tracking is not enabled.");
+  const std::string base = prefix.empty() ? "dim" : prefix;
+  auto &suffix = dimension_names_->next_suffix[base];
+  std::string candidate;
+  do {
+    candidate = base + "_" + std::to_string(suffix++);
+  } while (!RecordDimensionName(candidate));
+  return candidate;
+}
+
+bool ShapesContext::RecordDimensionName(const std::string &expr) {
+  if (expr.empty() || !dimension_names_->used.insert(expr).second) {
+    return false;
+  }
+  expressions::collect_expression_names(expr, dimension_names_->used);
+  return true;
+}
+
+void ShapesContext::RecordDimensionNames(const SymShape &shape) {
+  for (const auto &dim : shape.Dims()) {
+    if (dim.IsExpr()) {
+      RecordDimensionName(dim.AsExpr());
+    }
+  }
+}
+
+void ShapesContext::RecordDimensionNames(const SymTensor &tensor) {
+  RecordDimensionNames(tensor.Shape());
+  if (tensor.HasValueAsShape()) {
+    RecordDimensionNames(tensor.ValueAsShape());
+  }
+}
+
+void ShapesContext::RecordDimensionNames(const SymSequence &sequence) {
+  if (sequence.Length().IsExpr()) {
+    RecordDimensionName(sequence.Length().AsExpr());
+  }
+  for (const auto &shape : sequence.ElemShapes()) {
+    RecordDimensionNames(shape);
+  }
+}
+
+void ShapesContext::RecordDimensionNames(const TypeProto &type) {
+  if (!dimension_names_) {
+    return;
+  }
+  const auto record_shape = [this](const TensorShapeProto &shape) {
+    for (const auto &dim : shape.dim()) {
+      if (dim.has_dim_param()) {
+        RecordDimensionName(dim.dim_param().value());
+      }
+    }
+  };
+  const TypeProto *current = &type;
+  while (true) {
+    if (current->has_sequence_type()) {
+      current = &current->sequence_type().elem_type();
+    } else if (current->has_optional_type()) {
+      current = &current->optional_type().elem_type();
+    } else if (current->has_map_type()) {
+      current = &current->map_type().value_type();
+    } else {
+      if (current->has_tensor_type()) {
+        record_shape(current->tensor_type().shape());
+      } else if (current->has_sparse_tensor_type()) {
+        record_shape(current->sparse_tensor_type().shape());
+      }
+      return;
+    }
+  }
+}
+
 std::string ShapesContext::ConstraintOwner(const NodeProto &node) {
   for (const auto &output : node.output()) {
     if (!output.empty()) {
@@ -229,6 +314,7 @@ void ShapesContext::SetType(const std::string &name, const TypeProto &type) {
     catalogue.Build(*struct_types_model_);
   }
   catalogue.ValidateType(type);
+  RecordDimensionNames(type);
   TypeProto owned = type;
   const TypeProto *descriptor_type = &owned;
   while (descriptor_type->has_optional_type()) {
@@ -266,6 +352,9 @@ void ShapesContext::SetTensorWithType(const std::string &name, SymTensor &&tenso
                       "' must carry a tensor descriptor.");
   EXT_ENFORCE_INVALID(Get(name).Dtype() == tensor.Dtype(), "SetTensorWithType: dtype for '", name,
                       "' does not match the declared type.");
+  if (dimension_names_) {
+    RecordDimensionNames(tensor);
+  }
   tensors_[name] = std::move(tensor);
 }
 
@@ -286,6 +375,9 @@ void ShapesContext::SetSequenceWithType(const std::string &name, SymSequence &&s
                   descriptor_type->sequence_type().elem_type().tensor_type().elem_type()),
       "SetSequenceWithType: element dtype for '", name, "' does not match the declared type.");
   SetType(name, type);
+  if (dimension_names_) {
+    RecordDimensionNames(sequence);
+  }
   sequences_[name] = std::move(sequence);
 }
 
@@ -341,6 +433,9 @@ void ShapesContext::CopyValueFrom(const std::string &name, const ShapesContext &
     } else if (source.Has(source_name)) {
       SymTensor tensor(source.Get(source_name));
       SetType(name, source.GetType(source_name));
+      if (dimension_names_) {
+        RecordDimensionNames(tensor);
+      }
       tensors_[name] = std::move(tensor);
     } else {
       SetType(name, source.GetType(source_name));

@@ -480,6 +480,7 @@ GraphBuilder::GraphBuilder(std::string name, SchemaLookupFn schema_lookup,
                            const OperatorRegistry &local_registry)
     : name_(std::move(name)), schema_lookup_(std::move(schema_lookup)),
       local_registry_(local_registry) {
+  compute_.Shapes().EnableDimensionNameTracking();
   local_registry_.ConfigureShapes(compute_.Shapes());
   for (const auto &[domain, version] : opsets) {
     SetOpsetVersion(domain, version);
@@ -490,6 +491,7 @@ GraphBuilder::GraphBuilder(const ModelProto &model, SchemaLookupFn schema_lookup
                            const OperatorRegistry &local_registry)
     : name_(model.graph().name().empty() ? std::string("graph") : model.graph().name().value()),
       schema_lookup_(std::move(schema_lookup)), local_registry_(local_registry) {
+  compute_.Shapes().EnableDimensionNameTracking();
   local_registry_.ConfigureShapes(compute_.Shapes());
   // Copy only metadata: copying the optional graph would serialize its payload
   // before discarding it. Graphs, functions, types and opsets are imported below.
@@ -1572,9 +1574,12 @@ const std::string &GraphBuilder::MakeInput(const ValueInfoProto &value_info) {
   }
   SymTensor descriptor;
   if (value_info.has_type() && value_info.type().has_tensor_type() &&
-      value_info.type().tensor_type().has_shape() &&
-      SymTensorFromValueInfo(value_info, descriptor)) {
-    SeedShape(reserved, std::move(descriptor));
+      value_info.type().tensor_type().has_shape()) {
+    if (SymTensorFromValueInfo(value_info, descriptor)) {
+      SeedShape(reserved, std::move(descriptor));
+    } else {
+      compute_.Shapes().RecordDimensionNames(value_info.type());
+    }
   }
   SeedInputAnnotations(reserved);
   compute_.SeedValueTag(reserved, DeclaredValueTag(value_info), nodes_);
@@ -1693,6 +1698,9 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
       SymTensorFromValueInfo(output, descriptor)) {
     SeedShape(name, std::move(descriptor));
     tensor_refined = true;
+  }
+  if (output.has_type()) {
+    compute_.Shapes().RecordDimensionNames(output.type());
   }
   outputs_.push_back(std::move(output));
   compute_.SeedValueTag(name, DeclaredValueTag(value_info), nodes_);
@@ -1940,6 +1948,9 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
   graph_template_.persistent_bindings_ = graph.persistent_bindings_;
   value_infos_ = graph.value_info();
   for (const auto &value : value_infos_) {
+    if (value.has_type()) {
+      compute_.Shapes().RecordDimensionNames(value.type());
+    }
     compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value), nodes_);
   }
   for (const auto &input : graph.input()) {
@@ -2036,6 +2047,9 @@ void GraphBuilder::ImportFunction(const FunctionProto &function) {
                                      declared.name()) != function.output().end();
     if (!is_input && !is_output) {
       value_infos_.push_back(declared);
+      if (declared.has_type()) {
+        compute_.Shapes().RecordDimensionNames(declared.type());
+      }
       compute_.SeedValueTag(declared.name().value(), DeclaredValueTag(declared), nodes_);
     }
   }
@@ -4016,6 +4030,7 @@ GraphBuilder &GraphBuilder::MakeSubgraph(const std::string &name) {
       name, schema_lookup_, std::unordered_map<std::string, int>{}, local_registry_);
   child->parent_ = this;
   child->compute_.Shapes() = Shapes().MakeChildContext();
+  child->compute_.Shapes().ShareDimensionNames(Shapes());
   for (const auto &entry : opsets_) {
     child->SetOpsetVersion(entry.first, entry.second);
   }

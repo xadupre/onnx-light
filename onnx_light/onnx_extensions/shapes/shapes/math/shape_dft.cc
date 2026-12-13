@@ -116,14 +116,14 @@ void ComputeShapeDFT(ShapesContext &ctx, const NodeProto &node) {
         }
       } else if (onesided || inverse) {
         // Cannot infer the output axis dim without dft_length.
-        out_shape.PushBack(SymDim(sym));
+        out_shape.PushBack(SymDim(ctx.InferredDimensionName(sym)));
       } else {
         // Standard DFT with no dft_length: signal axis dim is preserved.
         out_shape.PushBack(in_shape[static_cast<std::size_t>(d)]);
       }
     } else if (!axis_known && d != rank - 1) {
       // Without knowing the signal axis, all non-trailing dims are symbolic.
-      out_shape.PushBack(SymDim(sym + "_" + std::to_string(d)));
+      out_shape.PushBack(SymDim(ctx.InferredDimensionName(sym + "_" + std::to_string(d))));
     } else {
       out_shape.PushBack(in_shape[static_cast<std::size_t>(d)]);
     }

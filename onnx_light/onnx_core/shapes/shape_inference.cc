@@ -122,7 +122,7 @@ void ExpandLocalFunctionCall(ShapesContext &ctx, const NodeProto &node, const Fu
     std::vector<const FunctionProto *> &stack;
     ~PopActive() { stack.pop_back(); }
   } pop_active{active};
-  ShapesContext sub_ctx = ctx.MakeChildContext();
+  ShapesContext sub_ctx = ctx.MakeChildContext("function");
   sub_ctx.set_events_enabled(false);
   sub_ctx.clear_event_callback();
   // Let the function's own opset imports override the inherited caller opsets.

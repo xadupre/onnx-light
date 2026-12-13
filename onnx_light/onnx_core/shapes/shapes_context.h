@@ -290,6 +290,8 @@ public:
   void ShareDimensionNames(const ShapesContext &parent);
   /// Returns and reserves a fresh symbol in the tracked dimension namespace.
   std::string UniqueDimensionName(const std::string &prefix);
+  /// Returns the preferred inferred symbol or reserves a stable, unused alternative.
+  std::string InferredDimensionName(const std::string &preferred);
   /// Records symbols from a declared type, even when it has no inferred descriptor.
   void RecordDimensionNames(const TypeProto &type);
 
@@ -300,12 +302,12 @@ public:
 
   /// Creates an inference context containing configuration and only the parent
   /// values visible as formal or captured inputs of ``graph``.
-  ShapesContext MakeChildContext(const GraphProto &graph) const;
+  ShapesContext MakeChildContext(const GraphProto &graph, const std::string &attribute = {}) const;
 
   /// Creates an inference context containing configuration but no inferred values
   /// or expression-cache entries. Callback registrations are copied; changes to
   /// either context's registrations do not affect the other context.
-  ShapesContext MakeChildContext() const;
+  ShapesContext MakeChildContext(const std::string &scope = {}) const;
 
   /// Copies and validates model-local structured declarations.
   void SetStructTypes(const utils::RepeatedProtoField<StructTypeProto> &types);
@@ -918,8 +920,12 @@ private:
   struct DimensionNames {
     std::unordered_set<std::string> used;
     std::unordered_map<std::string, std::uint64_t> next_suffix;
+    std::map<std::pair<std::string, std::string>, std::string> inferred;
+    std::map<std::pair<std::string, std::string>, std::string> child_topk;
+    std::size_t next_child_topk = 0;
   };
   std::shared_ptr<DimensionNames> dimension_names_;
+  std::string dimension_scope_;
   bool RecordDimensionName(const std::string &expr);
   void RecordDimensionNames(const SymShape &shape);
   void RecordDimensionNames(const SymTensor &tensor);

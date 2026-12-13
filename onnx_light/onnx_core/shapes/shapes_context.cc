@@ -32,11 +32,26 @@ void ShapesContext::ShareDimensionNames(const ShapesContext &parent) {
       auto &next = target.next_suffix[prefix];
       next = std::max(next, suffix);
     }
+    target.inferred.insert(dimension_names_->inferred.begin(), dimension_names_->inferred.end());
+    target.child_topk.insert(dimension_names_->child_topk.begin(),
+                             dimension_names_->child_topk.end());
+    target.next_child_topk = std::max(target.next_child_topk, dimension_names_->next_child_topk);
   }
   dimension_names_ = parent.dimension_names_;
 }
 
 const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) {
+  if (dimension_names_ && !dimension_scope_.empty()) {
+    auto &names = *dimension_names_;
+    auto [it, inserted] = names.child_topk.try_emplace({dimension_scope_, k_input_name});
+    if (inserted) {
+      do {
+        const auto index = ++names.next_child_topk;
+        it->second = index == 1 ? "TopK_k" : "TopK_k_" + std::to_string(index);
+      } while (!RecordDimensionName(it->second));
+    }
+    return it->second;
+  }
   const auto it = topk_k_dims_.find(k_input_name);
   if (it != topk_k_dims_.end()) {
     return it->second;
@@ -47,6 +62,17 @@ const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) 
     candidate = index == 1 ? "TopK_k" : "TopK_k_" + std::to_string(index);
   } while (dimension_names_ && !RecordDimensionName(candidate));
   return topk_k_dims_.emplace(k_input_name, std::move(candidate)).first->second;
+}
+
+std::string ShapesContext::InferredDimensionName(const std::string &preferred) {
+  if (!dimension_names_) {
+    return preferred;
+  }
+  auto [it, inserted] = dimension_names_->inferred.try_emplace({dimension_scope_, preferred});
+  if (inserted) {
+    it->second = RecordDimensionName(preferred) ? preferred : UniqueDimensionName(preferred);
+  }
+  return it->second;
 }
 
 std::string ShapesContext::UniqueDimensionName(const std::string &prefix) {
@@ -201,8 +227,15 @@ void ShapesContext::ClearConstraints() noexcept {
   le_constraint_counts_.clear();
 }
 
-ShapesContext ShapesContext::MakeChildContext() const {
+ShapesContext ShapesContext::MakeChildContext(const std::string &scope) const {
   ShapesContext child;
+  child.dimension_names_ = dimension_names_;
+  child.dimension_scope_ = dimension_scope_;
+  if (dimension_names_ && !scope.empty()) {
+    const auto &owner = constraint_owner_;
+    child.dimension_scope_ +=
+        std::to_string(owner.size()) + ":" + owner + std::to_string(scope.size()) + ":" + scope;
+  }
   child.struct_types_model_ = struct_types_model_;
   child.opsets_ = opsets_;
   child.local_functions_ = local_functions_;
@@ -217,8 +250,9 @@ ShapesContext ShapesContext::MakeChildContext() const {
   return child;
 }
 
-ShapesContext ShapesContext::MakeChildContext(const GraphProto &graph) const {
-  ShapesContext child = MakeChildContext();
+ShapesContext ShapesContext::MakeChildContext(const GraphProto &graph,
+                                              const std::string &attribute) const {
+  ShapesContext child = MakeChildContext(attribute);
   std::unordered_set<std::string> local_initializers;
   for (const auto &initializer : graph.initializer()) {
     local_initializers.insert(initializer.name());

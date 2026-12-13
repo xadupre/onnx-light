@@ -4052,8 +4052,7 @@ GraphBuilder &GraphBuilder::MakeSubgraph(const std::string &name) {
   auto child = std::make_unique<GraphBuilder>(
       name, schema_lookup_, std::unordered_map<std::string, int>{}, local_registry_);
   child->parent_ = this;
-  child->compute_.Shapes() = Shapes().MakeChildContext();
-  child->compute_.Shapes().ShareDimensionNames(Shapes());
+  child->compute_.Shapes() = Shapes().MakeChildContext("builder:" + name);
   for (const auto &entry : opsets_) {
     child->SetOpsetVersion(entry.first, entry.second);
   }

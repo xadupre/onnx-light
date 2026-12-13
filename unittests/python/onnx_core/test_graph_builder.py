@@ -558,6 +558,54 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_4"])
         self.assertEqual(list(builder.get_shape(repeated).shape), ["TopK_k_4"])
 
+    def test_if_inference_respects_reserved_dimension_names(self):
+        builder = GraphBuilder("g", opsets=20)
+        self.assertEqual(builder.unique_dimension_name("TopK_k"), "TopK_k_0")
+        self.assertEqual(builder.unique_dimension_name("TopK_k"), "TopK_k_1")
+        reserved = builder.unique_dimension_name("TopK_k")
+        self.assertEqual(reserved, "TopK_k_2")
+        builder.make_input("unrelated", FLOAT, [reserved])
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [5])
+        for name in ("k1", "k2"):
+            builder.make_input(name, onnxl.TensorProto.INT64, [1])
+        branch = oh.make_graph(
+            [
+                oh.make_node("TopK", ["x", "k1"], ["v1", "i1"]),
+                oh.make_node("TopK", ["x", "k2"], ["v2", "i2"]),
+            ],
+            "branch",
+            [],
+            [oh.make_tensor_value_info("v2", FLOAT, [None])],
+        )
+        builder.op.If("condition", outputs="y", then_branch=branch, else_branch=branch)
+
+        def inferred_dims():
+            return [
+                builder.shapes.subgraph_context(0, attr).get("v2").shape[0]
+                for attr in ("then_branch", "else_branch")
+            ]
+
+        before = inferred_dims()
+        self.assertNotIn(reserved, before)
+        self.assertNotEqual(*before)
+        builder.constant_fold()
+        self.assertEqual(inferred_dims(), before)
+
+    def test_dft_inference_respects_reserved_dimension_names(self):
+        builder = GraphBuilder("g", opsets=20)
+        reserved = builder.unique_dimension_name("DFT_y_axis")
+        self.assertEqual(reserved, "DFT_y_axis_0")
+        builder.make_input("unrelated", FLOAT, [reserved])
+        builder.make_input("x", FLOAT, [2, 3, 1])
+        builder.make_input("axis", onnxl.TensorProto.INT64, [])
+        builder.make_node("DFT", ["x", "", "axis"], ["y"])
+        before = list(builder.get_shape("y").shape)
+        self.assertNotIn(reserved, before)
+        self.assertEqual(before[1:], ["DFT_y_axis_1", 2])
+        builder.constant_fold()
+        self.assertEqual(list(builder.get_shape("y").shape), before)
+
     def test_reserve_names_for_generation(self):
         builder = GraphBuilder("g", opsets=18)
         builder.make_input("x", FLOAT, [2])

@@ -488,6 +488,8 @@ GraphBuilder::GraphBuilder(std::string name, SchemaLookupFn schema_lookup,
                            const OperatorRegistry &local_registry)
     : name_(std::move(name)), schema_lookup_(std::move(schema_lookup)),
       local_registry_(local_registry) {
+  model_template_.set_producer_name("onnx-light");
+  graph_template_.set_name(name_);
   compute_.Shapes().EnableDimensionNameTracking();
   local_registry_.ConfigureShapes(compute_.Shapes());
   for (const auto &[domain, version] : opsets) {
@@ -4139,7 +4141,10 @@ void GraphBuilder::ValidateSubgraphOutput(const std::string &name) const {
 GraphProto GraphBuilder::BuildGraphImpl(bool validate_persistent_bindings,
                                         bool share_initializers) const {
   GraphProto graph = utils::CopyWithSharedTensorStorage(graph_template_);
-  graph.set_name(name_);
+  if (parent_ != nullptr) {
+    // Nested graph names identify subgraph references and rewrite paths.
+    graph.set_name(name_);
+  }
   for (const ValueInfoProto &input : inputs_) {
     graph.add_input(input);
   }
@@ -4650,9 +4655,6 @@ ModelProto GraphBuilder::ToModel(int64_t ir_version) {
       ir_version > 0
           ? ir_version
           : (model.has_ir_version() ? model.ir_version() : static_cast<int64_t>(IR_VERSION)));
-  if (!model.has_producer_name()) {
-    model.set_producer_name("onnx-light");
-  }
   model.ref_struct_types() = Shapes().StructTypes();
   for (const auto &entry : opsets_) {
     model.add_opset(entry.first, entry.second);

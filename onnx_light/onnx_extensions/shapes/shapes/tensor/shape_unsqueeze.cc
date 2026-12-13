@@ -41,7 +41,6 @@ void ComputeShapeUnsqueeze(ShapesContext &ctx, const NodeProto &node) {
                       "ComputeShapeUnsqueeze: Unsqueeze requires exactly one input before "
                       "opset 13, and data and axes inputs otherwise.");
 
-  const SymTensor &data = ctx.Get(node.input(0));
   SymTensor attribute_axes;
   if (legacy) {
     const AttributeProto *axes_attr = nullptr;
@@ -57,6 +56,21 @@ void ComputeShapeUnsqueeze(ShapesContext &ctx, const NodeProto &node) {
       axes.PushBack(SymDim(axis));
     }
     attribute_axes.SetValueAsShape(std::move(axes));
+  }
+  const std::string data_name = node.input(0);
+  const auto type_only = [&](const std::string &name) {
+    return !ctx.Has(name) && ctx.HasType(name) && ctx.GetType(name).has_tensor_type();
+  };
+  if (type_only(data_name)) {
+    ctx.CopyValueFrom(node.output(0), ctx, data_name);
+    return;
+  }
+  const SymTensor &data = ctx.Get(data_name);
+  if (!legacy && type_only(node.input(1))) {
+    TypeProto type;
+    type.mutable_tensor_type()->set_elem_type(core::symbolic::TensorTypeToDataType(data.Dtype()));
+    ctx.SetType(node.output(0), type);
+    return;
   }
   const SymTensor &axes_tensor = legacy ? attribute_axes : ctx.Get(node.input(1));
   const int64_t input_rank = static_cast<int64_t>(data.Shape().Rank());

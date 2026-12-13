@@ -1403,7 +1403,8 @@ void RegisterShapeFunctions() {
           key.substr(0, sep), key.substr(sep + 1), entry.second,
           key == "ai.rt:Dequantize" || key == "ai.rt:PagedAttention" ||
               key == "ai.rt:QuantizePagedCache",
-          key == "ai.onnx:Identity" || key == "ai.onnx:Abs");
+          key == "ai.onnx:Identity" || key == "ai.onnx:Abs" || key == "ai.onnx:Squeeze" ||
+              key == "ai.onnx:Unsqueeze");
     }
     return true;
   }();

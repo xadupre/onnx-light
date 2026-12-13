@@ -15,10 +15,6 @@ namespace ONNX_LIGHT_NAMESPACE::core::compute {
 
 namespace {
 
-// Squeeze/Unsqueeze data tensor is input 0 by ONNX spec.
-constexpr int kSqueezeDataInputIndex = 0;
-constexpr int kUnsqueezeDataInputIndex = 0;
-
 // Number of bits used by a single element of ``t``. Returns ``0`` for element
 // types whose byte size is not a fixed scalar (strings, sequences, maps,
 // optionals and the undefined type), for which no buffer-size comparison is
@@ -223,6 +219,14 @@ GetCachedByteSizeExpr(const ShapesContext &ctx, const std::string &name,
   return it->second;
 }
 
+static TensorType ReuseTensorDtype(const ShapesContext &ctx, const std::string &name) {
+  if (ctx.HasShape(name))
+    return ctx.Get(name).Dtype();
+  if (ctx.HasType(name) && ctx.GetType(name).has_tensor_type())
+    return symbolic::DataTypeToTensorType(ctx.GetType(name).tensor_type().elem_type());
+  return TensorType::kUndefined;
+}
+
 std::vector<InPlaceReuse> ComputeSingleNodeReuse(
     const NodeProto &node, int i, const ShapesContext &ctx,
     const std::unordered_set<std::string> &keep,
@@ -232,8 +236,12 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
     expressions::SimplifiedExpressionCache &simplified_dim_cache) {
   std::vector<InPlaceReuse> node_result;
   const std::string op_type = node.op_type();
-  const bool is_squeeze = op_type == "Squeeze";
-  const bool is_unsqueeze = op_type == "Unsqueeze";
+  const bool preserves_size =
+      (node.domain().empty() || node.domain() == "ai.onnx") && node.output_size() == 1 &&
+      (op_type == "Squeeze" || op_type == "Unsqueeze" || op_type == "Abs") &&
+      ctx.GetCustomShapeInferenceFunction(node.domain(), op_type) == nullptr &&
+      !ctx.HasLocalFunction(
+          ShapesContext::LocalFunctionKey(node.domain(), op_type, node.overload()));
 
   // Count direct-input occurrences so a value read twice is never aliased.
   std::unordered_map<std::string, int> input_occurrences;
@@ -254,10 +262,13 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
         continue;
       }
       const std::string out_name = node.output(o);
-      if (out_name.empty() || !ctx.Has(out_name)) {
+      if (out_name.empty()) {
         continue;
       }
-      const SymTensor &out_tensor = ctx.Get(out_name);
+      const bool has_output_shape = ctx.HasShape(out_name);
+      if (!has_output_shape && !preserves_size) {
+        continue;
+      }
 
       for (int k = 0; k < node.input_size(); ++k) {
         if (used_inputs.count(k)) {
@@ -281,22 +292,18 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
         if (use_it == last_use.end() || use_it->second != i) {
           continue;
         }
-        if (!ctx.Has(in_name)) {
-          continue;
-        }
         std::optional<InPlaceReuseKind> match;
-        // Squeeze/Unsqueeze are shape-only view transforms on their data
-        // input: they keep dtype and element count, so the output can always
-        // alias that input when lifetime constraints allow it.
-        // The dtype guard keeps this fast-path defensive for malformed graphs
-        // or partial type information: aliasing is only safe when input/output
-        // element storage matches.
-        if (((k == kSqueezeDataInputIndex && is_squeeze) ||
-             (k == kUnsqueezeDataInputIndex && is_unsqueeze)) &&
-            out_tensor.Dtype() == ctx.Get(in_name).Dtype()) {
-          match = InPlaceReuseKind::kEqual;
-        } else {
-          match = ClassifyReuse(ctx, out_name, out_tensor, in_name, ctx.Get(in_name),
+        // These operators preserve the first input's element count even without a known rank.
+        const bool has_input_shape = ctx.HasShape(in_name);
+        if (preserves_size && k == 0 &&
+            (op_type != "Abs" || !has_input_shape || !has_output_shape)) {
+          const auto dtype = ReuseTensorDtype(ctx, out_name);
+          if (ElementBitWidth(dtype) != 0 && dtype == ReuseTensorDtype(ctx, in_name)) {
+            match = InPlaceReuseKind::kEqual;
+          }
+        }
+        if (!match && has_output_shape && has_input_shape) {
+          match = ClassifyReuse(ctx, out_name, ctx.Get(out_name), in_name, ctx.Get(in_name),
                                 byte_size_expr_cache, &simplified_dim_cache);
         }
         if (!match.has_value() || *match != kind) {

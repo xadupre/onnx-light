@@ -196,6 +196,8 @@ class TestInPlaceReuse(ExtTestCase):
 
         ctx = si.ShapesContext()
         si.compute_shape_model(ctx, model)
+        self.assertTrue(ctx.has_type("Y"))
+        self.assertFalse(ctx.has_rank("Y"))
         raw = si.compute_inplace_reuse(ctx, model.graph)
         reuse = self._reuse_pairs(raw)
 
@@ -213,6 +215,8 @@ class TestInPlaceReuse(ExtTestCase):
 
         ctx = si.ShapesContext()
         si.compute_shape_model(ctx, model)
+        self.assertTrue(ctx.has_type("Y"))
+        self.assertFalse(ctx.has_rank("Y"))
         raw = si.compute_inplace_reuse(ctx, model.graph)
         reuse = self._reuse_pairs(raw)
 

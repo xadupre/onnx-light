@@ -5673,6 +5673,28 @@ TEST(GraphBuilderStructured, ReservesDimensionsInReferencedRecordAndArrayFields)
   EXPECT_EQ(builder.UniqueDimensionName("batch"), "batch_2");
 }
 
+TEST(GraphBuilder, AdoptedHomonymousSubgraphsKeepIndependentInferredNames) {
+  core::builder::GraphBuilder root("root");
+  core::builder::GraphBuilder left("left");
+  core::builder::GraphBuilder right("right");
+  auto &left_leaf = left.MakeSubgraph("leaf");
+  auto &right_leaf = right.MakeSubgraph("leaf");
+  EXPECT_EQ(left_leaf.UniqueDimensionName("axis"), "axis_0");
+  EXPECT_EQ(right_leaf.UniqueDimensionName("axis"), "axis_0");
+  auto left_before = left_leaf.Shapes().MakeChildContext("inference");
+  auto right_before = right_leaf.Shapes().MakeChildContext("inference");
+  const std::string first_topk = left_before.TopKKDimName("k");
+  EXPECT_EQ(right_before.TopKKDimName("k"), first_topk);
+  root.MakeSubgraph("left") = std::move(left);
+  root.MakeSubgraph("right") = std::move(right);
+  auto left_shapes = left_leaf.Shapes().MakeChildContext("inference");
+  auto right_shapes = right_leaf.Shapes().MakeChildContext("inference");
+  EXPECT_EQ(left_shapes.TopKKDimName("k"), first_topk);
+  EXPECT_NE(left_shapes.TopKKDimName("k"), right_shapes.TopKKDimName("k"));
+  EXPECT_NE(left_shapes.InferredDimensionName("axis_0"),
+            right_shapes.InferredDimensionName("axis_0"));
+}
+
 TEST(GraphBuilderStructured, NativeRoundtripPreservesDeclarationsAndMetadata) {
   ModelProto model;
   model.set_ir_version(10);

@@ -288,6 +288,8 @@ public:
   void EnableDimensionNameTracking();
   /// Merges reservations into the enclosing builder's namespace and shares it.
   void ShareDimensionNames(const ShapesContext &parent);
+  /// Copies inferred symbol assignments when adopting descriptors from another scope.
+  void CopyInferredDimensionNamesFrom(const ShapesContext &source);
   /// Returns and reserves a fresh symbol in the tracked dimension namespace.
   std::string UniqueDimensionName(const std::string &prefix);
   /// Returns the preferred inferred symbol or reserves a stable, unused alternative.
@@ -917,15 +919,19 @@ public:
                               std::vector<std::string> inputs);
 
 private:
+  struct DimensionScopeRoot {};
+  using DimensionScope = std::pair<std::shared_ptr<const DimensionScopeRoot>, std::string>;
+  using InferredNamesByScope =
+      std::map<DimensionScope, std::unordered_map<std::string, std::string>>;
   struct DimensionNames {
     std::unordered_set<std::string> used;
     std::unordered_map<std::string, std::uint64_t> next_suffix;
-    std::map<std::pair<std::string, std::string>, std::string> inferred;
-    std::map<std::pair<std::string, std::string>, std::string> child_topk;
+    InferredNamesByScope inferred;
+    InferredNamesByScope child_topk;
     std::size_t next_child_topk = 0;
   };
   std::shared_ptr<DimensionNames> dimension_names_;
-  std::string dimension_scope_;
+  DimensionScope dimension_scope_;
   bool RecordDimensionName(const std::string &expr);
   void RecordDimensionNames(const SymShape &shape);
   void RecordDimensionNames(const SymTensor &tensor);

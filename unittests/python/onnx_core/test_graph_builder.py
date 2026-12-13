@@ -606,6 +606,66 @@ class TestGraphBuilder(ExtTestCase):
         builder.constant_fold()
         self.assertEqual(list(builder.get_shape("y").shape), before)
 
+    def test_attached_subgraph_reuses_inferred_topk_assignments(self):
+        builder = GraphBuilder("g", opsets=20)
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [5])
+        builder.make_input("k", onnxl.TensorProto.INT64, [1])
+        branch = builder.make_subgraph("branch")
+        branch.make_node("TopK", ["x", "k"], ["v", "i"])
+        branch.make_output("v")
+        other = oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["copy"])],
+            "other",
+            [],
+            [oh.make_tensor_value_info("copy", FLOAT, [5])],
+        )
+        builder.make_node(
+            "If",
+            ["condition"],
+            ["y"],
+            attributes={"then_branch_ref": "branch", "else_branch": other},
+        )
+        branch.make_node("TopK", ["x", "k"], ["next_v", "next_i"])
+        self.assertEqual(
+            list(branch.get_shape("v").shape), list(branch.get_shape("next_v").shape)
+        )
+        inferred = builder.shapes.subgraph_context(0, "then_branch")
+        self.assertEqual(list(inferred.get("v").shape), list(branch.get_shape("v").shape))
+
+    def test_local_function_scoped_dft_symbol_respects_reservations(self):
+        function = oh.make_function(
+            "local",
+            "Transform",
+            ["x", "axis"],
+            ["z"],
+            [oh.make_node("DFT", ["x", "", "axis"], ["z"])],
+            [oh.make_opsetid("", 20)],
+        )
+        graph = oh.make_graph(
+            [],
+            "g",
+            [
+                oh.make_tensor_value_info("x", FLOAT, [2, 3, 1]),
+                oh.make_tensor_value_info("axis", onnxl.TensorProto.INT64, []),
+            ],
+            [],
+        )
+        builder = GraphBuilder(
+            oh.make_model(
+                graph,
+                opset_imports=[oh.make_opsetid("", 20), oh.make_opsetid("local", 1)],
+                functions=[function],
+            )
+        )
+        reserved = builder.unique_dimension_name("Function_1_79_DFT_z_axis")
+        builder.make_input("unrelated", FLOAT, [reserved])
+        builder.make_node("Transform", ["x", "axis"], ["y"], domain="local")
+        before = list(builder.get_shape("y").shape)
+        self.assertNotIn(reserved, before)
+        builder.constant_fold()
+        self.assertEqual(list(builder.get_shape("y").shape), before)
+
     def test_reserve_names_for_generation(self):
         builder = GraphBuilder("g", opsets=18)
         builder.make_input("x", FLOAT, [2])

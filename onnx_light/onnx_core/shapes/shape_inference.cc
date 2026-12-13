@@ -720,7 +720,7 @@ void ScopeLocalFunctionOutputSymbols(ShapesContext &body, const ShapesContext &c
   for (const auto &expression : symbols)
     for (const auto &token : expressions::parse_expression_tokens(expression))
       if (!inherited.contains(token))
-        replacements.emplace(token, prefix + token);
+        replacements.try_emplace(token, body.InferredDimensionName(prefix + token));
   if (replacements.empty())
     return;
   const auto rename_type = [&](const auto &self, TypeProto &type) -> void {

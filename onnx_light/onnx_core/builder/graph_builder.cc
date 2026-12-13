@@ -791,6 +791,7 @@ void GraphBuilder::SeedInheritedValue(const std::string &name) {
 }
 
 void GraphBuilder::CopyInferredValuesFrom(const ShapesContext &source) {
+  compute_.Shapes().CopyInferredDimensionNamesFrom(source);
   std::unordered_set<std::string> names;
   for (const auto &input : inputs_) {
     names.insert(input.name().value());
@@ -827,6 +828,7 @@ void GraphBuilder::RefreshInferredInputsFrom(
     }
   }
   auto &shapes = compute_.Shapes();
+  shapes.CopyInferredDimensionNamesFrom(source);
   std::unordered_set<std::string> changed_values;
   for (const auto &name : candidates) {
     if (!source.Has(name) && !source.HasType(name) && !source.HasSequence(name) &&

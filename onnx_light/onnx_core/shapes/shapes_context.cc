@@ -18,6 +18,7 @@ void ShapesContext::EnableDimensionNameTracking() {
   EXT_ENFORCE_INVALID(Empty() && !dimension_names_,
                       "Dimension name tracking must be enabled on an empty context.");
   dimension_names_ = std::make_shared<DimensionNames>();
+  dimension_scope_.first = std::make_shared<DimensionScopeRoot>();
 }
 
 void ShapesContext::ShareDimensionNames(const ShapesContext &parent) {
@@ -27,23 +28,51 @@ void ShapesContext::ShareDimensionNames(const ShapesContext &parent) {
   }
   if (dimension_names_) {
     auto &target = *parent.dimension_names_;
+    // An adopted scope keeps its identity even if another donor used the same path.
+    const auto merge_assignments = [&](auto &destination, const auto &source) {
+      for (const auto &[scope, assignments] : source) {
+        auto &merged = destination[scope];
+        for (const auto &[key, name] : assignments) {
+          if (!target.used.contains(name)) {
+            merged.try_emplace(key, name);
+          }
+        }
+      }
+    };
+    merge_assignments(target.inferred, dimension_names_->inferred);
+    merge_assignments(target.child_topk, dimension_names_->child_topk);
     target.used.insert(dimension_names_->used.begin(), dimension_names_->used.end());
     for (const auto &[prefix, suffix] : dimension_names_->next_suffix) {
       auto &next = target.next_suffix[prefix];
       next = std::max(next, suffix);
     }
-    target.inferred.insert(dimension_names_->inferred.begin(), dimension_names_->inferred.end());
-    target.child_topk.insert(dimension_names_->child_topk.begin(),
-                             dimension_names_->child_topk.end());
     target.next_child_topk = std::max(target.next_child_topk, dimension_names_->next_child_topk);
   }
   dimension_names_ = parent.dimension_names_;
 }
 
+void ShapesContext::CopyInferredDimensionNamesFrom(const ShapesContext &source) {
+  if (!dimension_names_ || dimension_names_ != source.dimension_names_ ||
+      dimension_scope_ == source.dimension_scope_) {
+    return;
+  }
+  const auto copy = [&](auto &scopes) {
+    const auto other = scopes.find(source.dimension_scope_);
+    if (other != scopes.end()) {
+      auto &assignments = scopes[dimension_scope_];
+      for (const auto &[key, name] : other->second) {
+        assignments.insert_or_assign(key, name);
+      }
+    }
+  };
+  copy(dimension_names_->inferred);
+  copy(dimension_names_->child_topk);
+}
+
 const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) {
-  if (dimension_names_ && !dimension_scope_.empty()) {
+  if (dimension_names_) {
     auto &names = *dimension_names_;
-    auto [it, inserted] = names.child_topk.try_emplace({dimension_scope_, k_input_name});
+    auto [it, inserted] = names.child_topk[dimension_scope_].try_emplace(k_input_name);
     if (inserted) {
       do {
         const auto index = ++names.next_child_topk;
@@ -56,11 +85,8 @@ const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) 
   if (it != topk_k_dims_.end()) {
     return it->second;
   }
-  std::string candidate;
-  do {
-    const auto index = ++next_topk_k_dim_;
-    candidate = index == 1 ? "TopK_k" : "TopK_k_" + std::to_string(index);
-  } while (dimension_names_ && !RecordDimensionName(candidate));
+  const auto index = ++next_topk_k_dim_;
+  std::string candidate = index == 1 ? "TopK_k" : "TopK_k_" + std::to_string(index);
   return topk_k_dims_.emplace(k_input_name, std::move(candidate)).first->second;
 }
 
@@ -68,7 +94,7 @@ std::string ShapesContext::InferredDimensionName(const std::string &preferred) {
   if (!dimension_names_) {
     return preferred;
   }
-  auto [it, inserted] = dimension_names_->inferred.try_emplace({dimension_scope_, preferred});
+  auto [it, inserted] = dimension_names_->inferred[dimension_scope_].try_emplace(preferred);
   if (inserted) {
     it->second = RecordDimensionName(preferred) ? preferred : UniqueDimensionName(preferred);
   }
@@ -233,7 +259,7 @@ ShapesContext ShapesContext::MakeChildContext(const std::string &scope) const {
   child.dimension_scope_ = dimension_scope_;
   if (dimension_names_ && !scope.empty()) {
     const auto &owner = constraint_owner_;
-    child.dimension_scope_ +=
+    child.dimension_scope_.second +=
         std::to_string(owner.size()) + ":" + owner + std::to_string(scope.size()) + ":" + scope;
   }
   child.struct_types_model_ = struct_types_model_;

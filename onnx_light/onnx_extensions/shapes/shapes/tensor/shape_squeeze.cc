@@ -48,10 +48,13 @@ void ComputeShapeSqueeze(ShapesContext &ctx, const NodeProto &node) {
     return;
   }
   const SymTensor &data = ctx.Get(data_name);
-  if (node.input_size() >= 2 && type_only(node.input(1))) {
+  const auto set_unranked = [&]() {
     TypeProto type;
     type.mutable_tensor_type()->set_elem_type(core::symbolic::TensorTypeToDataType(data.Dtype()));
     ctx.SetType(node.output(0), type);
+  };
+  if (node.input_size() >= 2 && !node.input(1).empty() && type_only(node.input(1))) {
+    set_unranked();
     return;
   }
   const SymShape &input_shape = data.Shape();
@@ -113,7 +116,8 @@ void ComputeShapeSqueeze(ShapesContext &ctx, const NodeProto &node) {
       out_shape.PushBack(SymDim("Squeeze_dim" + std::to_string(i)));
     }
   } else {
-    out_shape.PushBack(SymDim("Squeeze_dim0"));
+    set_unranked();
+    return;
   }
 
   SymTensor out_tensor(nullptr, data.Dtype(), std::move(out_shape));

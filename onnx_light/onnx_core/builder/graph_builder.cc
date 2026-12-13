@@ -571,7 +571,10 @@ GraphBuilder::GraphBuilder(const ModelProto &model, SchemaLookupFn schema_lookup
   rewritings_ = utils::CopyWithSharedTensorStorage(model.rewritings());
 }
 
-GraphBuilder::~GraphBuilder() = default;
+GraphBuilder::~GraphBuilder() {
+  for (const auto &child : local_functions_)
+    child->parent_ = nullptr;
+}
 
 bool GraphBuilder::SupportsStandaloneInitializers() const noexcept {
   const auto &model = ModelBuilder().model_template_;
@@ -608,10 +611,14 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) noexcept {
   rewritings_ = std::move(other.rewritings_);
   graph_template_ = std::move(other.graph_template_);
   function_template_ = std::move(other.function_template_);
+  for (const auto &child : local_functions_)
+    child->parent_ = nullptr;
   local_functions_ = std::move(other.local_functions_);
   subgraphs_ = std::move(other.subgraphs_);
   names_ = std::move(other.names_);
   inherited_names_ = std::move(other.inherited_names_);
+  generation_reserved_names_ = std::move(other.generation_reserved_names_);
+  name_prefixes_ = std::move(other.name_prefixes_);
   opsets_ = std::move(other.opsets_);
   device_ = other.device_;
   auto_counter_ = other.auto_counter_;
@@ -713,13 +720,41 @@ const std::string &GraphBuilder::ReserveName(const std::string &name) {
   return *inserted.first;
 }
 
-std::string GraphBuilder::UniqueName(const std::string &prefix) {
-  const std::string base = prefix.empty() ? std::string("n") : prefix;
+void GraphBuilder::ReserveNameForGeneration(const std::string &name) {
+  if (name.empty()) {
+    throw BuilderError("GraphBuilder: cannot reserve an empty name.");
+  }
+  generation_reserved_names_.insert(name);
+}
+
+void GraphBuilder::ReserveNamesForGeneration(const std::vector<std::string> &names) {
+  if (std::find(names.begin(), names.end(), std::string()) != names.end()) {
+    throw BuilderError("GraphBuilder: cannot reserve an empty name.");
+  }
+  generation_reserved_names_.insert(names.begin(), names.end());
+}
+
+void GraphBuilder::PushNamePrefix(const std::string &prefix) { name_prefixes_.push_back(prefix); }
+
+void GraphBuilder::PopNamePrefix() {
+  if (name_prefixes_.empty()) {
+    throw BuilderError("GraphBuilder: no name prefix to pop.");
+  }
+  name_prefixes_.pop_back();
+}
+
+std::string GraphBuilder::UniqueName(const std::string &prefix, bool reserve_only) {
+  std::string base;
+  for (const auto &scope : name_prefixes_) {
+    base += scope;
+    base += "__";
+  }
+  base += prefix.empty() ? "n" : prefix;
   std::string candidate;
   do {
     candidate = base + "_" + std::to_string(auto_counter_++);
-  } while (HasName(candidate));
-  names_.insert(candidate);
+  } while (HasName(candidate) || generation_reserved_names_.contains(candidate));
+  (reserve_only ? generation_reserved_names_ : names_).insert(candidate);
   return candidate;
 }
 
@@ -3440,6 +3475,7 @@ std::size_t GraphBuilder::InlineLocalFunctions(
         }
       }
       if (callers == 0) {
+        function->parent_ = nullptr;
         local_functions_.erase(local_functions_.begin() + static_cast<std::ptrdiff_t>(i));
         changed = true;
         break;
@@ -3941,29 +3977,6 @@ void GraphBuilder::RewriteCapturedReferences(
   }
 }
 
-GraphBuilder *
-GraphBuilder::FindNamedBuilder(const std::vector<std::unique_ptr<GraphBuilder>> &builders,
-                               const std::string &name) {
-  // Linear scan: local functions and subgraphs are few, so a vector keeps the
-  // declaration order without the overhead of a separate name -> index map.
-  for (const auto &builder : builders) {
-    if (builder->name() == name) {
-      return builder.get();
-    }
-  }
-  return nullptr;
-}
-
-GraphBuilder &
-GraphBuilder::NamedBuilderOrThrow(const std::vector<std::unique_ptr<GraphBuilder>> &builders,
-                                  const std::string &name, const char *kind) {
-  GraphBuilder *found = FindNamedBuilder(builders, name);
-  if (found == nullptr) {
-    throw BuilderError("GraphBuilder: no " + std::string(kind) + " named '" + name + "'.");
-  }
-  return *found;
-}
-
 GraphBuilder &GraphBuilder::MakeLocalFunction(const std::string &name, const std::string &domain) {
   return MakeLocalFunction(name, domain, opsets_);
 }
@@ -3974,7 +3987,7 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const std::string &name, const std
     throw BuilderError("GraphBuilder: a local function named '" + name + "' already exists.");
   }
   ReserveName(name);
-  auto child = std::make_unique<GraphBuilder>(name, schema_lookup_, opsets, local_registry_);
+  auto child = std::make_shared<GraphBuilder>(name, schema_lookup_, opsets, local_registry_);
   child->is_local_function_ = true;
   child->function_domain_ = domain;
   child->compute_.Shapes().SetStructTypes(Shapes().StructTypes());
@@ -3996,7 +4009,7 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const FunctionProto &function) {
 }
 
 GraphBuilder &GraphBuilder::ImportLocalFunction(const FunctionProto &function) {
-  auto child = std::make_unique<GraphBuilder>(function.name().value(), schema_lookup_, opsets_,
+  auto child = std::make_shared<GraphBuilder>(function.name().value(), schema_lookup_, opsets_,
                                               local_registry_);
   child->is_local_function_ = true;
   child->function_domain_ = function.domain().value();

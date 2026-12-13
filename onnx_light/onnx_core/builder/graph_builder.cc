@@ -604,6 +604,8 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) noexcept {
   subgraphs_ = std::move(other.subgraphs_);
   names_ = std::move(other.names_);
   inherited_names_ = std::move(other.inherited_names_);
+  generation_reserved_names_ = std::move(other.generation_reserved_names_);
+  name_prefixes_ = std::move(other.name_prefixes_);
   opsets_ = std::move(other.opsets_);
   device_ = other.device_;
   auto_counter_ = other.auto_counter_;
@@ -705,13 +707,41 @@ const std::string &GraphBuilder::ReserveName(const std::string &name) {
   return *inserted.first;
 }
 
-std::string GraphBuilder::UniqueName(const std::string &prefix) {
-  const std::string base = prefix.empty() ? std::string("n") : prefix;
+void GraphBuilder::ReserveNameForGeneration(const std::string &name) {
+  if (name.empty()) {
+    throw BuilderError("GraphBuilder: cannot reserve an empty name.");
+  }
+  generation_reserved_names_.insert(name);
+}
+
+void GraphBuilder::ReserveNamesForGeneration(const std::vector<std::string> &names) {
+  if (std::find(names.begin(), names.end(), std::string()) != names.end()) {
+    throw BuilderError("GraphBuilder: cannot reserve an empty name.");
+  }
+  generation_reserved_names_.insert(names.begin(), names.end());
+}
+
+void GraphBuilder::PushNamePrefix(const std::string &prefix) { name_prefixes_.push_back(prefix); }
+
+void GraphBuilder::PopNamePrefix() {
+  if (name_prefixes_.empty()) {
+    throw BuilderError("GraphBuilder: no name prefix to pop.");
+  }
+  name_prefixes_.pop_back();
+}
+
+std::string GraphBuilder::UniqueName(const std::string &prefix, bool reserve_only) {
+  std::string base;
+  for (const auto &scope : name_prefixes_) {
+    base += scope;
+    base += "__";
+  }
+  base += prefix.empty() ? "n" : prefix;
   std::string candidate;
   do {
     candidate = base + "_" + std::to_string(auto_counter_++);
-  } while (HasName(candidate));
-  names_.insert(candidate);
+  } while (HasName(candidate) || generation_reserved_names_.contains(candidate));
+  (reserve_only ? generation_reserved_names_ : names_).insert(candidate);
   return candidate;
 }
 

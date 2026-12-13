@@ -505,6 +505,48 @@ class TestGraphBuilder(ExtTestCase):
         self.assertTrue(builder.has_name(a))
         self.assertTrue(builder.has_name(b))
 
+    def test_reserve_names_for_generation(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("x", FLOAT, [2])
+        builder.reserve_name("value_0")
+        builder.reserve_names(["value_1", "value_2", "value_0", "x"])
+        self.assertFalse(builder.has_name("value_0"))
+        with self.assertRaisesRegex(ValueError, "unknown value 'value_0'"):
+            builder.make_node("Identity", ["value_0"])
+        with self.assertRaisesRegex(ValueError, "empty name"):
+            builder.reserve_name("")
+        with self.assertRaisesRegex(ValueError, "empty name"):
+            builder.reserve_names(["value_3", ""])
+
+        name = builder.unique_name("value", reserve_only=True)
+        self.assertEqual(name, "value_3")
+        self.assertFalse(builder.has_name(name))
+        self.assertEqual(builder.make_node("Identity", ["x"], ["value_0"]), ["value_0"])
+        self.assertEqual(builder.make_node("Identity", ["value_0"], [name]), [name])
+        self.assertTrue(builder.has_name(name))
+        self.assertEqual(builder.get_shape(name).shape.rank(), 1)
+        with self.assertRaisesRegex(ValueError, "already used"):
+            builder.make_node("Identity", ["x"], [name])
+
+    def test_nested_name_prefixes(self):
+        builder = GraphBuilder("g", opsets=18)
+        other = GraphBuilder("other")
+        builder.make_input("x", FLOAT, [2])
+        builder.reserve_name("outer__value_0")
+        builder.push_name_prefix("outer")
+        self.assertEqual(builder.unique_name("value"), "outer__value_1")
+        builder.push_name_prefix("inner")
+        self.assertEqual(builder.unique_name(""), "outer__inner__n_2")
+        (output,) = builder.make_node("Identity", ["x"])
+        self.assertEqual(output, "outer__inner__Identity_3")
+        self.assertEqual(other.unique_name("value"), "value_0")
+        builder.pop_name_prefix()
+        self.assertEqual(builder.unique_name("value"), "outer__value_4")
+        builder.pop_name_prefix()
+        with self.assertRaisesRegex(ValueError, "no name prefix"):
+            builder.pop_name_prefix()
+        self.assertEqual(builder.unique_name("value"), "value_5")
+
     def test_make_node_uses_explicit_opset_and_infers_shape(self):
         builder = GraphBuilder("g", opsets=28)
         builder.make_input("x", FLOAT, [2, 3])

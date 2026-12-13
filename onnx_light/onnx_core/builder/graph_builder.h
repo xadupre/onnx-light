@@ -308,8 +308,19 @@ public:
   /// when the name is empty or already used.
   const std::string &ReserveName(const std::string &name);
 
-  /// Returns a fresh, unused name starting with ``prefix`` and records it.
-  std::string UniqueName(const std::string &prefix = "n");
+  /// Excludes an exact name from generation without claiming it as a graph name.
+  /// Reserving the same name more than once is allowed; empty names are rejected.
+  void ReserveNameForGeneration(const std::string &name);
+  void ReserveNamesForGeneration(const std::vector<std::string> &names);
+
+  /// Adds a prefix to this builder's name generation scope.
+  void PushNamePrefix(const std::string &prefix);
+  /// Removes the innermost prefix. Throws :cpp:class:`BuilderError` if there is none.
+  void PopNamePrefix();
+
+  /// Returns a fresh name with the active prefixes joined by ``__``.
+  /// When ``reserve_only`` is true, the name can still be defined explicitly.
+  std::string UniqueName(const std::string &prefix = "n", bool reserve_only = false);
 
   // ── Initializers ─────────────────────────────────────────────────────
 
@@ -1103,6 +1114,8 @@ private:
   std::vector<std::unique_ptr<GraphBuilder>> subgraphs_;
   std::unordered_set<std::string> names_;
   std::unordered_set<std::string> inherited_names_;
+  std::unordered_set<std::string> generation_reserved_names_;
+  std::vector<std::string> name_prefixes_;
   // Explicit imports selected by the caller or read from an existing proto.
   std::unordered_map<std::string, int> opsets_;
   Device device_ = Device::kUndefined;

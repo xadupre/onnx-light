@@ -2178,8 +2178,18 @@ void AddOnnxPyBuilder(nb::module_ &m) {
            "Returns the recorded ``domain -> opset version`` mapping.")
       .def("has_name", &GraphBuilder::HasName, nb::arg("name"),
            "Returns True when ``name`` has already been handed out.")
-      .def("unique_name", &GraphBuilder::UniqueName, nb::arg("prefix") = "n",
-           "Returns and records a fresh, unused name starting with ``prefix``.")
+      .def("reserve_name", &GraphBuilder::ReserveNameForGeneration, nb::arg("name"),
+           "Excludes an exact name from generation without defining it.")
+      .def("reserve_names", &GraphBuilder::ReserveNamesForGeneration, nb::arg("names"),
+           "Excludes exact names from generation without defining them.")
+      .def("push_name_prefix", &GraphBuilder::PushNamePrefix, nb::arg("prefix"),
+           "Adds a prefix to the current name generation scope.")
+      .def("pop_name_prefix", &GraphBuilder::PopNamePrefix,
+           "Removes the innermost name prefix, or raises if the scope is empty.")
+      .def("unique_name", &GraphBuilder::UniqueName, nb::arg("prefix") = "n", nb::kw_only(),
+           nb::arg("reserve_only") = false,
+           "Returns and records a fresh name with the active prefixes joined by ``__``. "
+           "When ``reserve_only`` is True, the name can still be defined explicitly.")
       .def("make_initializer", &GraphBuilder::MakeInitializer, nb::arg("tensor"),
            "Copies ``tensor`` (which may carry external data) as an initializer and "
            "returns its name.")

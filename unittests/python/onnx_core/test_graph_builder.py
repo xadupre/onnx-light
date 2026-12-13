@@ -863,7 +863,10 @@ class TestGraphBuilder(ExtTestCase):
                         oh.make_tensor_value_info("axes", onnxl.TensorProto.INT64, [None])
                     )
                 graph = oh.make_graph(
-                    [oh.make_node(op, [value.name for value in inputs], ["y"])],
+                    [
+                        oh.make_node(op, [value.name for value in inputs], ["intermediate"]),
+                        oh.make_node("Relu", ["intermediate"], ["y"]),
+                    ],
                     "g",
                     inputs,
                     [oh.make_tensor_value_info("y", FLOAT, None)],
@@ -872,9 +875,74 @@ class TestGraphBuilder(ExtTestCase):
                 context = ShapesContext()
                 context.compute_shape_model(model)
                 for result in (context, GraphBuilder(model).shapes):
-                    self.assertTrue(result.has_type("y"))
-                    self.assertEqual(result.get_type("y").tensor_type.elem_type, FLOAT)
-                    self.assertFalse(result.has_rank("y"))
+                    for name in ("intermediate", "y"):
+                        self.assertTrue(result.has_type(name), name)
+                        self.assertEqual(result.get_type(name).tensor_type.elem_type, FLOAT)
+                        self.assertFalse(result.has_rank(name), name)
+
+    def test_if_merges_ranked_and_unranked_tensor_outputs(self):
+        unranked = oh.make_graph(
+            [oh.make_node("Identity", ["x"], ["captured"])],
+            "unranked",
+            [],
+            [oh.make_tensor_value_info("captured", FLOAT, None)],
+        )
+        for dtype in (FLOAT, onnxl.TensorProto.INT64):
+            with self.subTest(dtype=dtype):
+                scalar = oh.make_graph(
+                    [
+                        oh.make_node(
+                            "Constant", [], ["scalar"], value=oh.make_tensor("", dtype, [], [1])
+                        )
+                    ],
+                    "ranked",
+                    [],
+                    [oh.make_tensor_value_info("scalar", dtype, [])],
+                )
+                graph = oh.make_graph(
+                    [
+                        oh.make_node(
+                            "If", ["condition"], ["y"], then_branch=unranked, else_branch=scalar
+                        )
+                    ],
+                    "g",
+                    [
+                        oh.make_tensor_value_info("x", FLOAT, None),
+                        oh.make_tensor_value_info("condition", onnxl.TensorProto.BOOL, []),
+                    ],
+                    [oh.make_tensor_value_info("y", FLOAT, None)],
+                )
+                model = oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)])
+                context = ShapesContext()
+                if dtype != FLOAT:
+                    with self.assertRaisesRegex(ValueError, "matching tensor types"):
+                        context.compute_shape_model(model)
+                    continue
+                context.compute_shape_model(model)
+                self.assertEqual(context.get_type("y").tensor_type.elem_type, FLOAT)
+                self.assertFalse(context.has_rank("y"))
+
+    def test_model_defers_rank_dependent_inference_through_a_chain(self):
+        graph = oh.make_graph(
+            [
+                oh.make_node("ConcatFromSequence", ["seq"], ["joined"], axis=0),
+                oh.make_node("Transpose", ["joined"], ["transposed"]),
+                oh.make_node("Relu", ["transposed"], ["y"]),
+            ],
+            "g",
+            [
+                oh.make_value_info(
+                    "seq", oh.make_sequence_type_proto(oh.make_tensor_type_proto(FLOAT, None))
+                )
+            ],
+            [oh.make_tensor_value_info("y", FLOAT, None)],
+        )
+        context = ShapesContext()
+        context.compute_shape_model(oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)]))
+        self.assertEqual(context.get_type("joined").tensor_type.elem_type, FLOAT)
+        self.assertFalse(context.has_rank("transposed"))
+        self.assertEqual(context.get_type("y").tensor_type.elem_type, FLOAT)
+        self.assertFalse(context.has_rank("y"))
 
     def test_shape_context_type_replacement(self):
         context = ShapesContext()

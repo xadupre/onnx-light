@@ -16,6 +16,7 @@
 #include "onnx_proto/onnx_helper.h"
 
 #include "onnx_core/expressions/expressions.h"
+#include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/shapes/dispatch_table.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
@@ -1244,6 +1245,7 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph) {
   for (const auto &vi : graph.output()) {
     declared_outputs[vi.name()] = &vi;
   }
+  std::unordered_set<std::string> deferred_values;
   for (std::size_t i = 0; i < graph.node().size(); ++i) {
     const NodeProto &node = graph.node()[i];
     current_node_index_ = static_cast<int64_t>(i);
@@ -1252,6 +1254,44 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph) {
         if (!output.empty())
           AddValueInfoSymbols(*declared_outputs.at(output), graph_annotation_symbols_);
       continue;
+    }
+    // Defer registered tensor inference only when an input's rank or an upstream
+    // inference result is unavailable. Do not mask missing inputs or custom errors.
+    if (!ShapeInputsAvailable(*this, node) && DispatchTable().count(ShapeDispatchKey(node)) != 0 &&
+        GetLocalFunction(LocalFunctionKey(node.domain(), node.op_type(), node.overload())) ==
+            nullptr &&
+        GetCustomShapeInferenceFunction(node.domain(), node.op_type()) == nullptr) {
+      bool defer = false;
+      bool plain_tensor_inputs = true;
+      for (const auto &name : core::graph::CollectNodeInputs(node)) {
+        if (name.empty())
+          continue;
+        const bool has_type = HasType(name);
+        if (HasEncodedValue(name) || HasSequence(name) ||
+            (has_type && !GetType(name).has_tensor_type()) ||
+            (!Has(name) && !has_type && deferred_values.count(name) == 0)) {
+          plain_tensor_inputs = false;
+          break;
+        }
+        if (!Has(name) &&
+            (!has_type || !AcceptsTypeOnlyTensorShapeInputs(node.domain(), node.op_type()))) {
+          defer = true;
+        }
+      }
+      if (plain_tensor_inputs && defer) {
+        CheckOutputsNotAvailable(node);
+        for (const auto &output : node.output()) {
+          if (output.empty())
+            continue;
+          const auto declared = declared_outputs.find(output);
+          if (declared == declared_outputs.end() || !declared->second->has_type() ||
+              !declared->second->type().has_tensor_type() ||
+              !SeedInputValueInfo(*declared->second, *this)) {
+            deferred_values.insert(output);
+          }
+        }
+        continue;
+      }
     }
     ComputeShapeNode(node, &graph_annotation_symbols_);
   }

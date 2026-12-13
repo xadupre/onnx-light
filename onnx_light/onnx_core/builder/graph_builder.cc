@@ -630,10 +630,12 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) {
   names_ = std::move(other.names_);
   inherited_names_ = std::move(other.inherited_names_);
   generation_reserved_names_ = std::move(other.generation_reserved_names_);
+  node_names_ = std::move(other.node_names_);
   name_prefixes_ = std::move(other.name_prefixes_);
   opsets_ = std::move(other.opsets_);
   device_ = other.device_;
   auto_counter_ = other.auto_counter_;
+  node_name_counter_ = other.node_name_counter_;
   for (const auto &child : local_functions_) {
     child->parent_ = this;
   }
@@ -768,6 +770,36 @@ std::string GraphBuilder::UniqueName(const std::string &prefix, bool reserve_onl
   } while (HasName(candidate) || generation_reserved_names_.contains(candidate));
   (reserve_only ? generation_reserved_names_ : names_).insert(candidate);
   return candidate;
+}
+
+bool GraphBuilder::HasNodeName(const std::string &name) const noexcept {
+  return node_names_.contains(name);
+}
+
+std::string GraphBuilder::UniqueNodeName(const std::string &prefix) {
+  const std::string base = prefix.empty() ? "node" : prefix;
+  std::string candidate;
+  do {
+    candidate = base + "_" + std::to_string(node_name_counter_++);
+  } while (HasNodeName(candidate));
+  return candidate;
+}
+
+void GraphBuilder::AddNodeName(const NodeProto &node) {
+  if (!node.name().empty())
+    node_names_.insert(node.name().value());
+}
+
+void GraphBuilder::RemoveNodeName(const NodeProto &node) {
+  if (!node.name().empty())
+    node_names_.erase(node.name().value());
+}
+
+void GraphBuilder::AssignNodeName(NodeProto &node) {
+  if (node.name().empty() || HasNodeName(node.name().value()))
+    node.set_name(
+        UniqueNodeName(node.name().empty() ? node.op_type().value() : node.name().value()));
+  AddNodeName(node);
 }
 
 // ── Initializers ───────────────────────────────────────────────────────
@@ -2012,9 +2044,10 @@ void GraphBuilder::ImportNode(const NodeProto &node) {
   MakeNodeImpl(node.op_type().value(), inputs, outputs,
                node.domain().empty() ? std::string() : node.domain().value(),
                node.name().empty() ? std::string() : node.name().value(), ImportAttributes(node),
-               node.overload().value(), /*preserve_empty_outputs=*/true);
+               node.overload().value(), /*importing=*/true);
   NodeProto &imported_node = nodes_.back();
-  imported_node.name_ = node.name_;
+  if (imported_node.name() == node.name())
+    imported_node.name_ = node.name_;
   imported_node.op_type_ = node.op_type_;
   imported_node.domain_ = node.domain_;
   imported_node.overload_ = node.overload_;
@@ -2327,7 +2360,7 @@ std::vector<std::string> GraphBuilder::MakeNode(
     const std::vector<std::string> &outputs, const std::string &domain, const std::string &name,
     const utils::RepeatedProtoField<AttributeProto> &attributes, const std::string &overload) {
   return MakeNodeImpl(op_type, inputs, outputs, domain, name, attributes, overload,
-                      /*preserve_empty_outputs=*/false);
+                      /*importing=*/false);
 }
 
 std::vector<std::string>
@@ -2335,7 +2368,7 @@ GraphBuilder::MakeNodeImpl(const std::string &op_type, const std::vector<std::st
                            const std::vector<std::string> &outputs, const std::string &domain,
                            const std::string &name,
                            const utils::RepeatedProtoField<AttributeProto> &attributes,
-                           const std::string &overload, bool preserve_empty_outputs) {
+                           const std::string &overload, bool importing) {
   const int opset = OpsetVersion(domain);
   if (opset <= 0) {
     throw BuilderError("GraphBuilder: node '" + op_type + "' has no explicit opset for domain '" +
@@ -2450,7 +2483,7 @@ GraphBuilder::MakeNodeImpl(const std::string &op_type, const std::vector<std::st
   for (std::size_t i = 0; i < num_outputs; ++i) {
     if (i < outputs.size() && !outputs[i].empty()) {
       resolved_outputs.push_back(ReserveName(outputs[i]));
-    } else if (preserve_empty_outputs && i < outputs.size()) {
+    } else if (importing && i < outputs.size()) {
       resolved_outputs.emplace_back();
     } else {
       resolved_outputs.push_back(UniqueName(op_type));
@@ -2465,7 +2498,9 @@ GraphBuilder::MakeNodeImpl(const std::string &op_type, const std::vector<std::st
   if (!domain.empty()) {
     node.set_domain(domain);
   }
-  if (!name.empty()) {
+  if ((name.empty() && !importing) || HasNodeName(name)) {
+    node.set_name(UniqueNodeName(name.empty() ? op_type : name));
+  } else if (!name.empty()) {
     node.set_name(name);
   }
   for (const std::string &input : inputs) {
@@ -2527,6 +2562,7 @@ GraphBuilder::MakeNodeImpl(const std::string &op_type, const std::vector<std::st
 
   NodeProto &stored = nodes_.add();
   stored = std::move(node);
+  AddNodeName(stored);
   SyncInferredSubgraphsFrom(nodes_.size() - 1, compute_.Shapes(), {});
 
   // Keep the semantic value / node tags ("shape_tag") and the in-place buffer
@@ -2686,6 +2722,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
     if (live[i]) {
       kept.push_back(std::move(nodes_[i]));
     } else {
+      RemoveNodeName(nodes_[i]);
       ++local_removed;
       if (removed_nodes != nullptr)
         removed_nodes->push_back(i);
@@ -2829,6 +2866,7 @@ std::size_t GraphBuilder::RemoveIdentityNodesImpl(
     if (IsForwardingIdentity(node) &&
         output_names.find(std::string(node.output(0))) == output_names.end()) {
       rename.emplace(std::string(node.output(0)), std::string(node.input(0)));
+      RemoveNodeName(node);
       ++local_removed;
       continue;
     }
@@ -2991,6 +3029,7 @@ std::size_t GraphBuilder::RemoveDuplicateNodesImpl(
           rename.emplace(std::move(out), survivor->outputs[static_cast<std::size_t>(i)]);
         }
       }
+      RemoveNodeName(node);
       ++local_removed;
       continue;
     }
@@ -3395,6 +3434,7 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
     const std::unordered_set<std::string> excluded_inherited_names(node.output().begin(),
                                                                    node.output().end());
     node.ref_attribute() = ImportAttributes(node, excluded_inherited_names);
+    AssignNodeName(node);
     out.push_back(std::move(node));
   }
 }
@@ -3431,6 +3471,7 @@ std::size_t GraphBuilder::InlineFunctionCalls(const std::vector<GraphBuilder *> 
           GraphBuilder *function = calls[next_call++].second;
           const auto original_subgraphs = ReferencedSubgraphs(nodes_[i]);
           AppendInlinedBody(*function, nodes_[i], kept);
+          RemoveNodeName(nodes_[i]);
           replaced_subgraphs.insert(original_subgraphs.begin(), original_subgraphs.end());
           expanded_functions.insert(
               MakeFunctionIdentifier(function->function_domain_, function->name(),
@@ -3839,6 +3880,7 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
       const_tensors[output] = &inserted.first->second;
       folded_order.push_back(output);
     }
+    RemoveNodeName(node);
     ++local_removed;
   }
 

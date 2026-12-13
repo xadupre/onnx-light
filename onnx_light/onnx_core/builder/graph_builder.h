@@ -328,6 +328,13 @@ public:
   /// When ``reserve_only`` is true, the name can still be defined explicitly.
   std::string UniqueName(const std::string &prefix = "n", bool reserve_only = false);
 
+  /// Returns whether a node in this builder has ``name``.
+  bool HasNodeName(const std::string &name) const noexcept;
+
+  /// Returns a fresh node name for explicit use by MakeNode.
+  /// Node names are scoped to this builder and separate from value names.
+  std::string UniqueNodeName(const std::string &prefix = "node");
+
   /// Returns and reserves a fresh symbolic dimension name starting with ``prefix``.
   /// The dimension namespace is separate from value names and shared with subgraphs.
   std::string UniqueDimensionName(const std::string &prefix = "dim") {
@@ -450,7 +457,7 @@ public:
   /// @param outputs    Output value names; empty entries (or a shorter list
   ///                   than the operator produces) are auto-generated.
   /// @param domain     Operator domain (empty for the default ONNX domain).
-  /// @param name       Optional node name.
+  /// @param name       Preferred node name, uniquified if omitted or already in use.
   /// @param attributes Node attributes.
   /// @param overload   Model-local function overload.
   /// @return The (possibly generated) output names of the node.
@@ -931,7 +938,11 @@ private:
                                         const std::vector<std::string> &outputs,
                                         const std::string &domain, const std::string &name,
                                         const utils::RepeatedProtoField<AttributeProto> &attributes,
-                                        const std::string &overload, bool preserve_empty_outputs);
+                                        const std::string &overload, bool importing);
+
+  void AddNodeName(const NodeProto &node);
+  void RemoveNodeName(const NodeProto &node);
+  void AssignNodeName(NodeProto &node);
 
   // Returns ``true`` when a shape function is registered for ``node``.
   bool ShapeFunctionAvailable(const NodeProto &node) const;
@@ -1143,11 +1154,13 @@ private:
   std::unordered_set<std::string> names_;
   std::unordered_set<std::string> inherited_names_;
   std::unordered_set<std::string> generation_reserved_names_;
+  std::unordered_set<std::string> node_names_;
   std::vector<std::string> name_prefixes_;
   // Explicit imports selected by the caller or read from an existing proto.
   std::unordered_map<std::string, int> opsets_;
   Device device_ = Device::kUndefined;
   std::uint64_t auto_counter_ = 0;
+  std::uint64_t node_name_counter_ = 0;
   bool ancestor_refresh_suppressed_ = false;
 };
 

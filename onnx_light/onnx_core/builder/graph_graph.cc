@@ -2466,7 +2466,6 @@ RewritingProto GraphGraph::OptimizeImpl(
       for (const auto &name : graph_path) {
         rewriting.add_graph_path(name);
       }
-      rewriting.ref_added_nodes() = utils::CopyWithSharedTensorStorage(replacement_nodes);
       rewriting.ref_matched_nodes().reserve(match.nodes.size());
       std::unordered_set<const NodeProto *> persisted_nodes;
       for (const NodeProto *node : match.nodes) {
@@ -2496,6 +2495,7 @@ RewritingProto GraphGraph::OptimizeImpl(
       utils::RepeatedProtoField<NodeProto> rebuilt;
       std::unordered_set<std::string> affected_values;
       for (const NodeProto *node : removed) {
+        builder_.RemoveNodeName(*node);
         builder_.compute_.Shapes().RemoveNodeConstraints(*node);
         for (const auto &output : node->output()) {
           if (!output.empty()) {
@@ -2505,7 +2505,11 @@ RewritingProto GraphGraph::OptimizeImpl(
         }
       }
       std::size_t replacement_nodes = 0;
-      for (const PendingReplacement &replacement : replacements) {
+      for (PendingReplacement &replacement : replacements) {
+        for (auto &node : replacement.nodes)
+          builder_.AssignNodeName(node);
+        replacement.rewriting.ref_added_nodes() =
+            utils::CopyWithSharedTensorStorage(replacement.nodes);
         replacement_nodes += replacement.nodes.size();
       }
       rebuilt.reserve(builder_.nodes_.size() - removed.size() + replacement_nodes);
@@ -3191,6 +3195,7 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
   old_indices.reserve(final_node_count);
   std::unordered_set<std::string> affected_values;
   for (const NodeProto *node : removed) {
+    RemoveNodeName(*node);
     compute_.Shapes().RemoveNodeConstraints(*node);
     for (const auto &output : node->output()) {
       if (!output.empty()) {
@@ -3246,6 +3251,9 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
     if (nodes_by_position[position] != nullptr) {
       rebuilt.push_back(utils::CopyWithSharedTensorStorage(*nodes_by_position[position]));
       NodeProto &node = rebuilt.back();
+      // Replaying older plans or a model diff must preserve optional absent names.
+      if (!node.name().empty())
+        AssignNodeName(node);
       if (NodeCarriesSubgraph(node)) {
         std::unordered_set<std::string> excluded(node.output().begin(), node.output().end());
         excluded.insert(retired_outputs.begin(), retired_outputs.end());

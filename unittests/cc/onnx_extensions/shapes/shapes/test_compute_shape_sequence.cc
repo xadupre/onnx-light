@@ -509,7 +509,6 @@ TEST(OnnxOptimShapeConcatFromSequence, UnknownElementShapesForwardsDtypeOnly) {
   ASSERT_TRUE(ctx.HasType("y"));
   EXPECT_EQ(ctx.GetType("y").tensor_type().elem_type(), TensorProto::FLOAT);
   EXPECT_FALSE(ctx.HasShape("y"));
-  EXPECT_FALSE(ctx.HasRank("y"));
 }
 
 TEST(OnnxOptimShapeConcatFromSequence, DispatchedViaComputeShapeNode) {

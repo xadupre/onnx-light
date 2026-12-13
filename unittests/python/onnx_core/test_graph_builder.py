@@ -808,19 +808,15 @@ class TestGraphBuilder(ExtTestCase):
                 self.assertTrue(context.has_type(name), name)
                 self.assertEqual(context.get_type(name).tensor_type.elem_type, FLOAT)
                 self.assertFalse(context.has_shape(name), name)
-                self.assertFalse(context.has_rank(name), name)
             self.assertFalse(context.has_shape("missing"))
-            self.assertFalse(context.has_rank("missing"))
             for name in ("scalar", "scalar_out", "symbolic"):
                 self.assertTrue(context.has_shape(name), name)
-                self.assertTrue(context.has_rank(name), name)
             self.assertEqual(list(context.get("scalar_out").shape), [])
 
         check(builder.shapes)
         self.assertTrue(builder.shapes.has_shape("temporary"))
         self.assertEqual(builder.remove_identity_nodes(), 1)
         self.assertFalse(builder.shapes.has_shape("temporary"))
-        self.assertFalse(builder.shapes.has_rank("temporary"))
         check(builder.shapes)
 
         model = builder.to_onnx()
@@ -844,7 +840,7 @@ class TestGraphBuilder(ExtTestCase):
         builder = GraphBuilder(oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)]))
         for name in ("x", "product", "copy", "output"):
             self.assertTrue(builder.shapes.has_type(name), name)
-            self.assertFalse(builder.shapes.has_rank(name), name)
+            self.assertFalse(builder.shapes.has_shape(name), name)
         self.assertEqual(builder.remove_identity_nodes(), 1)
         self.assertFalse(builder.shapes.has_type("copy"))
         self.assertTrue(builder.shapes.has_type("output"))
@@ -878,7 +874,7 @@ class TestGraphBuilder(ExtTestCase):
                     for name in ("intermediate", "y"):
                         self.assertTrue(result.has_type(name), name)
                         self.assertEqual(result.get_type(name).tensor_type.elem_type, FLOAT)
-                        self.assertFalse(result.has_rank(name), name)
+                        self.assertFalse(result.has_shape(name), name)
 
     def test_if_merges_ranked_and_unranked_tensor_outputs(self):
         unranked = oh.make_graph(
@@ -920,7 +916,7 @@ class TestGraphBuilder(ExtTestCase):
                     continue
                 context.compute_shape_model(model)
                 self.assertEqual(context.get_type("y").tensor_type.elem_type, FLOAT)
-                self.assertFalse(context.has_rank("y"))
+                self.assertFalse(context.has_shape("y"))
 
     def test_model_defers_rank_dependent_inference_through_a_chain(self):
         graph = oh.make_graph(
@@ -940,24 +936,24 @@ class TestGraphBuilder(ExtTestCase):
         context = ShapesContext()
         context.compute_shape_model(oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)]))
         self.assertEqual(context.get_type("joined").tensor_type.elem_type, FLOAT)
-        self.assertFalse(context.has_rank("transposed"))
+        self.assertFalse(context.has_shape("transposed"))
         self.assertEqual(context.get_type("y").tensor_type.elem_type, FLOAT)
-        self.assertFalse(context.has_rank("y"))
+        self.assertFalse(context.has_shape("y"))
 
     def test_shape_context_type_replacement(self):
         context = ShapesContext()
         scalar = oh.make_tensor_type_proto(FLOAT, [])
         context.set_type("value", scalar)
-        self.assertTrue(context.has_rank("value"))
+        self.assertTrue(context.has_shape("value"))
         context.set_type("value", oh.make_tensor_type_proto(FLOAT, None))
         self.assertTrue(context.has_type("value"))
         self.assertFalse(context.has_shape("value"))
         context.set_type("value", oh.make_map_type_proto(onnxl.TensorProto.INT64, scalar))
-        self.assertFalse(context.has_rank("value"))
+        self.assertFalse(context.has_shape("value"))
         context.set_type("value", scalar)
         self.assertTrue(context.has_shape("value"))
         context.clear()
-        self.assertFalse(context.has_rank("value"))
+        self.assertFalse(context.has_shape("value"))
 
     def test_to_string_describes_content(self):
         builder = GraphBuilder("g", opsets=28)

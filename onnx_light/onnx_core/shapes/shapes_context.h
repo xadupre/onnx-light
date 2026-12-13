@@ -37,10 +37,6 @@
  * node's outputs.
  */
 
-namespace ONNX_LIGHT_NAMESPACE::core::builder {
-class OperatorRegistry;
-}
-
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
 
 /// Returns whether a type contains a structured branch, including nested containers.
@@ -280,7 +276,8 @@ struct PairStringHash {
 class ShapesContext {
 public:
   using CustomComputeShapeFn = std::function<void(ShapesContext &, const NodeProto &)>;
-  using CustomShapeInferenceMap = std::unordered_map<std::string, CustomComputeShapeFn>;
+  using CustomShapeInferenceMap =
+      std::unordered_map<std::pair<std::string, std::string>, CustomComputeShapeFn, PairStringHash>;
 
   ShapesContext() = default;
   ShapesContext(const ShapesContext &) = delete;
@@ -949,8 +946,6 @@ private:
   void RecordDimensionNames(const SymTensor &tensor);
   void RecordDimensionNames(const SymSequence &sequence);
 
-  friend class ::ONNX_LIGHT_NAMESPACE::core::builder::OperatorRegistry;
-  static std::string CustomShapeInferenceKey(const std::string &domain, const std::string &op_type);
   static std::string ConstraintOwner(const NodeProto &node);
   bool RecordConstraint(const std::string &owner, const Constraint &constraint, bool less_equal);
   void ClearConstraints() noexcept;

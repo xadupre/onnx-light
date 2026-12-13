@@ -1115,8 +1115,8 @@ void AddOnnxPyShapeInference(nb::module_ &m) {
           "custom_shape_inference_keys",
           [](const onnx_shapes::ShapesContext &c) -> nb::list {
             nb::list out;
-            for (const auto &kv : c.CustomShapeInferenceFunctions())
-              out.append(kv.first);
+            for (const auto &[identity, fn] : c.CustomShapeInferenceFunctions())
+              out.append(identity.first + ":" + identity.second);
             return out;
           },
           "Returns registered custom callback keys as ``\"<domain>:<op_type>\"``.")

@@ -473,14 +473,14 @@ void OperatorRegistry::RegisterShapeInference(const std::string &domain, const s
                                               ShapesContext::CustomComputeShapeFn fn) {
   if (op_type.empty() || !fn)
     throw BuilderError("OperatorRegistry: shape inference requires an operator and a callback.");
-  shape_inference_[ShapesContext::CustomShapeInferenceKey(domain, op_type)] = std::move(fn);
+  shape_inference_[{NormaliseDomain(domain), op_type}] = std::move(fn);
 }
 
 void OperatorRegistry::ConfigureShapes(ShapesContext &shapes) const {
   for (const auto &schema : schemas_)
     shapes.SetOperatorSchemaVersion(schema.domain(), schema.name(), schema.since_version());
-  for (const auto &[key, fn] : shape_inference_)
-    shapes.custom_shape_inference_.insert_or_assign(key, fn);
+  for (const auto &[identity, fn] : shape_inference_)
+    shapes.SetCustomShapeInferenceFunction(identity.first, identity.second, fn);
 }
 
 OperatorRegistry GraphBuilder::LocalRegistry() const {

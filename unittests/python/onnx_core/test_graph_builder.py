@@ -1652,8 +1652,9 @@ class TestGraphBuilder(ExtTestCase):
     def test_inline_local_functions_uniquifies_repeated_body_node_names(self):
         builder = GraphBuilder("g", opsets={"": 18, "custom": 1})
         function = builder.make_local_function("F", domain="custom")
-        x = function.inp("x", FLOAT, [2])
-        function.out(function.op.Relu(x, name="relu"))
+        function.make_input("x", FLOAT, [2])
+        (output,) = function.make_node("Relu", ["x"], name="relu")
+        function.make_output(output)
 
         x = builder.inp("x", FLOAT, [2])
         first = builder.op.F(x, domain="custom", name="first")

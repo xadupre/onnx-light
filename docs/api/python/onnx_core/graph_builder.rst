@@ -8,6 +8,25 @@ Required shape constant folding in such builds raises an error identifying the
 missing operator kernel; importing the builder does not suppress extension
 loading failures when the extension is present.
 
+Use ``reserve_name(name)`` or ``reserve_names(names)`` to exclude exact names
+from ``unique_name()`` without defining graph values. For example, reserve
+names from a source graph before generating temporary names during conversion.
+Reservations are idempotent and do not prevent explicit definitions.
+``unique_name(prefix, reserve_only=True)`` also leaves the generated name
+available for an explicit input, initializer, or node output. By default,
+``unique_name()`` marks the name as used immediately.
+
+``push_name_prefix(prefix)`` and ``pop_name_prefix()`` scope generated names
+on the current builder. Nested prefixes join with ``__`` and also apply to
+automatically named node outputs. Explicit names are unchanged. Use
+``try``/``finally`` to restore each scope::
+
+    builder.push_name_prefix("encoder")
+    try:
+        temporary = builder.unique_name("hidden", reserve_only=True)
+    finally:
+        builder.pop_name_prefix()
+
 ``GraphBuilder.to_onnx()`` returns a ``ModelProto`` by default. To export another
 proto type, use the ``ProtoKind`` enum instead of a string::
 

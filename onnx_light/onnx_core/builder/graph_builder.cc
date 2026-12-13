@@ -850,6 +850,7 @@ bool GraphBuilder::SyncInferredValuesFrom(const ShapesContext &source,
 
   // The enclosing inference already computed these branches in its own dimension scope.
   // Keep its retained contexts rather than inferring the same descendants again locally.
+  std::unordered_set<std::string> synchronized;
   if (!source.SubgraphContexts().empty()) {
     auto nested_captures = changed_captures;
     nested_captures.insert(changed_values.begin(), changed_values.end());
@@ -861,6 +862,12 @@ bool GraphBuilder::SyncInferredValuesFrom(const ShapesContext &source,
         continue;
       }
       previous_index = index;
+      for (const auto &attribute : nodes_[static_cast<std::size_t>(index)].attribute()) {
+        if (IsGraphReference(nodes_[static_cast<std::size_t>(index)], attribute) &&
+            attribute.has_s() && source.HasSubgraphContext(index, GraphAttributeName(attribute))) {
+          synchronized.insert(attribute.s().value());
+        }
+      }
       if (SyncInferredSubgraphsFrom(static_cast<std::size_t>(index), source, nested_captures)) {
         for (const auto &output : nodes_[static_cast<std::size_t>(index)].output()) {
           if (!output.empty()) {
@@ -868,6 +875,26 @@ bool GraphBuilder::SyncInferredValuesFrom(const ShapesContext &source,
           }
         }
       }
+    }
+  }
+  auto descendant_captures = changed_captures;
+  descendant_captures.insert(changed_values.begin(), changed_values.end());
+  for (const auto &child : subgraphs_) {
+    if (synchronized.contains(child->name())) {
+      continue;
+    }
+    std::unordered_set<std::string> changed;
+    for (const auto &name : descendant_captures) {
+      if (child->inherited_names_.contains(name)) {
+        child->compute_.Shapes().Remove(name);
+        child->SeedInheritedValue(name);
+        changed.insert(name);
+      }
+    }
+    if (!changed.empty()) {
+      child->RefreshInputDependents(std::move(changed));
+      child->compute_.ClearMemoryProfiles();
+      child->InvalidateRewritings();
     }
   }
   if (!changed_values.empty()) {
@@ -1148,7 +1175,9 @@ bool GraphBuilder::RefreshDependentNodes(
     }
     SeedDeclaredOutputs(compute_.Shapes(), stored, declarations);
     for (const auto &output : outputs_) {
-      if (affected_values.count(output.name().value()) != 0) {
+      if (affected_values.count(output.name().value()) != 0 &&
+          (!compute_.Shapes().HasType(output.name().value()) ||
+           compute_.Shapes().Has(output.name().value()))) {
         SeedDeclaredValueInfo(compute_.Shapes(), output);
       }
     }
@@ -1178,6 +1207,10 @@ void GraphBuilder::RefreshInferredOutputTypes(
       if (SymTensorToValueInfo(Shapes().Get(name), inferred)) {
         *output.mutable_type() = inferred.type();
       }
+    } else if (changed_values.contains(name) && output.has_type() &&
+               output.type().has_tensor_type() && Shapes().HasType(name) &&
+               Shapes().GetType(name).has_tensor_type()) {
+      *output.mutable_type() = Shapes().GetType(name);
     }
   }
 }

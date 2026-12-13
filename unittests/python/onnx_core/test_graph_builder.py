@@ -1046,6 +1046,10 @@ class TestGraphBuilder(ExtTestCase):
             branch = builder.make_subgraph(name)
             branch.make_node("Identity", ["x"], [f"{name}_copy"])
             branch.make_output(f"{name}_copy")
+            if name == "then":
+                nested = branch.make_subgraph("nested")
+                nested.make_node("Identity", ["x"], ["nested_capture"])
+                nested.make_node("Identity", ["then_copy"], ["nested_local"])
         builder.make_node(
             "If",
             ["condition"],
@@ -1060,6 +1064,8 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(list(builder.get_shape("z").shape), [3, 2])
         self.assertEqual(list(branch.get_shape("else_copy").shape), [3, 2])
         self.assertEqual(list(detached.get_shape("captured").shape), [3, 2])
+        self.assertEqual(list(nested.get_shape("nested_capture").shape), [3, 2])
+        self.assertEqual(list(nested.get_shape("nested_local").shape), [3, 2])
 
     def test_update_input_adds_rank_to_type_only_annotation(self):
         builder = GraphBuilder("g", opsets=18)
@@ -1070,6 +1076,29 @@ class TestGraphBuilder(ExtTestCase):
         builder.update_input(oh.make_tensor_value_info("x", FLOAT, []))
         self.assertTrue(builder.has_shape("y"))
         self.assertEqual(list(builder.get_shape("y").shape), [])
+
+    def test_update_input_removes_output_rank(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("x", FLOAT, [2])
+        builder.op.Identity("x", outputs="y")
+        builder.make_output(oh.make_tensor_value_info("y", FLOAT, [2]))
+        builder.op.Identity("y", outputs="z")
+
+        builder.update_input(oh.make_tensor_value_info("x", onnxl.TensorProto.DOUBLE, None))
+        for name in ("y", "z"):
+            self.assertFalse(builder.shapes.has_shape(name))
+            self.assertEqual(
+                builder.shapes.get_type(name).tensor_type.elem_type, onnxl.TensorProto.DOUBLE
+            )
+        output = builder.to_graph().output[0].type.tensor_type
+        self.assertEqual(output.elem_type, onnxl.TensorProto.DOUBLE)
+        self.assertFalse(output.has_shape())
+        builder.update_input(oh.make_tensor_value_info("x", FLOAT, [4]))
+        for name in ("y", "z"):
+            self.assertEqual(list(builder.get_shape(name).shape), [4])
+        output = builder.to_graph().output[0].type.tensor_type
+        self.assertEqual(output.elem_type, FLOAT)
+        self.assertEqual(output.shape.dim[0].dim_value, 4)
 
     def test_update_input_rejects_non_inputs_and_incompatible_defaults(self):
         builder = GraphBuilder("g", opsets=18)

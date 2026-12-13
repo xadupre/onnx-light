@@ -506,10 +506,9 @@ TEST(OnnxOptimShapeConcatFromSequence, UnknownElementShapesForwardsDtypeOnly) {
 
   onnx_shapes::shapes::sequence::ComputeShapeConcatFromSequence(ctx, node);
 
-  ASSERT_TRUE(ctx.Has("y"));
-  const core::symbolic::SymTensor &out = ctx.Get("y");
-  EXPECT_EQ(out.Dtype(), core::symbolic::TensorType::kFloat);
-  EXPECT_EQ(out.Shape().Rank(), 0u);
+  ASSERT_TRUE(ctx.HasType("y"));
+  EXPECT_EQ(ctx.GetType("y").tensor_type().elem_type(), TensorProto::FLOAT);
+  EXPECT_FALSE(ctx.HasShape("y"));
 }
 
 TEST(OnnxOptimShapeConcatFromSequence, DispatchedViaComputeShapeNode) {

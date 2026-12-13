@@ -57,7 +57,9 @@ void ComputeShapeConcatFromSequence(ShapesContext &ctx, const NodeProto &node) {
 
   // Without per-element shapes we can only forward the element dtype.
   if (!seq.HasElemShapes() || seq.ElemShapes().empty()) {
-    ctx.Set(node.output(0), SymTensor(nullptr, elem_dtype, SymShape{}));
+    TypeProto type;
+    type.mutable_tensor_type()->set_elem_type(core::symbolic::TensorTypeToDataType(elem_dtype));
+    ctx.SetType(node.output(0), type);
     return;
   }
 

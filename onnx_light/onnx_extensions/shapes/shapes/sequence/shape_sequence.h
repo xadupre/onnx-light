@@ -122,12 +122,11 @@ void ComputeShapeSequenceConstruct(ShapesContext &ctx, const NodeProto &node);
  *
  * When the per-element shapes of the input sequence are unknown
  * (:cpp:func:`SymSequence::HasElemShapes` is ``false``), only the
- * element dtype is recorded on the output and the shape is left
- * empty.
+ * element dtype is recorded in a :cpp:class:`TypeProto` without a shape.
  *
  * @param ctx   In/out context. Must already contain an
  *              :cpp:class:`SymSequence` entry for ``node.input(0)``;
- *              on return it also contains an :cpp:class:`SymTensor`
+ *              on return it also contains a tensor shape or a type-only
  *              entry for ``node.output(0)``.
  * @param node  The ``ConcatFromSequence`` ``NodeProto`` whose output
  *              should be described.

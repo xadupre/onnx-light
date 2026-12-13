@@ -234,11 +234,8 @@ void AddSymbolicConstraintWithLeafDerivation(ShapesContext &ctx, const std::stri
   ctx.AddConstraint(name1, name2);
 }
 
-// Returns ``true`` when ``vi`` carries a tensor type with a non-empty
-// ``shape`` field. ValueInfo entries that only declare an element type
-// (no shape annotation at all) produce a rank-0 ``SymTensor`` which
-// would conflict with every non-scalar inferred shape, so they must be
-// skipped when building the anchor set.
+// Returns ``true`` when ``vi`` carries a tensor type with a shape field,
+// including an empty shape for a scalar.
 bool ValueInfoHasTensorShape(const ValueInfoProto &vi) {
   if (!vi.has_type() || !vi.type().has_tensor_type()) {
     return false;
@@ -252,7 +249,7 @@ bool SeedInputValueInfo(const ValueInfoProto &vi, ShapesContext &ctx) {
     return false;
   }
   if (vi.has_type() && vi.type().value_case() != TypeProto::VALUE_NOT_SET &&
-      !vi.type().has_tensor_type()) {
+      !ValueInfoHasTensorShape(vi)) {
     ctx.SetType(name, vi.type());
     return true;
   }

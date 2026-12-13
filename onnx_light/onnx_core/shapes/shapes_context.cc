@@ -269,6 +269,28 @@ void ShapesContext::SetTensorWithType(const std::string &name, SymTensor &&tenso
   tensors_[name] = std::move(tensor);
 }
 
+bool ShapesContext::HasShape(const std::string &name) const {
+  if (!Has(name)) {
+    return false;
+  }
+  const auto it = types_.find(name);
+  if (it == types_.end()) {
+    return true;
+  }
+  const TypeProto *type = &it->second;
+  while (type->has_optional_type()) {
+    type = &type->ref_optional_type().ref_elem_type();
+  }
+  // A map's tensor descriptor carries its element dtype, not the shape of a tensor.
+  if (!type->has_map_type()) {
+    return true;
+  }
+  const auto encoded = encoded_values_.find(name);
+  return encoded != encoded_values_.end() && encoded->second.has_logical_type() &&
+         encoded->second.ref_logical_type().has_tensor_type() &&
+         encoded->second.ref_logical_type().ref_tensor_type().has_shape();
+}
+
 void ShapesContext::SetSequenceWithType(const std::string &name, SymSequence &&sequence,
                                         const TypeProto &type) {
   const TypeProto *descriptor_type = &type;

@@ -97,6 +97,11 @@ The compact helpers delegate to the explicit
 Those ``make_*`` methods are the complete low-level contract for generated code
 and advanced authoring.
 
+Use ``g.shapes.has_shape(name)`` or ``g.shapes.has_rank(name)`` to check whether
+a tensor's rank is known. Both return true for a scalar (rank zero) or a shape
+with symbolic or unknown dimensions, and false for a tensor whose type is
+known but whose rank is not.
+
 Borrow a NumPy initializer without copying
 -----------------------------------------
 

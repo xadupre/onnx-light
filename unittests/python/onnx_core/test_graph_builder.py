@@ -27,6 +27,7 @@ from onnx_light.ext_test_case import ExtTestCase, import_or_skip
 GraphBuilder = import_or_skip("onnx_light.onnx_core.graph_builder", "GraphBuilder")
 ProtoKind = import_or_skip("onnx_light.onnx_core.graph_builder", "ProtoKind")
 OperatorRegistry = import_or_skip("onnx_light.onnx_core.graph_builder", "OperatorRegistry")
+ShapesContext = import_or_skip("onnx_light.onnx_core.shape_inference", "ShapesContext")
 
 FLOAT = onnxl.TensorProto.FLOAT
 
@@ -744,6 +745,83 @@ class TestGraphBuilder(ExtTestCase):
         self.assertTrue(builder.has_name("x"))
         self.assertTrue(builder.has_shape("x"))
         builder.make_output("x")
+
+    def test_shape_context_queries(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input(oh.make_tensor_value_info("unranked", FLOAT, None))
+        builder.make_input(oh.make_tensor_value_info("symbolic", FLOAT, ["N", None]))
+        sequence = oh.make_sequence_type_proto(oh.make_tensor_type_proto(FLOAT, None))
+        builder.make_input(oh.make_value_info("sequence", sequence))
+        builder.make_initializer(oh.make_tensor("scalar", FLOAT, [], [1.0]))
+        builder.make_node("Identity", ["unranked"], ["unranked_out"])
+        builder.make_node("ConcatFromSequence", ["sequence"], ["concat"], attributes={"axis": 0})
+        builder.make_node("Identity", ["scalar"], ["temporary"])
+        builder.make_node("Neg", ["temporary"], ["scalar_out"])
+        builder.make_output("unranked_out")
+        builder.make_output("concat")
+        builder.make_output("scalar_out")
+
+        def check(context):
+            for name in ("unranked", "unranked_out", "concat"):
+                self.assertTrue(context.has_type(name), name)
+                self.assertEqual(context.get_type(name).tensor_type.elem_type, FLOAT)
+                self.assertFalse(context.has_shape(name), name)
+                self.assertFalse(context.has_rank(name), name)
+            self.assertFalse(context.has_shape("missing"))
+            self.assertFalse(context.has_rank("missing"))
+            for name in ("scalar", "scalar_out", "symbolic"):
+                self.assertTrue(context.has_shape(name), name)
+                self.assertTrue(context.has_rank(name), name)
+            self.assertEqual(list(context.get("scalar_out").shape), [])
+
+        check(builder.shapes)
+        self.assertTrue(builder.shapes.has_shape("temporary"))
+        self.assertEqual(builder.remove_identity_nodes(), 1)
+        self.assertFalse(builder.shapes.has_shape("temporary"))
+        self.assertFalse(builder.shapes.has_rank("temporary"))
+        check(builder.shapes)
+
+        model = builder.to_onnx()
+        check(GraphBuilder(model).shapes)
+        context = ShapesContext()
+        context.compute_shape_model(model)
+        check(context)
+
+    def test_import_preserves_unranked_tensor_annotations(self):
+        graph = oh.make_graph(
+            [
+                oh.make_node("MatMul", ["x", "x"], ["product"]),
+                oh.make_node("Identity", ["product"], ["copy"]),
+                oh.make_node("MatMul", ["copy", "copy"], ["output"]),
+            ],
+            "unranked",
+            [oh.make_tensor_value_info("x", FLOAT, None)],
+            [oh.make_tensor_value_info("output", FLOAT, None)],
+            value_info=[oh.make_tensor_value_info("product", FLOAT, None)],
+        )
+        builder = GraphBuilder(oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)]))
+        for name in ("x", "product", "copy", "output"):
+            self.assertTrue(builder.shapes.has_type(name), name)
+            self.assertFalse(builder.shapes.has_rank(name), name)
+        self.assertEqual(builder.remove_identity_nodes(), 1)
+        self.assertFalse(builder.shapes.has_type("copy"))
+        self.assertTrue(builder.shapes.has_type("output"))
+        self.assertFalse(builder.shapes.has_shape("output"))
+
+    def test_shape_context_type_replacement(self):
+        context = ShapesContext()
+        scalar = oh.make_tensor_type_proto(FLOAT, [])
+        context.set_type("value", scalar)
+        self.assertTrue(context.has_rank("value"))
+        context.set_type("value", oh.make_tensor_type_proto(FLOAT, None))
+        self.assertTrue(context.has_type("value"))
+        self.assertFalse(context.has_shape("value"))
+        context.set_type("value", oh.make_map_type_proto(onnxl.TensorProto.INT64, scalar))
+        self.assertFalse(context.has_rank("value"))
+        context.set_type("value", scalar)
+        self.assertTrue(context.has_shape("value"))
+        context.clear()
+        self.assertFalse(context.has_rank("value"))
 
     def test_to_string_describes_content(self):
         builder = GraphBuilder("g", opsets=28)

@@ -181,10 +181,12 @@ struct AttributeBinding {
 
 using AttributeBindings = std::unordered_map<std::string, AttributeBinding>;
 
-DeclaredTypes StructuredDeclarations(const utils::RepeatedProtoField<ValueInfoProto> &values) {
+DeclaredTypes
+UnrankedAndStructuredDeclarations(const utils::RepeatedProtoField<ValueInfoProto> &values) {
   DeclaredTypes declarations;
   for (const auto &value : values) {
-    if (value.has_type() && !value.type().has_tensor_type()) {
+    if (value.has_type() &&
+        (!value.type().has_tensor_type() || !value.type().tensor_type().has_shape())) {
       declarations.emplace(value.name().value(), &value.type());
     }
   }
@@ -196,6 +198,12 @@ void SeedDeclaredOutputs(ShapesContext &shapes, const NodeProto &node,
   for (const auto &name : node.output()) {
     const auto declared = declarations.find(name);
     if (declared == declarations.end()) {
+      continue;
+    }
+    if (declared->second->has_tensor_type()) {
+      if (!shapes.Has(name) && !shapes.HasType(name) && !shapes.HasSequence(name)) {
+        shapes.SetType(name, *declared->second);
+      }
       continue;
     }
     if (shapes.HasType(name)) {
@@ -247,7 +255,7 @@ void SeedDeclaredValueInfo(ShapesContext &shapes, const ValueInfoProto &value) {
   if (value.type().has_tensor_type() && value.type().tensor_type().has_shape() &&
       !shapes.Has(name) && SymTensorFromValueInfo(value, descriptor)) {
     shapes.Set(name, std::move(descriptor));
-  } else if (!value.type().has_tensor_type() && !shapes.HasType(name) && !shapes.Has(name)) {
+  } else if (!shapes.HasType(name) && !shapes.Has(name) && !shapes.HasSequence(name)) {
     shapes.SetType(name, value.type());
   }
 }
@@ -1005,7 +1013,7 @@ bool GraphBuilder::RefreshDependentNodes(
     std::unordered_set<std::string> &affected_values, bool propagate_to_parent) {
   bool affected = false;
   std::map<std::size_t, std::vector<std::string>> refreshed_references;
-  const auto declarations = StructuredDeclarations(value_infos_);
+  const auto declarations = UnrankedAndStructuredDeclarations(value_infos_);
   for (std::size_t index = 0; index < nodes_.size(); ++index) {
     const NodeProto &stored = nodes_[index];
     const bool directly_affected = is_affected(stored, affected_values);
@@ -1345,7 +1353,7 @@ void GraphBuilder::RebuildStructuredState(bool refresh_ancestors) {
       }
     }
   }
-  const auto declarations = StructuredDeclarations(value_infos_);
+  const auto declarations = UnrankedAndStructuredDeclarations(value_infos_);
   RefreshLocalFunctions();
   for (std::size_t i = 0; i < nodes_.size(); ++i) {
     NodeProto node = utils::CopyWithSharedTensorStorage(nodes_[i]);
@@ -1567,15 +1575,7 @@ const std::string &GraphBuilder::MakeInput(const ValueInfoProto &value_info) {
   // mutated, leaving the builder unchanged on error.
   const std::string &reserved = ReserveName(value_info.name().value());
   inputs_.push_back(value_info);
-  if (value_info.has_type() && !value_info.type().has_tensor_type()) {
-    compute_.Shapes().SetType(reserved, value_info.type());
-  }
-  SymTensor descriptor;
-  if (value_info.has_type() && value_info.type().has_tensor_type() &&
-      value_info.type().tensor_type().has_shape() &&
-      SymTensorFromValueInfo(value_info, descriptor)) {
-    SeedShape(reserved, std::move(descriptor));
-  }
+  SeedDeclaredValueInfo(compute_.Shapes(), value_info);
   SeedInputAnnotations(reserved);
   compute_.SeedValueTag(reserved, DeclaredValueTag(value_info), nodes_);
   RefreshAfterMutation();
@@ -1692,6 +1692,10 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
       value_info.type().tensor_type().has_shape() && !Shapes().Has(name) &&
       SymTensorFromValueInfo(output, descriptor)) {
     SeedShape(name, std::move(descriptor));
+    tensor_refined = true;
+  } else if (value_info.has_type() && value_info.type().has_tensor_type() && !Shapes().Has(name) &&
+             !Shapes().HasType(name) && !Shapes().HasSequence(name)) {
+    compute_.Shapes().SetType(name, output.type());
     tensor_refined = true;
   }
   outputs_.push_back(std::move(output));
@@ -1976,7 +1980,7 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
       ReserveName(name);
     }
   }
-  const auto declarations = StructuredDeclarations(value_infos_);
+  const auto declarations = UnrankedAndStructuredDeclarations(value_infos_);
   for (const auto &node : graph.node()) {
     ImportNode(node);
     SeedDeclaredOutputs(compute_.Shapes(), node, declarations);
@@ -4035,7 +4039,9 @@ GraphBuilder &GraphBuilder::MakeSubgraph(const std::string &name, const GraphPro
 
 // ── Queries ────────────────────────────────────────────────────────────
 
-bool GraphBuilder::HasShape(const std::string &name) const { return compute_.Shapes().Has(name); }
+bool GraphBuilder::HasShape(const std::string &name) const {
+  return compute_.Shapes().HasShape(name);
+}
 
 const SymTensor &GraphBuilder::GetShape(const std::string &name) const {
   return compute_.Shapes().Get(name);

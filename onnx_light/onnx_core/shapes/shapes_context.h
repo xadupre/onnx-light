@@ -380,6 +380,13 @@ public:
   /// Returns ``true`` when an entry exists for ``name``.
   bool Has(const std::string &name) const { return tensors_.find(name) != tensors_.end(); }
 
+  /// Returns ``true`` when ``name`` has a tensor shape, including scalar shapes
+  /// and shapes with symbolic or unknown dimensions.
+  bool HasShape(const std::string &name) const;
+
+  /// Returns ``true`` when the tensor rank is known, including rank zero.
+  bool HasRank(const std::string &name) const { return HasShape(name); }
+
   /// Returns the descriptor for ``name``. Throws ``std::out_of_range``
   /// if no such entry exists.
   const SymTensor &Get(const std::string &name) const { return tensors_.at(name); }

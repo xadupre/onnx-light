@@ -912,6 +912,11 @@ void AddOnnxPyShapeInference(nb::module_ &m) {
           "has",
           [](const onnx_shapes::ShapesContext &c, const std::string &name) { return c.Has(name); },
           nb::arg("name"), "True when a tensor descriptor is stored under ``name``.")
+      .def("has_shape", &onnx_shapes::ShapesContext::HasShape, nb::arg("name"),
+           "Returns whether ``name`` has a tensor shape, including scalar shapes and shapes "
+           "with symbolic or unknown dimensions.")
+      .def("has_rank", &onnx_shapes::ShapesContext::HasRank, nb::arg("name"),
+           "Returns whether ``name`` has a known tensor rank, including rank zero.")
       .def(
           "get",
           [](const onnx_shapes::ShapesContext &c, const std::string &name) -> SymTensor {

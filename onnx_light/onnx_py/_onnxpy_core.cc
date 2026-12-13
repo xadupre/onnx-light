@@ -22,6 +22,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/set.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/unordered_set.h>
@@ -34,6 +35,22 @@ namespace nb = nanobind;
 using namespace ONNX_LIGHT_NAMESPACE;
 
 namespace {
+
+using core::builder::GraphBuilder;
+
+struct LocalFunctionView {
+  nb::object parent;
+
+  const auto &Functions() const { return nb::cast<const GraphBuilder &>(parent).LocalFunctions(); }
+};
+
+nb::typed<nb::object, GraphBuilder> WrapLocalFunction(const std::shared_ptr<GraphBuilder> &function,
+                                                      nb::handle parent) {
+  // Own the function independently of its collection and retain its enclosing scope.
+  nb::object result = nb::cast(function);
+  nb::keep_alive_obj(result, parent);
+  return result;
+}
 
 constexpr const char *InPlaceReuseKindName(core::compute::InPlaceReuseKind kind) {
   switch (kind) {
@@ -2120,6 +2137,25 @@ void AddOnnxPyBuilder(nb::module_ &m) {
   // schema-based node validation, it injects a schema
   // provider (see ``onnx_core/graph_builder.py``, which wires the schemas
   // exposed by the ``_onnxpyprotoop`` extension).
+  nb::class_<LocalFunctionView>(builder_mod, "LocalFunctionView", "Live view of local functions.")
+      .def("__len__", [](const LocalFunctionView &self) { return self.Functions().size(); })
+      .def("__getitem__",
+           [](const LocalFunctionView &self, Py_ssize_t index) {
+             const auto &functions = self.Functions();
+             const auto size = static_cast<Py_ssize_t>(functions.size());
+             if (index < 0)
+               index += size;
+             if (index < 0 || index >= size)
+               throw nb::index_error();
+             return WrapLocalFunction(functions[static_cast<std::size_t>(index)], self.parent);
+           })
+      .def("__iter__", [](nb::handle self) -> nb::typed<nb::iterator, GraphBuilder> {
+        nb::iterator iterator = nb::steal<nb::iterator>(PySeqIter_New(self.ptr()));
+        if (!iterator.is_valid())
+          nb::raise_python_error();
+        return iterator;
+      });
+
   nb::class_<GraphBuilder>(builder_mod, "GraphBuilder",
                            "Incrementally builds an ONNX graph, model or function.")
       .def(
@@ -2226,16 +2262,9 @@ void AddOnnxPyBuilder(nb::module_ &m) {
                    "building the graph. The view is owned by the builder and must not be "
                    "modified.")
       .def_prop_ro(
-          "local_functions",
-          [](nb::handle self) {
-            const GraphBuilder &builder = nb::cast<const GraphBuilder &>(self);
-            nb::list functions;
-            for (const std::unique_ptr<GraphBuilder> &function : builder.LocalFunctions())
-              functions.append(nb::cast(function.get(), nb::rv_policy::reference_internal, self));
-            return functions;
-          },
-          "Returns the nested builders of the local functions in declaration order without "
-          "exporting them. The builders are owned by this builder.")
+          "local_functions", [](nb::object self) { return LocalFunctionView{std::move(self)}; },
+          "Returns a live read-only view of the local functions in declaration order. Retained "
+          "function builders remain valid if their definitions are removed from the collection.")
       .def(
           "make_external_initializer",
           [](GraphBuilder &self, const std::string &name, int dtype,
@@ -2401,9 +2430,12 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "Applies the requested named plan, rejecting unavailable implementations.")
       .def(
           "make_local_function",
-          [](GraphBuilder &self, const std::string &name, const std::string &domain)
-              -> GraphBuilder & { return self.MakeLocalFunction(name, domain); },
-          nb::arg("name"), nb::arg("domain") = "", nb::rv_policy::reference_internal,
+          [](nb::handle self, const std::string &name, const std::string &domain) {
+            auto &builder = nb::cast<GraphBuilder &>(self);
+            builder.MakeLocalFunction(name, domain);
+            return WrapLocalFunction(builder.LocalFunctions().back(), self);
+          },
+          nb::arg("name"), nb::arg("domain") = "",
           "Creates and returns a nested builder for a local function; local functions are "
           "emitted into the produced ModelProto.")
       .def("has_local_function",

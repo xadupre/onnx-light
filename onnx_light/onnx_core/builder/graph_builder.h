@@ -698,7 +698,7 @@ public:
   }
 
   /// Read-only access to the local function list, in declaration order.
-  const std::vector<std::unique_ptr<GraphBuilder>> &LocalFunctions() const noexcept {
+  const std::vector<std::shared_ptr<GraphBuilder>> &LocalFunctions() const noexcept {
     return local_functions_;
   }
 
@@ -1064,14 +1064,26 @@ private:
   template <typename Proto> void Finalize(Proto &graph);
 
   // Returns the nested builder named ``name`` in ``builders`` or nullptr.
-  static GraphBuilder *FindNamedBuilder(const std::vector<std::unique_ptr<GraphBuilder>> &builders,
-                                        const std::string &name);
+  template <typename BuilderPtr>
+  static GraphBuilder *FindNamedBuilder(const std::vector<BuilderPtr> &builders,
+                                        const std::string &name) {
+    for (const auto &builder : builders) {
+      if (builder->name() == name)
+        return builder.get();
+    }
+    return nullptr;
+  }
 
   // Returns the nested builder named ``name`` in ``builders`` or throws a
   // BuilderError mentioning ``kind`` (e.g. "subgraph") when it is absent.
-  static GraphBuilder &
-  NamedBuilderOrThrow(const std::vector<std::unique_ptr<GraphBuilder>> &builders,
-                      const std::string &name, const char *kind);
+  template <typename BuilderPtr>
+  static GraphBuilder &NamedBuilderOrThrow(const std::vector<BuilderPtr> &builders,
+                                           const std::string &name, const char *kind) {
+    GraphBuilder *found = FindNamedBuilder(builders, name);
+    if (found == nullptr)
+      throw BuilderError("GraphBuilder: no " + std::string(kind) + " named '" + name + "'.");
+    return *found;
+  }
 
   std::string name_;
   bool is_local_function_ = false;
@@ -1099,7 +1111,7 @@ private:
   std::shared_ptr<const detail::RewritingUndoState> rewriting_undo_;
   GraphProto graph_template_;
   FunctionProto function_template_;
-  std::vector<std::unique_ptr<GraphBuilder>> local_functions_;
+  std::vector<std::shared_ptr<GraphBuilder>> local_functions_;
   std::vector<std::unique_ptr<GraphBuilder>> subgraphs_;
   std::unordered_set<std::string> names_;
   std::unordered_set<std::string> inherited_names_;

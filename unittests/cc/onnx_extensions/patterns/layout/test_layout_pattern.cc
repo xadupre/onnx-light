@@ -339,7 +339,16 @@ TEST(SwapUnsqueezeTransposePattern, RejectsUnknownAxesMissingPermAndWrongRank) {
     } else {
       AddAxesInitializer(builder, "axes", {0});
     }
-    builder.MakeNode("Unsqueeze", {"x", "axes"}, {"xu"}, reason == "domain" ? "custom" : "");
+    if (reason == "old_opset") {
+      utils::RepeatedProtoField<AttributeProto> attributes;
+      auto &axes = attributes.add();
+      axes.set_name("axes");
+      axes.set_type(AttributeProto::INTS);
+      axes.add_ints(0);
+      builder.MakeNode("Unsqueeze", {"x"}, {"xu"}, "", "", attributes);
+    } else {
+      builder.MakeNode("Unsqueeze", {"x", "axes"}, {"xu"}, reason == "domain" ? "custom" : "");
+    }
     if (reason == "missing_perm") {
       builder.MakeNode("Transpose", {"xu"}, {"out"});
     } else if (reason == "wrong_rank") {

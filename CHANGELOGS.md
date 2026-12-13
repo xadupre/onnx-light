@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.2.14] – Unreleased
 
+### New Features
+
+- Exposed `GraphBuilder.name`, `inputs`, `outputs`, `nodes`, `initializers` and `local_functions` in Python as views over the builder storage, so callers no longer need `build_graph()` or `to_onnx()` to inspect a builder ([#6114](https://github.com/xadupre/onnx-light/pull/6114)).
+
 ## [0.2.13] – Unreleased
 
 ### New Features

@@ -776,6 +776,67 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(len(model.functions), 1)
         self.assertEqual(model.functions[0].name, "MyFct")
 
+    def test_collections_are_exposed_without_building(self):
+        builder = GraphBuilder("g", opsets=28)
+        builder.set_opset_version("custom", 1)
+        functions = builder.local_functions
+        self.assertEqual(len(functions), 0)
+        fct = builder.make_local_function("MyFct", "custom")
+        fct.make_input("a", FLOAT, [2, 3])
+        (fout,) = fct.make_node("Neg", ["a"])
+        fct.make_output(fout)
+        builder.make_input("x", FLOAT, [2, 3])
+        builder.make_initializer(oh.make_tensor("w", FLOAT, [1], [2.0]))
+        (mul,) = builder.make_node("Mul", ["x", "w"])
+        (top,) = builder.make_node("MyFct", [mul], domain="custom")
+        builder.make_output(top)
+
+        self.assertEqual(builder.name, "g")
+        self.assertEqual([i.name for i in builder.inputs], ["x"])
+        self.assertEqual([o.name for o in builder.outputs], [top])
+        self.assertEqual([n.op_type for n in builder.nodes], ["Mul", "MyFct"])
+        self.assertEqual([t.name for t in builder.initializers], ["w"])
+        self.assertEqual([f.name for f in functions], ["MyFct"])
+        self.assertIs(functions[-1], fct)
+        self.assertEqual([n.op_type for n in functions[0].nodes], ["Neg"])
+
+        # The views share the builder storage: later mutations are visible.
+        nodes = builder.nodes
+        builder.make_node("Neg", [top])
+        self.assertEqual(len(nodes), 3)
+
+        # Views keep the builder alive.
+        del builder, fct
+        gc.collect()
+        self.assertEqual(nodes[0].op_type, "Mul")
+        del nodes
+        self.assertEqual(functions[0].nodes[0].op_type, "Neg")
+
+    def test_local_functions_view_after_inlining(self):
+        builder = GraphBuilder("g", opsets=28)
+        builder.set_opset_version("custom", 1)
+        fct = builder.make_local_function("MyFct", "custom")
+        fct.make_input("x", FLOAT, [2])
+        (out,) = fct.make_node("Neg", ["x"])
+        fct.make_output(out)
+        del fct
+        builder.make_input("x", FLOAT, [2])
+        (out,) = builder.make_node("MyFct", ["x"], domain="custom")
+        builder.make_output(out)
+
+        functions = builder.local_functions
+        fct = functions[0]
+        pending = iter(functions)
+        self.assertEqual(builder.inline_local_functions(), 1)
+        self.assertEqual(list(functions), [])
+        self.assertEqual(list(pending), [])
+        with self.assertRaises(IndexError):
+            functions[0]
+        del builder, functions
+        gc.collect()
+        self.assertEqual(fct.name, "MyFct")
+        self.assertEqual(fct.nodes[0].op_type, "Neg")
+
     def test_subgraph_is_a_nested_builder(self):
         builder = GraphBuilder("g")
         body = builder.make_subgraph("body")

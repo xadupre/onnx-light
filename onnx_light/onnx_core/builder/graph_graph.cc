@@ -2495,7 +2495,6 @@ RewritingProto GraphGraph::OptimizeImpl(
       utils::RepeatedProtoField<NodeProto> rebuilt;
       std::unordered_set<std::string> affected_values;
       for (const NodeProto *node : removed) {
-        builder_.RemoveNodeName(*node);
         builder_.compute_.Shapes().RemoveNodeConstraints(*node);
         for (const auto &output : node->output()) {
           if (!output.empty()) {
@@ -2505,13 +2504,29 @@ RewritingProto GraphGraph::OptimizeImpl(
         }
       }
       std::size_t replacement_nodes = 0;
+      std::unordered_set<std::string> retained_names;
       for (PendingReplacement &replacement : replacements) {
-        for (auto &node : replacement.nodes)
+        std::unordered_set<std::string> matched_names;
+        for (const uint64_t index : replacement.rewriting.matched_nodes()) {
+          const auto &name = batch_nodes[index].name();
+          if (!name.empty())
+            matched_names.insert(name.value());
+        }
+        for (auto &node : replacement.nodes) {
+          const std::string name = node.name().value();
+          // Replay removes this replacement's matches before inserting its nodes.
+          if (!name.empty() && matched_names.count(name) != 0 && retained_names.insert(name).second)
+            continue;
           builder_.AssignNodeName(node);
+        }
         replacement.rewriting.ref_added_nodes() =
             utils::CopyWithSharedTensorStorage(replacement.nodes);
         replacement_nodes += replacement.nodes.size();
       }
+      for (const NodeProto *node : removed)
+        builder_.RemoveNodeName(*node);
+      for (const auto &name : retained_names)
+        builder_.node_names_.insert(name);
       rebuilt.reserve(builder_.nodes_.size() - removed.size() + replacement_nodes);
 
       std::unordered_map<std::size_t, std::vector<std::size_t>> insertions;

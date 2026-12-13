@@ -327,7 +327,7 @@ public:
 
   core::builder::MatchResult Match(core::builder::GraphGraph &graph,
                                    const NodeProto &candidate) const override {
-    if (candidate.op_type() != "Mul" || candidate.name() == "revisited") {
+    if (candidate.op_type() != "Mul" || candidate.name().value().starts_with("revisited")) {
       return {};
     }
     for (const auto &node : graph.Builder().Nodes()) {
@@ -434,7 +434,7 @@ public:
 
   core::builder::MatchResult Match(core::builder::GraphGraph &graph,
                                    const NodeProto &candidate) const override {
-    if (candidate.op_type() != "Neg" || candidate.name() == "prepared")
+    if (candidate.op_type() != "Neg" || candidate.name().value().starts_with("prepared"))
       return {};
     ++matches[candidate.output(0).value()];
     const bool after_mutation = graph.Builder().OpsetVersion("prepared.test") == 1;
@@ -3655,10 +3655,15 @@ TEST(GraphGraph, ReusesPreparedMatchOnlyBeforeTheFirstApplication) {
   EXPECT_EQ(matches["first"], 1);
   EXPECT_EQ(matches["second"], 2);
   EXPECT_EQ(applied_after_mutation, (std::vector<bool>{false, true}));
+  ASSERT_EQ(builder.Nodes().size(), 2u);
   for (const auto &node : builder.Nodes()) {
     EXPECT_EQ(node.op_type(), "Neg");
-    EXPECT_EQ(node.name(), "prepared");
+    EXPECT_TRUE(node.name().value().starts_with("prepared"));
   }
+  EXPECT_NE(builder.Nodes()[0].name(), builder.Nodes()[1].name());
+  EXPECT_TRUE(optimizer.Optimize(1).rewrites().empty());
+  EXPECT_EQ(matches["first"], 1);
+  EXPECT_EQ(matches["second"], 2);
 }
 
 TEST(GraphGraph, NativeExportOrdersDependenciesAndRecomputesCapturedLifetimes) {

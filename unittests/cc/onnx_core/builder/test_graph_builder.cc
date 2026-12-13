@@ -5634,6 +5634,45 @@ ValueInfoProto BuilderStructuredInfo(const std::string &name, uint64_t id = 1) {
 
 } // namespace
 
+TEST(GraphBuilder, AdoptedSubgraphSharesDimensionReservations) {
+  core::builder::GraphBuilder root("root");
+  EXPECT_EQ(root.UniqueDimensionName(), "dim_0");
+  auto &body = root.MakeSubgraph("body");
+  EXPECT_EQ(body.UniqueDimensionName(), "dim_1");
+
+  core::builder::GraphBuilder donor("body");
+  donor.MakeInput("x", core::symbolic::TensorType::kFloat, {core::symbolic::SymDim("dim_2")});
+  auto &leaf = donor.MakeSubgraph("leaf");
+  leaf.MakeInput("y", core::symbolic::TensorType::kFloat, {core::symbolic::SymDim("dim_3")});
+  EXPECT_EQ(leaf.UniqueDimensionName("nested"), "nested_0");
+  body = std::move(donor);
+
+  EXPECT_EQ(root.UniqueDimensionName(), "dim_4");
+  EXPECT_EQ(body.UniqueDimensionName(), "dim_5");
+  EXPECT_EQ(leaf.UniqueDimensionName(), "dim_6");
+  EXPECT_EQ(root.UniqueDimensionName("nested"), "nested_1");
+}
+
+TEST(GraphBuilderStructured, ReservesDimensionsInReferencedRecordAndArrayFields) {
+  core::builder::GraphBuilder builder("graph");
+  auto type = BuilderRecord();
+  auto &fields = type.mutable_structure()->ref_field();
+  fields[0].mutable_type()->mutable_tensor_type()->mutable_shape()->add_dim()->set_dim_param(
+      "batch_0");
+  fields[2]
+      .mutable_type()
+      ->mutable_struct_type()
+      ->mutable_array()
+      ->mutable_element_type()
+      ->mutable_tensor_type()
+      ->mutable_shape()
+      ->add_dim()
+      ->set_dim_param("batch_1");
+  builder.MakeStructType(type);
+  builder.MakeInput(BuilderStructuredInfo("record"));
+  EXPECT_EQ(builder.UniqueDimensionName("batch"), "batch_2");
+}
+
 TEST(GraphBuilderStructured, NativeRoundtripPreservesDeclarationsAndMetadata) {
   ModelProto model;
   model.set_ir_version(10);

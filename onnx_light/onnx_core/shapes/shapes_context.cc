@@ -4,6 +4,7 @@
 
 #include "onnx_core/shapes/shapes_context.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -20,9 +21,32 @@ void ShapesContext::EnableDimensionNameTracking() {
 }
 
 void ShapesContext::ShareDimensionNames(const ShapesContext &parent) {
-  EXT_ENFORCE_INVALID(Empty() && parent.dimension_names_,
-                      "Dimension name tracking requires an empty child and a tracking parent.");
+  EXT_ENFORCE_INVALID(parent.dimension_names_, "The enclosing dimension namespace is not tracked.");
+  if (dimension_names_ == parent.dimension_names_) {
+    return;
+  }
+  if (dimension_names_) {
+    auto &target = *parent.dimension_names_;
+    target.used.insert(dimension_names_->used.begin(), dimension_names_->used.end());
+    for (const auto &[prefix, suffix] : dimension_names_->next_suffix) {
+      auto &next = target.next_suffix[prefix];
+      next = std::max(next, suffix);
+    }
+  }
   dimension_names_ = parent.dimension_names_;
+}
+
+const std::string &ShapesContext::TopKKDimName(const std::string &k_input_name) {
+  const auto it = topk_k_dims_.find(k_input_name);
+  if (it != topk_k_dims_.end()) {
+    return it->second;
+  }
+  std::string candidate;
+  do {
+    const auto index = ++next_topk_k_dim_;
+    candidate = index == 1 ? "TopK_k" : "TopK_k_" + std::to_string(index);
+  } while (dimension_names_ && !RecordDimensionName(candidate));
+  return topk_k_dims_.emplace(k_input_name, std::move(candidate)).first->second;
 }
 
 std::string ShapesContext::UniqueDimensionName(const std::string &prefix) {
@@ -79,21 +103,51 @@ void ShapesContext::RecordDimensionNames(const TypeProto &type) {
       }
     }
   };
-  const TypeProto *current = &type;
-  while (true) {
+  if (type.has_tensor_type()) {
+    record_shape(type.tensor_type().shape());
+    return;
+  }
+  std::vector<const TypeProto *> pending{&type};
+  std::unordered_set<uint64_t> visited;
+  while (!pending.empty()) {
+    const TypeProto *current = pending.back();
+    pending.pop_back();
     if (current->has_sequence_type()) {
-      current = &current->sequence_type().elem_type();
+      pending.push_back(&current->sequence_type().elem_type());
     } else if (current->has_optional_type()) {
-      current = &current->optional_type().elem_type();
+      pending.push_back(&current->optional_type().elem_type());
     } else if (current->has_map_type()) {
-      current = &current->map_type().value_type();
-    } else {
-      if (current->has_tensor_type()) {
-        record_shape(current->tensor_type().shape());
-      } else if (current->has_sparse_tensor_type()) {
-        record_shape(current->sparse_tensor_type().shape());
+      pending.push_back(&current->map_type().value_type());
+    } else if (current->has_tensor_type()) {
+      record_shape(current->tensor_type().shape());
+    } else if (current->has_sparse_tensor_type()) {
+      record_shape(current->sparse_tensor_type().shape());
+    } else if (current->has_struct_type()) {
+      const StructTypeProto *structure = &current->struct_type();
+      if (structure->has_type_ref()) {
+        const auto id = structure->ref_type_ref();
+        if (!visited.insert(id).second) {
+          continue;
+        }
+        const auto &declarations = StructTypes();
+        const auto found =
+            std::find_if(declarations.begin(), declarations.end(),
+                         [id](const auto &entry) { return entry.ref_type_id() == id; });
+        // Standalone type descriptors can have unresolved references.
+        if (found == declarations.end()) {
+          continue;
+        }
+        structure = &*found;
       }
-      return;
+      if (structure->has_structure()) {
+        for (const auto &field : structure->structure().field()) {
+          if (field.has_type()) {
+            pending.push_back(&field.type());
+          }
+        }
+      } else if (structure->has_array()) {
+        pending.push_back(&structure->array().element_type());
+      }
     }
   }
 }

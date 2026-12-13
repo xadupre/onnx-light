@@ -286,7 +286,7 @@ public:
 
   /// Enables dimension name tracking before any shapes are stored.
   void EnableDimensionNameTracking();
-  /// Shares the dimension namespace with an enclosing builder before storing shapes.
+  /// Merges reservations into the enclosing builder's namespace and shares it.
   void ShareDimensionNames(const ShapesContext &parent);
   /// Returns and reserves a fresh symbol in the tracked dimension namespace.
   std::string UniqueDimensionName(const std::string &prefix);
@@ -343,7 +343,10 @@ public:
     current_node_index_ = -1;
     current_subgraph_node_index_ = -1;
     current_subgraph_attr_name_.clear();
-    topk_k_dims_.clear();
+    if (!dimension_names_) {
+      topk_k_dims_.clear();
+      next_topk_k_dim_ = 0;
+    }
     dim_values_.clear();
   }
   /// Stores an owned encoded value without interpreting its codes as decoded data.
@@ -411,25 +414,16 @@ public:
     ClearConstraints();
     subgraph_contexts_.clear();
     topk_k_dims_.clear();
+    next_topk_k_dim_ = 0;
     dim_values_.clear();
   }
 
   /// Returns (and records) the symbolic dimension name to use for the TopK
   /// output axis driven by the K input named ``k_input_name``. The first
   /// unique K input seen returns ``"TopK_k"``; each subsequent distinct K
-  /// input gets ``"TopK_k_2"``, ``"TopK_k_3"``, and so on. Calling this
-  /// method twice with the same ``k_input_name`` always returns the same
-  /// string.
-  const std::string &TopKKDimName(const std::string &k_input_name) {
-    auto it = topk_k_dims_.find(k_input_name);
-    if (it != topk_k_dims_.end()) {
-      return it->second;
-    }
-    const std::size_t count = topk_k_dims_.size();
-    std::string dim_name =
-        count == 0 ? std::string("TopK_k") : "TopK_k_" + std::to_string(count + 1);
-    return topk_k_dims_.emplace(k_input_name, std::move(dim_name)).first->second;
-  }
+  /// input gets ``"TopK_k_2"``, ``"TopK_k_3"``, and so on, skipping reserved
+  /// symbols. Re-inference for the same K input keeps its assigned symbol.
+  const std::string &TopKKDimName(const std::string &k_input_name);
 
   /// Read-only access to the underlying map (useful for iteration).
   const std::unordered_map<std::string, SymTensor> &Tensors() const noexcept { return tensors_; }
@@ -998,6 +992,7 @@ private:
   /// Tracks the mapping from TopK K-input names to the symbolic dimension
   /// name assigned by :cpp:func:`TopKKDimName`. Populated lazily.
   std::unordered_map<std::string, std::string> topk_k_dims_;
+  std::size_t next_topk_k_dim_ = 0;
 };
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::shapes

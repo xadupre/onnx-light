@@ -548,6 +548,57 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_2"])
         names = [builder.unique_dimension_name("TopK_k") for _ in range(3)]
         self.assertEqual(names, ["TopK_k_0", "TopK_k_1", "TopK_k_3"])
+        builder.make_input("other", FLOAT, [names[-1]])
+        builder.make_input("k3", onnxl.TensorProto.INT64, [1])
+        values, _ = builder.make_node("TopK", ["x", "k3"], ["v3", "i3"])
+        repeated, _ = builder.make_node("TopK", ["x", "k3"], ["repeat_v", "repeat_i"])
+        self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_4"])
+        self.assertEqual(list(builder.get_shape(repeated).shape), ["TopK_k_4"])
+        builder.constant_fold()
+        self.assertEqual(list(builder.get_shape(values).shape), ["TopK_k_4"])
+        self.assertEqual(list(builder.get_shape(repeated).shape), ["TopK_k_4"])
+
+    def test_reserve_names_for_generation(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("x", FLOAT, [2])
+        builder.reserve_name("value_0")
+        builder.reserve_names(["value_1", "value_2", "value_0", "x"])
+        self.assertFalse(builder.has_name("value_0"))
+        with self.assertRaisesRegex(ValueError, "unknown value 'value_0'"):
+            builder.make_node("Identity", ["value_0"])
+        with self.assertRaisesRegex(ValueError, "empty name"):
+            builder.reserve_name("")
+        with self.assertRaisesRegex(ValueError, "empty name"):
+            builder.reserve_names(["value_3", ""])
+
+        name = builder.unique_name("value", reserve_only=True)
+        self.assertEqual(name, "value_3")
+        self.assertFalse(builder.has_name(name))
+        self.assertEqual(builder.make_node("Identity", ["x"], ["value_0"]), ["value_0"])
+        self.assertEqual(builder.make_node("Identity", ["value_0"], [name]), [name])
+        self.assertTrue(builder.has_name(name))
+        self.assertEqual(builder.get_shape(name).shape.rank(), 1)
+        with self.assertRaisesRegex(ValueError, "already used"):
+            builder.make_node("Identity", ["x"], [name])
+
+    def test_nested_name_prefixes(self):
+        builder = GraphBuilder("g", opsets=18)
+        other = GraphBuilder("other")
+        builder.make_input("x", FLOAT, [2])
+        builder.reserve_name("outer__value_0")
+        builder.push_name_prefix("outer")
+        self.assertEqual(builder.unique_name("value"), "outer__value_1")
+        builder.push_name_prefix("inner")
+        self.assertEqual(builder.unique_name(""), "outer__inner__n_2")
+        (output,) = builder.make_node("Identity", ["x"])
+        self.assertEqual(output, "outer__inner__Identity_3")
+        self.assertEqual(other.unique_name("value"), "value_0")
+        builder.pop_name_prefix()
+        self.assertEqual(builder.unique_name("value"), "outer__value_4")
+        builder.pop_name_prefix()
+        with self.assertRaisesRegex(ValueError, "no name prefix"):
+            builder.pop_name_prefix()
+        self.assertEqual(builder.unique_name("value"), "value_5")
 
     def test_make_node_uses_explicit_opset_and_infers_shape(self):
         builder = GraphBuilder("g", opsets=28)
@@ -819,6 +870,97 @@ class TestGraphBuilder(ExtTestCase):
         model = builder.to_onnx()
         self.assertEqual(len(model.functions), 1)
         self.assertEqual(model.functions[0].name, "MyFct")
+
+    def test_collections_are_exposed_without_building(self):
+        builder = GraphBuilder("g", opsets=28)
+        builder.set_opset_version("custom", 1)
+        functions = builder.local_functions
+        self.assertEqual(len(functions), 0)
+        fct = builder.make_local_function("MyFct", "custom")
+        fct.make_input("a", FLOAT, [2, 3])
+        (fout,) = fct.make_node("Neg", ["a"])
+        fct.make_output(fout)
+        builder.make_input("x", FLOAT, [2, 3])
+        builder.make_initializer(oh.make_tensor("w", FLOAT, [1], [2.0]))
+        (mul,) = builder.make_node("Mul", ["x", "w"])
+        (top,) = builder.make_node("MyFct", [mul], domain="custom")
+        builder.make_output(top)
+
+        self.assertEqual(builder.name, "g")
+        self.assertEqual([i.name for i in builder.inputs], ["x"])
+        self.assertEqual([o.name for o in builder.outputs], [top])
+        self.assertEqual([n.op_type for n in builder.nodes], ["Mul", "MyFct"])
+        self.assertEqual([t.name for t in builder.initializers], ["w"])
+        self.assertEqual(
+            [(f.domain, f.name, f.overload) for f in functions], [("custom", "MyFct", "")]
+        )
+        self.assertIs(functions[-1], fct)
+        self.assertEqual([n.op_type for n in functions[0].nodes], ["Neg"])
+
+        # The views share the builder storage: later mutations are visible.
+        nodes = builder.nodes
+        builder.make_node("Neg", [top])
+        self.assertEqual(len(nodes), 3)
+
+        # Views keep the builder alive.
+        del builder, fct
+        gc.collect()
+        self.assertEqual(nodes[0].op_type, "Mul")
+        del nodes
+        self.assertEqual(functions[0].nodes[0].op_type, "Neg")
+
+    def test_imported_local_function_keys(self):
+        x = oh.make_tensor_value_info("x", FLOAT, [2])
+        opsets = [oh.make_opsetid("", 28)]
+        keys = [("custom", "MyFct", ""), ("custom", "MyFct", "variant"), ("other", "MyFct", "")]
+        model = oh.make_model(
+            oh.make_graph([], "g", [x], [x]),
+            opset_imports=[*opsets, oh.make_opsetid("custom", 1), oh.make_opsetid("other", 1)],
+            functions=[
+                oh.make_function(
+                    domain,
+                    name,
+                    ["x"],
+                    ["y"],
+                    [oh.make_node("Neg", ["x"], ["y"])],
+                    opsets,
+                    overload=overload or None,
+                )
+                for domain, name, overload in keys
+            ],
+        )
+        builder = GraphBuilder(model)
+        self.assertEqual((builder.domain, builder.overload), ("", ""))
+        self.assertEqual([(f.domain, f.name, f.overload) for f in builder.local_functions], keys)
+        function = builder.local_functions[1]
+        for attr in ("domain", "overload"):
+            with self.subTest(attr=attr), self.assertRaises(AttributeError):
+                setattr(function, attr, "changed")
+
+    def test_local_functions_view_after_inlining(self):
+        builder = GraphBuilder("g", opsets=28)
+        builder.set_opset_version("custom", 1)
+        fct = builder.make_local_function("MyFct", "custom")
+        fct.make_input("x", FLOAT, [2])
+        (out,) = fct.make_node("Neg", ["x"])
+        fct.make_output(out)
+        del fct
+        builder.make_input("x", FLOAT, [2])
+        (out,) = builder.make_node("MyFct", ["x"], domain="custom")
+        builder.make_output(out)
+
+        functions = builder.local_functions
+        fct = functions[0]
+        pending = iter(functions)
+        self.assertEqual(builder.inline_local_functions(), 1)
+        self.assertEqual(list(functions), [])
+        self.assertEqual(list(pending), [])
+        with self.assertRaises(IndexError):
+            functions[0]
+        del builder, functions
+        gc.collect()
+        self.assertEqual(fct.name, "MyFct")
+        self.assertEqual(fct.nodes[0].op_type, "Neg")
 
     def test_subgraph_is_a_nested_builder(self):
         builder = GraphBuilder("g")

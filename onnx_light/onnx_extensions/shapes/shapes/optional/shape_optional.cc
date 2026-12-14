@@ -58,13 +58,11 @@ void ComputeShapeOptional(ShapesContext &ctx, const NodeProto &node) {
                       "ComputeShapeOptional: op 'Optional' expects at most 1 input, got ",
                       std::to_string(num_inputs), ".");
 
-  if (num_inputs == 1) {
+  if (num_inputs == 1 && !node.input(0).empty()) {
     // Copy the descriptor of the wrapped input value. ``SymTensor`` does
     // not model optional types, so the wrapping itself is elided and the
     // output is described by the same dtype/shape as the input.
     const std::string input_name = node.input(0);
-    EXT_ENFORCE_INVALID(!(input_name.empty()),
-                        "ComputeShapeOptional: input name of op 'Optional' must not be empty.");
     if (ctx.HasSequence(input_name)) {
       const SymSequence sequence(ctx.GetSequence(input_name));
       if (ctx.HasType(input_name) || sequence.HasElemDtype()) {

@@ -188,7 +188,7 @@ ResolvedSpinPolicy ResolveSpin(const CpuExecutionPolicy &request) {
   resolved.policy = request.spin_policy;
   switch (request.spin_policy) {
   case CpuSpinPolicy::kAdaptive:
-    resolved.iterations = kDefaultAdaptiveSpinIterations;
+    resolved.duration_ns = kDefaultAdaptiveSpinDurationNs;
     break;
   case CpuSpinPolicy::kFixedIterations:
     resolved.iterations = request.spin_budget;

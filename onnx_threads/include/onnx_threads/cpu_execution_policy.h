@@ -157,8 +157,10 @@ struct ResolvedCpuExecutionPolicy {
   bool operator==(const ResolvedCpuExecutionPolicy &) const = default;
 };
 
-/// Default number of adaptive spin iterations recorded before parking.
-inline constexpr uint64_t kDefaultAdaptiveSpinIterations = 10000;
+/// Default adaptive spin duration before parking, in nanoseconds. A duration is
+/// independent of the processor's pause latency, and covers the short serial
+/// gaps between parallel regions of the same inference.
+inline constexpr uint64_t kDefaultAdaptiveSpinDurationNs = 1000000;
 
 /**
  * Returns stable identifiers for the logical processors currently available

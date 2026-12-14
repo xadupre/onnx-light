@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Exposed read-only `GraphBuilder.domain` and `GraphBuilder.overload` in Python so callers can key local functions by `(domain, name, overload)` without exporting the model ([#6115](https://github.com/xadupre/onnx-light/issues/6115)).
 - `GraphBuilder.make_local_function(function)` imports a `FunctionProto`, reuses equivalent local definitions, and returns the retained `(domain, name, overload)`. Conflicting definitions get a numeric name suffix.
 
+### Bug Fixes
+
+- CPU worker threads that are still spinning no longer park when a narrower parallel region skips them, and the adaptive spin policy now spins for 1 ms instead of a fixed number of pause instructions. Wide regions no longer pay one serialized wakeup per worker; Qwen2 1.5B INT4 decode drops from about 88 to 74 ms/token on 8 threads.
+
 ## [0.2.13] – Unreleased
 
 ### New Features

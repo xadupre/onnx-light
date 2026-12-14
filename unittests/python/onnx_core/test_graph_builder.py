@@ -231,7 +231,7 @@ class TestGraphBuilder(ExtTestCase):
         source = make_builder("condition")
         target = make_builder("condition2")
         replayed = source.apply_rewritings(source.diff_rewritings(target))
-        self.assertEqual(replayed.build_graph().node[0].input[0], "condition2")
+        self.assertEqual(str(replayed.build_graph().node[0].input[0]), "condition2")
         self.assertEqual(replayed.remove_identity_nodes(), 0)
 
     def test_unavailable_global_schema_rejects_before_mutation(self):

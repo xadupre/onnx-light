@@ -276,7 +276,8 @@ struct PairStringHash {
 class ShapesContext {
 public:
   using CustomComputeShapeFn = std::function<void(ShapesContext &, const NodeProto &)>;
-  using CustomShapeInferenceMap = std::unordered_map<std::string, CustomComputeShapeFn>;
+  using CustomShapeInferenceMap =
+      std::unordered_map<std::pair<std::string, std::string>, CustomComputeShapeFn, PairStringHash>;
 
   ShapesContext() = default;
   ShapesContext(const ShapesContext &) = delete;

@@ -483,15 +483,22 @@ void OperatorRegistry::ConfigureShapes(ShapesContext &shapes) const {
     shapes.SetCustomShapeInferenceFunction(identity.first, identity.second, fn);
 }
 
+OperatorRegistry GraphBuilder::LocalRegistry() const {
+  OperatorRegistry registry;
+  registry.schemas_ = local_schemas_;
+  registry.shape_inference_ = Shapes().CustomShapeInferenceFunctions();
+  return registry;
+}
+
 GraphBuilder::GraphBuilder(std::string name, SchemaLookupFn schema_lookup,
                            const std::unordered_map<std::string, int> &opsets,
                            const OperatorRegistry &local_registry)
     : name_(std::move(name)), schema_lookup_(std::move(schema_lookup)),
-      local_registry_(local_registry) {
+      local_schemas_(local_registry.Schemas()) {
   model_template_.set_producer_name("onnx-light");
   graph_template_.set_name(name_);
   compute_.Shapes().EnableDimensionNameTracking();
-  local_registry_.ConfigureShapes(compute_.Shapes());
+  local_registry.ConfigureShapes(compute_.Shapes());
   for (const auto &[domain, version] : opsets) {
     SetOpsetVersion(domain, version);
   }
@@ -500,9 +507,9 @@ GraphBuilder::GraphBuilder(std::string name, SchemaLookupFn schema_lookup,
 GraphBuilder::GraphBuilder(const ModelProto &model, SchemaLookupFn schema_lookup,
                            const OperatorRegistry &local_registry)
     : name_(model.graph().name().empty() ? std::string("graph") : model.graph().name().value()),
-      schema_lookup_(std::move(schema_lookup)), local_registry_(local_registry) {
+      schema_lookup_(std::move(schema_lookup)), local_schemas_(local_registry.Schemas()) {
   compute_.Shapes().EnableDimensionNameTracking();
-  local_registry_.ConfigureShapes(compute_.Shapes());
+  local_registry.ConfigureShapes(compute_.Shapes());
   // Copy only metadata: copying the optional graph would serialize its payload
   // before discarding it. Graphs, functions, types and opsets are imported below.
   model_template_.ir_version_ = model.ir_version_;
@@ -612,7 +619,7 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) {
   metadata_ = std::move(other.metadata_);
   doc_string_ = std::move(other.doc_string_);
   schema_lookup_ = std::move(other.schema_lookup_);
-  local_registry_ = std::move(other.local_registry_);
+  local_schemas_ = std::move(other.local_schemas_);
   schema_table_ = std::move(other.schema_table_);
   compute_ = std::move(other.compute_);
   inputs_ = std::move(other.inputs_);
@@ -2259,7 +2266,7 @@ const LightOpSchema *GraphBuilder::FindSchema(const std::string &op_type, const 
   const std::string normalized = NormaliseDomain(domain);
   const LightOpSchema *selected = nullptr;
   bool known = false;
-  for (const auto &candidate : local_registry_.Schemas()) {
+  for (const auto &candidate : local_schemas_) {
     if (candidate.name() != op_type || NormaliseDomain(candidate.domain()) != normalized)
       continue;
     known = true;
@@ -4090,7 +4097,7 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const std::string &name, const std
     throw BuilderError("GraphBuilder: a local function named '" + name + "' already exists.");
   }
   ReserveName(name);
-  auto child = std::make_shared<GraphBuilder>(name, schema_lookup_, opsets, local_registry_);
+  auto child = std::make_shared<GraphBuilder>(name, schema_lookup_, opsets, LocalRegistry());
   child->is_local_function_ = true;
   child->function_domain_ = domain;
   child->compute_.Shapes().SetStructTypes(Shapes().StructTypes());
@@ -4113,7 +4120,7 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const FunctionProto &function) {
 
 GraphBuilder &GraphBuilder::ImportLocalFunction(const FunctionProto &function) {
   auto child = std::make_shared<GraphBuilder>(function.name().value(), schema_lookup_, opsets_,
-                                              local_registry_);
+                                              LocalRegistry());
   child->is_local_function_ = true;
   child->function_domain_ = function.domain().value();
   child->compute_.Shapes().SetStructTypes(Shapes().StructTypes());
@@ -4132,9 +4139,9 @@ GraphBuilder &GraphBuilder::MakeSubgraph(const std::string &name) {
     throw BuilderError("GraphBuilder: a subgraph named '" + name + "' already exists.");
   }
   ReserveName(name);
-  auto child = std::make_unique<GraphBuilder>(
-      name, schema_lookup_, std::unordered_map<std::string, int>{}, local_registry_);
+  auto child = std::make_unique<GraphBuilder>(name, schema_lookup_);
   child->parent_ = this;
+  child->local_schemas_ = local_schemas_;
   child->compute_.Shapes() = Shapes().MakeChildContext("builder:" + name);
   for (const auto &entry : opsets_) {
     child->SetOpsetVersion(entry.first, entry.second);

@@ -3471,7 +3471,7 @@ RewritingProto GraphBuilder::DiffRewritings(const ModelProto &target_model,
                                             const std::string &target_dir) const {
   if (parent_ != nullptr || is_local_function_ || !target_model.has_graph())
     throw BuilderError("DiffRewritings requires two complete root models.");
-  GraphBuilder target(target_model, schema_lookup_, local_registry_);
+  GraphBuilder target(target_model, schema_lookup_, LocalRegistry());
   return DiffRewritings(target, base_dir, target_dir);
 }
 
@@ -4342,7 +4342,7 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
           utils::CopyWithSharedTensorStorage(*planned_functions.at(key));
     comparison.ref_functions() =
         GraphBuilder::DependencyOrderFunctions(std::move(comparison.ref_functions()));
-    GraphBuilder normalized(comparison, schema_lookup_, local_registry_);
+    GraphBuilder normalized(comparison, schema_lookup_, LocalRegistry());
     for (const auto &candidate : normalized.local_functions_) {
       const FunctionKey key{RewriteDomain(candidate->function_domain_), candidate->name_,
                             candidate->function_template_.overload().value()};
@@ -4370,7 +4370,7 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
         original.ref_functions().push_back(source->BuildFunction(source->function_domain_));
       }
       original.ref_functions() = DependencyOrderFunctions(std::move(original.ref_functions()));
-      GraphBuilder normalized_original(original, schema_lookup_, local_registry_);
+      GraphBuilder normalized_original(original, schema_lookup_, LocalRegistry());
       const auto expected = normalized_original.ToModel();
       auto actual = normalized.ToModel();
       FunctionIndex expected_functions;
@@ -4456,7 +4456,7 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
       model.ref_functions().add();
       model.ref_functions().get(model.functions().size() - 1) = preparation_functions.shared_at(i);
     }
-  GraphBuilder result(model, schema_lookup_, local_registry_);
+  GraphBuilder result(model, schema_lookup_, LocalRegistry());
   const auto validate_tags = [&](const auto &self, const GraphBuilder &source,
                                  const GraphBuilder &reconstructed, const std::string &path,
                                  bool allow_node_changes) -> void {
@@ -4735,7 +4735,7 @@ GraphBuilder GraphBuilder::UndoRewritings(const RewritingProto &rewrites) const 
   model.ref_struct_types() = undo.original_struct_types;
   RestoreGraphHeaders(*model.mutable_graph(), undo.original_graph_headers);
   model.clr_rewritings();
-  GraphBuilder result(model, schema_lookup_, local_registry_);
+  GraphBuilder result(model, schema_lookup_, LocalRegistry());
   const auto restore_devices = [&](const auto &self, GraphBuilder &scope,
                                    const UndoState::ScopeDevices &devices) -> void {
     if (scope.subgraphs_.size() != devices.subgraphs.size())

@@ -766,19 +766,19 @@ void ShapesContext::SetCustomShapeInferenceFunction(const std::string &domain,
                       "SetCustomShapeInferenceFunction: op_type must not be empty.");
   EXT_ENFORCE_INVALID(static_cast<bool>(fn),
                       "SetCustomShapeInferenceFunction: fn must not be empty.");
-  custom_shape_inference_[NormaliseDomain(domain) + ":" + op_type] = std::move(fn);
+  custom_shape_inference_[{NormaliseDomain(domain), op_type}] = std::move(fn);
 }
 
 const ShapesContext::CustomComputeShapeFn *
 ShapesContext::GetCustomShapeInferenceFunction(const std::string &domain,
                                                const std::string &op_type) const {
-  auto it = custom_shape_inference_.find(NormaliseDomain(domain) + ":" + op_type);
+  auto it = custom_shape_inference_.find({NormaliseDomain(domain), op_type});
   return it == custom_shape_inference_.end() ? nullptr : &it->second;
 }
 
 bool ShapesContext::RemoveCustomShapeInferenceFunction(const std::string &domain,
                                                        const std::string &op_type) {
-  return custom_shape_inference_.erase(NormaliseDomain(domain) + ":" + op_type) > 0;
+  return custom_shape_inference_.erase({NormaliseDomain(domain), op_type}) > 0;
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::shapes

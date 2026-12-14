@@ -174,9 +174,9 @@ public:
   void ConfigureShapes(ShapesContext &shapes) const;
 
 private:
+  friend class GraphBuilder;
   std::vector<LightOpSchema> schemas_;
-  std::map<std::pair<std::string, std::string>, ShapesContext::CustomComputeShapeFn>
-      shape_inference_;
+  ShapesContext::CustomShapeInferenceMap shape_inference_;
 };
 
 /**
@@ -302,8 +302,8 @@ public:
       const NodeProto &node,
       const utils::RepeatedProtoField<OperatorSetIdProto> *imports = nullptr) const;
 
-  /// Returns an independent copy of the constructor's local registry snapshot.
-  OperatorRegistry LocalRegistry() const { return local_registry_; }
+  /// Returns an independent snapshot of local schemas and current shape callbacks.
+  OperatorRegistry LocalRegistry() const;
 
   // ── Name management ──────────────────────────────────────────────────
 
@@ -1121,7 +1121,7 @@ private:
   std::optional<std::string> doc_string_;
   GraphBuilder *parent_ = nullptr;
   SchemaLookupFn schema_lookup_;
-  OperatorRegistry local_registry_;
+  std::vector<LightOpSchema> local_schemas_;
   // Lazily-built lookup table: op_type -> normalised domain -> schema history.
   mutable std::unordered_map<std::string,
                              std::unordered_map<std::string, std::vector<LightOpSchema>>>

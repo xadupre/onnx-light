@@ -2513,9 +2513,11 @@ RewritingProto GraphGraph::OptimizeImpl(
             matched_names.insert(name.value());
         }
         for (auto &node : replacement.nodes) {
+          if (node.name().empty())
+            continue;
           const std::string name = node.name().value();
           // Replay removes this replacement's matches before inserting its nodes.
-          if (!name.empty() && matched_names.count(name) != 0 && retained_names.insert(name).second)
+          if (matched_names.count(name) != 0 && retained_names.insert(name).second)
             continue;
           builder_.AssignNodeName(node);
         }

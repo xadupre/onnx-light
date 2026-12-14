@@ -1937,6 +1937,7 @@ TEST(GraphGraph, CleanupReplaysEachInitializerKindAndPreservesLiveValues) {
         follow_up->ref_added_nodes().push_back(MakeNode("Abs", {"X"}, {"Y"}));
         follow_up->add_added_nodes_positions(0);
         expected.ref_node()[0].set_op_type("Abs");
+        expected.ref_node()[0].clear_name();
         ModelProto expected_model = original;
         *expected_model.mutable_graph() = std::move(expected);
         expected = core::builder::GraphBuilder(expected_model, SchemaLookup()).ToGraph();
@@ -3520,20 +3521,20 @@ TEST(GraphGraph, ReplayAcceptsSharedPrerequisitesDuringDependencyInsertion) {
     SCOPED_TRACE(diamond);
     core::builder::GraphBuilder source("g", SchemaLookup(), {{"", 28}});
     source.MakeInput("X", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
-    source.MakeNode("Abs", {"X"}, {"a"});
+    source.MakeNode("Abs", {"X"}, {"a"}, "", "absolute");
     source.MakeOutput("a");
     core::builder::GraphBuilder expected("g", SchemaLookup(), {{"", 28}});
     expected.MakeInput("X", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
     if (diamond) {
-      expected.MakeNode("Abs", {"X"}, {"a"});
-      expected.MakeNode("Add", {"X", "a"}, {"c"});
-      expected.MakeNode("Neg", {"c"}, {"b"});
-      expected.MakeNode("Relu", {"c"}, {"d"});
-      expected.MakeNode("Add", {"b", "d"}, {"e"});
+      expected.MakeNode("Abs", {"X"}, {"a"}, "", "absolute");
+      expected.MakeNode("Add", {"X", "a"}, {"c"}, "", "sum");
+      expected.MakeNode("Neg", {"c"}, {"b"}, "", "negation");
+      expected.MakeNode("Relu", {"c"}, {"d"}, "", "relu");
+      expected.MakeNode("Add", {"b", "d"}, {"e"}, "", "result");
     } else {
-      expected.MakeNode("Neg", {"X"}, {"b"});
-      expected.MakeNode("Abs", {"X"}, {"a"});
-      expected.MakeNode("Add", {"b", "a"}, {"c"});
+      expected.MakeNode("Neg", {"X"}, {"b"}, "", "negation");
+      expected.MakeNode("Abs", {"X"}, {"a"}, "", "absolute");
+      expected.MakeNode("Add", {"b", "a"}, {"c"}, "", "sum");
     }
     const std::string output = diamond ? "e" : "c";
     expected.MakeOutput("a");
@@ -3544,14 +3545,14 @@ TEST(GraphGraph, ReplayAcceptsSharedPrerequisitesDuringDependencyInsertion) {
     auto &rewrite = *plan.add_rewrites();
     rewrite.add_matched_nodes(1);
     rewrite.add_added_nodes_positions(0);
-    rewrite.add_added_nodes(MakeNode("Add", {diamond ? "X" : "b", "a"}, {"c"}));
+    rewrite.add_added_nodes(MakeNode("Add", {diamond ? "X" : "b", "a"}, {"c"}, nullptr, "sum"));
     rewrite.add_added_nodes_positions(1);
-    rewrite.add_added_nodes(MakeNode("Neg", {diamond ? "c" : "X"}, {"b"}));
+    rewrite.add_added_nodes(MakeNode("Neg", {diamond ? "c" : "X"}, {"b"}, nullptr, "negation"));
     if (diamond) {
       rewrite.add_added_nodes_positions(2);
-      rewrite.add_added_nodes(MakeNode("Relu", {"c"}, {"d"}));
+      rewrite.add_added_nodes(MakeNode("Relu", {"c"}, {"d"}, nullptr, "relu"));
       rewrite.add_added_nodes_positions(3);
-      rewrite.add_added_nodes(MakeNode("Add", {"b", "d"}, {"e"}));
+      rewrite.add_added_nodes(MakeNode("Add", {"b", "d"}, {"e"}, nullptr, "result"));
     }
     auto result = ApplyCapturedRewritings(source, plan);
     ASSERT_EQ(result.Nodes().size(), expected.Nodes().size());

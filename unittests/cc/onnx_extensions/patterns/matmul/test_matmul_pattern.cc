@@ -1043,29 +1043,39 @@ TEST(GemmOutputTransposePattern, SupportsSymbolicShapesAndDefaultAttributes) {
 TEST(GemmOutputTransposePattern, PreservesAbsentNamesAcrossMultipleRewrites) {
   for (bool named : {false, true}) {
     SCOPED_TRACE(named);
-    core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 13}});
-    builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3}));
-    builder.MakeInput("w", core::symbolic::TensorType::kFloat, Shape({3, 4}));
+    core::builder::GraphBuilder source("g", SchemaLookup(), {{"", 13}});
+    source.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3}));
+    source.MakeInput("w", core::symbolic::TensorType::kFloat, Shape({3, 4}));
     for (int index = 0; index < 2; ++index) {
       const std::string intermediate = "gemm" + std::to_string(index);
       const std::string output = "out" + std::to_string(index);
-      builder.MakeNode("Gemm", {"x", "w"}, {intermediate}, "", named ? output : "",
-                       FloatAttr("alpha", static_cast<float>(index + 1)));
-      builder.MakeNode("Transpose", {intermediate}, {output});
-      builder.MakeOutput(output);
+      source.MakeNode("Gemm", {"x", "w"}, {intermediate}, "", output,
+                      FloatAttr("alpha", static_cast<float>(index + 1)));
+      source.MakeNode("Transpose", {intermediate}, {output});
+      source.MakeOutput(output);
     }
+    ModelProto original = source.ToModel();
+    if (!named) {
+      for (auto &node : original.mutable_graph()->ref_node())
+        node.clear_name();
+    }
+    core::builder::GraphBuilder builder(original, SchemaLookup());
     std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;
     patterns.push_back(onnx_patterns::CreatePattern("GemmOutputTranspose"));
     core::builder::GraphGraph graph(builder, std::move(patterns));
     core::builder::ConstantFoldingOptions folding;
     folding.enabled = false;
-    ASSERT_EQ(graph.Optimize(4, nullptr, folding).rewrites().size(), 2u);
+    const auto plan = graph.Optimize(4, nullptr, folding);
+    ASSERT_EQ(plan.rewrites().size(), 2u);
     ASSERT_EQ(builder.Nodes().size(), 2u);
     for (const auto &node : builder.Nodes()) {
       EXPECT_EQ(node.op_type(), "Gemm");
+      EXPECT_EQ(node.has_name(), named);
       EXPECT_EQ(node.name().value(),
                 named ? "GemmOutputTransposePattern--" + node.output(0).value() : "");
     }
+    auto replayed = core::builder::GraphBuilder(original, SchemaLookup()).ApplyRewritings(plan);
+    EXPECT_EQ(replayed.ToGraph().SerializeAsString(), builder.ToGraph().SerializeAsString());
   }
 }
 

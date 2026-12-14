@@ -4421,12 +4421,20 @@ GraphBuilder::RegisterLocalFunction(const FunctionProto &function) {
   visit(visit, root);
   if (existing == nullptr)
     ImportLocalFunction(function, {});
-  if (!domain.empty() && root.OpsetVersion(domain) == kUnknownOpsetVersion) {
-    int version = 1;
-    for (const auto &opset : function.opset_import())
-      if (NormaliseDomain(opset.domain()) == NormaliseDomain(domain))
-        version = static_cast<int>(opset.version());
-    root.SetOpsetVersion(domain, version);
+  if (!domain.empty()) {
+    int version = OpsetVersion(domain);
+    if (version == kUnknownOpsetVersion)
+      version = root.OpsetVersion(domain);
+    if (version == kUnknownOpsetVersion) {
+      version = 1;
+      for (const auto &opset : function.opset_import())
+        if (NormaliseDomain(opset.domain()) == NormaliseDomain(domain))
+          version = static_cast<int>(opset.version());
+    }
+    if (OpsetVersion(domain) == kUnknownOpsetVersion)
+      SetOpsetVersion(domain, version);
+    if (root.OpsetVersion(domain) == kUnknownOpsetVersion)
+      root.SetOpsetVersion(domain, version);
   }
   return identity;
 }
@@ -4447,6 +4455,7 @@ GraphBuilder::ImportLocalFunction(const FunctionProto &function,
   child->ImportFunction(function);
   child->parent_ = this;
   GraphBuilder &local = *child;
+  local.BuildGraphImpl(/*validate_persistent_bindings=*/false);
   local_functions_.push_back(std::move(child));
   RefreshLocalFunctionDefinition(local, /*merge_operator_schemas=*/true);
   local.registered_function_ = utils::CopyWithSharedTensorStorage(function);

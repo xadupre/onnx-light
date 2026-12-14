@@ -1584,6 +1584,26 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(restored.make_local_function(model.functions[0]), ("custom", "F", ""))
         self.assertEqual(len(restored.local_functions), 3)
 
+    def test_register_local_function_from_function_builder_imports_its_domain(self):
+        builder = GraphBuilder("g", opsets=28)
+        parent = builder.make_local_function("Parent", "parent")
+        parent.make_input("x", FLOAT, [2])
+        imported = oh.make_function(
+            "custom",
+            "Inner",
+            ["a"],
+            ["b"],
+            [oh.make_node("Neg", ["a"], ["b"])],
+            [oh.make_opsetid("", 28), oh.make_opsetid("custom", 1)],
+        )
+
+        domain, name, overload = parent.make_local_function(imported)
+        (out,) = parent.make_node(name, ["x"], domain=domain, overload=overload)
+        parent.make_output(out)
+
+        self.assertEqual((domain, name, overload), ("custom", "Inner", ""))
+        self.assertEqual(list(parent.get_shape(out).shape), [2])
+
     def test_make_local_function_proto_imports_dependencies_before_publishing(self):
         opsets = [oh.make_opsetid("", 28), oh.make_opsetid("custom", 1)]
         builder = GraphBuilder("g", opsets=28)
@@ -1609,6 +1629,10 @@ class TestGraphBuilder(ExtTestCase):
         with self.assertRaisesRegex(ValueError, "unknown value"):
             invalid = oh.make_function("custom", "Invalid", [], ["b"], list(caller.node), opsets)
             builder.make_local_function(invalid)
+        self.assertEqual(len(builder.local_functions), 1)
+        invalid_output = oh.make_function("custom", "InvalidOutput", [], ["missing"], [], opsets)
+        with self.assertRaisesRegex(ValueError, "not defined in this graph"):
+            builder.make_local_function(invalid_output)
         self.assertEqual(len(builder.local_functions), 1)
         self.assertEqual(builder.make_local_function(caller), ("custom", "Caller", ""))
         self.assertEqual(list(builder.local_functions[-1].get_shape("b").shape), [2])

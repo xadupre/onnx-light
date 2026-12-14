@@ -2,12 +2,13 @@
 ====
 
 :Date: 2026-08
-:Updated: 2026-10
+:Updated: 2026-12
 
 .. toctree::
     :maxdepth: 1
     :hidden:
 
+    2026-12_lean_graph_rewrites
     2026-08_kernel_parallelization
     2026-10_kernel_parallelization_completion
     2026-10_guarded_kernel_replay
@@ -61,6 +62,9 @@ Discussion
 
     * - Plan
       - Contribution
+    * - :ref:`l-next-steps-lean-graph-rewrites`
+      - Specifies graph semantics in Lean and checks concrete optimizer edits,
+        starting with a bit-exact proof for composing transposes.
     * - :ref:`l-next-steps-serialized-graph-rewriting`
       - Serializes concrete graph rewrites, bundles alternative model variants,
         and defines canonical, bundled and materialized exports in four PRs.

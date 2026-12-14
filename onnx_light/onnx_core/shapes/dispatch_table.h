@@ -42,6 +42,13 @@ namespace ONNX_LIGHT_NAMESPACE::core::shapes {
  */
 using ComputeShapeFn = std::function<void(ShapesContext &, const NodeProto &)>;
 
+/// Shape inference for a node whose retained subgraphs can be refreshed from changed captures.
+using RefreshSubgraphShapesFn = void (*)(ShapesContext &, const NodeProto &,
+                                         const std::unordered_set<std::string> &);
+
+/// Returns the incremental inference function for the normalized dispatch key, if registered.
+RefreshSubgraphShapesFn FindRefreshSubgraphShapesFn(const std::string &key);
+
 /**
  * Returns the ``(normalised_domain, op_type) -> ComputeShape*``
  * dispatch table. Empty until shape-function libraries (e.g.
@@ -68,6 +75,12 @@ const std::unordered_map<std::string, ComputeShapeFn> &DispatchTable();
 void RegisterComputeShapeFn(const std::string &domain, const std::string &op_type,
                             ComputeShapeFn fn, bool accepts_structured_inputs = false,
                             bool accepts_type_only_tensor_inputs = false);
+
+/// Also registers incremental inference for a node's retained subgraphs.
+void RegisterComputeShapeFn(const std::string &domain, const std::string &op_type,
+                            ComputeShapeFn fn, bool accepts_structured_inputs,
+                            bool accepts_type_only_tensor_inputs,
+                            RefreshSubgraphShapesFn refresh_subgraphs);
 
 /** Returns whether a registered shape function explicitly accepts structured/encoded inputs. */
 bool AcceptsStructuredShapeInputs(const std::string &domain, const std::string &op_type);

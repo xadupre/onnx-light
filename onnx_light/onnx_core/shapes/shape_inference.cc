@@ -935,7 +935,8 @@ void PropagateAnchorConstraintsIntoContext(ShapesContext &ctx, const AnchorMap &
 // descriptors in ``ctx``. Shared by :cpp:func:`ShapesContext::ComputeShapeNode`,
 // which wraps this with optional event logging.
 void DispatchComputeShapeNode(ShapesContext &ctx, const NodeProto &node,
-                              std::unordered_set<std::string> *annotation_symbols) {
+                              std::unordered_set<std::string> *annotation_symbols,
+                              const std::unordered_set<std::string> *changed_captures) {
   // Model-local function calls bypass the domain check (their domain
   // is arbitrary) and the op-type dispatch table; they are expanded
   // by recursively running shape inference on the FunctionProto body.
@@ -966,6 +967,12 @@ void DispatchComputeShapeNode(ShapesContext &ctx, const NodeProto &node,
   ctx.CheckOutputsNotAvailable(node);
   EXT_ENFORCE_INVALID(it != table.end(), "ComputeShapeNode: unsupported op_type '", op_type,
                       "' in domain '", ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node), "'.");
+  if (changed_captures != nullptr) {
+    if (const auto refresh = FindRefreshSubgraphShapesFn(key); refresh != nullptr) {
+      refresh(ctx, node, *changed_captures);
+      return;
+    }
+  }
   it->second(ctx, node);
 }
 
@@ -1010,6 +1017,36 @@ void ShapesContext::RegisterSubgraphContext(int64_t node_index, const std::strin
                                             ShapesContext context) {
   subgraph_contexts_[SubgraphContextKey(node_index, attr_name)] =
       std::make_shared<ShapesContext>(std::move(context));
+}
+
+void ShapesContext::RemoveSubgraphContexts(int64_t node_index) {
+  auto it = subgraph_contexts_.lower_bound({node_index, {}});
+  while (it != subgraph_contexts_.end() && it->first.first == node_index) {
+    it = subgraph_contexts_.erase(it);
+  }
+}
+
+void ShapesContext::RefreshSubgraphShapes(const std::string &attr_name, const GraphProto &graph,
+                                          const std::unordered_set<std::string> &changed_captures) {
+  auto &child = *subgraph_contexts_.at({current_node_index_, attr_name});
+  std::unordered_set<std::string> changed_values;
+  for (const auto &name : core::graph::CollectExternalInputs(graph)) {
+    if (changed_captures.contains(name)) {
+      child.Remove(name);
+      child.CopyValueFrom(name, *this, name);
+      changed_values.insert(name);
+    }
+  }
+  if (!changed_values.empty()) {
+    const auto first_new_event = child.Events().size();
+    child.ComputeShapeGraphNodes(graph, &changed_values);
+    if (events_enabled()) {
+      const auto &events = child.Events();
+      for (std::size_t i = first_new_event; i < events.size(); ++i) {
+        Events().push_back(events[i]);
+      }
+    }
+  }
 }
 
 void ShapesContext::LogSetEvent(const std::string &name, const SymTensor &tensor) {
@@ -1084,6 +1121,12 @@ void ShapesContext::CheckOutputsNotAvailable(const NodeProto &node) const {
 
 void ShapesContext::ComputeShapeNode(const NodeProto &node,
                                      std::unordered_set<std::string> *annotation_symbols) {
+  ComputeShapeNode(node, annotation_symbols, nullptr);
+}
+
+void ShapesContext::ComputeShapeNode(const NodeProto &node,
+                                     std::unordered_set<std::string> *annotation_symbols,
+                                     const std::unordered_set<std::string> *changed_captures) {
   RemoveNodeConstraints(node);
   struct RestoreConstraintOwner {
     std::string &owner;
@@ -1112,7 +1155,7 @@ void ShapesContext::ComputeShapeNode(const NodeProto &node,
   // ``onnx_kernels::RunNode``.
   const bool logging = events_enabled_;
 
-  DispatchComputeShapeNode(*this, node, annotation_symbols);
+  DispatchComputeShapeNode(*this, node, annotation_symbols, changed_captures);
   if (annotation_symbols != nullptr && !local_function && !custom_inference &&
       !subgraph_contexts_.empty()) {
     for (const auto &attribute : node.attribute()) {
@@ -1238,6 +1281,11 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph) {
     const ValueInfoProto &vi = graph.input()[i];
     SeedInputValueInfo(vi, *this);
   }
+  ComputeShapeGraphNodes(graph, nullptr);
+}
+
+void ShapesContext::ComputeShapeGraphNodes(const GraphProto &graph,
+                                           std::unordered_set<std::string> *changed_values) {
   std::unordered_map<std::string, const ValueInfoProto *> declared_outputs;
   for (const auto &vi : graph.value_info()) {
     declared_outputs[vi.name()] = &vi;
@@ -1249,7 +1297,27 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph) {
   for (std::size_t i = 0; i < graph.node().size(); ++i) {
     const NodeProto &node = graph.node()[i];
     current_node_index_ = static_cast<int64_t>(i);
-    if (TrySeedAnnotatedOutputsForUnknownCustomOp(*this, node, declared_outputs)) {
+    const auto missing_output = [&](const auto &name) {
+      return !name.empty() && !Has(name) && !HasType(name) && !HasSequence(name);
+    };
+    bool infer = true;
+    if (changed_values != nullptr) {
+      const auto inputs = core::graph::CollectNodeInputs(node);
+      infer = std::any_of(inputs.begin(), inputs.end(),
+                          [&](const auto &name) { return changed_values->contains(name); });
+      if (infer) {
+        RemoveNodeConstraints(node);
+        for (const auto &output : node.output()) {
+          if (!output.empty()) {
+            Remove(output);
+            changed_values->insert(output.value());
+          }
+        }
+      } else if (std::none_of(node.output().begin(), node.output().end(), missing_output)) {
+        continue;
+      }
+    }
+    if (infer && TrySeedAnnotatedOutputsForUnknownCustomOp(*this, node, declared_outputs)) {
       for (const auto &output : node.output())
         if (!output.empty())
           AddValueInfoSymbols(*declared_outputs.at(output), graph_annotation_symbols_);
@@ -1279,6 +1347,17 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph) {
         }
       }
       if (plain_tensor_inputs && defer) {
+        if (!infer) {
+          for (const auto &output : node.output()) {
+            if (missing_output(output)) {
+              deferred_values.insert(output);
+            }
+          }
+          continue;
+        }
+        if (changed_values != nullptr) {
+          RemoveSubgraphContexts(current_node_index_);
+        }
         CheckOutputsNotAvailable(node);
         for (const auto &output : node.output()) {
           if (output.empty())
@@ -1293,7 +1372,9 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph) {
         continue;
       }
     }
-    ComputeShapeNode(node, &graph_annotation_symbols_);
+    if (infer) {
+      ComputeShapeNode(node, &graph_annotation_symbols_, changed_values);
+    }
   }
   current_node_index_ = -1;
   for (const auto &vi : graph.output()) {

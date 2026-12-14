@@ -398,6 +398,12 @@ public:
   /// Declares a graph input with element type ``dtype`` and shape ``shape``.
   const std::string &MakeInput(const std::string &name, TensorType dtype, const SymShape &shape);
 
+  /// Replaces the declared type of an existing local input and re-infers its
+  /// affected consumers. The annotation must carry a type; other input
+  /// metadata and the declaration order are preserved. Inference failures
+  /// indicate an invalid mutation and are not rolled back.
+  void UpdateInput(const ValueInfoProto &annotation);
+
   /// Declares a graph output from a ready-made :cpp:class:`ValueInfoProto`.
   /// Rejects tensor declarations incompatible with an existing inferred descriptor
   /// and uses the inferred tensor type and shape for compatible declarations.
@@ -999,25 +1005,32 @@ private:
   void SeedShape(const std::string &name, SymTensor tensor);
   void SeedInheritedValue(const std::string &name);
   bool SyncInferredValuesFrom(const ShapesContext &source,
-                              const std::unordered_set<std::string> &changed_captures);
+                              const std::unordered_set<std::string> &changed_captures,
+                              bool clear_missing_outputs);
   bool SyncInferredSubgraphsFrom(std::size_t index, const ShapesContext &source,
-                                 const std::unordered_set<std::string> &changed_captures);
+                                 const std::unordered_set<std::string> &changed_captures,
+                                 bool clear_missing_outputs = false);
   void RefreshInferredOutputTypes(const std::unordered_set<std::string> &changed_values);
 
   template <typename Tensor> const std::string &MakeInitializerImpl(Tensor &&tensor);
 
+  enum class RefreshKind { kGraphMutation, kInputAnnotation, kNestedInputAnnotation };
+
   void SetStructTypes(const utils::RepeatedProtoField<StructTypeProto> &types);
-  void RefreshAfterMutation();
-  void RefreshAncestors();
+  void RefreshAfterMutation(RefreshKind kind = RefreshKind::kGraphMutation);
+  void RefreshAncestors(RefreshKind kind = RefreshKind::kGraphMutation);
   void RefreshLocalFunctionDefinition(GraphBuilder &function);
-  void RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent = true);
+  void RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent = true,
+                               RefreshKind kind = RefreshKind::kGraphMutation);
   bool RefreshOpsetVersion(const std::string &domain, int version,
                            const std::unordered_set<std::string> &inherited_values = {});
+  void RefreshInputDependents(std::unordered_set<std::string> affected_values);
   bool RefreshDependentNodes(
       const std::function<bool(const NodeProto &, const std::unordered_set<std::string> &)>
           &is_affected,
       std::unordered_set<std::string> &affected_values, bool propagate_to_parent = true,
-      std::vector<std::size_t> *refreshed_subgraph_nodes = nullptr);
+      std::vector<std::size_t> *refreshed_subgraph_nodes = nullptr,
+      RefreshKind kind = RefreshKind::kGraphMutation);
   void RefreshAfterRewriting(const std::vector<std::size_t> &old_indices,
                              std::unordered_set<std::string> affected_values);
   void RebuildMetadata();

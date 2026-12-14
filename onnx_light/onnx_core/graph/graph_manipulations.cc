@@ -202,6 +202,13 @@ std::vector<std::string> CollectExternalInputs(const utils::RepeatedProtoField<N
   return CollectExternalInputsImpl(nodes);
 }
 
+std::vector<std::string> CollectExternalInputs(const GraphProto &graph) {
+  std::vector<std::string> inputs;
+  std::unordered_set<std::string> seen;
+  CollectGraphExternalInputs(graph, inputs, seen, {});
+  return inputs;
+}
+
 std::vector<std::string> CollectExternalInputs(const std::vector<const NodeProto *> &nodes) {
   return CollectExternalInputsImpl(NodePointerRange{nodes});
 }

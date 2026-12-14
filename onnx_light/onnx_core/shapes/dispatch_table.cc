@@ -42,6 +42,11 @@ std::unordered_map<std::string, ComputeShapeFn> &MutableDispatchTable() {
   return table;
 }
 
+std::unordered_map<std::string, RefreshSubgraphShapesFn> &SubgraphShapeRefreshFunctions() {
+  static std::unordered_map<std::string, RefreshSubgraphShapesFn> functions;
+  return functions;
+}
+
 std::unordered_set<std::string> &StructuredShapeInputs() {
   static std::unordered_set<std::string> keys;
   return keys;
@@ -87,6 +92,14 @@ const std::unordered_map<std::string, ComputeShapeFn> &DispatchTable() {
 void RegisterComputeShapeFn(const std::string &domain, const std::string &op_type,
                             ComputeShapeFn fn, bool accepts_structured_inputs,
                             bool accepts_type_only_tensor_inputs) {
+  RegisterComputeShapeFn(domain, op_type, std::move(fn), accepts_structured_inputs,
+                         accepts_type_only_tensor_inputs, nullptr);
+}
+
+void RegisterComputeShapeFn(const std::string &domain, const std::string &op_type,
+                            ComputeShapeFn fn, bool accepts_structured_inputs,
+                            bool accepts_type_only_tensor_inputs,
+                            RefreshSubgraphShapesFn refresh_subgraphs) {
   const auto key = DispatchKey(domain, op_type);
   MutableDispatchTable()[key] = std::move(fn);
   if (accepts_structured_inputs)
@@ -97,6 +110,16 @@ void RegisterComputeShapeFn(const std::string &domain, const std::string &op_typ
     TypeOnlyTensorShapeInputs().insert(key);
   else
     TypeOnlyTensorShapeInputs().erase(key);
+  if (refresh_subgraphs != nullptr)
+    SubgraphShapeRefreshFunctions().insert_or_assign(key, refresh_subgraphs);
+  else
+    SubgraphShapeRefreshFunctions().erase(key);
+}
+
+RefreshSubgraphShapesFn FindRefreshSubgraphShapesFn(const std::string &key) {
+  const auto &functions = SubgraphShapeRefreshFunctions();
+  const auto it = functions.find(key);
+  return it == functions.end() ? nullptr : it->second;
 }
 
 bool AcceptsStructuredShapeInputs(const std::string &domain, const std::string &op_type) {

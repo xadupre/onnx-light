@@ -917,6 +917,36 @@ TEST(onnx_defs, Parser_TensorProto_Int32) {
   EXPECT_EQ(tp.ref_int32_data().size(), 5u);
 }
 
+TEST(onnx_defs, Parser_TensorProto_PacksSubByteLiterals) {
+  const struct {
+    std::string_view input;
+    int32_t first_byte;
+    int32_t last_byte;
+  } cases[] = {
+      {"int2[5] {-2, -1, 0, 1, -1}", 0x4E, 0x03}, {"uint2[5] {3, 0, 1, 2, 3}", 0x93, 0x03},
+      {"int4[3] {-8, 7, -1}", 0x78, 0x0F},        {"uint4[3] {15, 1, 14}", 0x1F, 0x0E},
+      {"float4e2m1[3] {0, 15, 8}", 0xF0, 0x08},
+  };
+  for (const auto &[input, first_byte, last_byte] : cases) {
+    SCOPED_TRACE(input);
+    TensorProto tp;
+    ParseIt(tp, input);
+    ASSERT_EQ(tp.int32_data().size(), 2u);
+    EXPECT_EQ(tp.int32_data()[0], first_byte);
+    EXPECT_EQ(tp.int32_data()[1], last_byte);
+  }
+}
+
+TEST(onnx_defs, Parser_TensorProto_RejectsSubByteLiteralsOutOfRange) {
+  for (const auto *input : {"int2[1] {-3}", "int2[1] {2}", "uint2[1] {-1}", "uint2[1] {4}",
+                            "int4[1] {-9}", "int4[1] {8}", "uint4[1] {-1}", "uint4[1] {16}",
+                            "float4e2m1[1] {-1}", "float4e2m1[1] {16}", "float4e2m1[1] {0.5}"}) {
+    SCOPED_TRACE(input);
+    TensorProto tp;
+    ExpectParseFailure(tp, input);
+  }
+}
+
 TEST(onnx_defs, Parser_TensorProto_Float) {
   TensorProto tp;
   ParseIt(tp, "float[3] {1.0, 2.0, 3.0}");

@@ -643,6 +643,8 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) {
   name_prefixes_ = std::move(other.name_prefixes_);
   opsets_ = std::move(other.opsets_);
   device_ = other.device_;
+  declared_devices_ = std::move(other.declared_devices_);
+  inferred_devices_ = std::move(other.inferred_devices_);
   auto_counter_ = other.auto_counter_;
   node_name_counter_ = other.node_name_counter_;
   for (const auto &child : local_functions_) {
@@ -997,11 +999,126 @@ void GraphBuilder::set_device(Device device) {
   compute_.ClearMemoryProfiles();
 }
 
+Device GraphBuilder::GetDevice(const std::string &name) const {
+  if (const auto found = declared_devices_.find(name); found != declared_devices_.end())
+    return found->second;
+  if (const auto found = inferred_devices_.find(name); found != inferred_devices_.end())
+    return found->second;
+  if (parent_ != nullptr && !is_local_function_ && inherited_names_.contains(name))
+    return parent_->GetDevice(name);
+  return Device::kUndefined;
+}
+
+void GraphBuilder::SetDevice(const std::string &name, Device device) {
+  if (name.empty() || !HasName(name))
+    throw BuilderError("SetDevice: unknown value '" + name + "'.");
+  if (device != Device::kUndefined && device != Device::kCPU && !core::symbolic::IsGPU(device))
+    throw BuilderError("SetDevice: invalid device index.");
+  const auto before = GetDevice(name);
+  if (device == Device::kUndefined) {
+    if (declared_devices_.erase(name) == 0)
+      return;
+  } else {
+    const auto found = declared_devices_.find(name);
+    if (found != declared_devices_.end() && found->second == device)
+      return;
+    declared_devices_.insert_or_assign(name, device);
+  }
+  if (before != GetDevice(name))
+    RefreshValueDevices({name});
+  InvalidateRewritings();
+}
+
+void GraphBuilder::InferNodeDevices(const NodeProto &node,
+                                    std::unordered_set<std::string> *changed) {
+  Device device = Device::kUndefined;
+  // A control-flow input (for example an If condition) does not place its outputs.
+  if (!NodeCarriesSubgraph(node)) {
+    for (const auto &input : node.input()) {
+      if (input.empty())
+        continue;
+      const auto input_device = GetDevice(input.value());
+      if (input_device == Device::kUndefined)
+        continue;
+      if (device != Device::kUndefined && device != input_device) {
+        device = Device::kUndefined;
+        break;
+      }
+      device = input_device;
+    }
+  }
+  for (const auto &output : node.output()) {
+    if (output.empty())
+      continue;
+    const auto &name = output.value();
+    const auto before = GetDevice(name);
+    if (device == Device::kUndefined)
+      inferred_devices_.erase(name);
+    else
+      inferred_devices_.insert_or_assign(name, device);
+    if (changed != nullptr && before != GetDevice(name))
+      changed->insert(name);
+  }
+}
+
+void GraphBuilder::RefreshValueDevices(std::unordered_set<std::string> changed) {
+  if (changed.empty())
+    return;
+  std::set<int> pending;
+  int processed = -1;
+  const auto enqueue = [&](const std::string &name) {
+    for (const int index : compute_.ExplicitConsumers(name))
+      if (index > processed)
+        pending.insert(index);
+  };
+  for (const auto &name : changed)
+    enqueue(name);
+  std::unordered_set<std::string> outputs;
+  while (!pending.empty()) {
+    processed = *pending.begin();
+    pending.erase(pending.begin());
+    InferNodeDevices(nodes_[static_cast<std::size_t>(processed)], &outputs);
+    for (const auto &name : outputs) {
+      changed.insert(name);
+      enqueue(name);
+    }
+    outputs.clear();
+  }
+  for (const auto &child : subgraphs_) {
+    std::unordered_set<std::string> captures;
+    for (const auto &name : changed) {
+      if (child->inherited_names_.contains(name) && !child->declared_devices_.contains(name))
+        captures.insert(name);
+    }
+    child->RefreshValueDevices(std::move(captures));
+  }
+}
+
+void GraphBuilder::RestoreValueDevices(const std::unordered_map<std::string, Device> &devices) {
+  declared_devices_.clear();
+  for (const auto &[name, device] : devices)
+    if (HasName(name))
+      declared_devices_.emplace(name, device);
+  inferred_devices_.clear();
+  for (const auto &node : nodes_)
+    InferNodeDevices(node);
+}
+
+bool GraphBuilder::HasDeviceOverride(const std::string &name) const {
+  return declared_devices_.contains(name) ||
+         std::any_of(subgraphs_.begin(), subgraphs_.end(), [&](const auto &child) {
+           return child->inherited_names_.contains(name) && child->HasDeviceOverride(name);
+         });
+}
+
 void GraphBuilder::CopyDeviceTargetsFrom(const GraphBuilder &source) {
+  if (this == &source)
+    return;
   std::map<FunctionIdentifier, const GraphBuilder *> functions;
   const auto same_device_targets = [&](const auto &self, const GraphBuilder &left,
                                        const GraphBuilder &right) -> bool {
-    if (left.device_ != right.device_ || left.nodes_.size() != right.nodes_.size())
+    if (left.device_ != right.device_ || left.declared_devices_ != right.declared_devices_ ||
+        left.nodes_.size() != right.nodes_.size())
       return false;
     for (std::size_t index = 0; index < left.nodes_.size(); ++index) {
       const auto left_children = left.ReferencedSubgraphs(left.nodes_[index]);
@@ -1035,7 +1152,7 @@ void GraphBuilder::CopyDeviceTargetsFrom(const GraphBuilder &source) {
       self(self, *subgraph);
   };
   collect_functions(collect_functions, source);
-  std::vector<std::pair<GraphBuilder *, Device>> updates;
+  std::vector<std::pair<GraphBuilder *, const GraphBuilder *>> updates;
   const auto collect = [&](const auto &self, GraphBuilder &target,
                            const GraphBuilder &original) -> void {
     // Exported functions materialize their initializers before the original nodes.
@@ -1065,11 +1182,15 @@ void GraphBuilder::CopyDeviceTargetsFrom(const GraphBuilder &source) {
             "'.");
       self(self, *function, *found->second);
     }
-    updates.emplace_back(&target, original.device_);
+    updates.emplace_back(&target, &original);
   };
   collect(collect, *this, source);
-  for (const auto &[scope, device] : updates)
-    scope->set_device(device);
+  for (auto it = updates.rbegin(); it != updates.rend(); ++it) {
+    const auto &[scope, original] = *it;
+    scope->set_device(original->device_);
+    if (scope != original)
+      scope->RestoreValueDevices(original->declared_devices_);
+  }
 }
 
 void GraphBuilder::SetStructTypes(const utils::RepeatedProtoField<StructTypeProto> &types) {
@@ -1221,6 +1342,7 @@ bool GraphBuilder::RefreshDependentNodes(
       continue;
     }
     affected = true;
+    InferNodeDevices(stored);
     compute_.Shapes().RemoveNodeConstraints(stored);
     for (const std::string &output : stored.output()) {
       if (!output.empty()) {
@@ -1323,6 +1445,16 @@ void GraphBuilder::RefreshAfterRewriting(const std::vector<std::size_t> &old_ind
   }
   for (const auto &initializer : graph_template_.sparse_initializer()) {
     available.insert(initializer.values().name().value());
+  }
+  for (const auto &name : affected_values) {
+    if (!available.contains(name) && !output_names.contains(name)) {
+      declared_devices_.erase(name);
+      inferred_devices_.erase(name);
+    } else if (!output_names.contains(name)) {
+      // A folded result keeps its placement when it becomes an initializer.
+      if (auto placement = inferred_devices_.extract(name); !placement.empty())
+        declared_devices_.try_emplace(name, placement.mapped());
+    }
   }
   const auto old_count = compute_.Size();
   std::vector<std::vector<std::string>> references(nodes_.size());
@@ -1522,6 +1654,7 @@ void GraphBuilder::RebuildMetadata() {
 
 void GraphBuilder::RebuildStructuredState(bool refresh_ancestors) {
   InvalidateRewritings();
+  inferred_devices_.clear();
   auto &shapes = compute_.Shapes();
   shapes.ClearInferredState();
   for (const auto &[domain, version] : opsets_) {
@@ -1567,6 +1700,7 @@ void GraphBuilder::RebuildStructuredState(bool refresh_ancestors) {
   const auto declarations = UnrankedAndStructuredDeclarations(value_infos_);
   RefreshLocalFunctions();
   for (std::size_t i = 0; i < nodes_.size(); ++i) {
+    InferNodeDevices(nodes_[i]);
     NodeProto node = utils::CopyWithSharedTensorStorage(nodes_[i]);
     MaterializeGraphReferences(node, /*share_initializers=*/true);
     const bool ready = ShapeFunctionAvailable(node) && !HasUnboundAttributes(node) &&
@@ -2815,6 +2949,7 @@ GraphBuilder::MakeNodeImpl(const std::string &op_type, const std::vector<std::st
   NodeProto &stored = nodes_.add();
   stored = std::move(node);
   AddNodeName(stored);
+  InferNodeDevices(stored);
   SyncInferredSubgraphsFrom(nodes_.size() - 1, compute_.Shapes(), {});
 
   // Keep the semantic value / node tags ("shape_tag") and the in-place buffer
@@ -2975,6 +3110,10 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
       kept.push_back(std::move(nodes_[i]));
     } else {
       RemoveNodeName(nodes_[i]);
+      for (const auto &name : nodes_[i].output()) {
+        declared_devices_.erase(name.value());
+        inferred_devices_.erase(name.value());
+      }
       ++local_removed;
       if (removed_nodes != nullptr)
         removed_nodes->push_back(i);
@@ -2995,6 +3134,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
   }
   for (auto it = initializers_.begin(); it != initializers_.end();) {
     if (used.find(it->name().value()) == used.end()) {
+      declared_devices_.erase(it->name().value());
       it = initializers_.erase(it);
     } else {
       ++it;
@@ -3002,6 +3142,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
   }
   for (auto it = extended_initializers_.begin(); it != extended_initializers_.end();) {
     if (used.count(it->name().value()) == 0) {
+      declared_devices_.erase(it->name().value());
       it = extended_initializers_.erase(it);
     } else {
       ++it;
@@ -3116,7 +3257,8 @@ std::size_t GraphBuilder::RemoveIdentityNodesImpl(
   std::size_t local_removed = 0;
   for (NodeProto &node : nodes_) {
     if (IsForwardingIdentity(node) &&
-        output_names.find(std::string(node.output(0))) == output_names.end()) {
+        output_names.find(std::string(node.output(0))) == output_names.end() &&
+        !HasDeviceOverride(node.output(0))) {
       rename.emplace(std::string(node.output(0)), std::string(node.input(0)));
       RemoveNodeName(node);
       ++local_removed;
@@ -3256,8 +3398,8 @@ std::size_t GraphBuilder::RemoveDuplicateNodesImpl(
 
     bool produces_output = false;
     for (std::size_t i = 0; i < node.output().size(); ++i) {
-      if (output_names.find(std::string(node.output(static_cast<std::size_t>(i)))) !=
-          output_names.end()) {
+      const auto &name = node.output(i);
+      if (output_names.contains(name) || HasDeviceOverride(name)) {
         produces_output = true;
         break;
       }
@@ -3269,11 +3411,16 @@ std::size_t GraphBuilder::RemoveDuplicateNodesImpl(
     auto &candidates = seen[signature];
     const auto survivor =
         std::find_if(candidates.begin(), candidates.end(), [&](const auto &candidate) {
-          return candidate.inputs == resolved_inputs &&
-                 SameNodeComputation(node, kept[candidate.position]);
+          if (candidate.inputs != resolved_inputs || !CanReuseOutputs(node, candidate.outputs) ||
+              !SameNodeComputation(node, kept[candidate.position]))
+            return false;
+          for (std::size_t i = 0; i < node.output().size(); ++i)
+            if (!node.output(i).empty() &&
+                GetDevice(node.output(i)) != GetDevice(candidate.outputs[i]))
+              return false;
+          return true;
         });
-    if (survivor != candidates.end() && !produces_output &&
-        CanReuseOutputs(node, survivor->outputs)) {
+    if (survivor != candidates.end() && !produces_output) {
       // Drop the duplicate and rewire each of its outputs onto the survivor.
       for (std::size_t i = 0; i < node.output().size(); ++i) {
         std::string out(node.output(static_cast<std::size_t>(i)));
@@ -3666,6 +3813,14 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
     auto it = rename.find(value);
     return it != rename.end() ? it->second : value;
   };
+
+  for (const auto &[name, device] : function.declared_devices_) {
+    const auto it = rename.find(name);
+    if (it != rename.end() && !it->second.empty() &&
+        std::none_of(function.inputs_.begin(), function.inputs_.end(),
+                     [&](const auto &input) { return input.name() == name; }))
+      declared_devices_.try_emplace(it->second, device);
+  }
 
   for (const MaterializedNode &materialized : materialized_body) {
     NodeProto resolved = utils::CopyWithSharedTensorStorage(materialized.node);
@@ -4139,6 +4294,8 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
   nodes_ = std::move(kept);
   // Append the folded results as initializers, in fold order.
   for (const std::string &name : folded_order) {
+    if (auto placement = inferred_devices_.extract(name); !placement.empty())
+      declared_devices_.try_emplace(name, placement.mapped());
     initializers_.push_back(std::move(folded.at(name)));
   }
   return removed + local_removed;
@@ -4181,12 +4338,14 @@ std::size_t GraphBuilder::DeduplicateInitializers(
       continue;
     }
     const int64_t hash = initializer.ContentHash(/*include_content=*/false);
-    if (output_names.find(initializer.name().value()) == output_names.end()) {
+    if (!output_names.contains(initializer.name().value()) &&
+        !HasDeviceOverride(initializer.name().value())) {
       const TensorProto *survivor = nullptr;
       auto candidates = index.find(hash);
       if (candidates != index.end()) {
         for (const TensorProto *candidate : candidates->second) {
-          if (SameInitializerContent(*candidate, initializer)) {
+          if (GetDevice(candidate->name().value()) == GetDevice(initializer.name().value()) &&
+              SameInitializerContent(*candidate, initializer)) {
             survivor = candidate;
             break;
           }
@@ -4246,9 +4405,11 @@ GraphBuilder::DeduplicateEncodedInitializers(std::vector<const EncodedValueProto
     }
     const auto &value = initializer.encoded_value();
     const auto survivor = std::find_if(index.begin(), index.end(), [&](const auto *candidate) {
-      return SameEncodedContent(*candidate, value);
+      return GetDevice(candidate->name().value()) == GetDevice(value.name().value()) &&
+             SameEncodedContent(*candidate, value);
     });
-    if (!output_names.count(value.name().value()) && survivor != index.end()) {
+    if (!output_names.contains(value.name().value()) && !HasDeviceOverride(value.name().value()) &&
+        survivor != index.end()) {
       rename.emplace(value.name().value(), (*survivor)->name().value());
       ++removed;
     } else {
@@ -4265,6 +4426,8 @@ void GraphBuilder::RewriteInitializerReferences(
   if (rename.empty()) {
     return;
   }
+  for (const auto &entry : rename)
+    inferred_devices_.erase(entry.first);
   for (NodeProto &node : nodes_) {
     for (std::size_t i = 0; i < node.input().size(); ++i) {
       auto it = rename.find(node.input(static_cast<std::size_t>(i)));

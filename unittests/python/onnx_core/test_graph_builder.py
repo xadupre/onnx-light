@@ -33,6 +33,110 @@ FLOAT = onnxl.TensorProto.FLOAT
 
 
 class TestGraphBuilder(ExtTestCase):
+    def test_value_device_placement(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.inp("z", FLOAT, [2])
+        builder.op.Add("x", "z", outputs="sum")
+        builder.op.Neg("sum", outputs="y")
+        self.assertFalse(builder.has_device("sum"))
+        with self.assertRaises(KeyError):
+            builder.get_device("y")
+        with self.assertRaisesRegex(ValueError, "unknown value"):
+            builder.set_device("missing", 0)
+        with self.assertRaisesRegex(ValueError, "invalid device"):
+            builder.set_device("x", 8192)
+        with self.assertRaises(TypeError):
+            builder.set_device("x", "cuda")
+
+        builder.set_device("x", 2)
+        self.assertEqual(builder.get_device("y"), 2)
+        builder.set_device("z", -1)
+        self.assertFalse(builder.has_device("sum"))
+        self.assertFalse(builder.has_device("y"))
+        builder.set_device("sum", 3)
+        self.assertEqual(builder.get_device("y"), 3)
+        builder.set_device("z", 2)
+        self.assertEqual(builder.get_device("y"), 3)
+        builder.set_device("sum", -2)
+        self.assertEqual(builder.get_device("y"), 2)
+        self.assertEqual(builder.op.Abs("y", outputs="abs"), "abs")
+        self.assertEqual(builder.get_device("abs"), 2)
+
+    def test_value_device_scope_and_cleanup(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        child = builder.make_subgraph("scope")
+        child.make_node("Neg", ["x"], ["child_y"])
+        child.make_output("child_y")
+        builder.set_device("x", 0)
+        self.assertEqual(child.get_device("child_y"), 0)
+        child.set_device("x", -1)
+        builder.set_device("x", 1)
+        self.assertEqual(child.get_device("child_y"), -1)
+        self.assertEqual(builder.get_device("x"), 1)
+        child.set_device("x", -2)
+        self.assertEqual(child.get_device("child_y"), 1)
+
+        builder.op.Identity("x", outputs="forwarded")
+        builder.op.Identity("forwarded", outputs="placed")
+        builder.set_device("placed", 2)
+        builder.op.Neg("placed", outputs="y")
+        builder.out("y")
+        self.assertEqual(builder.remove_identity_nodes(), 1)
+        self.assertFalse(builder.has_device("forwarded"))
+        self.assertEqual(builder.get_device("y"), 2)
+        builder.op.Neg("x", outputs="dead")
+        builder.set_device("dead", 3)
+        self.assertEqual(builder.remove_unused_nodes(), 1)
+        self.assertFalse(builder.has_device("dead"))
+
+    def test_value_device_duplicate_nodes(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.set_device("x", 0)
+        builder.op.Neg("x", outputs="other_device")
+        builder.set_device("other_device", 1)
+        builder.op.Neg("x", outputs="first")
+        builder.op.Neg("x", outputs="second")
+        builder.op.Add("first", "second", outputs="y")
+        builder.out("y")
+        self.assertEqual(builder.remove_duplicate_nodes(), 1)
+        self.assertFalse(builder.has_device("second"))
+        self.assertEqual(builder.get_device("y"), 0)
+        self.assertEqual(builder.get_device("other_device"), 1)
+
+    def test_value_device_replay_and_copy(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.op.Neg("x", outputs="y")
+        builder.out("y")
+        builder.set_device("x", 3)
+        builder.set_device("y", 4)
+        copy = GraphBuilder(builder.to_model())
+        copy.copy_device_targets_from(builder)
+        self.assertEqual(copy.get_device("x"), 3)
+        self.assertEqual(copy.get_device("y"), 4)
+
+        target = GraphBuilder("g", opsets=18)
+        target.inp("x", FLOAT, [2])
+        target.op.Abs("x", outputs="y")
+        target.out("y")
+        plan = builder.diff_rewritings(target)
+        replayed = builder.apply_rewritings(plan)
+        self.assertEqual(replayed.get_device("x"), 3)
+        self.assertEqual(replayed.get_device("y"), 4)
+        self.assertEqual(replayed.build_graph().node[0].op_type, "Abs")
+
+        graph_graph = import_or_skip("onnx_light.onnx_core.optimization", "GraphGraph")
+        builder.op.Neg("x", outputs="dead")
+        builder.set_device("dead", -1)
+        plan = graph_graph(builder).optimize()
+        self.assertFalse(builder.has_device("dead"))
+        restored = builder.undo_rewritings(plan)
+        self.assertEqual(restored.get_device("dead"), -1)
+        self.assertEqual(restored.get_device("y"), 4)
+
     def test_unavailable_global_schema_rejects_before_mutation(self):
         builder = GraphBuilder("g", opsets={"ai.onnx.ml": 4})
         with self.assertRaisesRegex(ValueError, "unavailable at opset 4"):

@@ -844,11 +844,18 @@ public:
   /// Logical target for pattern matching, constant folding and peak-memory analysis.
   void set_device(Device device);
 
-  /// Copies per-scope devices from a builder with the same canonical nodes.
+  /// Copies per-scope devices and value placements from a builder with the same canonical nodes.
   /// Matches subgraphs by node references and exported functions by
   /// domain/name/overload. Validates matching scopes before changing devices.
   void CopyDeviceTargetsFrom(const GraphBuilder &source);
   Device device() const noexcept { return device_; }
+
+  /// Returns whether a value has an explicit, inherited, or inferred placement.
+  bool HasDevice(const std::string &name) const { return GetDevice(name) != Device::kUndefined; }
+  /// Returns the placement of a value, or kUndefined if none is known.
+  Device GetDevice(const std::string &name) const;
+  /// Overrides placement for a named value. kUndefined removes the override.
+  void SetDevice(const std::string &name, Device device);
 
   // ── Finalization ─────────────────────────────────────────────────────
 
@@ -1046,6 +1053,10 @@ private:
                              std::unordered_set<std::string> affected_values);
   void RebuildMetadata();
   void RebuildStructuredState(bool refresh_ancestors = true);
+  void InferNodeDevices(const NodeProto &node, std::unordered_set<std::string> *changed = nullptr);
+  void RefreshValueDevices(std::unordered_set<std::string> changed);
+  void RestoreValueDevices(const std::unordered_map<std::string, Device> &devices);
+  bool HasDeviceOverride(const std::string &name) const;
   GraphProto BuildGraphImpl(bool validate_persistent_bindings,
                             bool share_initializers = false) const;
   void ValidateSubgraphOutput(const std::string &name) const;
@@ -1172,6 +1183,8 @@ private:
   // Explicit imports selected by the caller or read from an existing proto.
   std::unordered_map<std::string, int> opsets_;
   Device device_ = Device::kUndefined;
+  std::unordered_map<std::string, Device> declared_devices_;
+  std::unordered_map<std::string, Device> inferred_devices_;
   std::uint64_t auto_counter_ = 0;
   std::uint64_t node_name_counter_ = 0;
   bool ancestor_refresh_suppressed_ = false;

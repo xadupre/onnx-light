@@ -66,6 +66,7 @@ namespace detail {
 struct RewritingUndoState {
   struct ScopeDevices {
     Device device = Device::kUndefined;
+    std::unordered_map<std::string, Device> value_devices;
     core::compute::ComputeContext::TagState tags;
     std::vector<std::string> initializer_names;
     std::map<std::string, ScopeDevices> subgraphs;
@@ -1848,6 +1849,7 @@ RewritingProto GraphGraph::Optimize(int max_iter, OptimizationReport *report,
                                      const GraphBuilder &scope) -> UndoState::ScopeDevices {
       UndoState::ScopeDevices devices;
       devices.device = scope.device_;
+      devices.value_devices = scope.declared_devices_;
       devices.tags = scope.compute_.CaptureTagState();
       if (scope.is_local_function_)
         for (const auto &initializer : scope.initializers_)
@@ -4483,7 +4485,7 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
     }
   GraphBuilder result(model, schema_lookup_, LocalRegistry());
   const auto validate_tags = [&](const auto &self, const GraphBuilder &source,
-                                 const GraphBuilder &reconstructed, const std::string &path,
+                                 GraphBuilder &reconstructed, const std::string &path,
                                  bool allow_node_changes) -> void {
     const auto &tags = reconstructed.Compute().ValueTags();
     std::unordered_set<std::string> reconstructed_values;
@@ -4509,9 +4511,10 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
                            (found == tags.end() ? "<absent>" : "'" + found->second + "'") + ".");
       }
     }
+    reconstructed.RestoreValueDevices(source.declared_devices_);
     if (allow_node_changes) {
       std::unordered_map<std::string, const GraphBuilder *> source_children;
-      std::unordered_map<std::string, const GraphBuilder *> reconstructed_children;
+      std::unordered_map<std::string, GraphBuilder *> reconstructed_children;
       std::unordered_map<std::string, const NodeProto *> reconstructed_producers;
       std::unordered_map<std::string, const NodeProto *> reconstructed_named_nodes;
       for (const auto &child : source.subgraphs_)
@@ -4526,12 +4529,12 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
           reconstructed_named_nodes.emplace(node.name().value(), &node);
       }
       std::set<std::pair<const GraphBuilder *, const GraphBuilder *>> checked;
-      const auto check_child = [&](const GraphBuilder *original, const GraphBuilder *child) {
+      const auto check_child = [&](const GraphBuilder *original, GraphBuilder *child) {
         if (checked.emplace(original, child).second)
           self(self, *original, *child, path + "/subgraph:" + original->name_, true);
       };
       const auto attribute_graphs = [](const auto &children, const AttributeProto &attribute) {
-        std::vector<const GraphBuilder *> graphs;
+        std::vector<typename std::decay_t<decltype(children)>::mapped_type> graphs;
         const auto append = [&](const std::string &name) {
           const auto found = children.find(name);
           graphs.push_back(found == children.end() ? nullptr : found->second);
@@ -4780,6 +4783,7 @@ GraphBuilder GraphBuilder::UndoRewritings(const RewritingProto &rewrites) const 
     scope.compute_.RestoreTagState(devices.tags, scope.nodes_, node_offset,
                                    scope.MemoryNodeMaterializer());
     scope.set_device(devices.device);
+    scope.RestoreValueDevices(devices.value_devices);
     for (const auto &subgraph : scope.subgraphs_) {
       const auto found = devices.subgraphs.find(subgraph->name_);
       if (found == devices.subgraphs.end())

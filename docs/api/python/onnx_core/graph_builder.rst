@@ -86,6 +86,22 @@ alignment also cover function defaults and rewrite payloads, including tensors
 in repeated tensor and graph attributes.
 See :ref:`l-example-plot-pattern-replay` for a save/load/replay example.
 
+Per-value device placement
+--------------------------
+
+Use ``builder.set_device(name, index)`` to annotate a named value, independently
+of the graph-wide ``builder.device`` target. The index is ``-1`` for CPU or
+``0`` through ``8191`` for GPU. ``builder.has_device(name)`` tests whether a
+placement is known; ``builder.get_device(name)`` returns the index or raises
+``KeyError`` if it is unknown. Use ``-2`` to clear an explicit placement.
+
+An ordinary node inherits a placement when at least one of its inputs has a
+known placement and all known input placements agree. An explicit output
+placement takes precedence. Captured values inherit their enclosing scope's
+placement unless overridden locally. These annotations do not place runtime
+tensors or change the execution target, and are not serialized into ONNX.
+Native rewrite copies preserve annotations for surviving values.
+
 Builder-local operator registries
 ---------------------------------
 

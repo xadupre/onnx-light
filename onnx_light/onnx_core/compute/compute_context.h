@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -504,6 +505,12 @@ public:
   /// Returns cached explicit and lexical inputs for a builder-owned node.
   const std::vector<std::string> &NodeReferences(std::size_t node_index) const {
     return incr_node_references_.at(node_index);
+  }
+
+  /// Returns the indices of builder-owned nodes taking this value as an explicit input.
+  std::span<const int> ExplicitConsumers(const std::string &name) const {
+    const auto found = tag_consumers_.find(name);
+    return found == tag_consumers_.end() ? std::span<const int>{} : found->second;
   }
 
   /// ``true`` when no reuse has been computed yet.

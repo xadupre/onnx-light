@@ -708,9 +708,9 @@ public:
   /// opsets, value information, and node metadata.
   GraphBuilder &MakeLocalFunction(const FunctionProto &function);
 
-  /// Imports a function or reuses an equivalent definition in the owning model.
-  /// Returns the retained (domain, name, overload). Conflicting identities get
-  /// a numeric name suffix; distinct domains and overloads are kept separate.
+  /// Adds a function or reuses an identical definition with the same identity.
+  /// Throws when that identity already names a different definition.
+  /// Returns the retained (domain, name, overload).
   std::tuple<std::string, std::string, std::string>
   RegisterLocalFunction(const FunctionProto &function);
 
@@ -1172,6 +1172,8 @@ private:
   std::shared_ptr<const detail::RewritingUndoState> rewriting_undo_;
   GraphProto graph_template_;
   FunctionProto function_template_;
+  // Keeps registration equality independent from inferred ShapesContext snapshots.
+  FunctionProto registered_function_;
   std::vector<std::shared_ptr<GraphBuilder>> local_functions_;
   std::vector<std::unique_ptr<GraphBuilder>> subgraphs_;
   std::unordered_set<std::string> names_;

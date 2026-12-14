@@ -2462,7 +2462,7 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "emitted into the produced ModelProto.")
       .def("make_local_function", &GraphBuilder::RegisterLocalFunction, nb::arg("function"),
            "Imports a FunctionProto and returns its retained (domain, name, overload), "
-           "reusing equivalent definitions and renaming conflicts.")
+           "reusing identical definitions and rejecting conflicts.")
       .def("has_local_function",
            nb::overload_cast<const std::string &>(&GraphBuilder::HasLocalFunction, nb::const_),
            nb::arg("name"), "Returns True when a local function named ``name`` exists.")

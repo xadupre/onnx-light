@@ -1547,7 +1547,7 @@ class TestGraphBuilder(ExtTestCase):
             with self.subTest(attr=attr), self.assertRaises(AttributeError):
                 setattr(function, attr, "changed")
 
-    def test_make_local_function_proto_deduplicates_and_renames(self):
+    def test_make_local_function_proto_reuses_identical_definition_and_rejects_conflicts(self):
         def definition(op, x, y, *, domain="custom", overload="", shape=None):
             return oh.make_function(
                 domain,
@@ -1563,17 +1563,12 @@ class TestGraphBuilder(ExtTestCase):
         builder = GraphBuilder("g", opsets=28)
         first = definition("Neg", "x", "y")
         self.assertEqual(builder.make_local_function(first), ("custom", "F", ""))
-        self.assertEqual(
-            builder.make_local_function(definition("Neg", "a", "b")), ("custom", "F", "")
-        )
-        conflict = definition("Relu", "a", "b")
-        self.assertEqual(builder.make_local_function(conflict), ("custom", "F_2", ""))
-        self.assertEqual(builder.make_local_function(conflict), ("custom", "F_2", ""))
-        self.assertEqual(conflict.name, "F")
-        self.assertEqual(
-            builder.make_local_function(definition("Neg", "x", "y", shape=[2])),
-            ("custom", "F_3", ""),
-        )
+        self.assertEqual(builder.make_local_function(first), ("custom", "F", ""))
+        with self.assertRaisesRegex(ValueError, "conflicting definition"):
+            builder.make_local_function(definition("Relu", "x", "y"))
+        with self.assertRaisesRegex(ValueError, "conflicting definition"):
+            builder.make_local_function(definition("Neg", "x", "y", shape=[2]))
+        self.assertEqual(len(builder.local_functions), 1)
         for domain, overload in [("custom", "alt"), ("other", "")]:
             key = builder.make_local_function(
                 definition("Neg", "x", "y", domain=domain, overload=overload)
@@ -1584,10 +1579,10 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(list(builder.get_shape(out).shape), [2])
         builder.make_output(out)
         model = builder.to_onnx()
-        self.assertEqual(len(model.functions), 5)
+        self.assertEqual(len(model.functions), 3)
         restored = GraphBuilder(model)
-        self.assertEqual(restored.make_local_function(first), ("custom", "F", ""))
-        self.assertEqual(len(restored.local_functions), 5)
+        self.assertEqual(restored.make_local_function(model.functions[0]), ("custom", "F", ""))
+        self.assertEqual(len(restored.local_functions), 3)
 
     def test_make_local_function_proto_imports_dependencies_before_publishing(self):
         opsets = [oh.make_opsetid("", 28), oh.make_opsetid("custom", 1)]

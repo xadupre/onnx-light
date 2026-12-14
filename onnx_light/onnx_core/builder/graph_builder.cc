@@ -241,170 +241,6 @@ SymTensor RefineTensorDtype(const SymTensor &inferred, TensorType dtype) {
   return refined;
 }
 
-// Compares function bodies modulo SSA names and descriptive metadata, without
-// dropping type declarations that affect native call-site shape inference.
-class FunctionSignature {
-public:
-  bool Normalize(FunctionProto &function) {
-    function.clear_name();
-    function.clear_doc_string();
-    function.clear_metadata_props();
-    function.set_domain(NormaliseDomain(function.domain()));
-    if (function.overload().empty())
-      function.clear_overload();
-    Names names;
-    for (auto &input : function.ref_input())
-      if (!Define(input, names))
-        return false;
-    for (auto &attribute : function.ref_attribute_proto())
-      if (!NormalizeAttribute(attribute, names, 0))
-        return false;
-    if (!NormalizeNodes(function.ref_node(), names, 0))
-      return false;
-    for (auto &output : function.ref_output())
-      if (!Use(output, names))
-        return false;
-    std::map<std::string, int64_t> opsets;
-    for (const auto &opset : function.opset_import()) {
-      const auto domain = NormaliseDomain(opset.domain());
-      if (used_domains_.contains(domain) && !opsets.emplace(domain, opset.version()).second)
-        return false;
-    }
-    if (opsets.size() != used_domains_.size())
-      return false;
-    function.clear_opset_import();
-    for (const auto &[domain, version] : opsets)
-      function.add_opset(domain, version);
-    return NormalizeValueInfo(function.ref_value_info(), names);
-  }
-
-private:
-  using Names = std::unordered_map<std::string, std::string>;
-  std::unordered_set<std::string> used_domains_;
-
-  template <typename String> static bool Define(String &name, Names &names) {
-    if (name.empty())
-      return true;
-    auto [it, inserted] = names.emplace(name.value(), std::to_string(names.size()));
-    name = it->second;
-    return inserted;
-  }
-
-  template <typename String> static bool Use(String &name, const Names &names) {
-    if (name.empty())
-      return true;
-    const auto it = names.find(name.value());
-    if (it == names.end())
-      return false;
-    name = it->second;
-    return true;
-  }
-
-  static bool NormalizeValue(ValueInfoProto &value, const Names &names) {
-    value.clear_doc_string();
-    for (auto it = value.ref_metadata_props().begin(); it != value.ref_metadata_props().end();) {
-      if (it->key() == core::compute::kValueTagMetadataKey)
-        it = value.ref_metadata_props().erase(it);
-      else
-        ++it;
-    }
-    if (!HasDeclaredType(value))
-      value.clear_type();
-    auto name = value.name();
-    if (!Use(name, names))
-      return false;
-    value.set_name(name);
-    return true;
-  }
-
-  static bool NormalizeValueInfo(utils::RepeatedProtoField<ValueInfoProto> &values,
-                                 const Names &names) {
-    std::map<std::string, ValueInfoProto> ordered;
-    for (auto &value : values) {
-      if (!NormalizeValue(value, names))
-        return false;
-      if ((value.has_type() || value.has_metadata_props()) &&
-          !ordered.emplace(value.name().value(), std::move(value)).second)
-        return false;
-    }
-    values.clear();
-    for (auto &[name, value] : ordered)
-      values.push_back(std::move(value));
-    return true;
-  }
-
-  bool NormalizeGraph(GraphProto &graph, Names names, std::size_t depth) {
-    if (depth >= 64 || !graph.extended_initializer().empty() ||
-        !graph.sparse_initializer().empty() || !graph.quantization_annotation().empty() ||
-        !graph.persistent_bindings().empty())
-      return false;
-    graph.clear_name();
-    graph.clear_doc_string();
-    graph.clear_metadata_props();
-    std::unordered_set<std::string> formal_inputs;
-    for (auto &input : graph.ref_input()) {
-      auto name = input.name();
-      formal_inputs.insert(name.value());
-      if (!Define(name, names) || !NormalizeValue(input, names))
-        return false;
-    }
-    for (auto &initializer : graph.ref_initializer()) {
-      if (formal_inputs.erase(initializer.name().value()) != 0) {
-        if (!Use(initializer.ref_name(), names))
-          return false;
-      } else if (!Define(initializer.ref_name(), names)) {
-        return false;
-      }
-    }
-    if (!NormalizeNodes(graph.ref_node(), names, depth))
-      return false;
-    for (auto &output : graph.ref_output())
-      if (!NormalizeValue(output, names))
-        return false;
-    return NormalizeValueInfo(graph.ref_value_info(), names);
-  }
-
-  bool NormalizeAttribute(AttributeProto &attribute, const Names &names, std::size_t depth) {
-    attribute.clear_doc_string();
-    if (attribute.has_g() && !NormalizeGraph(attribute.ref_g(), names, depth + 1))
-      return false;
-    for (auto &graph : attribute.ref_graphs())
-      if (!NormalizeGraph(graph, names, depth + 1))
-        return false;
-    return true;
-  }
-
-  bool NormalizeNodes(utils::RepeatedProtoField<NodeProto> &nodes, Names &names,
-                      std::size_t depth) {
-    for (auto &node : nodes) {
-      node.clear_name();
-      node.clear_doc_string();
-      node.clear_metadata_props();
-      node.set_domain(NormaliseDomain(node.domain()));
-      used_domains_.insert(node.domain().value());
-      if (node.overload().empty())
-        node.clear_overload();
-      for (auto &input : node.ref_input())
-        if (!Use(input, names))
-          return false;
-      for (auto &attribute : node.ref_attribute())
-        if (!NormalizeAttribute(attribute, names, depth))
-          return false;
-      for (auto &output : node.ref_output())
-        if (!Define(output, names))
-          return false;
-      for (auto &configuration : node.ref_device_configurations())
-        for (auto &spec : configuration.ref_sharding_spec()) {
-          auto name = spec.tensor_name();
-          if (!Use(name, names))
-            return false;
-          spec.set_tensor_name(name);
-        }
-    }
-    return true;
-  }
-};
-
 void SeedDeclaredValueInfo(ShapesContext &shapes, const ValueInfoProto &value) {
   if (!HasDeclaredType(value)) {
     return;
@@ -1293,6 +1129,7 @@ void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function,
   const auto definition =
       std::make_shared<FunctionProto>(function.BuildFunction(function.function_domain_));
   function.compute_.Shapes().ApplyInferredShapesToFunction(*definition);
+  function.registered_function_ = utils::CopyWithSharedTensorStorage(*definition);
   std::function<void(GraphBuilder &)> install = [&](GraphBuilder &builder) {
     if (merge_operator_schemas && &builder != &function)
       builder.compute_.Shapes().MergeOperatorSchemas(function.Shapes());
@@ -4564,24 +4401,17 @@ GraphBuilder::RegisterLocalFunction(const FunctionProto &function) {
       throw BuilderError("GraphBuilder: invalid or duplicate opset in function '" + name + "'.");
   }
 
-  auto signature = utils::CopyWithSharedTensorStorage(function);
-  const bool comparable = FunctionSignature().Normalize(signature);
-  const GraphBuilder *equivalent = nullptr;
-  std::unordered_set<std::string> occupied;
   auto &root = ModelBuilder();
+  const GraphBuilder *existing = nullptr;
   const auto visit = [&](const auto &self, const GraphBuilder &scope) -> void {
     for (const auto &local : scope.local_functions_) {
-      const auto [local_domain, local_name, local_overload] = MakeFunctionIdentifier(
-          local->function_domain_, local->name_, local->function_template_.overload());
-      if (local_domain == std::get<0>(identity) && local_overload == overload) {
-        occupied.insert(local_name);
-        if (comparable && (equivalent == nullptr || local_name == name) &&
-            local->inputs_.size() == function.input().size() &&
-            local->outputs_.size() == function.output().size()) {
-          auto existing = local->BuildFunction(local->function_domain_);
-          if (FunctionSignature().Normalize(existing) && existing.Equals(signature))
-            equivalent = local.get();
-        }
+      const auto local_identity = MakeFunctionIdentifier(local->function_domain_, local->name_,
+                                                         local->function_template_.overload());
+      if (local_identity == identity) {
+        if (!local->registered_function_.Equals(function))
+          throw BuilderError("GraphBuilder: conflicting definition for local function '" + domain +
+                             "::" + name + "' with overload '" + overload + "'.");
+        existing = local.get();
       }
       self(self, *local);
     }
@@ -4589,21 +4419,16 @@ GraphBuilder::RegisterLocalFunction(const FunctionProto &function) {
       self(self, *subgraph);
   };
   visit(visit, root);
-  const GraphBuilder *retained = equivalent;
-  if (retained == nullptr) {
-    std::string retained_name = name;
-    for (std::size_t suffix = 2; occupied.contains(retained_name); ++suffix)
-      retained_name = name + "_" + std::to_string(suffix);
-    auto definition = utils::CopyWithSharedTensorStorage(function);
-    definition.set_name(retained_name);
-    retained = &ImportLocalFunction(definition, {});
+  if (existing == nullptr)
+    ImportLocalFunction(function, {});
+  if (!domain.empty() && root.OpsetVersion(domain) == kUnknownOpsetVersion) {
+    int version = 1;
+    for (const auto &opset : function.opset_import())
+      if (NormaliseDomain(opset.domain()) == NormaliseDomain(domain))
+        version = static_cast<int>(opset.version());
+    root.SetOpsetVersion(domain, version);
   }
-  const std::string &retained_domain = retained->function_domain_;
-  if (!retained_domain.empty() && root.OpsetVersion(retained_domain) == kUnknownOpsetVersion) {
-    const int version = retained->OpsetVersion(retained_domain);
-    root.SetOpsetVersion(retained_domain, version == kUnknownOpsetVersion ? 1 : version);
-  }
-  return {retained_domain, retained->name_, retained->function_template_.overload().value()};
+  return identity;
 }
 
 GraphBuilder &
@@ -4624,6 +4449,7 @@ GraphBuilder::ImportLocalFunction(const FunctionProto &function,
   GraphBuilder &local = *child;
   local_functions_.push_back(std::move(child));
   RefreshLocalFunctionDefinition(local, /*merge_operator_schemas=*/true);
+  local.registered_function_ = utils::CopyWithSharedTensorStorage(function);
   InvalidateRewritings();
   RefreshNestedDependency(local, /*propagate_to_parent=*/true, RefreshKind::kGraphMutation);
   return local;

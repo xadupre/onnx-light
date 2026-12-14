@@ -376,7 +376,21 @@ void ThreadPool::WorkerLoop(int64_t worker_index) {
   for (;;) {
     bool work_ready = false;
     if (worker_index < active_workers_.load(std::memory_order_acquire)) {
-      work_ready = SpinForWork(last_generation, worker_index);
+      for (;;) {
+        work_ready = SpinForWork(last_generation, worker_index);
+        if (work_ready) {
+          break;
+        }
+        // A narrower region that does not admit this worker must not park it:
+        // waking every parked worker for the next wide region is serialized.
+        const uint64_t generation = generation_.load(std::memory_order_acquire);
+        if ((generation & 1) != 0 || generation == last_generation ||
+            worker_index < active_workers_.load(std::memory_order_acquire) ||
+            generation_.load(std::memory_order_acquire) != generation) {
+          break;
+        }
+        last_generation = generation;
+      }
     }
     void *ctx = nullptr;
     TaskFn fn = nullptr;

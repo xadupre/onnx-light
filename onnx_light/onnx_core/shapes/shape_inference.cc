@@ -89,6 +89,44 @@ void BindNodeAttributes(NodeProto &node, const AttributeMap &attr_map) {
   }
 }
 
+void RewriteOmittedFunctionInputs(NodeProto &node,
+                                  const std::unordered_set<std::string> &omitted_inputs);
+
+void RewriteOmittedFunctionInputs(GraphProto &graph,
+                                  const std::unordered_set<std::string> &omitted_inputs) {
+  std::unordered_set<std::string> graph_omitted_inputs = omitted_inputs;
+  for (const auto &input : graph.input())
+    graph_omitted_inputs.erase(input.name());
+  for (const auto &initializer : graph.initializer())
+    graph_omitted_inputs.erase(initializer.name());
+  for (const auto &initializer : graph.sparse_initializer())
+    graph_omitted_inputs.erase(initializer.values().name());
+  for (const auto &initializer : graph.extended_initializer())
+    graph_omitted_inputs.erase(initializer.name());
+  for (const auto &graph_node : graph.node())
+    for (const auto &output : graph_node.output())
+      graph_omitted_inputs.erase(output);
+
+  if (!graph_omitted_inputs.empty()) {
+    for (auto &graph_node : *graph.mutable_node())
+      RewriteOmittedFunctionInputs(graph_node, graph_omitted_inputs);
+  }
+}
+
+void RewriteOmittedFunctionInputs(NodeProto &node,
+                                  const std::unordered_set<std::string> &omitted_inputs) {
+  for (auto &input : node.ref_input()) {
+    if (omitted_inputs.contains(input.value()))
+      input = "";
+  }
+  for (auto &attr : *node.mutable_attribute()) {
+    if (attr.has_g())
+      RewriteOmittedFunctionInputs(*attr.mutable_g(), omitted_inputs);
+    for (auto &subgraph : *attr.mutable_graphs())
+      RewriteOmittedFunctionInputs(subgraph, omitted_inputs);
+  }
+}
+
 void ScopeLocalFunctionOutputSymbols(ShapesContext &body, const ShapesContext &caller,
                                      const NodeProto &node, const FunctionProto &function,
                                      const std::unordered_set<std::string> &annotated_outputs,
@@ -176,15 +214,11 @@ void ExpandLocalFunctionCall(ShapesContext &ctx, const NodeProto &node, const Fu
     const auto &fn_node = func.node()[index];
     sub_ctx.set_current_node_index(static_cast<int64_t>(index));
     NodeProto bound_node = utils::CopyWithSharedTensorStorage(fn_node);
-    // Keep an omitted argument distinct from a named argument with no known type.
-    if (!omitted_inputs.empty()) {
-      for (auto &input : bound_node.ref_input()) {
-        if (omitted_inputs.contains(input.value())) {
-          input = "";
-        }
-      }
-    }
     BindNodeAttributes(bound_node, attr_map);
+    // Keep omitted arguments distinct from named arguments with unknown types,
+    // including references captured by nested graphs.
+    if (!omitted_inputs.empty())
+      RewriteOmittedFunctionInputs(bound_node, omitted_inputs);
     if (TrySeedAnnotatedOutputsForUnknownCustomOp(sub_ctx, bound_node, declared_outputs))
       annotated_outputs.insert(bound_node.output().begin(), bound_node.output().end());
     else

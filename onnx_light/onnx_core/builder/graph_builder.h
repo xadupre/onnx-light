@@ -1014,11 +1014,14 @@ private:
 
   template <typename Tensor> const std::string &MakeInitializerImpl(Tensor &&tensor);
 
+  enum class RefreshKind { kGraphMutation, kInputAnnotation, kNestedInputAnnotation };
+
   void SetStructTypes(const utils::RepeatedProtoField<StructTypeProto> &types);
-  void RefreshAfterMutation();
-  void RefreshAncestors();
+  void RefreshAfterMutation(RefreshKind kind = RefreshKind::kGraphMutation);
+  void RefreshAncestors(RefreshKind kind = RefreshKind::kGraphMutation);
   void RefreshLocalFunctionDefinition(GraphBuilder &function);
-  void RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent = true);
+  void RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent = true,
+                               RefreshKind kind = RefreshKind::kGraphMutation);
   bool RefreshOpsetVersion(const std::string &domain, int version,
                            const std::unordered_set<std::string> &inherited_values = {});
   void RefreshInputDependents(std::unordered_set<std::string> affected_values);
@@ -1027,7 +1030,7 @@ private:
           &is_affected,
       std::unordered_set<std::string> &affected_values, bool propagate_to_parent = true,
       std::vector<std::size_t> *refreshed_subgraph_nodes = nullptr,
-      bool refresh_retained_subgraphs = false);
+      RefreshKind kind = RefreshKind::kGraphMutation);
   void RefreshAfterRewriting(const std::vector<std::size_t> &old_indices,
                              std::unordered_set<std::string> affected_values);
   void RebuildMetadata();

@@ -1199,14 +1199,18 @@ class TestGraphBuilder(ExtTestCase):
         builder.op.Identity("y", outputs="z")
 
         builder.update_input(oh.make_tensor_value_info("x", onnxl.TensorProto.DOUBLE, None))
-        for name in ("y", "z"):
-            self.assertFalse(builder.shapes.has_shape(name))
-            self.assertEqual(
-                builder.shapes.get_type(name).tensor_type.elem_type, onnxl.TensorProto.DOUBLE
-            )
-        output = builder.to_graph().output[0].type.tensor_type
-        self.assertEqual(output.elem_type, onnxl.TensorProto.DOUBLE)
-        self.assertFalse(output.has_shape())
+        for opset in (18, 17):
+            with self.subTest(opset=opset):
+                builder.set_opset_version("", opset)
+                for name in ("y", "z"):
+                    self.assertFalse(builder.shapes.has_shape(name))
+                    self.assertEqual(
+                        builder.shapes.get_type(name).tensor_type.elem_type,
+                        onnxl.TensorProto.DOUBLE,
+                    )
+                output = builder.to_graph().output[0].type.tensor_type
+                self.assertEqual(output.elem_type, onnxl.TensorProto.DOUBLE)
+                self.assertFalse(output.has_shape())
         builder.update_input(oh.make_tensor_value_info("x", FLOAT, [4]))
         for name in ("y", "z"):
             self.assertEqual(list(builder.get_shape(name).shape), [4])

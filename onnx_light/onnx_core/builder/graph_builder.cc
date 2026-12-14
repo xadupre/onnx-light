@@ -1069,7 +1069,7 @@ void GraphBuilder::InvalidateRewritings() {
   }
 }
 
-void GraphBuilder::RefreshAncestors() {
+void GraphBuilder::RefreshAncestors(RefreshKind kind) {
   InvalidateRewritings();
   if (ancestor_refresh_suppressed_ || outputs_.empty() || parent_ == nullptr) {
     return;
@@ -1077,7 +1077,7 @@ void GraphBuilder::RefreshAncestors() {
   if (is_local_function_) {
     parent_->RefreshLocalFunctionDefinition(*this);
   }
-  parent_->RefreshNestedDependency(*this);
+  parent_->RefreshNestedDependency(*this, /*propagate_to_parent=*/true, kind);
 }
 
 void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function) {
@@ -1100,7 +1100,11 @@ void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function) {
   install(*root);
 }
 
-void GraphBuilder::RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent) {
+void GraphBuilder::RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent,
+                                           RefreshKind kind) {
+  const auto ancestor_kind = kind == RefreshKind::kGraphMutation
+                                 ? RefreshKind::kGraphMutation
+                                 : RefreshKind::kNestedInputAnnotation;
   std::function<bool(const GraphBuilder &)> depends_on_function = [&](const GraphBuilder &builder) {
     for (const NodeProto &node : builder.nodes_) {
       if (MakeFunctionIdentifier(node.domain(), node.op_type(), node.overload()) ==
@@ -1119,12 +1123,12 @@ void GraphBuilder::RefreshNestedDependency(GraphBuilder &child, bool propagate_t
   if (child.is_local_function_) {
     for (const auto &subgraph : subgraphs_) {
       if (subgraph.get() != &child && depends_on_function(*subgraph)) {
-        subgraph->RefreshNestedDependency(child, false);
+        subgraph->RefreshNestedDependency(child, /*propagate_to_parent=*/false, ancestor_kind);
       }
     }
     for (const auto &function : local_functions_) {
       if (function.get() != &child && depends_on_function(*function)) {
-        function->RefreshNestedDependency(child);
+        function->RefreshNestedDependency(child, /*propagate_to_parent=*/true, ancestor_kind);
       }
     }
   }
@@ -1144,15 +1148,16 @@ void GraphBuilder::RefreshNestedDependency(GraphBuilder &child, bool propagate_t
         }
         return false;
       },
-      affected_values, propagate_to_parent);
+      affected_values, propagate_to_parent, nullptr, ancestor_kind);
 }
 
 bool GraphBuilder::RefreshDependentNodes(
     const std::function<bool(const NodeProto &, const std::unordered_set<std::string> &)>
         &is_affected,
     std::unordered_set<std::string> &affected_values, bool propagate_to_parent,
-    std::vector<std::size_t> *refreshed_subgraph_nodes, bool refresh_retained_subgraphs) {
+    std::vector<std::size_t> *refreshed_subgraph_nodes, RefreshKind kind) {
   bool affected = false;
+  const bool refresh_retained_subgraphs = kind == RefreshKind::kInputAnnotation;
   std::map<std::size_t, std::vector<std::string>> refreshed_references;
   const auto declarations = UnrankedAndStructuredDeclarations(value_infos_);
   for (std::size_t index = 0; index < nodes_.size(); ++index) {
@@ -1209,11 +1214,16 @@ bool GraphBuilder::RefreshDependentNodes(
     }
     SeedDeclaredOutputs(compute_.Shapes(), stored, declarations);
     for (const auto &output : outputs_) {
-      if (affected_values.count(output.name().value()) != 0 &&
-          (!compute_.Shapes().HasType(output.name().value()) ||
-           compute_.Shapes().Has(output.name().value()))) {
-        SeedDeclaredValueInfo(compute_.Shapes(), output);
+      const auto &name = output.name().value();
+      if (!affected_values.contains(name)) {
+        continue;
       }
+      auto &shapes = compute_.Shapes();
+      // Input annotation updates can invalidate a previously declared output rank.
+      if (kind != RefreshKind::kGraphMutation && shapes.HasType(name) && !shapes.Has(name)) {
+        continue;
+      }
+      SeedDeclaredValueInfo(shapes, output);
     }
     refreshed_references.emplace(index, std::move(references));
     compute_.AppendNodeConstant(stored, index);
@@ -1226,7 +1236,7 @@ bool GraphBuilder::RefreshDependentNodes(
     if (is_local_function_) {
       parent_->RefreshLocalFunctionDefinition(*this);
     }
-    parent_->RefreshNestedDependency(*this);
+    parent_->RefreshNestedDependency(*this, /*propagate_to_parent=*/true, kind);
   }
   return affected;
 }
@@ -1418,9 +1428,9 @@ void GraphBuilder::RefreshAfterRewriting(const std::vector<std::size_t> &old_ind
   RefreshAfterMutation();
 }
 
-void GraphBuilder::RefreshAfterMutation() {
+void GraphBuilder::RefreshAfterMutation(RefreshKind kind) {
   compute_.ClearMemoryProfiles();
-  RefreshAncestors();
+  RefreshAncestors(kind);
 }
 
 void GraphBuilder::RebuildMetadata() {
@@ -1848,7 +1858,7 @@ void GraphBuilder::UpdateInput(const ValueInfoProto &annotation) {
     }
   }
   RefreshInputDependents({name});
-  RefreshAfterMutation();
+  RefreshAfterMutation(RefreshKind::kInputAnnotation);
 }
 
 void GraphBuilder::RefreshInputDependents(std::unordered_set<std::string> affected_values) {
@@ -1856,7 +1866,7 @@ void GraphBuilder::RefreshInputDependents(std::unordered_set<std::string> affect
   RefreshDependentNodes(
       [](const NodeProto &, const std::unordered_set<std::string> &) { return false; },
       affected_values, /*propagate_to_parent=*/false, &refreshed_subgraph_nodes,
-      /*refresh_retained_subgraphs=*/true);
+      RefreshKind::kInputAnnotation);
 
   // Referenced branches receive captures from the enclosing node's inference.
   // Builders without such an inference context still need their captures refreshed.

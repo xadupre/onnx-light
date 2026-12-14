@@ -158,15 +158,11 @@ bool ThreadPool::SpinForWork(uint64_t last_generation, int64_t worker_index) con
     return worker_index < active_workers_.load(std::memory_order_acquire) &&
            generation_.load(std::memory_order_acquire) == generation;
   };
+  // Skipped and unstable publications remain inside the same spin budget.
   if (options_.spin_iterations != 0) {
     for (uint64_t spin = 0; spin < options_.spin_iterations; ++spin) {
       if (stop_.load(std::memory_order_acquire) || work_available()) {
         return true;
-      }
-      const uint64_t generation = generation_.load(std::memory_order_acquire);
-      if (!options_.allow_nested_parallelism && (generation & 1) == 0 &&
-          generation != last_generation) {
-        return false;
       }
       CpuRelax();
     }
@@ -179,11 +175,6 @@ bool ThreadPool::SpinForWork(uint64_t last_generation, int64_t worker_index) con
   while (std::chrono::steady_clock::now() < deadline) {
     if (stop_.load(std::memory_order_acquire) || work_available()) {
       return true;
-    }
-    const uint64_t generation = generation_.load(std::memory_order_acquire);
-    if (!options_.allow_nested_parallelism && (generation & 1) == 0 &&
-        generation != last_generation) {
-      return false;
     }
     CpuRelax();
   }
@@ -375,22 +366,8 @@ void ThreadPool::WorkerLoop(int64_t worker_index) {
   uint64_t last_generation = 0;
   for (;;) {
     bool work_ready = false;
-    if (worker_index < active_workers_.load(std::memory_order_acquire)) {
-      for (;;) {
-        work_ready = SpinForWork(last_generation, worker_index);
-        if (work_ready) {
-          break;
-        }
-        // A narrower region that does not admit this worker must not park it:
-        // waking every parked worker for the next wide region is serialized.
-        const uint64_t generation = generation_.load(std::memory_order_acquire);
-        if ((generation & 1) != 0 || generation == last_generation ||
-            worker_index < active_workers_.load(std::memory_order_acquire) ||
-            generation_.load(std::memory_order_acquire) != generation) {
-          break;
-        }
-        last_generation = generation;
-      }
+    if (last_generation != 0) {
+      work_ready = SpinForWork(last_generation, worker_index);
     }
     void *ctx = nullptr;
     TaskFn fn = nullptr;

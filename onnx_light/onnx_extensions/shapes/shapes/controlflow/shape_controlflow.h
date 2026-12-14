@@ -108,6 +108,10 @@ namespace controlflow {
  */
 void ComputeShapeIf(ShapesContext &ctx, const NodeProto &node);
 
+/// Recomputes If outputs after refreshing only the affected branch consumers.
+void RefreshShapeIf(ShapesContext &ctx, const NodeProto &node,
+                    const std::unordered_set<std::string> &changed_captures);
+
 /**
  * Computes the output :cpp:class:`SymTensor` descriptors of a
  * ``Loop`` node and stores them in ``ctx``.

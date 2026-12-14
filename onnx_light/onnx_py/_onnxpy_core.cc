@@ -2328,6 +2328,8 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           nb::arg("name"), nb::arg("dtype"), nb::arg("shape"),
           "Declares a graph input with element type ``dtype`` (a ``TensorProto.DataType`` "
           "integer) and ``shape`` (an iterable of ``int`` or ``str``).")
+      .def("update_input", &GraphBuilder::UpdateInput, nb::arg("annotation"),
+           "Replaces an existing input's type annotation and re-infers affected consumers.")
       .def(
           "make_output",
           [](GraphBuilder &self, const ValueInfoProto &value_info) { self.MakeOutput(value_info); },

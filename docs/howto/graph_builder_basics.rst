@@ -102,6 +102,11 @@ Use ``g.shapes.has_shape(name)`` to check whether the builder has recorded a
 tensor shape for a value. This includes scalars and shapes with symbolic
 dimensions.
 
+Use ``g.update_input(oh.make_tensor_value_info("x", FLOAT, [2, 4]))`` to
+replace the type and shape annotation of an existing input. The builder updates
+affected consumers immediately, without exporting and re-importing the model.
+The input's name, position, and other metadata are preserved.
+
 Use ``g.unique_dimension_name()`` to allocate a symbolic dimension before
 declaring a shape, for example ``g.inp("x", FLOAT, [g.unique_dimension_name("batch"), 4])``.
 The builder reserves the name immediately, even before it appears in a shape.

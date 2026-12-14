@@ -24,6 +24,9 @@ namespace ONNX_LIGHT_NAMESPACE::core::graph {
  */
 std::vector<std::string> CollectExternalInputs(const utils::RepeatedProtoField<NodeProto> &nodes);
 
+/// Collects lexical captures, excluding the graph's locally defined values.
+std::vector<std::string> CollectExternalInputs(const GraphProto &graph);
+
 /// Node-pointer overload of :cpp:func:`CollectExternalInputs`, used to collect
 /// the external inputs of an :cpp:class:`ExecutionPlan`'s node list.
 std::vector<std::string> CollectExternalInputs(const std::vector<const NodeProto *> &nodes);

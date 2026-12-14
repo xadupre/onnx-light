@@ -547,6 +547,13 @@ public:
     return *subgraph_contexts_.at(SubgraphContextKey(node_index, attr_name));
   }
 
+  /// Refreshes an already inferred subgraph of the current node without rebuilding its context.
+  void RefreshSubgraphShapes(const std::string &attr_name, const GraphProto &graph,
+                             const std::unordered_set<std::string> &changed_captures);
+
+  /// Discards retained contexts when a node can no longer be inferred.
+  void RemoveSubgraphContexts(int64_t node_index);
+
   /// Number of retained child contexts.
   std::size_t SubgraphContextsSize() const noexcept { return subgraph_contexts_.size(); }
 
@@ -828,6 +835,10 @@ public:
   void ComputeShapeNode(const NodeProto &node,
                         std::unordered_set<std::string> *annotation_symbols = nullptr);
 
+  /// Dispatches inference with the changed captures when a node's subgraphs are unchanged.
+  void ComputeShapeNode(const NodeProto &node, std::unordered_set<std::string> *annotation_symbols,
+                        const std::unordered_set<std::string> *changed_captures);
+
   /// Throws ``std::invalid_argument`` if any non-empty input name
   /// declared by ``node`` is missing from ``*this``.
   void CheckInputsAvailable(const NodeProto &node) const;
@@ -930,6 +941,9 @@ public:
                               std::vector<std::string> inputs);
 
 private:
+  void ComputeShapeGraphNodes(const GraphProto &graph,
+                              std::unordered_set<std::string> *changed_values);
+
   struct DimensionScopeRoot {};
   using DimensionScope = std::pair<std::shared_ptr<const DimensionScopeRoot>, std::string>;
   using InferredNamesByScope =

@@ -7,6 +7,7 @@
 #include "onnx_core/shapes/shape_inference.h"
 #include "onnx_core/shapes/shapes_context.h"
 #include "onnx_core/symbolic/sym_tensor.h"
+#include "onnx_lib/shape_inference/implementation.h"
 #include "onnx_proto/onnx.h"
 
 #include <gtest/gtest.h>
@@ -113,6 +114,79 @@ TEST(OnnxOptimShapeOptional, NoInputNoTypeAttributeThrows) {
   NodeProto node = MakeOptionalNode(/*with_input=*/false);
   core::shapes::ShapesContext ctx;
   EXPECT_THROW(ctx.ComputeShapeNode(node), std::invalid_argument);
+}
+
+TEST(OnnxOptimShapeOptional, OmittedInputInfersSameTypeWithOrWithoutSlot) {
+  ModelProto model;
+  model.set_ir_version(IR_VERSION);
+  model.add_opset_import()->set_version(18);
+  auto *local_opset = model.add_opset_import();
+  local_opset->set_domain("local");
+  local_opset->set_version(1);
+
+  auto *graph = model.mutable_graph();
+  graph->set_name("optional_omission");
+  NodeProto optional = MakeOptionalNode(/*with_input=*/false, "no_slot");
+  AddTypeAttr(optional, TensorProto::FLOAT, {2, 3}, /*wrap_in_optional=*/false);
+  *graph->add_node() = optional;
+  graph->add_output()->set_name("no_slot");
+
+  auto *empty_slot = graph->add_node();
+  *empty_slot = optional;
+  empty_slot->add_input("");
+  empty_slot->ref_output()[0] = "empty_slot";
+  graph->add_output()->set_name("empty_slot");
+
+  auto *function = model.add_functions();
+  function->set_domain("local");
+  function->set_name("MakeOptional");
+  function->add_opset_import()->set_version(18);
+  function->add_input("x");
+  function->add_output("no_slot");
+  optional.add_input("x");
+  *function->add_node() = optional;
+
+  auto *call = graph->add_node();
+  call->set_domain("local");
+  call->set_op_type("MakeOptional");
+  call->add_input("");
+  call->add_output("from_function");
+  graph->add_output()->set_name("from_function");
+
+  for (bool use_native : {false, true}) {
+    SCOPED_TRACE(use_native ? "native" : "schema");
+    ModelProto inferred = model;
+    if (use_native) {
+      core::shapes::InferShapesModel(inferred);
+    } else {
+      shape_inference::InferShapes(inferred, OpSchemaRegistry::Instance(),
+                                   ShapeInferenceOptions(false, 1));
+    }
+
+    const auto &baseline = inferred.graph().output(0).type();
+    ASSERT_TRUE(baseline.has_optional_type());
+    EXPECT_EQ(inferred.graph().output(1).type().SerializeAsString(), baseline.SerializeAsString());
+    EXPECT_EQ(inferred.graph().output(2).type().SerializeAsString(), baseline.SerializeAsString());
+  }
+}
+
+TEST(OnnxOptimShapeOptional, NamedUntypedInputDoesNotUseTypeAttribute) {
+  ModelProto model;
+  model.set_ir_version(IR_VERSION);
+  model.add_opset_import()->set_version(18);
+  auto *graph = model.mutable_graph();
+  graph->set_name("optional_unknown_input");
+  graph->add_input()->set_name("x");
+  graph->add_output()->set_name("y");
+  auto *optional = graph->add_node();
+  *optional = MakeOptionalNode(/*with_input=*/true);
+  AddTypeAttr(*optional, TensorProto::FLOAT, {2, 3}, /*wrap_in_optional=*/false);
+
+  ModelProto schema_model = model;
+  EXPECT_THROW(shape_inference::InferShapes(schema_model, OpSchemaRegistry::Instance(),
+                                            ShapeInferenceOptions(false, 1)),
+               InferenceError);
+  EXPECT_THROW(core::shapes::InferShapesModel(model), std::invalid_argument);
 }
 
 TEST(OnnxOptimShapeOptional, NoInputWithSequenceTypeAttribute) {

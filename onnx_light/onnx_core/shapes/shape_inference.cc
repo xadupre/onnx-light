@@ -133,11 +133,16 @@ void ExpandLocalFunctionCall(ShapesContext &ctx, const NodeProto &node, const Fu
   }
   // Positional binding: function input names take the descriptors of
   // the caller's input names.
+  std::unordered_set<std::string> omitted_inputs;
   const int n_inputs = std::min(node.input_size(), func.input_size());
   for (int i = 0; i < n_inputs; ++i) {
     const std::string caller_name = node.input(i);
     const std::string callee_name = func.input(i);
-    if (caller_name.empty() || callee_name.empty()) {
+    if (callee_name.empty()) {
+      continue;
+    }
+    if (caller_name.empty()) {
+      omitted_inputs.insert(callee_name);
       continue;
     }
     if (ctx.Has(caller_name) || ctx.HasType(caller_name) || ctx.HasSequence(caller_name)) {
@@ -171,6 +176,14 @@ void ExpandLocalFunctionCall(ShapesContext &ctx, const NodeProto &node, const Fu
     const auto &fn_node = func.node()[index];
     sub_ctx.set_current_node_index(static_cast<int64_t>(index));
     NodeProto bound_node = utils::CopyWithSharedTensorStorage(fn_node);
+    // Keep an omitted argument distinct from a named argument with no known type.
+    if (!omitted_inputs.empty()) {
+      for (auto &input : bound_node.ref_input()) {
+        if (omitted_inputs.contains(input.value())) {
+          input = "";
+        }
+      }
+    }
     BindNodeAttributes(bound_node, attr_map);
     if (TrySeedAnnotatedOutputsForUnknownCustomOp(sub_ctx, bound_node, declared_outputs))
       annotated_outputs.insert(bound_node.output().begin(), bound_node.output().end());

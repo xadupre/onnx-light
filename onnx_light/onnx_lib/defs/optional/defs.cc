@@ -41,13 +41,14 @@ void OptionalInference(InferenceContext &ctx) {
   }
 
   const size_t num_inputs = ctx.getNumInputs();
+  const bool has_input = num_inputs == 1 && ctx.hasInput(0);
   const auto *attr_proto = ctx.getAttribute("type");
-  if (num_inputs == 0 && attr_proto != nullptr) {
+  if (num_inputs <= 1 && !has_input && attr_proto != nullptr) {
     if (!attr_proto->has_tp()) {
       fail_type_inference("Attribute 'type' should be a TypeProto and it should specify a type.");
     }
     ctx.getOutputType(0)->mutable_optional_type()->mutable_elem_type()->CopyFrom(attr_proto->tp());
-  } else if (num_inputs == 1) {
+  } else if (has_input) {
     const auto *input_type = ctx.getInputType(0);
     if (input_type == nullptr) {
       fail_type_inference("Input type is null. Type information is expected for the input.");

@@ -1111,6 +1111,32 @@ bool GraphBuilder::HasDeviceOverride(const std::string &name) const {
          });
 }
 
+bool GraphBuilder::CanRewriteValueReferences(const std::string &source,
+                                             const std::string &target) const {
+  const auto effective_device = [](const GraphBuilder &scope, const std::string &name) {
+    if (const auto found = scope.declared_devices_.find(name);
+        found != scope.declared_devices_.end())
+      return found->second;
+    if (const auto found = scope.inferred_devices_.find(name);
+        found != scope.inferred_devices_.end())
+      return found->second;
+    if (scope.parent_ != nullptr && !scope.is_local_function_ &&
+        (scope.inherited_names_.contains(name) ||
+         (!scope.names_.contains(name) && scope.parent_->HasName(name))))
+      return scope.parent_->GetDevice(name);
+    return Device::kUndefined;
+  };
+  if (effective_device(*this, source) != effective_device(*this, target))
+    return false;
+  for (const auto &subgraph : subgraphs_) {
+    std::unordered_set<std::string> captured;
+    subgraph->CollectImplicitInputs(captured);
+    if (captured.contains(source) && !subgraph->CanRewriteValueReferences(source, target))
+      return false;
+  }
+  return true;
+}
+
 void GraphBuilder::CopyDeviceTargetsFrom(const GraphBuilder &source) {
   if (this == &source)
     return;
@@ -2268,11 +2294,11 @@ std::string GraphBuilder::GraphAttributeName(const AttributeProto &attribute) co
   return name.substr(0, name.size() - 4);
 }
 
-bool GraphBuilder::NodeCarriesSubgraph(const NodeProto &node) {
+bool GraphBuilder::NodeCarriesSubgraph(const NodeProto &node) const {
   for (const auto &attribute : node.attribute()) {
     if (attribute.type() == AttributeProto::AttributeType::GRAPH ||
         attribute.type() == AttributeProto::AttributeType::GRAPHS ||
-        HasGraphReferenceSuffix(attribute.name().value())) {
+        IsGraphReference(node, attribute)) {
       return true;
     }
   }
@@ -3258,7 +3284,8 @@ std::size_t GraphBuilder::RemoveIdentityNodesImpl(
   for (NodeProto &node : nodes_) {
     if (IsForwardingIdentity(node) &&
         output_names.find(std::string(node.output(0))) == output_names.end() &&
-        !HasDeviceOverride(node.output(0))) {
+        !HasDeviceOverride(node.output(0)) &&
+        CanRewriteValueReferences(std::string(node.output(0)), std::string(node.input(0)))) {
       rename.emplace(std::string(node.output(0)), std::string(node.input(0)));
       RemoveNodeName(node);
       ++local_removed;
@@ -3416,7 +3443,7 @@ std::size_t GraphBuilder::RemoveDuplicateNodesImpl(
             return false;
           for (std::size_t i = 0; i < node.output().size(); ++i)
             if (!node.output(i).empty() &&
-                GetDevice(node.output(i)) != GetDevice(candidate.outputs[i]))
+                !CanRewriteValueReferences(node.output(i), candidate.outputs[i]))
               return false;
           return true;
         });
@@ -3822,7 +3849,55 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
       declared_devices_.try_emplace(it->second, device);
   }
 
-  for (const MaterializedNode &materialized : materialized_body) {
+  const auto find_matching_subgraph = [](const std::vector<GraphBuilder *> &candidates,
+                                         const GraphBuilder &target) -> const GraphBuilder * {
+    const auto exact = std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
+      return source->name() == target.name();
+    });
+    if (exact != candidates.end())
+      return *exact;
+    const auto suffixed =
+        std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
+          const auto &source_name = source->name();
+          const auto &target_name = target.name();
+          if (target_name.size() <= source_name.size() + 1 ||
+              target_name.compare(0, source_name.size(), source_name) != 0 ||
+              target_name[source_name.size()] != '_')
+            return false;
+          return std::all_of(
+              target_name.begin() + static_cast<std::ptrdiff_t>(source_name.size() + 1),
+              target_name.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+        });
+    return suffixed == candidates.end() ? nullptr : *suffixed;
+  };
+  const auto copy_nested_device_targets = [&](const auto &self, GraphBuilder &target,
+                                              const GraphBuilder &source,
+                                              bool function_owned) -> void {
+    target.device_ = source.device_;
+    for (const auto &[name, device] : source.declared_devices_) {
+      const auto renamed = function_owned && source.inherited_names_.contains(name)
+                               ? rename.find(name)
+                               : rename.end();
+      const std::string &target_name = renamed == rename.end() ? name : renamed->second;
+      if (!target_name.empty())
+        target.declared_devices_.insert_or_assign(target_name, device);
+    }
+    if (target.nodes_.size() != source.nodes_.size())
+      throw BuilderError("GraphBuilder: cannot transfer device placements to an incompatible "
+                         "inlined subgraph.");
+    for (std::size_t i = 0; i < source.nodes_.size(); ++i) {
+      const auto source_children = source.ReferencedSubgraphs(source.nodes_[i]);
+      const auto target_children = target.ReferencedSubgraphs(target.nodes_[i]);
+      for (GraphBuilder *target_child : target_children) {
+        const GraphBuilder *source_child = find_matching_subgraph(source_children, *target_child);
+        if (source_child != nullptr)
+          self(self, *target_child, *source_child, function_owned);
+      }
+    }
+  };
+
+  for (std::size_t body_index = 0; body_index < materialized_body.size(); ++body_index) {
+    const MaterializedNode &materialized = materialized_body[body_index];
     NodeProto resolved = utils::CopyWithSharedTensorStorage(materialized.node);
     ResolveFunctionAttributes(resolved, bindings, &rename, true);
     NodeProto node = utils::CopyWithSharedTensorStorage(resolved);
@@ -3841,6 +3916,19 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
     const std::unordered_set<std::string> excluded_inherited_names(node.output().begin(),
                                                                    node.output().end());
     node.ref_attribute() = ImportAttributes(node, excluded_inherited_names);
+    const auto source_subgraphs = function.ReferencedSubgraphs(function.nodes_[body_index]);
+    const auto caller_subgraphs = ReferencedSubgraphs(call);
+    const auto target_subgraphs = ReferencedSubgraphs(node);
+    for (GraphBuilder *target_subgraph : target_subgraphs) {
+      const GraphBuilder *source_subgraph =
+          find_matching_subgraph(source_subgraphs, *target_subgraph);
+      const bool function_owned = source_subgraph != nullptr;
+      if (source_subgraph == nullptr)
+        source_subgraph = find_matching_subgraph(caller_subgraphs, *target_subgraph);
+      if (source_subgraph != nullptr)
+        copy_nested_device_targets(copy_nested_device_targets, *target_subgraph, *source_subgraph,
+                                   function_owned);
+    }
     AssignNodeName(node);
     out.push_back(std::move(node));
   }
@@ -4344,7 +4432,8 @@ std::size_t GraphBuilder::DeduplicateInitializers(
       auto candidates = index.find(hash);
       if (candidates != index.end()) {
         for (const TensorProto *candidate : candidates->second) {
-          if (GetDevice(candidate->name().value()) == GetDevice(initializer.name().value()) &&
+          if (HasName(candidate->name().value()) &&
+              CanRewriteValueReferences(initializer.name().value(), candidate->name().value()) &&
               SameInitializerContent(*candidate, initializer)) {
             survivor = candidate;
             break;
@@ -4405,7 +4494,8 @@ GraphBuilder::DeduplicateEncodedInitializers(std::vector<const EncodedValueProto
     }
     const auto &value = initializer.encoded_value();
     const auto survivor = std::find_if(index.begin(), index.end(), [&](const auto *candidate) {
-      return GetDevice(candidate->name().value()) == GetDevice(value.name().value()) &&
+      return HasName(candidate->name().value()) &&
+             CanRewriteValueReferences(value.name().value(), candidate->name().value()) &&
              SameEncodedContent(*candidate, value);
     });
     if (!output_names.contains(value.name().value()) && !HasDeviceOverride(value.name().value()) &&

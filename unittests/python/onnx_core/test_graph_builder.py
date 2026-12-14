@@ -63,6 +63,30 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(builder.op.Abs("y", outputs="abs"), "abs")
         self.assertEqual(builder.get_device("abs"), 2)
 
+    def test_value_device_inference_ignores_scalar_ref_attributes(self):
+        function = oh.make_function(
+            "custom",
+            "Reference",
+            ["x"],
+            ["y"],
+            [oh.make_node("Identity", ["x"], ["y"])],
+            [oh.make_opsetid("", 18)],
+            attributes=["body_ref"],
+        )
+        graph = oh.make_graph(
+            [oh.make_node("Reference", ["x"], ["y"], domain="custom", body_ref="scalar")],
+            "g",
+            [oh.make_tensor_value_info("x", FLOAT, [2])],
+            [oh.make_tensor_value_info("y", FLOAT, [2])],
+        )
+        model = oh.make_model(
+            graph, opset_imports=[oh.make_opsetid("", 18), oh.make_opsetid("custom", 1)]
+        )
+        model.functions.append(function)
+        builder = GraphBuilder(model)
+        builder.set_device("x", 2)
+        self.assertEqual(builder.get_device("y"), 2)
+
     def test_value_device_scope_and_cleanup(self):
         builder = GraphBuilder("g", opsets=18)
         builder.inp("x", FLOAT, [2])
@@ -91,6 +115,19 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(builder.remove_unused_nodes(), 1)
         self.assertFalse(builder.has_device("dead"))
 
+    def test_value_device_rewrites_respect_nested_overrides(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.set_device("x", 2)
+        builder.op.Identity("x", outputs="alias")
+        body = builder.make_subgraph("body")
+        body.set_device("x", 0)
+        body.make_node("Neg", ["alias"], ["body_y"])
+        body.make_output("body_y")
+
+        self.assertEqual(builder.remove_identity_nodes(), 0)
+        self.assertTrue(builder.has_name("alias"))
+
     def test_value_device_duplicate_nodes(self):
         builder = GraphBuilder("g", opsets=18)
         builder.inp("x", FLOAT, [2])
@@ -105,6 +142,20 @@ class TestGraphBuilder(ExtTestCase):
         self.assertFalse(builder.has_device("second"))
         self.assertEqual(builder.get_device("y"), 0)
         self.assertEqual(builder.get_device("other_device"), 1)
+
+    def test_value_device_duplicate_nodes_respect_nested_overrides(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.set_device("x", 2)
+        builder.op.Neg("x", outputs="first")
+        builder.op.Neg("x", outputs="second")
+        body = builder.make_subgraph("body")
+        body.set_device("first", 0)
+        body.make_node("Neg", ["second"], ["body_y"])
+        body.make_output("body_y")
+
+        self.assertEqual(builder.remove_duplicate_nodes(), 0)
+        self.assertTrue(builder.has_name("second"))
 
     def test_value_device_replay_and_copy(self):
         builder = GraphBuilder("g", opsets=18)
@@ -1747,6 +1798,35 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(len(body_graph.initializer), 0)
         self.assertEqual(body_graph.node[0].input[1], "w")
 
+    def test_remove_duplicate_initializers_skips_invisible_enclosing_values(self):
+        builder = GraphBuilder("g", opsets=28)
+        body = builder.make_subgraph("body")
+        body.make_input("x", FLOAT, [2, 2])
+        local = oh.make_tensor("local", FLOAT, [2, 2], [1.0, 1.0, 1.0, 1.0])
+        body.make_initializer(local)
+        (output,) = body.make_node("Add", ["x", "local"])
+        body.make_output(output)
+
+        outer = oh.make_tensor("outer", FLOAT, [2, 2], [1.0, 1.0, 1.0, 1.0])
+        builder.make_initializer(outer)
+        self.assertEqual(builder.remove_duplicate_initializers(), 0)
+        self.assertEqual([init.name for init in body.build_graph().initializer], ["local"])
+
+    def test_remove_duplicate_initializers_respects_descendant_device_overrides(self):
+        builder = GraphBuilder("g", opsets=28)
+        outer = oh.make_tensor("outer", FLOAT, [2], [1.0, 1.0])
+        builder.make_initializer(outer)
+        body = builder.make_subgraph("body")
+        local = oh.make_tensor("local", FLOAT, [2], [1.0, 1.0])
+        body.make_initializer(local)
+        leaf = body.make_subgraph("leaf")
+        leaf.set_device("outer", 0)
+        (output,) = leaf.make_node("Identity", ["local"])
+        leaf.make_output(output)
+
+        self.assertEqual(builder.remove_duplicate_initializers(), 0)
+        self.assertEqual([init.name for init in body.build_graph().initializer], ["local"])
+
     def test_remove_identity_nodes(self):
         builder = GraphBuilder("g", opsets=28)
         builder.make_input("x", FLOAT, [2, 3])
@@ -1978,6 +2058,41 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(len(model.functions), 0)
         # A second pass has nothing left to inline.
         self.assertEqual(builder.inline_local_functions(), 0)
+
+    def test_inline_local_functions_preserves_nested_device_overrides(self):
+        builder = GraphBuilder("g", opsets={"": 18, "custom": 1})
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [2])
+        outer = oh.make_tensor("outer", FLOAT, [2], [1.0, 2.0])
+        builder.make_initializer(outer)
+
+        function = builder.make_local_function("F", domain="custom")
+        function.make_input("condition", onnxl.TensorProto.BOOL, [])
+        function.make_input("x", FLOAT, [2])
+        then_branch = function.make_subgraph("then")
+        local = oh.make_tensor("local", FLOAT, [2], [1.0, 2.0])
+        then_branch.make_initializer(local)
+        then_branch.set_device("local", 1)
+        (then_output,) = then_branch.make_node("Identity", ["local"])
+        then_branch.make_output(then_output)
+        else_branch = function.make_subgraph("else")
+        (else_output,) = else_branch.make_node("Identity", ["x"])
+        else_branch.make_output(else_output)
+        (function_output,) = function.make_node(
+            "If", ["condition"], attributes={"then_branch_ref": "then", "else_branch_ref": "else"}
+        )
+        function.make_output(function_output)
+
+        (output,) = builder.make_node("F", ["condition", "x"], domain="custom")
+        builder.make_output(output)
+        self.assertEqual(builder.inline_local_functions(), 1)
+        self.assertEqual(builder.remove_duplicate_initializers(), 0)
+        then_graph = next(
+            attribute.g
+            for attribute in builder.build_graph().node[0].attribute
+            if attribute.name == "then_branch"
+        )
+        self.assertEqual([init.name for init in then_graph.initializer], ["local"])
 
     def test_inline_local_functions_uniquifies_repeated_body_node_names(self):
         builder = GraphBuilder("g", opsets={"": 18, "custom": 1})

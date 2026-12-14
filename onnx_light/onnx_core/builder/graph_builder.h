@@ -1057,6 +1057,7 @@ private:
   void RefreshValueDevices(std::unordered_set<std::string> changed);
   void RestoreValueDevices(const std::unordered_map<std::string, Device> &devices);
   bool HasDeviceOverride(const std::string &name) const;
+  bool CanRewriteValueReferences(const std::string &source, const std::string &target) const;
   GraphProto BuildGraphImpl(bool validate_persistent_bindings,
                             bool share_initializers = false) const;
   void ValidateSubgraphOutput(const std::string &name) const;
@@ -1120,7 +1121,7 @@ private:
 
   // Returns ``true`` when ``node`` carries a control-flow subgraph, either
   // inline (GRAPH / GRAPHS attribute) or through a builder ``*_ref`` reference.
-  static bool NodeCarriesSubgraph(const NodeProto &node);
+  bool NodeCarriesSubgraph(const NodeProto &node) const;
 
   // Writes the already inferred shapes, types, and metadata into ``graph``.
   template <typename Proto> void Finalize(Proto &graph);

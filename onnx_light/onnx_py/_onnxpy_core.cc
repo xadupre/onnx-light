@@ -1115,8 +1115,8 @@ void AddOnnxPyShapeInference(nb::module_ &m) {
           "custom_shape_inference_keys",
           [](const onnx_shapes::ShapesContext &c) -> nb::list {
             nb::list out;
-            for (const auto &kv : c.CustomShapeInferenceFunctions())
-              out.append(kv.first);
+            for (const auto &[identity, fn] : c.CustomShapeInferenceFunctions())
+              out.append(identity.first + ":" + identity.second);
             return out;
           },
           "Returns registered custom callback keys as ``\"<domain>:<op_type>\"``.")
@@ -2191,7 +2191,7 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "when omitted no schema-based validation is performed. ``opsets`` maps domains "
           "to explicit versions.")
       .def("local_registry", &GraphBuilder::LocalRegistry,
-           "Returns an independent copy of the builder-local registry snapshot.")
+           "Returns an independent snapshot of local schemas and current shape callbacks.")
       .def(
           "find_schema",
           [](const GraphBuilder &self, const std::string &op_type,

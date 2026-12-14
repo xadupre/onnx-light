@@ -94,7 +94,8 @@ You can check whether a callback is registered:
 
     ctx.GetCustomShapeInferenceFunction("my.domain", "MyOp") != nullptr;  // true
     for (const auto &kv : ctx.CustomShapeInferenceFunctions()) {
-      // kv.first == "my.domain:MyOp"
+      // kv.first.first == "my.domain" (domain)
+      // kv.first.second == "MyOp" (operator type)
     }
 
 Infer shapes for a single node

@@ -169,8 +169,9 @@ class GraphBuilder(_C.GraphBuilder):
     When importing a model, ``None`` preserves its declared imports.
     ``local_registry`` snapshots operator schemas and shape callbacks before
     importing any node. Model-local functions take precedence over local
-    registrations, which take precedence over global registrations. Nested
-    builders and optimization/replay copies retain this snapshot.
+    registrations, which take precedence over global registrations. New nested
+    builders and optimization/replay copies inherit the current callbacks, including
+    callbacks registered on ``shapes`` after construction.
     """
 
     def __init__(

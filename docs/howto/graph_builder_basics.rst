@@ -16,7 +16,8 @@ Create and export a model
 Each domain needs a selected opset before adding its nodes. In Python, the default
 ``opsets=None`` selects ``{"": onnx_light.onnx.defs.onnx_opset_version()}`` for a
 new graph, using the latest supported standard ONNX opset. When importing a model,
-its declared imports are preserved. Pass ``opsets={}`` to start without imports.
+its declared imports, model metadata, and root graph metadata are preserved when
+exporting with ``to_onnx()``. Pass ``opsets={}`` to start without imports.
 The empty domain is the standard ONNX domain; a custom operator requires an
 explicit non-empty domain and an imported version. It does not require a schema
 registered on the local machine.

@@ -34,7 +34,13 @@ namespace {
 // ``parent_ctx`` with ``subgraph_node_index`` and ``subgraph_attr_name``
 // set to ``branch_name``.
 const ShapesContext &InferSubgraph(ShapesContext &parent_ctx, const char *branch_name,
-                                   const GraphProto &subgraph) {
+                                   const GraphProto &subgraph,
+                                   const std::unordered_set<std::string> *changed_captures) {
+  const int64_t node_index = parent_ctx.current_node_index();
+  if (changed_captures != nullptr && parent_ctx.HasSubgraphContext(node_index, branch_name)) {
+    parent_ctx.RefreshSubgraphShapes(branch_name, subgraph, *changed_captures);
+    return parent_ctx.GetSubgraphContext(node_index, branch_name);
+  }
   ShapesContext local = parent_ctx.MakeChildContext(subgraph, branch_name);
   local.set_current_subgraph(local.current_node_index(), branch_name);
   for (const auto &input : subgraph.input()) {
@@ -63,7 +69,6 @@ const ShapesContext &InferSubgraph(ShapesContext &parent_ctx, const char *branch
   }
   // Retain the child context on the parent so the subgraph internals stay
   // inspectable once the parent inference has completed.
-  const int64_t node_index = parent_ctx.current_node_index();
   parent_ctx.RegisterSubgraphContext(node_index, branch_name, std::move(local));
   return parent_ctx.GetSubgraphContext(node_index, branch_name);
 }
@@ -148,9 +153,8 @@ void SetMergedSequence(ShapesContext &ctx, const std::string &name, SymSequence 
   }
 }
 
-} // namespace
-
-void ComputeShapeIf(ShapesContext &ctx, const NodeProto &node) {
+void ComputeShapeIfImpl(ShapesContext &ctx, const NodeProto &node,
+                        const std::unordered_set<std::string> *changed_captures) {
   CheckNodeOpAndOutput(node, "If", "ComputeShapeIf");
 
   EXT_ENFORCE_INVALID(node.input_size() == 1,
@@ -170,8 +174,8 @@ void ComputeShapeIf(ShapesContext &ctx, const NodeProto &node) {
                       std::to_string(else_branch.output().size()), " output(s), expected ",
                       std::to_string(n_outputs), ".");
 
-  const ShapesContext &then_ctx = InferSubgraph(ctx, "then_branch", then_branch);
-  const ShapesContext &else_ctx = InferSubgraph(ctx, "else_branch", else_branch);
+  const ShapesContext &then_ctx = InferSubgraph(ctx, "then_branch", then_branch, changed_captures);
+  const ShapesContext &else_ctx = InferSubgraph(ctx, "else_branch", else_branch, changed_captures);
 
   for (int i = 0; i < n_outputs; ++i) {
     const std::string out_name = node.output(i);
@@ -226,6 +230,17 @@ void ComputeShapeIf(ShapesContext &ctx, const NodeProto &node) {
     const SymTensor &else_t = GetSubgraphOutput(else_ctx, else_branch, "else_branch", i, n_outputs);
     ctx.Set(out_name, MergeBranchOutputs(ctx, then_t, else_t, out_name));
   }
+}
+
+} // namespace
+
+void ComputeShapeIf(ShapesContext &ctx, const NodeProto &node) {
+  ComputeShapeIfImpl(ctx, node, nullptr);
+}
+
+void RefreshShapeIf(ShapesContext &ctx, const NodeProto &node,
+                    const std::unordered_set<std::string> &changed_captures) {
+  ComputeShapeIfImpl(ctx, node, &changed_captures);
 }
 
 namespace {

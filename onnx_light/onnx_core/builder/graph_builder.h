@@ -1005,9 +1005,11 @@ private:
   void SeedShape(const std::string &name, SymTensor tensor);
   void SeedInheritedValue(const std::string &name);
   bool SyncInferredValuesFrom(const ShapesContext &source,
-                              const std::unordered_set<std::string> &changed_captures);
+                              const std::unordered_set<std::string> &changed_captures,
+                              bool clear_missing_outputs);
   bool SyncInferredSubgraphsFrom(std::size_t index, const ShapesContext &source,
-                                 const std::unordered_set<std::string> &changed_captures);
+                                 const std::unordered_set<std::string> &changed_captures,
+                                 bool clear_missing_outputs = false);
   void RefreshInferredOutputTypes(const std::unordered_set<std::string> &changed_values);
 
   template <typename Tensor> const std::string &MakeInitializerImpl(Tensor &&tensor);
@@ -1024,7 +1026,8 @@ private:
       const std::function<bool(const NodeProto &, const std::unordered_set<std::string> &)>
           &is_affected,
       std::unordered_set<std::string> &affected_values, bool propagate_to_parent = true,
-      std::vector<std::size_t> *refreshed_subgraph_nodes = nullptr);
+      std::vector<std::size_t> *refreshed_subgraph_nodes = nullptr,
+      bool refresh_retained_subgraphs = false);
   void RefreshAfterRewriting(const std::vector<std::size_t> &old_indices,
                              std::unordered_set<std::string> affected_values);
   void RebuildMetadata();

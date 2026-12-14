@@ -1039,12 +1039,22 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(graph.output[0].type.tensor_type.elem_type, double)
 
     def test_update_input_refreshes_captured_values(self):
-        builder = GraphBuilder("g", opsets=18)
+        calls = []
+
+        def infer(ctx, node):
+            calls.append(node.name)
+            ctx.set(str(node.output[0]), ctx.get(str(node.input[0])))
+
+        registry = OperatorRegistry()
+        registry.register_shape_inference("", "Neg", infer)
+        builder = GraphBuilder("g", opsets=18, local_registry=registry)
         builder.make_input("condition", onnxl.TensorProto.BOOL, [])
         builder.make_input("x", FLOAT, ["batch", 2])
+        builder.make_input("other", FLOAT, [4])
         for name in ("then", "else"):
             branch = builder.make_subgraph(name)
-            branch.make_node("Identity", ["x"], [f"{name}_copy"])
+            branch.make_node("Neg", ["x"], f"{name}_copy", name=f"{name}_affected")
+            branch.make_node("Neg", ["other"], f"{name}_independent", name=f"{name}_untouched")
             branch.make_output(f"{name}_copy")
             if name == "then":
                 nested = branch.make_subgraph("nested")
@@ -1056,13 +1066,20 @@ class TestGraphBuilder(ExtTestCase):
             ["y"],
             attributes={"then_branch_ref": "then", "else_branch_ref": "else"},
         )
-        builder.op.Neg("y", outputs="z")
+        builder.op.Neg("y", outputs="z", name="downstream")
         detached = builder.make_subgraph("detached")
         detached.make_node("Identity", ["x"], ["captured"])
 
+        calls.clear()
+        builder.update_input(oh.make_tensor_value_info("condition", onnxl.TensorProto.BOOL, [1]))
+        self.assertEqual(calls, ["downstream"])
+
+        calls.clear()
         builder.update_input(oh.make_tensor_value_info("x", FLOAT, [3, 2]))
+        self.assertCountEqual(calls, ["then_affected", "else_affected", "downstream"])
         self.assertEqual(list(builder.get_shape("z").shape), [3, 2])
         self.assertEqual(list(branch.get_shape("else_copy").shape), [3, 2])
+        self.assertEqual(list(branch.get_shape("else_independent").shape), [4])
         self.assertEqual(list(detached.get_shape("captured").shape), [3, 2])
         self.assertEqual(list(nested.get_shape("nested_capture").shape), [3, 2])
         self.assertEqual(list(nested.get_shape("nested_local").shape), [3, 2])
@@ -1076,6 +1093,32 @@ class TestGraphBuilder(ExtTestCase):
         builder.update_input(oh.make_tensor_value_info("x", FLOAT, []))
         self.assertTrue(builder.has_shape("y"))
         self.assertEqual(list(builder.get_shape("y").shape), [])
+
+    def test_update_input_clears_unavailable_branch_shape(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.make_input("condition", onnxl.TensorProto.BOOL, [])
+        builder.make_input("x", FLOAT, [2])
+        builder.make_input("other", FLOAT, [1])
+        for name in ("then", "else"):
+            branch = builder.make_subgraph(name)
+            branch.make_node("Identity", ["x"], "copy")
+            branch.make_node("Add", ["copy", "copy"], "sum")
+            branch.make_node("Add", ["sum", "other"], "dependent")
+            branch.make_output("copy")
+        builder.make_node(
+            "If",
+            ["condition"],
+            ["y"],
+            attributes={"then_branch_ref": "then", "else_branch_ref": "else"},
+        )
+
+        builder.update_input(oh.make_tensor_value_info("x", FLOAT, None))
+        self.assertFalse(builder.has_shape("y"))
+        self.assertFalse(branch.has_shape("sum"))
+        builder.update_input(oh.make_tensor_value_info("other", FLOAT, []))
+        self.assertFalse(branch.has_shape("dependent"))
+        builder.update_input(oh.make_tensor_value_info("x", FLOAT, [4]))
+        self.assertEqual(list(branch.get_shape("dependent").shape), [4])
 
     def test_update_input_removes_output_rank(self):
         builder = GraphBuilder("g", opsets=18)

@@ -140,8 +140,10 @@ class TestGraphBuilder(ExtTestCase):
         body.set_device("x", 0)
 
         self.assertEqual(builder.remove_identity_nodes(), 1)
-        self.assertFalse(builder.has_name("a"))
-        self.assertTrue(builder.has_name("b"))
+        nodes = builder.build_graph().node
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0].output[0], "b")
+        self.assertEqual(nodes[0].input[0], "x")
 
     def test_value_device_duplicate_nodes(self):
         builder = GraphBuilder("g", opsets=18)
@@ -204,9 +206,10 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(restored.get_device("y"), 4)
 
     def test_value_device_replay_preserves_retained_subgraph_overrides(self):
-        def make_builder(node_name):
+        def make_builder(condition_name):
             builder = GraphBuilder("g", opsets=18)
             builder.inp("condition", onnxl.TensorProto.BOOL, [])
+            builder.inp("condition2", onnxl.TensorProto.BOOL, [])
             builder.inp("x", FLOAT, [2])
             then_branch = builder.make_subgraph("then")
             then_branch.make_node("Identity", ["x"], ["then_value"])
@@ -218,18 +221,17 @@ class TestGraphBuilder(ExtTestCase):
             else_branch.make_output("else_value")
             builder.make_node(
                 "If",
-                ["condition"],
+                [condition_name],
                 ["y"],
-                name=node_name,
                 attributes={"then_branch_ref": "then", "else_branch_ref": "else"},
             )
             builder.out("y")
             return builder
 
-        source = make_builder("before")
-        target = make_builder("after")
+        source = make_builder("condition")
+        target = make_builder("condition2")
         replayed = source.apply_rewritings(source.diff_rewritings(target))
-        self.assertEqual(replayed.build_graph().node[0].name, "after")
+        self.assertEqual(replayed.build_graph().node[0].input[0], "condition2")
         self.assertEqual(replayed.remove_identity_nodes(), 0)
 
     def test_unavailable_global_schema_rejects_before_mutation(self):

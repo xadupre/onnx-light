@@ -380,6 +380,19 @@ TEST(onnx_defs, Parser_AttributeProto_Strings) {
   EXPECT_EQ(attr.ref_strings()[1], "def");
 }
 
+TEST(onnx_defs, Printer_EmptyStringsAttributeRoundTrip) {
+  AttributeProto attr;
+  ParseIt(attr, "x: strings = []");
+  std::ostringstream text;
+  text << attr;
+  ASSERT_EQ(text.str(), "x: strings = []");
+
+  AttributeProto parsed;
+  ParseIt(parsed, text.str());
+  EXPECT_EQ(parsed.type(), AttributeProto::STRINGS);
+  EXPECT_EQ(parsed.strings_size(), 0);
+}
+
 TEST(onnx_defs, Parser_AttributeProto_RefAttr) {
   AttributeProto attr;
   ParseIt(attr, "x : ints = @xyz");
@@ -938,6 +951,22 @@ TEST(onnx_defs, Parser_TensorProto_ScientificAndStringLiterals) {
   ParseIt(tp, R"(string[2] { "Use a \"quoted\" word", "Use a backslash \\ like this." })");
   ASSERT_EQ(tp.ref_string_data().size(), 2u);
   EXPECT_EQ(tp.ref_string_data()[1], "Use a backslash \\ like this.");
+}
+
+TEST(onnx_defs, Printer_EmptyStringTensorRoundTrip) {
+  TensorProto tensor;
+  ParseIt(tensor, "string[2,0]{}");
+  std::ostringstream text;
+  text << tensor;
+  ASSERT_EQ(text.str(), "string[2,0]{}");
+
+  TensorProto parsed;
+  ParseIt(parsed, text.str());
+  EXPECT_EQ(parsed.data_type(), TensorProto::STRING);
+  ASSERT_EQ(parsed.dims_size(), 2);
+  EXPECT_EQ(parsed.dims(0), 2);
+  EXPECT_EQ(parsed.dims(1), 0);
+  EXPECT_EQ(parsed.string_data_size(), 0);
 }
 
 TEST(onnx_defs, Parser_TensorProto_ExternalData) {

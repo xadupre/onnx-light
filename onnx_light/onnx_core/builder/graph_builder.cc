@@ -1096,9 +1096,33 @@ void GraphBuilder::RefreshValueDevices(std::unordered_set<std::string> changed) 
 
 void GraphBuilder::RestoreValueDevices(const std::unordered_map<std::string, Device> &devices) {
   declared_devices_.clear();
-  for (const auto &[name, device] : devices)
-    if (HasName(name))
-      declared_devices_.emplace(name, device);
+  if (!devices.empty()) {
+    auto pending = devices;
+    for (const GraphBuilder *scope = this; scope != nullptr && !pending.empty();) {
+      const auto restore = [&](const std::string &name) {
+        if (auto placement = pending.extract(name); !placement.empty())
+          declared_devices_.insert(std::move(placement));
+      };
+      for (const auto &input : scope->inputs_)
+        restore(input.name().value());
+      for (const auto &initializer : scope->initializers_)
+        restore(initializer.name().value());
+      for (const auto &initializer : scope->extended_initializers_)
+        restore(initializer.name().value());
+      for (const auto &initializer : scope->graph_template_.sparse_initializer())
+        restore(initializer.values().name().value());
+      for (const auto &node : scope->nodes_)
+        for (const auto &output : node.output())
+          if (!output.empty())
+            restore(output.value());
+      if (scope->is_local_function_ || scope->parent_ == nullptr)
+        break;
+      std::erase_if(pending, [&](const auto &entry) {
+        return !scope->inherited_names_.contains(entry.first);
+      });
+      scope = scope->parent_;
+    }
+  }
   inferred_devices_.clear();
   for (const auto &node : nodes_)
     InferNodeDevices(node);
@@ -3848,36 +3872,11 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
 
   const auto find_matching_subgraph = [](const std::vector<GraphBuilder *> &candidates,
                                          const GraphBuilder &target) -> const GraphBuilder * {
-    const std::string target_graph_name = target.graph_template_.name().empty()
-                                              ? std::string()
-                                              : target.graph_template_.name().value();
-    if (!target_graph_name.empty()) {
-      const auto original =
-          std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
-            return !source->graph_template_.name().empty() &&
-                   source->graph_template_.name().value() == target_graph_name;
-          });
-      if (original != candidates.end())
-        return *original;
-    }
-    const auto exact = std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
-      return source->name() == target.name();
+    // Export writes the source builder name; import retains it before uniquifying the clone.
+    const auto match = std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
+      return target.graph_template_.name() == source->name();
     });
-    if (exact != candidates.end())
-      return *exact;
-    const auto suffixed =
-        std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
-          const auto &source_name = source->name();
-          const auto &target_name = target.name();
-          if (target_name.size() <= source_name.size() + 1 ||
-              target_name.compare(0, source_name.size(), source_name) != 0 ||
-              target_name[source_name.size()] != '_')
-            return false;
-          return std::all_of(
-              target_name.begin() + static_cast<std::ptrdiff_t>(source_name.size() + 1),
-              target_name.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
-        });
-    return suffixed == candidates.end() ? nullptr : *suffixed;
+    return match == candidates.end() ? nullptr : *match;
   };
   const auto copy_nested_device_targets = [&](const auto &self, GraphBuilder &target,
                                               const GraphBuilder &source,

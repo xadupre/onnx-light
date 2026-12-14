@@ -4682,61 +4682,56 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
   const auto restore_retained_devices = [&](const auto &self, const GraphBuilder &source,
                                             GraphBuilder &target) -> void {
     target.device_ = source.device_;
-    target.RestoreValueDevices(source.declared_devices_);
+    auto devices = target.declared_devices_;
+    for (const auto &[name, device] : source.declared_devices_)
+      devices.insert_or_assign(name, device);
+    target.RestoreValueDevices(devices);
 
+    std::unordered_map<std::string, const NodeProto *> target_producers;
+    std::unordered_map<std::string, const NodeProto *> target_named_nodes;
+    if (!source.subgraphs_.empty() && !target.subgraphs_.empty())
+      for (const auto &node : target.nodes_) {
+        for (const auto &output : node.output())
+          if (!output.empty())
+            target_producers.emplace(output.value(), &node);
+        if (!node.name().empty())
+          target_named_nodes.emplace(node.name().value(), &node);
+      }
     std::unordered_set<const NodeProto *> matched_nodes;
     for (const NodeProto &source_node : source.nodes_) {
+      if (target_producers.empty() && target_named_nodes.empty())
+        break;
+      const auto source_children = source.ReferencedSubgraphs(source_node);
+      if (source_children.empty())
+        continue;
       const NodeProto *target_node = nullptr;
       for (const auto &output : source_node.output()) {
         if (output.empty())
           continue;
-        const auto found =
-            std::find_if(target.nodes_.begin(), target.nodes_.end(), [&](const auto &candidate) {
-              return std::find(candidate.output().begin(), candidate.output().end(),
-                               output.value()) != candidate.output().end();
-            });
-        if (found != target.nodes_.end() && matched_nodes.insert(&*found).second) {
-          target_node = &*found;
+        const auto found = target_producers.find(output.value());
+        if (found != target_producers.end() && matched_nodes.insert(found->second).second) {
+          target_node = found->second;
           break;
         }
       }
       if (target_node == nullptr && !source_node.name().empty()) {
-        const auto found =
-            std::find_if(target.nodes_.begin(), target.nodes_.end(), [&](const auto &candidate) {
-              return candidate.name() == source_node.name();
-            });
-        if (found != target.nodes_.end() && matched_nodes.insert(&*found).second)
-          target_node = &*found;
+        const auto found = target_named_nodes.find(source_node.name().value());
+        if (found != target_named_nodes.end() && matched_nodes.insert(found->second).second)
+          target_node = found->second;
       }
       if (target_node == nullptr)
         continue;
 
-      const auto source_children = source.ReferencedSubgraphs(source_node);
       const auto target_children = target.ReferencedSubgraphs(*target_node);
-      std::unordered_set<const GraphBuilder *> matched_children;
-      for (std::size_t child_index = 0; child_index < source_children.size(); ++child_index) {
-        const GraphBuilder *source_child = source_children[child_index];
-        const std::string graph_name = source_child->graph_template_.name().empty()
-                                           ? std::string()
-                                           : source_child->graph_template_.name().value();
-        auto found = std::find_if(target_children.begin(), target_children.end(),
-                                  [&](const auto *candidate) {
-                                    if (matched_children.count(candidate) != 0)
-                                      return false;
-                                    if (graph_name.empty())
-                                      return candidate->name_ == source_child->name_;
-                                    return !candidate->graph_template_.name().empty() &&
-                                           candidate->graph_template_.name().value() == graph_name;
-                                  });
-        if (found == target_children.end() && graph_name.empty() &&
-            source_children.size() == target_children.size() &&
-            target_children[child_index]->graph_template_.name().empty() &&
-            matched_children.count(target_children[child_index]) == 0)
-          found = target_children.begin() + static_cast<std::ptrdiff_t>(child_index);
-        if (found != target_children.end()) {
-          matched_children.insert(*found);
-          self(self, *source_child, **found);
-        }
+      std::unordered_map<std::string, const GraphBuilder *> sources_by_name;
+      for (const auto *child : source_children)
+        sources_by_name.emplace(child->name_, child);
+      for (auto *child : target_children) {
+        if (child->graph_template_.name().empty())
+          continue;
+        const auto found = sources_by_name.find(child->graph_template_.name().value());
+        if (found != sources_by_name.end())
+          self(self, *found->second, *child);
       }
     }
 

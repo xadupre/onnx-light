@@ -226,13 +226,41 @@ class TestGraphBuilder(ExtTestCase):
                 attributes={"then_branch_ref": "then", "else_branch_ref": "else"},
             )
             builder.out("y")
-            return builder
+            model = builder.to_model()
+            for name, attribute in zip(("x", "x_0"), model.graph.node[0].attribute):
+                attribute.g.name = name
+            imported = GraphBuilder(model)
+            imported.copy_device_targets_from(builder)
+            return imported
 
         source = make_builder("condition")
         target = make_builder("condition2")
         replayed = source.apply_rewritings(source.diff_rewritings(target))
-        self.assertEqual(str(replayed.build_graph().node[0].input[0]), "condition2")
+        graph = replayed.build_graph()
+        self.assertEqual(str(graph.node[0].input[0]), "condition2")
         self.assertEqual(replayed.remove_identity_nodes(), 0)
+
+    def test_value_device_replay_keeps_folded_placement_but_not_removed_placement(self):
+        source = GraphBuilder("g", opsets=18)
+        weight = oh.make_tensor("weight", FLOAT, [1], [1.0])
+        source.make_initializer(weight)
+        source.set_device("weight", 2)
+        source.op.Neg("weight", outputs="folded")
+        source.op.Abs("weight", outputs="dead")
+        source.set_device("dead", 3)
+        source.op.Abs("folded", outputs="y")
+        source.out("y")
+
+        target = GraphBuilder("g", opsets=18)
+        target.make_initializer(weight)
+        target.make_initializer(oh.make_tensor("folded", FLOAT, [1], [-1.0]))
+        target.op.Abs("folded", outputs="y")
+        target.out("y")
+
+        replayed = source.apply_rewritings(source.diff_rewritings(target))
+        self.assertFalse(replayed.has_device("dead"))
+        self.assertEqual(replayed.get_device("folded"), 2)
+        self.assertEqual(replayed.get_device("y"), 2)
 
     def test_unavailable_global_schema_rejects_before_mutation(self):
         builder = GraphBuilder("g", opsets={"ai.onnx.ml": 4})
@@ -2169,8 +2197,16 @@ class TestGraphBuilder(ExtTestCase):
 
         (call_output,) = builder.make_node("F", ["condition", "x"], domain="custom")
         builder.make_output(call_output)
+        model = builder.to_model()
+        for name, attribute in zip(("x", "x_0"), model.functions[0].node[0].attribute):
+            attribute.g.name = name
+        imported = GraphBuilder(model)
+        imported.copy_device_targets_from(builder)
+
         self.assertEqual(builder.inline_local_functions(), 1)
         self.assertEqual(builder.remove_identity_nodes(), 0)
+        self.assertEqual(imported.inline_local_functions(), 1)
+        self.assertEqual(imported.remove_identity_nodes(), 0)
 
     def test_inline_local_functions_uniquifies_repeated_body_node_names(self):
         builder = GraphBuilder("g", opsets={"": 18, "custom": 1})

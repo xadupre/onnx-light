@@ -4679,6 +4679,81 @@ GraphBuilder GraphBuilder::ReplayRewritings(const RewritingProto &rewrites,
     index = end;
   }
   result.ApplyNodeMoves(rewrites.moved_nodes());
+  const auto restore_retained_devices = [&](const auto &self, const GraphBuilder &source,
+                                            GraphBuilder &target) -> void {
+    target.device_ = source.device_;
+    target.RestoreValueDevices(source.declared_devices_);
+
+    std::unordered_set<const NodeProto *> matched_nodes;
+    for (const NodeProto &source_node : source.nodes_) {
+      const NodeProto *target_node = nullptr;
+      for (const auto &output : source_node.output()) {
+        if (output.empty())
+          continue;
+        const auto found =
+            std::find_if(target.nodes_.begin(), target.nodes_.end(), [&](const auto &candidate) {
+              return std::find(candidate.output().begin(), candidate.output().end(),
+                               output.value()) != candidate.output().end();
+            });
+        if (found != target.nodes_.end() && matched_nodes.insert(&*found).second) {
+          target_node = &*found;
+          break;
+        }
+      }
+      if (target_node == nullptr && !source_node.name().empty()) {
+        const auto found =
+            std::find_if(target.nodes_.begin(), target.nodes_.end(), [&](const auto &candidate) {
+              return candidate.name() == source_node.name();
+            });
+        if (found != target.nodes_.end() && matched_nodes.insert(&*found).second)
+          target_node = &*found;
+      }
+      if (target_node == nullptr)
+        continue;
+
+      const auto source_children = source.ReferencedSubgraphs(source_node);
+      const auto target_children = target.ReferencedSubgraphs(*target_node);
+      std::unordered_set<const GraphBuilder *> matched_children;
+      for (std::size_t child_index = 0; child_index < source_children.size(); ++child_index) {
+        const GraphBuilder *source_child = source_children[child_index];
+        const std::string graph_name = source_child->graph_template_.name().empty()
+                                           ? std::string()
+                                           : source_child->graph_template_.name().value();
+        auto found = std::find_if(target_children.begin(), target_children.end(),
+                                  [&](const auto *candidate) {
+                                    if (matched_children.count(candidate) != 0)
+                                      return false;
+                                    if (graph_name.empty())
+                                      return candidate->name_ == source_child->name_;
+                                    return !candidate->graph_template_.name().empty() &&
+                                           candidate->graph_template_.name().value() == graph_name;
+                                  });
+        if (found == target_children.end() && graph_name.empty() &&
+            source_children.size() == target_children.size() &&
+            target_children[child_index]->graph_template_.name().empty() &&
+            matched_children.count(target_children[child_index]) == 0)
+          found = target_children.begin() + static_cast<std::ptrdiff_t>(child_index);
+        if (found != target_children.end()) {
+          matched_children.insert(*found);
+          self(self, *source_child, **found);
+        }
+      }
+    }
+
+    for (const auto &source_function : source.local_functions_) {
+      const auto identity =
+          MakeFunctionIdentifier(source_function->function_domain_, source_function->name_,
+                                 source_function->function_template_.overload());
+      const auto found = std::find_if(
+          target.local_functions_.begin(), target.local_functions_.end(), [&](const auto &item) {
+            return MakeFunctionIdentifier(item->function_domain_, item->name_,
+                                          item->function_template_.overload()) == identity;
+          });
+      if (found != target.local_functions_.end())
+        self(self, *source_function, **found);
+    }
+  };
+  restore_retained_devices(restore_retained_devices, *this, result);
   result.BuildGraphImpl(/*validate_persistent_bindings=*/true, /*share_initializers=*/true);
   const auto hash_after = result.RewritingHash();
   if (captured_hashes == nullptr && hash_after != rewrites.hash_after())

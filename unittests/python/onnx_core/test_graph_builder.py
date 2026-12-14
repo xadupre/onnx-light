@@ -128,6 +128,21 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(builder.remove_identity_nodes(), 0)
         self.assertTrue(builder.has_name("alias"))
 
+    def test_value_device_identity_chain_checks_final_replacement(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.set_device("x", 2)
+        builder.make_node("Identity", ["x"], ["a"])
+        builder.make_node("Identity", ["a"], ["b"])
+        body = builder.make_subgraph("body")
+        body.make_node("Add", ["b", "x"], ["body_y"])
+        body.make_output("body_y")
+        body.set_device("x", 0)
+
+        self.assertEqual(builder.remove_identity_nodes(), 1)
+        self.assertFalse(builder.has_name("a"))
+        self.assertTrue(builder.has_name("b"))
+
     def test_value_device_duplicate_nodes(self):
         builder = GraphBuilder("g", opsets=18)
         builder.inp("x", FLOAT, [2])
@@ -187,6 +202,35 @@ class TestGraphBuilder(ExtTestCase):
         restored = builder.undo_rewritings(plan)
         self.assertEqual(restored.get_device("dead"), -1)
         self.assertEqual(restored.get_device("y"), 4)
+
+    def test_value_device_replay_preserves_retained_subgraph_overrides(self):
+        def make_builder(node_name):
+            builder = GraphBuilder("g", opsets=18)
+            builder.inp("condition", onnxl.TensorProto.BOOL, [])
+            builder.inp("x", FLOAT, [2])
+            then_branch = builder.make_subgraph("then")
+            then_branch.make_node("Identity", ["x"], ["then_value"])
+            then_branch.make_node("Neg", ["then_value"], ["then_output"])
+            then_branch.make_output("then_output")
+            then_branch.set_device("then_value", 2)
+            else_branch = builder.make_subgraph("else")
+            else_branch.make_node("Neg", ["x"], ["else_value"])
+            else_branch.make_output("else_value")
+            builder.make_node(
+                "If",
+                ["condition"],
+                ["y"],
+                name=node_name,
+                attributes={"then_branch_ref": "then", "else_branch_ref": "else"},
+            )
+            builder.out("y")
+            return builder
+
+        source = make_builder("before")
+        target = make_builder("after")
+        replayed = source.apply_rewritings(source.diff_rewritings(target))
+        self.assertEqual(replayed.build_graph().node[0].name, "after")
+        self.assertEqual(replayed.remove_identity_nodes(), 0)
 
     def test_unavailable_global_schema_rejects_before_mutation(self):
         builder = GraphBuilder("g", opsets={"ai.onnx.ml": 4})
@@ -2093,6 +2137,38 @@ class TestGraphBuilder(ExtTestCase):
             if attribute.name == "then_branch"
         )
         self.assertEqual([init.name for init in then_graph.initializer], ["local"])
+
+    def test_inline_local_functions_matches_original_branch_names(self):
+        builder = GraphBuilder("g", opsets={"": 18, "custom": 1})
+        builder.inp("condition", onnxl.TensorProto.BOOL, [])
+        builder.inp("x", FLOAT, [2])
+        builder.make_subgraph("branch")
+
+        function = builder.make_local_function("F", domain="custom")
+        function.make_input("condition", onnxl.TensorProto.BOOL, [])
+        function.make_input("x", FLOAT, [2])
+        first = function.make_subgraph("branch")
+        first.make_node("Identity", ["x"], ["first_value"])
+        first.make_node("Neg", ["first_value"], ["first_output"])
+        first.make_output("first_output")
+        first.set_device("first_value", 1)
+        second = function.make_subgraph("branch_0")
+        second.make_node("Neg", ["x"], ["intermediate"])
+        second.make_node("Identity", ["intermediate"], ["second_value"])
+        second.make_node("Relu", ["second_value"], ["second_output"])
+        second.make_output("second_output")
+        second.set_device("second_value", 2)
+        (output,) = function.make_node(
+            "If",
+            ["condition"],
+            attributes={"then_branch_ref": "branch", "else_branch_ref": "branch_0"},
+        )
+        function.make_output(output)
+
+        (call_output,) = builder.make_node("F", ["condition", "x"], domain="custom")
+        builder.make_output(call_output)
+        self.assertEqual(builder.inline_local_functions(), 1)
+        self.assertEqual(builder.remove_identity_nodes(), 0)
 
     def test_inline_local_functions_uniquifies_repeated_body_node_names(self):
         builder = GraphBuilder("g", opsets={"": 18, "custom": 1})

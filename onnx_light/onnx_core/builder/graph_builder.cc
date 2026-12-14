@@ -3275,18 +3275,28 @@ std::size_t GraphBuilder::RemoveIdentityNodesImpl(
     output_names.insert(output.name().value());
   }
 
-  // Drop every forwarding Identity, recording output -> input so consumers can
-  // be rewired to the identity's source.
+  // Process identities in graph order so each placement check sees the
+  // replacement already selected for any earlier Identity in its chain.
   std::unordered_map<std::string, std::string> rename;
+  for (const NodeProto &node : nodes_) {
+    if (IsForwardingIdentity(node) &&
+        output_names.find(std::string(node.output(0))) == output_names.end() &&
+        !HasDeviceOverride(node.output(0))) {
+      const std::string source(node.output(0));
+      std::string target(node.input(0));
+      const auto resolved = rename.find(target);
+      if (resolved != rename.end())
+        target = resolved->second;
+      if (CanRewriteValueReferences(source, target))
+        rename.emplace(source, std::move(target));
+    }
+  }
+
   utils::RepeatedProtoField<NodeProto> kept;
   kept.reserve(num_nodes);
   std::size_t local_removed = 0;
   for (NodeProto &node : nodes_) {
-    if (IsForwardingIdentity(node) &&
-        output_names.find(std::string(node.output(0))) == output_names.end() &&
-        !HasDeviceOverride(node.output(0)) &&
-        CanRewriteValueReferences(std::string(node.output(0)), std::string(node.input(0)))) {
-      rename.emplace(std::string(node.output(0)), std::string(node.input(0)));
+    if (IsForwardingIdentity(node) && rename.count(std::string(node.output(0))) != 0) {
       RemoveNodeName(node);
       ++local_removed;
       continue;
@@ -3294,19 +3304,6 @@ std::size_t GraphBuilder::RemoveIdentityNodesImpl(
     kept.push_back(std::move(node));
   }
   nodes_ = std::move(kept);
-
-  // Collapse chains of identities: an identity input can itself be another
-  // removed identity's output, so follow each rename target to its final value.
-  for (auto &entry : rename) {
-    std::string target = entry.second;
-    std::unordered_set<std::string> seen{entry.first};
-    auto it = rename.find(target);
-    while (it != rename.end() && seen.insert(target).second) {
-      target = it->second;
-      it = rename.find(target);
-    }
-    entry.second = target;
-  }
 
   // Rewrite every consumer of a dropped identity output, descending into
   // subgraphs whose bodies capture values from this enclosing scope.
@@ -3851,6 +3848,18 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
 
   const auto find_matching_subgraph = [](const std::vector<GraphBuilder *> &candidates,
                                          const GraphBuilder &target) -> const GraphBuilder * {
+    const std::string target_graph_name = target.graph_template_.name().empty()
+                                              ? std::string()
+                                              : target.graph_template_.name().value();
+    if (!target_graph_name.empty()) {
+      const auto original =
+          std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
+            return !source->graph_template_.name().empty() &&
+                   source->graph_template_.name().value() == target_graph_name;
+          });
+      if (original != candidates.end())
+        return *original;
+    }
     const auto exact = std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
       return source->name() == target.name();
     });

@@ -2485,9 +2485,28 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "device", [](const GraphBuilder &self) { return self.device(); },
           [](GraphBuilder &self, Device device) { self.set_device(device); },
           "Logical target for pattern matching, constant folding and peak-memory analysis.")
+      .def("has_device", &GraphBuilder::HasDevice, nb::arg("name"),
+           "Returns whether the named value has a known device placement.")
+      .def(
+          "get_device",
+          [](const GraphBuilder &self, const std::string &name) {
+            const auto device = self.GetDevice(name);
+            if (device == Device::kUndefined)
+              throw nb::key_error(name.c_str());
+            return static_cast<int32_t>(device);
+          },
+          nb::arg("name"), "Returns the device index for the named value.")
+      .def(
+          "set_device",
+          [](GraphBuilder &self, const std::string &name, int32_t device) {
+            self.SetDevice(name, static_cast<Device>(device));
+          },
+          nb::arg("name"), nb::arg("device"),
+          "Overrides placement for the named value (-1 for CPU, nonnegative for GPU, "
+          "-2 to clear the override).")
       .def("copy_device_targets_from", &GraphBuilder::CopyDeviceTargetsFrom, nb::arg("source"),
-           "Copies devices from an equivalent builder, including nested scopes and exported "
-           "functions; rejects incompatible scopes before changing devices.")
+           "Copies target and value devices from an equivalent builder, including nested "
+           "scopes and exported functions; rejects incompatible scopes before changing devices.")
       .def("rewriting_hash", &GraphBuilder::RewritingHash,
            "Returns the combined positioned-node structural hash without reading weights.")
       .def("capture_rewritings", &GraphBuilder::CaptureRewritings, nb::arg("rewrites"),

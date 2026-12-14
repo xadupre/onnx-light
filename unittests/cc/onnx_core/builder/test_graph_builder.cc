@@ -3500,6 +3500,56 @@ TEST(GraphBuilder, LocalFunctionIsANestedBuilder) {
   EXPECT_EQ(model.functions(0).name().value(), "MyFct");
 }
 
+TEST(GraphBuilder, RegisterLocalFunctionComparesDeclarationsAfterRefresh) {
+  FunctionProto function;
+  function.set_name("F");
+  function.set_domain("custom");
+  function.add_opset("", 18);
+  function.add_input("x");
+  function.add_output("y");
+  function.add_node(MakeNode("Neg", {"x"}, {"y"}));
+
+  for (bool make_first : {false, true}) {
+    SCOPED_TRACE(make_first);
+    core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 18}, {"custom", 1}});
+    if (make_first)
+      builder.MakeLocalFunction(function);
+    ASSERT_NO_THROW(builder.RegisterLocalFunction(function));
+    auto &local = builder.LocalFunction("F");
+    EXPECT_EQ(local.RemoveUnusedNodes(), 0u);
+    EXPECT_NO_THROW(builder.RegisterLocalFunction(function));
+
+    ValueInfoProto annotation;
+    annotation.set_name("x");
+    auto *type = annotation.mutable_type()->mutable_tensor_type();
+    type->set_elem_type(TensorProto::FLOAT);
+    type->mutable_shape()->add_dim()->set_dim_value(2);
+    local.UpdateInput(annotation);
+    EXPECT_THROW(builder.RegisterLocalFunction(function), core::builder::BuilderError);
+  }
+}
+
+TEST(GraphBuilder, MoveAssignmentTransfersLocalFunctionRegistration) {
+  FunctionProto original;
+  original.set_name("F");
+  original.set_domain("custom");
+  original.add_opset("", 18);
+  original.add_input("x");
+  original.add_output("y");
+  original.add_node(MakeNode("Neg", {"x"}, {"y"}));
+  FunctionProto replacement = original;
+  replacement.ref_node()[0].set_op_type("Abs");
+
+  core::builder::GraphBuilder target("target", SchemaLookup(), {{"", 18}, {"custom", 1}});
+  core::builder::GraphBuilder source("source", SchemaLookup(), {{"", 18}, {"custom", 1}});
+  target.RegisterLocalFunction(original);
+  source.RegisterLocalFunction(replacement);
+  target.LocalFunction("F") = std::move(source.LocalFunction("F"));
+
+  EXPECT_NO_THROW(target.RegisterLocalFunction(replacement));
+  EXPECT_THROW(target.RegisterLocalFunction(original), core::builder::BuilderError);
+}
+
 TEST(GraphBuilder, SubgraphIsANestedBuilder) {
   core::builder::GraphBuilder builder("g", SchemaLookup());
   core::builder::GraphBuilder &body = builder.MakeSubgraph("body");

@@ -172,6 +172,14 @@ bool HasStructuredType(const TypeProto &type) {
   return type.has_map_type() && HasStructuredType(type.map_type().value_type());
 }
 
+bool HasDeclaredType(const ValueInfoProto &value) {
+  if (!value.has_type() || !value.type().has_type())
+    return false;
+  const auto &type = value.type();
+  return !type.has_tensor_type() || type.tensor_type().has_shape() ||
+         type.tensor_type().elem_type() != TensorProto::UNDEFINED;
+}
+
 using DeclaredTypes = std::unordered_map<std::string, const TypeProto *>;
 
 struct AttributeBinding {
@@ -234,7 +242,7 @@ SymTensor RefineTensorDtype(const SymTensor &inferred, TensorType dtype) {
 }
 
 void SeedDeclaredValueInfo(ShapesContext &shapes, const ValueInfoProto &value) {
-  if (!value.has_type()) {
+  if (!HasDeclaredType(value)) {
     return;
   }
   const std::string name = value.name().value();
@@ -632,6 +640,7 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) {
   rewritings_ = std::move(other.rewritings_);
   graph_template_ = std::move(other.graph_template_);
   function_template_ = std::move(other.function_template_);
+  imported_function_definition_ = std::move(other.imported_function_definition_);
   for (const auto &child : local_functions_)
     child->parent_ = nullptr;
   local_functions_ = std::move(other.local_functions_);
@@ -1112,7 +1121,8 @@ void GraphBuilder::RefreshAncestors(RefreshKind kind) {
   parent_->RefreshNestedDependency(*this, /*propagate_to_parent=*/true, kind);
 }
 
-void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function) {
+void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function,
+                                                  bool merge_operator_schemas) {
   GraphBuilder *root = this;
   while (root->parent_ != nullptr) {
     root = root->parent_;
@@ -1121,6 +1131,8 @@ void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function) {
       std::make_shared<FunctionProto>(function.BuildFunction(function.function_domain_));
   function.compute_.Shapes().ApplyInferredShapesToFunction(*definition);
   std::function<void(GraphBuilder &)> install = [&](GraphBuilder &builder) {
+    if (merge_operator_schemas && &builder != &function)
+      builder.compute_.Shapes().MergeOperatorSchemas(function.Shapes());
     builder.compute_.Shapes().SetLocalFunction(definition);
     for (const auto &subgraph : builder.subgraphs_) {
       install(*subgraph);
@@ -1789,6 +1801,8 @@ const std::string &GraphBuilder::MakeInput(const ValueInfoProto &value_info) {
   // mutated, leaving the builder unchanged on error.
   const std::string &reserved = ReserveName(value_info.name().value());
   inputs_.push_back(value_info);
+  if (!HasDeclaredType(inputs_.back()))
+    inputs_.back().clear_type();
   SeedDeclaredValueInfo(compute_.Shapes(), value_info);
   SeedInputAnnotations(reserved);
   compute_.SeedValueTag(reserved, DeclaredValueTag(value_info), nodes_);
@@ -1936,6 +1950,9 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
   const std::string name = value_info.name().value();
   ValidateSubgraphOutput(name);
   ValueInfoProto output = value_info;
+  const bool has_type = HasDeclaredType(value_info);
+  if (!has_type)
+    output.clear_type();
   if (output.has_type() && output.type().has_tensor_type() &&
       output.type().tensor_type().has_shape()) {
     for (auto &dim : output.mutable_type()->mutable_tensor_type()->mutable_shape()->ref_dim()) {
@@ -1946,7 +1963,7 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
   }
   bool tensor_refined = false;
   SymTensor refined;
-  if (value_info.has_type() && value_info.type().has_tensor_type() && Shapes().Has(name)) {
+  if (has_type && value_info.type().has_tensor_type() && Shapes().Has(name)) {
     const auto &declared = value_info.type().tensor_type();
     const SymTensor &inferred = Shapes().Get(name);
     auto dtype = TensorTypeToDataType(inferred.Dtype());
@@ -1987,8 +2004,8 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
         dim->set_dim_param(dimension.AsExpr());
       }
     }
-  } else if (value_info.has_type() && value_info.type().has_tensor_type() &&
-             Shapes().HasType(name) && Shapes().GetType(name).has_tensor_type()) {
+  } else if (has_type && value_info.type().has_tensor_type() && Shapes().HasType(name) &&
+             Shapes().GetType(name).has_tensor_type()) {
     const auto inferred_dtype = Shapes().GetType(name).tensor_type().elem_type();
     const auto declared_dtype = value_info.type().tensor_type().elem_type();
     if (inferred_dtype != TensorProto::UNDEFINED && declared_dtype != TensorProto::UNDEFINED &&
@@ -2001,8 +2018,7 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
     }
   }
   bool declaration_added = false;
-  if (value_info.has_type() &&
-      (HasStructuredType(value_info.type()) || Shapes().HasEncodedValue(name))) {
+  if (has_type && (HasStructuredType(value_info.type()) || Shapes().HasEncodedValue(name))) {
     ShapesContext validated;
     validated.SetStructTypes(Shapes().StructTypes());
     validated.SetType(name, value_info.type());
@@ -2012,7 +2028,7 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
                          "' has an incompatible structured type.");
     }
   }
-  if (value_info.has_type() && !value_info.type().has_tensor_type() &&
+  if (has_type && !value_info.type().has_tensor_type() &&
       !Shapes().HasEncodedValue(value_info.name().value())) {
     compute_.Shapes().SetType(value_info.name().value(), value_info.type());
     declaration_added = true;
@@ -2021,12 +2037,12 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
     SeedShape(name, std::move(refined));
   }
   SymTensor descriptor;
-  if (value_info.has_type() && value_info.type().has_tensor_type() &&
+  if (has_type && value_info.type().has_tensor_type() &&
       value_info.type().tensor_type().has_shape() && !Shapes().Has(name) &&
       SymTensorFromValueInfo(output, descriptor)) {
     SeedShape(name, std::move(descriptor));
     tensor_refined = true;
-  } else if (value_info.has_type() && value_info.type().has_tensor_type() && !Shapes().Has(name) &&
+  } else if (has_type && value_info.type().has_tensor_type() && !Shapes().Has(name) &&
              !Shapes().HasType(name) && !Shapes().HasSequence(name)) {
     compute_.Shapes().SetType(name, output.type());
     tensor_refined = true;
@@ -2280,7 +2296,9 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
   graph_template_.metadata_props_ = graph.metadata_props_;
   graph_template_.persistent_bindings_ = graph.persistent_bindings_;
   value_infos_ = graph.value_info();
-  for (const auto &value : value_infos_) {
+  for (auto &value : value_infos_) {
+    if (!HasDeclaredType(value))
+      value.clear_type();
     if (value.has_type()) {
       compute_.Shapes().RecordDimensionNames(value.type());
     }
@@ -2424,13 +2442,19 @@ void GraphBuilder::ImportFunction(const FunctionProto &function) {
                                      declared.name()) != function.output().end();
     if (!is_input && !is_output) {
       value_infos_.push_back(declared);
-      if (declared.has_type()) {
+      if (HasDeclaredType(declared)) {
         compute_.Shapes().RecordDimensionNames(declared.type());
+      } else {
+        value_infos_.back().clear_type();
       }
       compute_.SeedValueTag(declared.name().value(), DeclaredValueTag(declared), nodes_);
     }
   }
   RebuildStructuredState();
+  // Import synthesizes declarations, so compare against the rebuilt body to
+  // tell an actual edit apart from differences already present at import.
+  imported_function_definition_ = ImportedFunctionDefinition{
+      utils::CopyWithSharedTensorStorage(function), BuildFunction(function_domain_)};
 }
 
 compute::NodeMaterializerFn GraphBuilder::MemoryNodeMaterializer() const {
@@ -2574,9 +2598,10 @@ void GraphBuilder::RefreshLocalFunctions() {
     root = root->parent_;
   }
   std::vector<GraphBuilder *> builders;
+  bool has_local_functions = false;
   std::function<void(GraphBuilder &)> collect = [&](GraphBuilder &builder) {
     builders.push_back(&builder);
-    builder.compute_.Shapes().ClearLocalFunctions();
+    has_local_functions |= !builder.local_functions_.empty();
     for (const auto &child : builder.local_functions_) {
       collect(*child);
     }
@@ -2585,6 +2610,12 @@ void GraphBuilder::RefreshLocalFunctions() {
     }
   };
   collect(*root);
+  // A detached function being imported has only its snapshot of external
+  // callees. There are no owned definitions to refresh yet.
+  if (root->is_local_function_ && !has_local_functions)
+    return;
+  for (GraphBuilder *builder : builders)
+    builder->compute_.Shapes().ClearLocalFunctions();
   std::unordered_map<std::string, std::shared_ptr<const FunctionProto>> function_definitions;
   for (GraphBuilder *builder : builders) {
     for (const auto &function : builder->local_functions_) {
@@ -4359,19 +4390,84 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const FunctionProto &function) {
   return local;
 }
 
-GraphBuilder &GraphBuilder::ImportLocalFunction(const FunctionProto &function) {
-  auto child = std::make_shared<GraphBuilder>(function.name().value(), schema_lookup_, opsets_,
+GraphBuilder::FunctionIdentifier
+GraphBuilder::RegisterLocalFunction(const FunctionProto &function) {
+  const std::string domain = function.domain().value();
+  const std::string name = function.name().value();
+  const std::string overload = function.overload().value();
+  const auto identity = MakeFunctionIdentifier(domain, name, overload);
+  if (name.empty())
+    throw BuilderError("GraphBuilder: cannot import a function without a name.");
+  std::unordered_set<std::string> opset_domains;
+  for (const auto &opset : function.opset_import()) {
+    if (opset.version() <= 0 || opset.version() > std::numeric_limits<int>::max() ||
+        !opset_domains.insert(NormaliseDomain(opset.domain())).second)
+      throw BuilderError("GraphBuilder: invalid or duplicate opset in function '" + name + "'.");
+  }
+
+  auto &root = ModelBuilder();
+  const GraphBuilder *existing = nullptr;
+  const auto visit = [&](const auto &self, const GraphBuilder &scope) -> void {
+    for (const auto &local : scope.local_functions_) {
+      const auto local_identity = MakeFunctionIdentifier(local->function_domain_, local->name_,
+                                                         local->function_template_.overload());
+      if (local_identity == identity) {
+        const auto current = local->BuildFunction(local->function_domain_);
+        const auto &imported = local->imported_function_definition_;
+        const auto &definition =
+            imported && imported->rebuilt.Equals(current) ? imported->original : current;
+        if (!definition.Equals(function))
+          throw BuilderError("GraphBuilder: conflicting definition for local function '" + domain +
+                             "::" + name + "' with overload '" + overload + "'.");
+        existing = local.get();
+      }
+      self(self, *local);
+    }
+    for (const auto &subgraph : scope.subgraphs_)
+      self(self, *subgraph);
+  };
+  visit(visit, root);
+  if (existing == nullptr)
+    ImportLocalFunction(function, {});
+  if (!domain.empty()) {
+    int version = OpsetVersion(domain);
+    if (version == kUnknownOpsetVersion)
+      version = root.OpsetVersion(domain);
+    if (version == kUnknownOpsetVersion) {
+      version = 1;
+      for (const auto &opset : function.opset_import())
+        if (NormaliseDomain(opset.domain()) == NormaliseDomain(domain))
+          version = static_cast<int>(opset.version());
+    }
+    if (OpsetVersion(domain) == kUnknownOpsetVersion)
+      SetOpsetVersion(domain, version);
+    if (root.OpsetVersion(domain) == kUnknownOpsetVersion)
+      root.SetOpsetVersion(domain, version);
+  }
+  return identity;
+}
+
+GraphBuilder &
+GraphBuilder::ImportLocalFunction(const FunctionProto &function,
+                                  const std::unordered_map<std::string, int> &base_opsets) {
+  auto child = std::make_shared<GraphBuilder>(function.name().value(), schema_lookup_, base_opsets,
                                               LocalRegistry());
   child->is_local_function_ = true;
   child->function_domain_ = function.domain().value();
   child->compute_.Shapes().SetStructTypes(Shapes().StructTypes());
   child->compute_.Shapes().MergeOperatorSchemas(ModelBuilder().Shapes());
-  for (const auto &[key, definition] : ModelBuilder().Shapes().LocalFunctions())
-    child->compute_.Shapes().SetLocalFunction(definition);
+  child->compute_.Shapes().CopyLocalFunctions(ModelBuilder().Shapes());
+  // Keep the copied callee definitions visible while importing, but publish
+  // this function only once its full signature and body are available.
+  child->model_template_.ir_version_ = ModelBuilder().model_template_.ir_version_;
+  child->ImportFunction(function);
   child->parent_ = this;
   GraphBuilder &local = *child;
+  local.BuildGraphImpl(/*validate_persistent_bindings=*/false);
   local_functions_.push_back(std::move(child));
-  local.ImportFunction(function);
+  RefreshLocalFunctionDefinition(local, /*merge_operator_schemas=*/true);
+  InvalidateRewritings();
+  RefreshNestedDependency(local, /*propagate_to_parent=*/true, RefreshKind::kGraphMutation);
   return local;
 }
 

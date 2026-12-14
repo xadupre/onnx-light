@@ -1547,6 +1547,140 @@ class TestGraphBuilder(ExtTestCase):
             with self.subTest(attr=attr), self.assertRaises(AttributeError):
                 setattr(function, attr, "changed")
 
+    def test_make_local_function_proto_reuses_identical_definition_and_rejects_conflicts(self):
+        def definition(op, x, y, *, domain="custom", overload="", shape=None):
+            return oh.make_function(
+                domain,
+                "F",
+                [x],
+                [y],
+                [oh.make_node(op, [x], [y], name=f"{x}_node", doc_string=x)],
+                [oh.make_opsetid("", 28)],
+                overload=overload or None,
+                value_info=[] if shape is None else [oh.make_tensor_value_info(x, FLOAT, shape)],
+            )
+
+        builder = GraphBuilder("g", opsets=28)
+        first = definition("Neg", "x", "y")
+        self.assertEqual(builder.make_local_function(first), ("custom", "F", ""))
+        self.assertEqual(builder.make_local_function(first), ("custom", "F", ""))
+        with self.assertRaisesRegex(ValueError, "conflicting definition"):
+            builder.make_local_function(definition("Relu", "x", "y"))
+        with self.assertRaisesRegex(ValueError, "conflicting definition"):
+            builder.make_local_function(definition("Neg", "x", "y", shape=[2]))
+        self.assertEqual(len(builder.local_functions), 1)
+        for domain, overload in [("custom", "alt"), ("other", "")]:
+            key = builder.make_local_function(
+                definition("Neg", "x", "y", domain=domain, overload=overload)
+            )
+            self.assertEqual(key, (domain, "F", overload))
+        builder.make_input("x", FLOAT, [2])
+        (out,) = builder.make_node("F", ["x"], domain="custom", overload="alt")
+        self.assertEqual(list(builder.get_shape(out).shape), [2])
+        builder.make_output(out)
+        model = builder.to_onnx()
+        self.assertEqual(len(model.functions), 3)
+        restored = GraphBuilder(model)
+        self.assertEqual(restored.make_local_function(model.functions[0]), ("custom", "F", ""))
+        self.assertEqual(len(restored.local_functions), 3)
+
+    def test_register_local_function_from_function_builder_imports_its_domain(self):
+        builder = GraphBuilder("g", opsets=28)
+        parent = builder.make_local_function("Parent", "parent")
+        parent.make_input("x", FLOAT, [2])
+        imported = oh.make_function(
+            "custom",
+            "Inner",
+            ["a"],
+            ["b"],
+            [oh.make_node("Neg", ["a"], ["b"])],
+            [oh.make_opsetid("", 28), oh.make_opsetid("custom", 1)],
+        )
+
+        domain, name, overload = parent.make_local_function(imported)
+        (out,) = parent.make_node(name, ["x"], domain=domain, overload=overload)
+        parent.make_output(out)
+
+        self.assertEqual((domain, name, overload), ("custom", "Inner", ""))
+        self.assertEqual(list(parent.get_shape(out).shape), [2])
+
+    def test_make_local_function_proto_imports_dependencies_before_publishing(self):
+        opsets = [oh.make_opsetid("", 28), oh.make_opsetid("custom", 1)]
+        builder = GraphBuilder("g", opsets=28)
+        callee = oh.make_function(
+            "custom",
+            "Callee",
+            ["a"],
+            ["b"],
+            [oh.make_node("Identity", ["a"], ["b"])],
+            opsets,
+            overload="alt",
+        )
+        self.assertEqual(builder.make_local_function(callee), ("custom", "Callee", "alt"))
+        caller = oh.make_function(
+            "custom",
+            "Caller",
+            ["a"],
+            ["b"],
+            [oh.make_node("Callee", ["a"], ["b"], domain="custom", overload="alt")],
+            opsets,
+            value_info=[oh.make_tensor_value_info("a", FLOAT, [2])],
+        )
+        with self.assertRaisesRegex(ValueError, "unknown value"):
+            invalid = oh.make_function("custom", "Invalid", [], ["b"], list(caller.node), opsets)
+            builder.make_local_function(invalid)
+        self.assertEqual(len(builder.local_functions), 1)
+        invalid_output = oh.make_function("custom", "InvalidOutput", [], ["missing"], [], opsets)
+        with self.assertRaisesRegex(ValueError, "not defined in this graph"):
+            builder.make_local_function(invalid_output)
+        self.assertEqual(len(builder.local_functions), 1)
+        self.assertEqual(builder.make_local_function(caller), ("custom", "Caller", ""))
+        self.assertEqual(list(builder.local_functions[-1].get_shape("b").shape), [2])
+
+    def test_to_function_with_empty_scan_body_types(self):
+        body = oh.make_graph(
+            [oh.make_node("Identity", ["item"], ["result"])],
+            "body",
+            [oh.make_value_info("item", onnxl.TypeProto())],
+            [oh.make_value_info("result", onnxl.TypeProto())],
+        )
+        opsets = [oh.make_opsetid("", 28)]
+        graph = oh.make_graph(
+            [oh.make_node("Scan", ["x"], ["y"], body=body, num_scan_inputs=1)],
+            "ScanFunction",
+            [oh.make_tensor_value_info("x", FLOAT, [3, 2])],
+            [oh.make_tensor_value_info("y", FLOAT, [3, 2])],
+        )
+        function = GraphBuilder(oh.make_model(graph, opset_imports=opsets)).to_function("custom")
+        builder = GraphBuilder("g", opsets=28)
+        self.assertEqual(builder.make_local_function(function), ("custom", "ScanFunction", ""))
+        self.assertEqual(builder.make_local_function(function), ("custom", "ScanFunction", ""))
+        self.assertEqual(len(builder.local_functions), 1)
+        builder.make_input("x", FLOAT, [3, 2])
+        (out,) = builder.make_node("ScanFunction", ["x"], domain="custom")
+        builder.make_output(out)
+        self.assertEqual(list(builder.get_shape(out).shape), [3, 2])
+        self.assertEqual(len(builder.to_onnx().functions), 1)
+
+    def test_to_function_with_polymorphic_local_calls(self):
+        template = GraphBuilder("Negate", opsets=28)
+        template.make_input("a", FLOAT, [2])
+        (negated,) = template.make_node("Neg", ["a"])
+        template.make_output(negated)
+        function = template.to_function("custom")
+
+        builder = GraphBuilder("g", opsets=28)
+        builder.make_local_function(function)
+        for index, (dtype, shape) in enumerate([(FLOAT, [2]), (onnxl.TensorProto.INT64, [3, 4])]):
+            name = f"input_{index}"
+            builder.make_input(name, dtype, shape)
+            (out,) = builder.make_node("Negate", [name], domain="custom")
+            self.assertEqual(list(builder.get_shape(out).shape), shape)
+            self.assertEqual(builder.get_shape(out).dtype, dtype)
+            builder.make_output(out)
+        restored = GraphBuilder(builder.to_onnx())
+        self.assertEqual(len(restored.to_function("custom").node), 2)
+
     def test_local_functions_view_after_inlining(self):
         builder = GraphBuilder("g", opsets=28)
         builder.set_opset_version("custom", 1)

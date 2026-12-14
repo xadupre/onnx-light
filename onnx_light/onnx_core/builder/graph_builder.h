@@ -708,6 +708,12 @@ public:
   /// opsets, value information, and node metadata.
   GraphBuilder &MakeLocalFunction(const FunctionProto &function);
 
+  /// Adds a function or reuses an identical definition with the same identity.
+  /// Throws when that identity already names a different definition.
+  /// Returns the retained (domain, name, overload).
+  std::tuple<std::string, std::string, std::string>
+  RegisterLocalFunction(const FunctionProto &function);
+
   /// Returns function definitions ordered with callees before their callers.
   ///
   /// Uses each function's own opset imports to distinguish local-function calls
@@ -1030,7 +1036,7 @@ private:
   void SetStructTypes(const utils::RepeatedProtoField<StructTypeProto> &types);
   void RefreshAfterMutation(RefreshKind kind = RefreshKind::kGraphMutation);
   void RefreshAncestors(RefreshKind kind = RefreshKind::kGraphMutation);
-  void RefreshLocalFunctionDefinition(GraphBuilder &function);
+  void RefreshLocalFunctionDefinition(GraphBuilder &function, bool merge_operator_schemas = false);
   void RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent = true,
                                RefreshKind kind = RefreshKind::kGraphMutation);
   bool RefreshOpsetVersion(const std::string &domain, int version,
@@ -1057,7 +1063,11 @@ private:
 
   // Imports ``function`` by replaying its body nodes and formal inputs/outputs.
   void ImportFunction(const FunctionProto &function);
-  GraphBuilder &ImportLocalFunction(const FunctionProto &function);
+  GraphBuilder &ImportLocalFunction(const FunctionProto &function) {
+    return ImportLocalFunction(function, opsets_);
+  }
+  GraphBuilder &ImportLocalFunction(const FunctionProto &function,
+                                    const std::unordered_map<std::string, int> &base_opsets);
 
   // Rebuilds owned definitions on demand for function calls and graph-valued
   // inference, including direct optimizer edits to nested builders. Ordinary
@@ -1162,6 +1172,11 @@ private:
   std::shared_ptr<const detail::RewritingUndoState> rewriting_undo_;
   GraphProto graph_template_;
   FunctionProto function_template_;
+  struct ImportedFunctionDefinition {
+    FunctionProto original;
+    FunctionProto rebuilt;
+  };
+  std::optional<ImportedFunctionDefinition> imported_function_definition_;
   std::vector<std::shared_ptr<GraphBuilder>> local_functions_;
   std::vector<std::unique_ptr<GraphBuilder>> subgraphs_;
   std::unordered_set<std::string> names_;

@@ -640,6 +640,7 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) {
   rewritings_ = std::move(other.rewritings_);
   graph_template_ = std::move(other.graph_template_);
   function_template_ = std::move(other.function_template_);
+  imported_function_definition_ = std::move(other.imported_function_definition_);
   for (const auto &child : local_functions_)
     child->parent_ = nullptr;
   local_functions_ = std::move(other.local_functions_);
@@ -1129,7 +1130,6 @@ void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function,
   const auto definition =
       std::make_shared<FunctionProto>(function.BuildFunction(function.function_domain_));
   function.compute_.Shapes().ApplyInferredShapesToFunction(*definition);
-  function.registered_function_ = utils::CopyWithSharedTensorStorage(*definition);
   std::function<void(GraphBuilder &)> install = [&](GraphBuilder &builder) {
     if (merge_operator_schemas && &builder != &function)
       builder.compute_.Shapes().MergeOperatorSchemas(function.Shapes());
@@ -2451,6 +2451,10 @@ void GraphBuilder::ImportFunction(const FunctionProto &function) {
     }
   }
   RebuildStructuredState();
+  // Import synthesizes declarations, so compare against the rebuilt body to
+  // tell an actual edit apart from differences already present at import.
+  imported_function_definition_ = ImportedFunctionDefinition{
+      utils::CopyWithSharedTensorStorage(function), BuildFunction(function_domain_)};
 }
 
 compute::NodeMaterializerFn GraphBuilder::MemoryNodeMaterializer() const {
@@ -4408,7 +4412,11 @@ GraphBuilder::RegisterLocalFunction(const FunctionProto &function) {
       const auto local_identity = MakeFunctionIdentifier(local->function_domain_, local->name_,
                                                          local->function_template_.overload());
       if (local_identity == identity) {
-        if (!local->registered_function_.Equals(function))
+        const auto current = local->BuildFunction(local->function_domain_);
+        const auto &imported = local->imported_function_definition_;
+        const auto &definition =
+            imported && imported->rebuilt.Equals(current) ? imported->original : current;
+        if (!definition.Equals(function))
           throw BuilderError("GraphBuilder: conflicting definition for local function '" + domain +
                              "::" + name + "' with overload '" + overload + "'.");
         existing = local.get();
@@ -4458,7 +4466,6 @@ GraphBuilder::ImportLocalFunction(const FunctionProto &function,
   local.BuildGraphImpl(/*validate_persistent_bindings=*/false);
   local_functions_.push_back(std::move(child));
   RefreshLocalFunctionDefinition(local, /*merge_operator_schemas=*/true);
-  local.registered_function_ = utils::CopyWithSharedTensorStorage(function);
   InvalidateRewritings();
   RefreshNestedDependency(local, /*propagate_to_parent=*/true, RefreshKind::kGraphMutation);
   return local;

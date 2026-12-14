@@ -1172,8 +1172,11 @@ private:
   std::shared_ptr<const detail::RewritingUndoState> rewriting_undo_;
   GraphProto graph_template_;
   FunctionProto function_template_;
-  // Keeps registration equality independent from inferred ShapesContext snapshots.
-  FunctionProto registered_function_;
+  struct ImportedFunctionDefinition {
+    FunctionProto original;
+    FunctionProto rebuilt;
+  };
+  std::optional<ImportedFunctionDefinition> imported_function_definition_;
   std::vector<std::shared_ptr<GraphBuilder>> local_functions_;
   std::vector<std::unique_ptr<GraphBuilder>> subgraphs_;
   std::unordered_set<std::string> names_;

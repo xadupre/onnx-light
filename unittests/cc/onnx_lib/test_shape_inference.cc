@@ -1170,6 +1170,56 @@ TEST(onnx_shape_inference, mergeShapeInfo_Mismatches) {
   EXPECT_EQ(target_sparse.ref_shape().ref_dim()[0].ref_dim_param(), "B");
 }
 
+TEST(onnx_shape_inference, UnionTypeInfo_MapOfOptionalTensors) {
+  const auto make_map = [](int64_t second_dim) {
+    TypeProto type;
+    auto *map = type.mutable_map_type();
+    map->set_key_type(TensorProto::INT64);
+    auto *tensor = map->mutable_value_type()
+                       ->mutable_optional_type()
+                       ->mutable_elem_type()
+                       ->mutable_tensor_type();
+    tensor->set_elem_type(TensorProto::FLOAT);
+    tensor->mutable_shape()->add_dim()->set_dim_value(2);
+    tensor->mutable_shape()->add_dim()->set_dim_value(second_dim);
+    return type;
+  };
+  const auto source = make_map(3);
+  auto target = make_map(4);
+  UnionTypeInfo(source, target);
+
+  ASSERT_TRUE(target.has_map_type());
+  const auto &map = target.map_type();
+  EXPECT_EQ(map.key_type(), TensorProto::INT64);
+  ASSERT_TRUE(map.value_type().has_optional_type());
+  const auto &elem_type = map.value_type().optional_type().elem_type();
+  ASSERT_TRUE(elem_type.has_tensor_type());
+  const auto &tensor = elem_type.tensor_type();
+  EXPECT_EQ(tensor.elem_type(), TensorProto::FLOAT);
+  const auto &shape = tensor.shape();
+  ASSERT_EQ(shape.dim_size(), 2);
+  EXPECT_TRUE(shape.dim(0).has_dim_value());
+  EXPECT_EQ(shape.dim(0).dim_value(), 2);
+  EXPECT_FALSE(shape.dim(1).has_dim_value());
+  EXPECT_FALSE(shape.dim(1).has_dim_param());
+
+  auto different_key = make_map(4);
+  different_key.mutable_map_type()->set_key_type(TensorProto::STRING);
+  EXPECT_THROW(UnionTypeInfo(source, different_key), InferenceError);
+
+  TypeProto missing_value;
+  missing_value.mutable_map_type()->set_key_type(TensorProto::INT64);
+  EXPECT_THROW(UnionTypeInfo(missing_value, target), InferenceError);
+  EXPECT_THROW(UnionTypeInfo(source, missing_value), InferenceError);
+
+  TypeProto missing_element;
+  auto *missing_element_map = missing_element.mutable_map_type();
+  missing_element_map->set_key_type(TensorProto::INT64);
+  missing_element_map->mutable_value_type()->mutable_optional_type();
+  EXPECT_THROW(UnionTypeInfo(missing_element, target), InferenceError);
+  EXPECT_THROW(UnionTypeInfo(source, missing_element), InferenceError);
+}
+
 TEST(onnx_shape_inference, InferFunctionOutputTypes_Basic) {
   // Create a simple function: Y = Add(X, W)
   FunctionProto function;

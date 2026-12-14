@@ -24,6 +24,7 @@
 #include <nanobind/stl/set.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/unordered_set.h>
 #include <nanobind/stl/variant.h>
@@ -2349,7 +2350,7 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "make_node",
           [](GraphBuilder &self, const std::string &op_type, const std::vector<std::string> &inputs,
              nb::object outputs, const std::string &domain, const std::string &name,
-             nb::object attributes) {
+             nb::object attributes, const std::string &overload) {
             std::vector<std::string> resolved_outputs;
             if (!outputs.is_none()) {
               if (nb::isinstance<nb::str>(outputs)) {
@@ -2359,14 +2360,15 @@ void AddOnnxPyBuilder(nb::module_ &m) {
               }
             }
             return self.MakeNode(op_type, inputs, resolved_outputs, domain, name,
-                                 PyAttributesToVector(attributes));
+                                 PyAttributesToVector(attributes), overload);
           },
           nb::arg("op_type"), nb::arg("inputs"), nb::arg("outputs") = nb::none(),
           nb::arg("domain") = "", nb::arg("name") = "", nb::arg("attributes") = nb::none(),
+          nb::arg("overload") = "",
           "Appends a node with a unique name and returns its (possibly generated) output names. "
           "``attributes`` "
           "may be a mapping ``name -> value`` (scalars, lists, TensorProto, GraphProto) or a "
-          "list of AttributeProto objects.")
+          "list of AttributeProto objects. ``overload`` selects a local function overload.")
       .def("has_shape", &GraphBuilder::HasShape, nb::arg("name"),
            "Returns True when the shape of ``name`` has been inferred.")
       .def("get_shape", &GraphBuilder::GetShape, nb::arg("name"), nb::rv_policy::reference_internal,
@@ -2458,6 +2460,9 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           nb::arg("name"), nb::arg("domain") = "", nb::keep_alive<0, 1>(),
           "Creates and returns a nested builder for a local function; local functions are "
           "emitted into the produced ModelProto.")
+      .def("make_local_function", &GraphBuilder::RegisterLocalFunction, nb::arg("function"),
+           "Imports a FunctionProto and returns its retained (domain, name, overload), "
+           "reusing equivalent definitions and renaming conflicts.")
       .def("has_local_function",
            nb::overload_cast<const std::string &>(&GraphBuilder::HasLocalFunction, nb::const_),
            nb::arg("name"), "Returns True when a local function named ``name`` exists.")

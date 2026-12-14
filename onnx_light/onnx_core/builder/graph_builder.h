@@ -708,6 +708,12 @@ public:
   /// opsets, value information, and node metadata.
   GraphBuilder &MakeLocalFunction(const FunctionProto &function);
 
+  /// Imports a function or reuses an equivalent definition in the owning model.
+  /// Returns the retained (domain, name, overload). Conflicting identities get
+  /// a numeric name suffix; distinct domains and overloads are kept separate.
+  std::tuple<std::string, std::string, std::string>
+  RegisterLocalFunction(const FunctionProto &function);
+
   /// Returns function definitions ordered with callees before their callers.
   ///
   /// Uses each function's own opset imports to distinguish local-function calls
@@ -1030,7 +1036,7 @@ private:
   void SetStructTypes(const utils::RepeatedProtoField<StructTypeProto> &types);
   void RefreshAfterMutation(RefreshKind kind = RefreshKind::kGraphMutation);
   void RefreshAncestors(RefreshKind kind = RefreshKind::kGraphMutation);
-  void RefreshLocalFunctionDefinition(GraphBuilder &function);
+  void RefreshLocalFunctionDefinition(GraphBuilder &function, bool merge_operator_schemas = false);
   void RefreshNestedDependency(GraphBuilder &child, bool propagate_to_parent = true,
                                RefreshKind kind = RefreshKind::kGraphMutation);
   bool RefreshOpsetVersion(const std::string &domain, int version,
@@ -1057,7 +1063,11 @@ private:
 
   // Imports ``function`` by replaying its body nodes and formal inputs/outputs.
   void ImportFunction(const FunctionProto &function);
-  GraphBuilder &ImportLocalFunction(const FunctionProto &function);
+  GraphBuilder &ImportLocalFunction(const FunctionProto &function) {
+    return ImportLocalFunction(function, opsets_);
+  }
+  GraphBuilder &ImportLocalFunction(const FunctionProto &function,
+                                    const std::unordered_map<std::string, int> &base_opsets);
 
   // Rebuilds owned definitions on demand for function calls and graph-valued
   // inference, including direct optimizer edits to nested builders. Ordinary

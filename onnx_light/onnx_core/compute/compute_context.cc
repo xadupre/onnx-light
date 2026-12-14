@@ -469,6 +469,8 @@ EstimateFunctionBodyMemory(const NodeProto &node, const ShapesContext &ctx, Devi
       !function->input().empty() &&
       std::all_of(function->input().begin(), function->input().end(),
                   [&](const auto &name) { return declared.count(std::string(name)) != 0; });
+  const bool requires_preinferred_shapes = RequiresPreinferredFunctionShapes(*function);
+  bool matches_declared_input_shapes = has_declared_input_shapes;
   if (has_declared_input_shapes) {
     std::unordered_map<std::string, std::size_t> declared_symbols;
     std::unordered_map<std::string, std::size_t> actual_symbols;
@@ -479,11 +481,14 @@ EstimateFunctionBodyMemory(const NodeProto &node, const ShapesContext &ctx, Devi
       const std::string formal = function->input(i);
       const SymTensor &expected = declared.at(formal);
       const SymTensor &passed = ctx.Get(actual);
-      EXT_ENFORCE_INVALID(
-          SameFunctionInputShape(expected, passed, declared_symbols, actual_symbols),
-          "Memory analysis: call '", node.name(), "' of local function '", function_key, "' uses ",
-          passed.ToString(), " for '", formal, "', but the function was built for ",
-          expected.ToString(), ".");
+      if (!SameFunctionInputShape(expected, passed, declared_symbols, actual_symbols)) {
+        EXT_ENFORCE_INVALID(!requires_preinferred_shapes, "Memory analysis: call '", node.name(),
+                            "' of local function '", function_key, "' uses ", passed.ToString(),
+                            " for '", formal, "', but the function was built for ",
+                            expected.ToString(), ".");
+        matches_declared_input_shapes = false;
+        break;
+      }
     }
   }
   FunctionAttributeMap attributes;
@@ -503,15 +508,14 @@ EstimateFunctionBodyMemory(const NodeProto &node, const ShapesContext &ctx, Devi
            body_shapes.HasEncodedValue(name);
   };
   const bool shape_bound =
-      has_declared_input_shapes &&
+      matches_declared_input_shapes &&
       std::all_of(bound_nodes.begin(), bound_nodes.end(), [&](const NodeProto &inner) {
         return std::all_of(inner.input().begin(), inner.input().end(), has_body_shape) &&
                std::all_of(inner.output().begin(), inner.output().end(), has_body_shape);
       });
   EXT_ENFORCE_INVALID(
-      !RequiresPreinferredFunctionShapes(*function) || shape_bound,
-      "Memory analysis: extracted layer function '", function_key,
-      "' is missing inferred shapes; run shape inference before extracting layers.");
+      !requires_preinferred_shapes || shape_bound, "Memory analysis: extracted layer function '",
+      function_key, "' is missing inferred shapes; run shape inference before extracting layers.");
   const bool cacheable =
       shape_bound && cache != nullptr && !validate_allocations && node.attribute().empty();
   const std::string cache_key = function_key + symbolic::DeviceKeySuffix(device);

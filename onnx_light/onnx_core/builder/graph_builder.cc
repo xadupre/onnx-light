@@ -172,6 +172,14 @@ bool HasStructuredType(const TypeProto &type) {
   return type.has_map_type() && HasStructuredType(type.map_type().value_type());
 }
 
+bool HasDeclaredType(const ValueInfoProto &value) {
+  if (!value.has_type() || !value.type().has_type())
+    return false;
+  const auto &type = value.type();
+  return !type.has_tensor_type() || type.tensor_type().has_shape() ||
+         type.tensor_type().elem_type() != TensorProto::UNDEFINED;
+}
+
 using DeclaredTypes = std::unordered_map<std::string, const TypeProto *>;
 
 struct AttributeBinding {
@@ -233,8 +241,172 @@ SymTensor RefineTensorDtype(const SymTensor &inferred, TensorType dtype) {
   return refined;
 }
 
+// Compares function bodies modulo SSA names and descriptive metadata, without
+// dropping type declarations that affect native call-site shape inference.
+class FunctionSignature {
+public:
+  bool Normalize(FunctionProto &function) {
+    function.clear_name();
+    function.clear_doc_string();
+    function.clear_metadata_props();
+    function.set_domain(NormaliseDomain(function.domain()));
+    if (function.overload().empty())
+      function.clear_overload();
+    Names names;
+    for (auto &input : function.ref_input())
+      if (!Define(input, names))
+        return false;
+    for (auto &attribute : function.ref_attribute_proto())
+      if (!NormalizeAttribute(attribute, names, 0))
+        return false;
+    if (!NormalizeNodes(function.ref_node(), names, 0))
+      return false;
+    for (auto &output : function.ref_output())
+      if (!Use(output, names))
+        return false;
+    std::map<std::string, int64_t> opsets;
+    for (const auto &opset : function.opset_import()) {
+      const auto domain = NormaliseDomain(opset.domain());
+      if (used_domains_.contains(domain) && !opsets.emplace(domain, opset.version()).second)
+        return false;
+    }
+    if (opsets.size() != used_domains_.size())
+      return false;
+    function.clear_opset_import();
+    for (const auto &[domain, version] : opsets)
+      function.add_opset(domain, version);
+    return NormalizeValueInfo(function.ref_value_info(), names);
+  }
+
+private:
+  using Names = std::unordered_map<std::string, std::string>;
+  std::unordered_set<std::string> used_domains_;
+
+  template <typename String> static bool Define(String &name, Names &names) {
+    if (name.empty())
+      return true;
+    auto [it, inserted] = names.emplace(name.value(), std::to_string(names.size()));
+    name = it->second;
+    return inserted;
+  }
+
+  template <typename String> static bool Use(String &name, const Names &names) {
+    if (name.empty())
+      return true;
+    const auto it = names.find(name.value());
+    if (it == names.end())
+      return false;
+    name = it->second;
+    return true;
+  }
+
+  static bool NormalizeValue(ValueInfoProto &value, const Names &names) {
+    value.clear_doc_string();
+    for (auto it = value.ref_metadata_props().begin(); it != value.ref_metadata_props().end();) {
+      if (it->key() == core::compute::kValueTagMetadataKey)
+        it = value.ref_metadata_props().erase(it);
+      else
+        ++it;
+    }
+    if (!HasDeclaredType(value))
+      value.clear_type();
+    auto name = value.name();
+    if (!Use(name, names))
+      return false;
+    value.set_name(name);
+    return true;
+  }
+
+  static bool NormalizeValueInfo(utils::RepeatedProtoField<ValueInfoProto> &values,
+                                 const Names &names) {
+    std::map<std::string, ValueInfoProto> ordered;
+    for (auto &value : values) {
+      if (!NormalizeValue(value, names))
+        return false;
+      if ((value.has_type() || value.has_metadata_props()) &&
+          !ordered.emplace(value.name().value(), std::move(value)).second)
+        return false;
+    }
+    values.clear();
+    for (auto &[name, value] : ordered)
+      values.push_back(std::move(value));
+    return true;
+  }
+
+  bool NormalizeGraph(GraphProto &graph, Names names, std::size_t depth) {
+    if (depth >= 64 || !graph.extended_initializer().empty() ||
+        !graph.sparse_initializer().empty() || !graph.quantization_annotation().empty() ||
+        !graph.persistent_bindings().empty())
+      return false;
+    graph.clear_name();
+    graph.clear_doc_string();
+    graph.clear_metadata_props();
+    std::unordered_set<std::string> formal_inputs;
+    for (auto &input : graph.ref_input()) {
+      auto name = input.name();
+      formal_inputs.insert(name.value());
+      if (!Define(name, names) || !NormalizeValue(input, names))
+        return false;
+    }
+    for (auto &initializer : graph.ref_initializer()) {
+      if (formal_inputs.erase(initializer.name().value()) != 0) {
+        if (!Use(initializer.ref_name(), names))
+          return false;
+      } else if (!Define(initializer.ref_name(), names)) {
+        return false;
+      }
+    }
+    if (!NormalizeNodes(graph.ref_node(), names, depth))
+      return false;
+    for (auto &output : graph.ref_output())
+      if (!NormalizeValue(output, names))
+        return false;
+    return NormalizeValueInfo(graph.ref_value_info(), names);
+  }
+
+  bool NormalizeAttribute(AttributeProto &attribute, const Names &names, std::size_t depth) {
+    attribute.clear_doc_string();
+    if (attribute.has_g() && !NormalizeGraph(attribute.ref_g(), names, depth + 1))
+      return false;
+    for (auto &graph : attribute.ref_graphs())
+      if (!NormalizeGraph(graph, names, depth + 1))
+        return false;
+    return true;
+  }
+
+  bool NormalizeNodes(utils::RepeatedProtoField<NodeProto> &nodes, Names &names,
+                      std::size_t depth) {
+    for (auto &node : nodes) {
+      node.clear_name();
+      node.clear_doc_string();
+      node.clear_metadata_props();
+      node.set_domain(NormaliseDomain(node.domain()));
+      used_domains_.insert(node.domain().value());
+      if (node.overload().empty())
+        node.clear_overload();
+      for (auto &input : node.ref_input())
+        if (!Use(input, names))
+          return false;
+      for (auto &attribute : node.ref_attribute())
+        if (!NormalizeAttribute(attribute, names, depth))
+          return false;
+      for (auto &output : node.ref_output())
+        if (!Define(output, names))
+          return false;
+      for (auto &configuration : node.ref_device_configurations())
+        for (auto &spec : configuration.ref_sharding_spec()) {
+          auto name = spec.tensor_name();
+          if (!Use(name, names))
+            return false;
+          spec.set_tensor_name(name);
+        }
+    }
+    return true;
+  }
+};
+
 void SeedDeclaredValueInfo(ShapesContext &shapes, const ValueInfoProto &value) {
-  if (!value.has_type()) {
+  if (!HasDeclaredType(value)) {
     return;
   }
   const std::string name = value.name().value();
@@ -1112,7 +1284,8 @@ void GraphBuilder::RefreshAncestors(RefreshKind kind) {
   parent_->RefreshNestedDependency(*this, /*propagate_to_parent=*/true, kind);
 }
 
-void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function) {
+void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function,
+                                                  bool merge_operator_schemas) {
   GraphBuilder *root = this;
   while (root->parent_ != nullptr) {
     root = root->parent_;
@@ -1121,6 +1294,8 @@ void GraphBuilder::RefreshLocalFunctionDefinition(GraphBuilder &function) {
       std::make_shared<FunctionProto>(function.BuildFunction(function.function_domain_));
   function.compute_.Shapes().ApplyInferredShapesToFunction(*definition);
   std::function<void(GraphBuilder &)> install = [&](GraphBuilder &builder) {
+    if (merge_operator_schemas && &builder != &function)
+      builder.compute_.Shapes().MergeOperatorSchemas(function.Shapes());
     builder.compute_.Shapes().SetLocalFunction(definition);
     for (const auto &subgraph : builder.subgraphs_) {
       install(*subgraph);
@@ -1789,6 +1964,8 @@ const std::string &GraphBuilder::MakeInput(const ValueInfoProto &value_info) {
   // mutated, leaving the builder unchanged on error.
   const std::string &reserved = ReserveName(value_info.name().value());
   inputs_.push_back(value_info);
+  if (!HasDeclaredType(inputs_.back()))
+    inputs_.back().clear_type();
   SeedDeclaredValueInfo(compute_.Shapes(), value_info);
   SeedInputAnnotations(reserved);
   compute_.SeedValueTag(reserved, DeclaredValueTag(value_info), nodes_);
@@ -1936,6 +2113,9 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
   const std::string name = value_info.name().value();
   ValidateSubgraphOutput(name);
   ValueInfoProto output = value_info;
+  const bool has_type = HasDeclaredType(value_info);
+  if (!has_type)
+    output.clear_type();
   if (output.has_type() && output.type().has_tensor_type() &&
       output.type().tensor_type().has_shape()) {
     for (auto &dim : output.mutable_type()->mutable_tensor_type()->mutable_shape()->ref_dim()) {
@@ -1946,7 +2126,7 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
   }
   bool tensor_refined = false;
   SymTensor refined;
-  if (value_info.has_type() && value_info.type().has_tensor_type() && Shapes().Has(name)) {
+  if (has_type && value_info.type().has_tensor_type() && Shapes().Has(name)) {
     const auto &declared = value_info.type().tensor_type();
     const SymTensor &inferred = Shapes().Get(name);
     auto dtype = TensorTypeToDataType(inferred.Dtype());
@@ -1987,8 +2167,8 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
         dim->set_dim_param(dimension.AsExpr());
       }
     }
-  } else if (value_info.has_type() && value_info.type().has_tensor_type() &&
-             Shapes().HasType(name) && Shapes().GetType(name).has_tensor_type()) {
+  } else if (has_type && value_info.type().has_tensor_type() && Shapes().HasType(name) &&
+             Shapes().GetType(name).has_tensor_type()) {
     const auto inferred_dtype = Shapes().GetType(name).tensor_type().elem_type();
     const auto declared_dtype = value_info.type().tensor_type().elem_type();
     if (inferred_dtype != TensorProto::UNDEFINED && declared_dtype != TensorProto::UNDEFINED &&
@@ -2001,8 +2181,7 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
     }
   }
   bool declaration_added = false;
-  if (value_info.has_type() &&
-      (HasStructuredType(value_info.type()) || Shapes().HasEncodedValue(name))) {
+  if (has_type && (HasStructuredType(value_info.type()) || Shapes().HasEncodedValue(name))) {
     ShapesContext validated;
     validated.SetStructTypes(Shapes().StructTypes());
     validated.SetType(name, value_info.type());
@@ -2012,7 +2191,7 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
                          "' has an incompatible structured type.");
     }
   }
-  if (value_info.has_type() && !value_info.type().has_tensor_type() &&
+  if (has_type && !value_info.type().has_tensor_type() &&
       !Shapes().HasEncodedValue(value_info.name().value())) {
     compute_.Shapes().SetType(value_info.name().value(), value_info.type());
     declaration_added = true;
@@ -2021,12 +2200,12 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
     SeedShape(name, std::move(refined));
   }
   SymTensor descriptor;
-  if (value_info.has_type() && value_info.type().has_tensor_type() &&
+  if (has_type && value_info.type().has_tensor_type() &&
       value_info.type().tensor_type().has_shape() && !Shapes().Has(name) &&
       SymTensorFromValueInfo(output, descriptor)) {
     SeedShape(name, std::move(descriptor));
     tensor_refined = true;
-  } else if (value_info.has_type() && value_info.type().has_tensor_type() && !Shapes().Has(name) &&
+  } else if (has_type && value_info.type().has_tensor_type() && !Shapes().Has(name) &&
              !Shapes().HasType(name) && !Shapes().HasSequence(name)) {
     compute_.Shapes().SetType(name, output.type());
     tensor_refined = true;
@@ -2280,7 +2459,9 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
   graph_template_.metadata_props_ = graph.metadata_props_;
   graph_template_.persistent_bindings_ = graph.persistent_bindings_;
   value_infos_ = graph.value_info();
-  for (const auto &value : value_infos_) {
+  for (auto &value : value_infos_) {
+    if (!HasDeclaredType(value))
+      value.clear_type();
     if (value.has_type()) {
       compute_.Shapes().RecordDimensionNames(value.type());
     }
@@ -2424,8 +2605,10 @@ void GraphBuilder::ImportFunction(const FunctionProto &function) {
                                      declared.name()) != function.output().end();
     if (!is_input && !is_output) {
       value_infos_.push_back(declared);
-      if (declared.has_type()) {
+      if (HasDeclaredType(declared)) {
         compute_.Shapes().RecordDimensionNames(declared.type());
+      } else {
+        value_infos_.back().clear_type();
       }
       compute_.SeedValueTag(declared.name().value(), DeclaredValueTag(declared), nodes_);
     }
@@ -2574,9 +2757,10 @@ void GraphBuilder::RefreshLocalFunctions() {
     root = root->parent_;
   }
   std::vector<GraphBuilder *> builders;
+  bool has_local_functions = false;
   std::function<void(GraphBuilder &)> collect = [&](GraphBuilder &builder) {
     builders.push_back(&builder);
-    builder.compute_.Shapes().ClearLocalFunctions();
+    has_local_functions |= !builder.local_functions_.empty();
     for (const auto &child : builder.local_functions_) {
       collect(*child);
     }
@@ -2585,6 +2769,12 @@ void GraphBuilder::RefreshLocalFunctions() {
     }
   };
   collect(*root);
+  // A detached function being imported has only its snapshot of external
+  // callees. There are no owned definitions to refresh yet.
+  if (root->is_local_function_ && !has_local_functions)
+    return;
+  for (GraphBuilder *builder : builders)
+    builder->compute_.Shapes().ClearLocalFunctions();
   std::unordered_map<std::string, std::shared_ptr<const FunctionProto>> function_definitions;
   for (GraphBuilder *builder : builders) {
     for (const auto &function : builder->local_functions_) {
@@ -4359,19 +4549,83 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const FunctionProto &function) {
   return local;
 }
 
-GraphBuilder &GraphBuilder::ImportLocalFunction(const FunctionProto &function) {
-  auto child = std::make_shared<GraphBuilder>(function.name().value(), schema_lookup_, opsets_,
+GraphBuilder::FunctionIdentifier
+GraphBuilder::RegisterLocalFunction(const FunctionProto &function) {
+  const std::string domain = function.domain().value();
+  const std::string name = function.name().value();
+  const std::string overload = function.overload().value();
+  const auto identity = MakeFunctionIdentifier(domain, name, overload);
+  if (name.empty())
+    throw BuilderError("GraphBuilder: cannot import a function without a name.");
+  std::unordered_set<std::string> opset_domains;
+  for (const auto &opset : function.opset_import()) {
+    if (opset.version() <= 0 || opset.version() > std::numeric_limits<int>::max() ||
+        !opset_domains.insert(NormaliseDomain(opset.domain())).second)
+      throw BuilderError("GraphBuilder: invalid or duplicate opset in function '" + name + "'.");
+  }
+
+  auto signature = utils::CopyWithSharedTensorStorage(function);
+  const bool comparable = FunctionSignature().Normalize(signature);
+  const GraphBuilder *equivalent = nullptr;
+  std::unordered_set<std::string> occupied;
+  auto &root = ModelBuilder();
+  const auto visit = [&](const auto &self, const GraphBuilder &scope) -> void {
+    for (const auto &local : scope.local_functions_) {
+      const auto [local_domain, local_name, local_overload] = MakeFunctionIdentifier(
+          local->function_domain_, local->name_, local->function_template_.overload());
+      if (local_domain == std::get<0>(identity) && local_overload == overload) {
+        occupied.insert(local_name);
+        if (comparable && (equivalent == nullptr || local_name == name) &&
+            local->inputs_.size() == function.input().size() &&
+            local->outputs_.size() == function.output().size()) {
+          auto existing = local->BuildFunction(local->function_domain_);
+          if (FunctionSignature().Normalize(existing) && existing.Equals(signature))
+            equivalent = local.get();
+        }
+      }
+      self(self, *local);
+    }
+    for (const auto &subgraph : scope.subgraphs_)
+      self(self, *subgraph);
+  };
+  visit(visit, root);
+  const GraphBuilder *retained = equivalent;
+  if (retained == nullptr) {
+    std::string retained_name = name;
+    for (std::size_t suffix = 2; occupied.contains(retained_name); ++suffix)
+      retained_name = name + "_" + std::to_string(suffix);
+    auto definition = utils::CopyWithSharedTensorStorage(function);
+    definition.set_name(retained_name);
+    retained = &ImportLocalFunction(definition, {});
+  }
+  const std::string &retained_domain = retained->function_domain_;
+  if (!retained_domain.empty() && root.OpsetVersion(retained_domain) == kUnknownOpsetVersion) {
+    const int version = retained->OpsetVersion(retained_domain);
+    root.SetOpsetVersion(retained_domain, version == kUnknownOpsetVersion ? 1 : version);
+  }
+  return {retained_domain, retained->name_, retained->function_template_.overload().value()};
+}
+
+GraphBuilder &
+GraphBuilder::ImportLocalFunction(const FunctionProto &function,
+                                  const std::unordered_map<std::string, int> &base_opsets) {
+  auto child = std::make_shared<GraphBuilder>(function.name().value(), schema_lookup_, base_opsets,
                                               LocalRegistry());
   child->is_local_function_ = true;
   child->function_domain_ = function.domain().value();
   child->compute_.Shapes().SetStructTypes(Shapes().StructTypes());
   child->compute_.Shapes().MergeOperatorSchemas(ModelBuilder().Shapes());
-  for (const auto &[key, definition] : ModelBuilder().Shapes().LocalFunctions())
-    child->compute_.Shapes().SetLocalFunction(definition);
+  child->compute_.Shapes().CopyLocalFunctions(ModelBuilder().Shapes());
+  // Keep the copied callee definitions visible while importing, but publish
+  // this function only once its full signature and body are available.
+  child->model_template_.ir_version_ = ModelBuilder().model_template_.ir_version_;
+  child->ImportFunction(function);
   child->parent_ = this;
   GraphBuilder &local = *child;
   local_functions_.push_back(std::move(child));
-  local.ImportFunction(function);
+  RefreshLocalFunctionDefinition(local, /*merge_operator_schemas=*/true);
+  InvalidateRewritings();
+  RefreshNestedDependency(local, /*propagate_to_parent=*/true, RefreshKind::kGraphMutation);
   return local;
 }
 

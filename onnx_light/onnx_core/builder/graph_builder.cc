@@ -3870,36 +3870,67 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
       declared_devices_.try_emplace(it->second, device);
   }
 
-  const auto find_matching_subgraph = [](const std::vector<GraphBuilder *> &candidates,
-                                         const GraphBuilder &target) -> const GraphBuilder * {
-    // Export writes the source builder name; import retains it before uniquifying the clone.
-    const auto match = std::find_if(candidates.begin(), candidates.end(), [&](const auto *source) {
-      return target.graph_template_.name() == source->name();
-    });
-    return match == candidates.end() ? nullptr : *match;
-  };
-  const auto copy_nested_device_targets = [&](const auto &self, GraphBuilder &target,
-                                              const GraphBuilder &source,
-                                              bool function_owned) -> void {
-    target.device_ = source.device_;
-    for (const auto &[name, device] : source.declared_devices_) {
-      const auto renamed = function_owned && source.inherited_names_.contains(name)
-                               ? rename.find(name)
-                               : rename.end();
-      const std::string &target_name = renamed == rename.end() ? name : renamed->second;
-      if (!target_name.empty())
-        target.declared_devices_.insert_or_assign(target_name, device);
+  const auto references = [](const GraphBuilder &owner, const NodeProto &node,
+                             const AttributeProto &attribute) {
+    std::vector<std::string> names;
+    if (owner.IsGraphReference(node, attribute)) {
+      if (attribute.type() == AttributeProto::STRING)
+        names.push_back(attribute.s().value());
+      else
+        names.assign(attribute.strings().begin(), attribute.strings().end());
     }
-    if (target.nodes_.size() != source.nodes_.size())
+    return names;
+  };
+  const auto copy_nested_device_targets =
+      [&](const auto &self, GraphBuilder &target_owner, const NodeProto &target_node,
+          const GraphBuilder &source_owner, const NodeProto &source_node,
+          bool function_owned) -> void {
+    if (source_node.attribute().size() != target_node.attribute().size())
       throw BuilderError("GraphBuilder: cannot transfer device placements to an incompatible "
-                         "inlined subgraph.");
-    for (std::size_t i = 0; i < source.nodes_.size(); ++i) {
-      const auto source_children = source.ReferencedSubgraphs(source.nodes_[i]);
-      const auto target_children = target.ReferencedSubgraphs(target.nodes_[i]);
-      for (GraphBuilder *target_child : target_children) {
-        const GraphBuilder *source_child = find_matching_subgraph(source_children, *target_child);
-        if (source_child != nullptr)
-          self(self, *target_child, *source_child, function_owned);
+                         "inlined node.");
+    for (std::size_t i = 0; i < source_node.attribute().size(); ++i) {
+      const auto &source_attribute = source_node.attribute()[i];
+      const GraphBuilder *owner = &source_owner;
+      const NodeProto *node = &source_node;
+      const AttributeProto *attribute = &source_attribute;
+      bool owned = function_owned;
+      if (!source_attribute.ref_attr_name().empty()) {
+        const auto binding = bindings.find(source_attribute.ref_attr_name().value());
+        if (binding == bindings.end() || !binding->second.caller_scoped)
+          continue;
+        owner = this;
+        node = &call;
+        attribute = nullptr;
+        for (const auto &candidate : call.attribute()) {
+          const std::string name = IsGraphReference(call, candidate) ? GraphAttributeName(candidate)
+                                                                     : candidate.name().value();
+          if (name == source_attribute.ref_attr_name().value()) {
+            attribute = &candidate;
+            break;
+          }
+        }
+        if (attribute == nullptr)
+          continue;
+        owned = false;
+      }
+      const auto source_refs = references(*owner, *node, *attribute);
+      const auto target_refs = references(target_owner, target_node, target_node.attribute()[i]);
+      for (std::size_t j = 0; j < source_refs.size() && j < target_refs.size(); ++j) {
+        const GraphBuilder &source = owner->Subgraph(source_refs[j]);
+        GraphBuilder &target = target_owner.Subgraph(target_refs[j]);
+        target.device_ = source.device_;
+        for (const auto &[name, device] : source.declared_devices_) {
+          const auto renamed =
+              owned && source.inherited_names_.contains(name) ? rename.find(name) : rename.end();
+          const std::string &target_name = renamed == rename.end() ? name : renamed->second;
+          if (!target_name.empty())
+            target.declared_devices_.insert_or_assign(target_name, device);
+        }
+        if (target.nodes_.size() != source.nodes_.size())
+          throw BuilderError("GraphBuilder: cannot transfer device placements to an incompatible "
+                             "inlined subgraph.");
+        for (std::size_t k = 0; k < source.nodes_.size(); ++k)
+          self(self, target, target.nodes_[k], source, source.nodes_[k], owned);
       }
     }
   };
@@ -3924,19 +3955,8 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
     const std::unordered_set<std::string> excluded_inherited_names(node.output().begin(),
                                                                    node.output().end());
     node.ref_attribute() = ImportAttributes(node, excluded_inherited_names);
-    const auto source_subgraphs = function.ReferencedSubgraphs(function.nodes_[body_index]);
-    const auto caller_subgraphs = ReferencedSubgraphs(call);
-    const auto target_subgraphs = ReferencedSubgraphs(node);
-    for (GraphBuilder *target_subgraph : target_subgraphs) {
-      const GraphBuilder *source_subgraph =
-          find_matching_subgraph(source_subgraphs, *target_subgraph);
-      const bool function_owned = source_subgraph != nullptr;
-      if (source_subgraph == nullptr)
-        source_subgraph = find_matching_subgraph(caller_subgraphs, *target_subgraph);
-      if (source_subgraph != nullptr)
-        copy_nested_device_targets(copy_nested_device_targets, *target_subgraph, *source_subgraph,
-                                   function_owned);
-    }
+    copy_nested_device_targets(copy_nested_device_targets, *this, node, function,
+                               function.nodes_[body_index], true);
     AssignNodeName(node);
     out.push_back(std::move(node));
   }

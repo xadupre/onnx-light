@@ -4287,9 +4287,16 @@ TEST(GraphBuilder, InlineLocalFunctionsMaterializesGraphCallAttributes) {
   call_attributes.push_back(body);
   builder.MakeNode("WithGraph", {"X"}, {"Y"}, "custom", "", call_attributes);
   builder.MakeOutput("Y");
+  builder.Subgraph("call_body").SetDevice("branch_result", core::symbolic::Device::kGPU0);
+  builder.Subgraph("call_body").SetDevice("value", core::symbolic::Device::kCPU);
 
   EXPECT_EQ(builder.InlineLocalFunctions(), 2u);
   ASSERT_EQ(builder.Subgraphs().size(), 1u);
+  ASSERT_EQ(builder.Subgraphs()[0]->Subgraphs().size(), 1u);
+  EXPECT_EQ(builder.Subgraphs()[0]->Subgraphs()[0]->GetDevice("branch_result"),
+            core::symbolic::Device::kGPU0);
+  EXPECT_EQ(builder.Subgraphs()[0]->Subgraphs()[0]->GetDevice("value"),
+            core::symbolic::Device::kCPU);
   const GraphProto graph = builder.BuildGraph();
   ASSERT_EQ(graph.node().size(), 1u);
   ASSERT_EQ(graph.node()[0].attribute().size(), 1u);
@@ -4304,6 +4311,68 @@ TEST(GraphBuilder, InlineLocalFunctionsMaterializesGraphCallAttributes) {
   ASSERT_EQ(wrapper_body.attribute()[0].g().node().size(), 1u);
   EXPECT_EQ(wrapper_body.attribute()[0].g().node()[0].op_type(), "Identity");
   EXPECT_EQ(wrapper_body.attribute()[0].g().node()[0].input()[0], "value");
+}
+
+TEST(GraphBuilder, InlineLocalFunctionsDistinguishesGraphAttributeOwners) {
+  for (bool extra_node : {false, true}) {
+    for (bool placements : {false, true}) {
+      SCOPED_TRACE(::testing::Message()
+                   << "extra_node=" << extra_node << ", placements=" << placements);
+      core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}, {"custom", 1}});
+      builder.MakeInput("condition", core::symbolic::TensorType::kBool, MakeShape({}));
+      builder.MakeInput("value", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
+      auto &function = builder.MakeLocalFunction("Choose", "custom");
+      function.MakeInput("condition", core::symbolic::TensorType::kBool, MakeShape({}));
+      function.MakeInput("value", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
+      auto &owned = function.MakeSubgraph("branch");
+      owned.MakeNode("Identity", {"value"}, {"owned_output"});
+      owned.MakeOutput("owned_output");
+      if (placements)
+        owned.SetDevice("owned_output", core::symbolic::Device::kGPU0);
+      AttributeProto owned_ref;
+      owned_ref.set_name("then_branch_ref");
+      owned_ref.set_type(AttributeProto::STRING);
+      owned_ref.set_s("branch");
+      AttributeProto supplied_ref;
+      supplied_ref.set_name("else_branch");
+      supplied_ref.set_ref_attr_name("supplied");
+      supplied_ref.set_type(AttributeProto::GRAPH);
+      utils::RepeatedProtoField<AttributeProto> function_attributes;
+      function_attributes.push_back(owned_ref);
+      function_attributes.push_back(supplied_ref);
+      function.MakeNode("If", {"condition"}, {"result"}, "", "", function_attributes);
+      function.MakeOutput("result");
+
+      auto &supplied = builder.MakeSubgraph("branch");
+      supplied.MakeNode("Identity", {"value"}, {"supplied_output"});
+      if (extra_node)
+        supplied.MakeNode("Neg", {"supplied_output"}, {"final_output"});
+      supplied.MakeOutput(extra_node ? "final_output" : "supplied_output");
+      if (placements)
+        supplied.SetDevice("supplied_output", core::symbolic::Device::kCPU);
+      AttributeProto call_ref;
+      call_ref.set_name("supplied_ref");
+      call_ref.set_type(AttributeProto::STRING);
+      call_ref.set_s("branch");
+      utils::RepeatedProtoField<AttributeProto> call_attributes;
+      call_attributes.push_back(call_ref);
+      builder.MakeNode("Choose", {"condition", "value"}, {"Y"}, "custom", "", call_attributes);
+      builder.MakeOutput("Y");
+
+      EXPECT_EQ(builder.InlineLocalFunctions(), 1u);
+      ASSERT_EQ(builder.Nodes().size(), 1u);
+      const auto &attributes = builder.Nodes()[0].attribute();
+      ASSERT_EQ(attributes.size(), 2u);
+      const auto &then_graph = builder.Subgraph(attributes[0].s().value());
+      const auto &else_graph = builder.Subgraph(attributes[1].s().value());
+      EXPECT_EQ(then_graph.Nodes().size(), 1u);
+      EXPECT_EQ(else_graph.Nodes().size(), extra_node ? 2u : 1u);
+      if (placements) {
+        EXPECT_EQ(then_graph.GetDevice("owned_output"), core::symbolic::Device::kGPU0);
+        EXPECT_EQ(else_graph.GetDevice("supplied_output"), core::symbolic::Device::kCPU);
+      }
+    }
+  }
 }
 
 TEST(GraphBuilder, InlineLocalFunctionsPrunesOnlyUnreferencedReplacedCallSubgraphs) {

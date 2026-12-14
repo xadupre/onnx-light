@@ -2223,6 +2223,10 @@ void AddOnnxPyBuilder(nb::module_ &m) {
            nb::arg("reserve_only") = false,
            "Returns and records a fresh name with the active prefixes joined by ``__``. "
            "When ``reserve_only`` is True, the name can still be defined explicitly.")
+      .def("has_node_name", &GraphBuilder::HasNodeName, nb::arg("name"),
+           "Returns True when a node in this builder has ``name``.")
+      .def("unique_node_name", &GraphBuilder::UniqueNodeName, nb::arg("prefix") = "node",
+           "Returns a fresh node name for explicit use by ``make_node``.")
       .def("unique_dimension_name", &GraphBuilder::UniqueDimensionName, nb::arg("prefix") = "dim",
            "Returns and reserves a fresh symbolic dimension name starting with ``prefix``.")
       .def("make_initializer", &GraphBuilder::MakeInitializer, nb::arg("tensor"),
@@ -2359,7 +2363,8 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           },
           nb::arg("op_type"), nb::arg("inputs"), nb::arg("outputs") = nb::none(),
           nb::arg("domain") = "", nb::arg("name") = "", nb::arg("attributes") = nb::none(),
-          "Appends a node and returns its (possibly generated) output names. ``attributes`` "
+          "Appends a node with a unique name and returns its (possibly generated) output names. "
+          "``attributes`` "
           "may be a mapping ``name -> value`` (scalars, lists, TensorProto, GraphProto) or a "
           "list of AttributeProto objects.")
       .def("has_shape", &GraphBuilder::HasShape, nb::arg("name"),

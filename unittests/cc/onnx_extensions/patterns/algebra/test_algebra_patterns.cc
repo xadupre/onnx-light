@@ -376,6 +376,39 @@ TEST(Sub1MulPattern, ReassociatesOneMinusProduct) {
   EXPECT_EQ(replacements[1].input()[0].value(), "y");
 }
 
+TEST(Sub1MulPattern, ReplaysIndependentMatchesWithCollidingSourceNames) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2}));
+  builder.MakeInput("y", core::symbolic::TensorType::kFloat, Shape({2}));
+  AddFloatInitializer(builder, "one", {1}, {1.0F});
+  builder.MakeNode("Sub", {"one", "x"}, {"first_sub"});
+  builder.MakeNode("Mul", {"first_sub", "y"}, {"first"}, "", "product");
+  builder.MakeNode("Sub", {"one", "x"}, {"second_sub"});
+  builder.MakeNode("Mul", {"second_sub", "y"}, {"second"}, "", "Sub1MulPattern--product");
+  builder.MakeOutput("first");
+  builder.MakeOutput("second");
+  ModelProto original;
+  original.add_opset("", 28);
+  *original.mutable_graph() = builder.BuildGraph();
+
+  std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;
+  patterns.push_back(std::make_unique<onnx_patterns::Sub1MulPattern>());
+  core::builder::GraphGraph graph(builder, std::move(patterns));
+  core::builder::ConstantFoldingOptions folding;
+  folding.enabled = false;
+  const auto plan = graph.Optimize(1, nullptr, folding, false);
+
+  ASSERT_EQ(plan.rewrites().size(), 2u);
+  ASSERT_EQ(builder.Nodes().size(), 4u);
+  EXPECT_NE(builder.Nodes()[0].name(), "Sub1MulPattern--product");
+  EXPECT_FALSE(builder.HasNodeName("product"));
+  EXPECT_FALSE(builder.HasNodeName("Sub1MulPattern--product"));
+  auto replayed = core::builder::GraphBuilder(original, SchemaLookup()).ApplyRewritings(plan);
+  EXPECT_EQ(replayed.BuildGraph().SerializeAsString(), builder.BuildGraph().SerializeAsString());
+  EXPECT_EQ(builder.UndoRewritings(plan).BuildGraph().SerializeAsString(),
+            original.graph().SerializeAsString());
+}
+
 TEST(Sub1MulPattern, RejectsAConstantOtherThanOne) {
   core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2}));

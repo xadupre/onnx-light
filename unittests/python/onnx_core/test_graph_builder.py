@@ -536,6 +536,27 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(replayed_graph.SerializeToString(), optimized_graph.SerializeToString())
         checker.check_model(builder.to_onnx())
 
+    def test_rewrite_assigns_unique_names_to_replacement_nodes(self):
+        optimization = import_or_skip("onnx_light.onnx_core.optimization")
+        source = GraphBuilder("g", opsets=18)
+        x = source.inp("x", FLOAT, [2])
+        one = source.init(numpy.array([1], dtype=numpy.float32))
+        difference = source.op.Sub(one, x, name="difference")
+        source.out(source.op.Mul(difference, x, name="product"))
+        original = source.to_onnx()
+
+        builder = GraphBuilder(original)
+        plan = optimization.GraphGraph(builder, ["Sub1Mul"]).optimize()
+        edit = next(edit for edit in plan.rewrites if edit.pattern_name == "Sub1Mul")
+        names = {node.name for node in edit.added_nodes}
+        self.assertEqual(len(names), 2)
+        self.assertNotIn("", names)
+        self.assertTrue(all(builder.has_node_name(name) for name in names))
+        self.assertFalse(builder.has_node_name("difference"))
+        self.assertFalse(builder.has_node_name("product"))
+        replayed = optimization.apply_rewritings(original, plan)
+        self.assertEqual(replayed.SerializeToString(), builder.build_graph().SerializeToString())
+
     def test_compact_imported_opset_attribute_validation(self):
         graph = oh.make_graph([], "g", [oh.make_tensor_value_info("x", FLOAT, [2])], [])
         model = oh.make_model(graph, opset_imports=[oh.make_opsetid("", 10)])
@@ -854,6 +875,37 @@ class TestGraphBuilder(ExtTestCase):
         builder.make_input("y", FLOAT, [2, 3])
         outputs = builder.make_node("Add", ["x", "y"], ["z"])
         self.assertEqual(outputs, ["z"])
+
+    def test_make_node_names_are_unique_and_separate_from_values(self):
+        builder = GraphBuilder("g", opsets=18)
+        x = builder.inp("x", FLOAT, [2])
+        self.assertFalse(builder.has_node_name(x))
+        first = builder.unique_node_name("Relu")
+        second = builder.unique_node_name("Relu")
+        self.assertNotEqual(first, second)
+        self.assertFalse(builder.has_node_name(first))
+        for index, name in enumerate((x, x, "", "", first, second)):
+            builder.make_node("Relu", [x], [f"y{index}"], name=name)
+        names = [node.name for node in builder.to_graph().node]
+        self.assertEqual(len(set(names)), len(names))
+        self.assertNotIn("", names)
+        self.assertEqual(names[0], x)
+        self.assertEqual(names[-2:], [first, second])
+        self.assertTrue(all(builder.has_node_name(name) for name in names))
+
+    def test_import_renames_duplicate_node_names(self):
+        source = GraphBuilder("g", opsets=18)
+        x = source.inp("x", FLOAT, [2])
+        first = source.op.Relu(x, name="relu")
+        source.out(source.op.Relu(first))
+        model = source.to_onnx()
+        model.graph.node[1].name = "relu"
+
+        builder = GraphBuilder(model)
+        names = [node.name for node in builder.to_graph().node]
+        self.assertEqual(names[0], "relu")
+        self.assertNotEqual(names[1], "relu")
+        self.assertTrue(all(builder.has_node_name(name) for name in names))
 
     def test_make_node_rejects_unknown_input(self):
         builder = GraphBuilder("g", opsets=28)
@@ -1822,6 +1874,25 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(len(model.functions), 0)
         # A second pass has nothing left to inline.
         self.assertEqual(builder.inline_local_functions(), 0)
+
+    def test_inline_local_functions_uniquifies_repeated_body_node_names(self):
+        builder = GraphBuilder("g", opsets={"": 18, "custom": 1})
+        function = builder.make_local_function("F", domain="custom")
+        function.make_input("x", FLOAT, [2])
+        (output,) = function.make_node("Relu", ["x"], name="relu")
+        function.make_output(output)
+
+        x = builder.inp("x", FLOAT, [2])
+        first = builder.op.F(x, domain="custom", name="first")
+        builder.out(builder.op.F(first, domain="custom", name="second"))
+
+        self.assertEqual(builder.inline_local_functions(), 2)
+        names = [node.name for node in builder.nodes]
+        self.assertEqual(len(set(names)), 2)
+        self.assertIn("relu", names)
+        self.assertTrue(all(builder.has_node_name(name) for name in names))
+        self.assertFalse(builder.has_node_name("first"))
+        self.assertFalse(builder.has_node_name("second"))
 
     def test_inline_local_functions_keeps_uncalled_function(self):
         builder = GraphBuilder("g", opsets=28)

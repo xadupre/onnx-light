@@ -8,12 +8,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### New Features
 
 - Exposed `GraphBuilder.name`, `inputs`, `outputs`, `nodes`, `initializers` and `local_functions` in Python as views over the builder storage, so callers no longer need `build_graph()` or `to_onnx()` to inspect a builder ([#6114](https://github.com/xadupre/onnx-light/pull/6114)).
-- Exposed read-only `GraphBuilder.domain` and `GraphBuilder.overload` in Python so callers can key local functions by `(domain, name, overload)` without exporting the model ([#6115](https://github.com/xadupre/onnx-light/issues/6115)).
-- `GraphBuilder.make_local_function(function)` imports a `FunctionProto`, reuses equivalent local definitions, and returns the retained `(domain, name, overload)`. Conflicting definitions get a numeric name suffix.
+- Exposed read-only `GraphBuilder.domain` and `GraphBuilder.overload` in Python so callers can key local functions by `(domain, name, overload)` without exporting the model ([#6129](https://github.com/xadupre/onnx-light/pull/6129)).
+- `GraphBuilder.make_local_function(function)` imports a `FunctionProto`, reuses equivalent local definitions, and returns the retained `(domain, name, overload)`. Conflicting definitions get a numeric name suffix ([#6143](https://github.com/xadupre/onnx-light/pull/6143)).
+- Added native `GraphBuilder` name reservations, prefix scopes, and unique symbolic dimension name allocation ([#6126](https://github.com/xadupre/onnx-light/pull/6126), [#6128](https://github.com/xadupre/onnx-light/pull/6128)).
+- `GraphBuilder` tracks per-value device placement with `has_device`, `get_device`, and `set_device`. Placements can propagate through nodes without changing the graph-wide execution target and are not serialized into ONNX ([#6144](https://github.com/xadupre/onnx-light/pull/6144)).
+- Symbolic shape expressions support checked integer powers, and `ShapesContext` distinguishes known tensor rank from element-type-only information ([#6108](https://github.com/xadupre/onnx-light/pull/6108), [#6127](https://github.com/xadupre/onnx-light/pull/6127)).
+- Native `RNN`, `GRU`, and `LSTM` honor ONNX activation attributes, and `BatchNormalization` supports the legacy opset-9 five-output training form ([#6106](https://github.com/xadupre/onnx-light/pull/6106), [#6104](https://github.com/xadupre/onnx-light/pull/6104)).
+
+### Improvements
+
+- The optimizer normalizes eligible tensor and scalar/list `Constant` nodes into initializers, including in subgraphs, without requiring a rewrite pattern or device-specific kernels. Constant folding runs on the CPU even for GPU-targeted graphs ([#6109](https://github.com/xadupre/onnx-light/pull/6109), [#6110](https://github.com/xadupre/onnx-light/pull/6110), [#6112](https://github.com/xadupre/onnx-light/pull/6112)).
+- Native `ReduceSum`, `ReduceL1`, `ReduceProd`, and `CumProd` accumulate FLOAT16 and BFLOAT16 inputs in FLOAT32 before rounding results to the input type ([#6091](https://github.com/xadupre/onnx-light/pull/6091)).
+- CPU worker threads that are still spinning no longer park when a narrower parallel region skips them, and the adaptive spin policy now spins for 1 ms instead of a fixed number of pause instructions. Wide regions no longer pay one serialized wakeup per worker; Qwen2 1.5B INT4 decode drops from about 88 to 74 ms/token on 8 threads ([#6145](https://github.com/xadupre/onnx-light/pull/6145)).
 
 ### Bug Fixes
 
-- CPU worker threads that are still spinning no longer park when a narrower parallel region skips them, and the adaptive spin policy now spins for 1 ms instead of a fixed number of pause instructions. Wide regions no longer pay one serialized wakeup per worker; Qwen2 1.5B INT4 decode drops from about 88 to 74 ms/token on 8 threads.
+- `GraphBuilder` keeps node names unique, preserves model and root graph metadata on round trips, retains custom shape callbacks across rebuilds and re-imports, and re-infers affected consumers when input annotations change ([#6130](https://github.com/xadupre/onnx-light/pull/6130), [#6133](https://github.com/xadupre/onnx-light/pull/6133), [#6132](https://github.com/xadupre/onnx-light/pull/6132), [#6131](https://github.com/xadupre/onnx-light/pull/6131)).
+- Shape inference handles `Optional` with an omitted input and preserves decoder sequence lengths for Whisper. Native `Trilu` handles extreme diagonal offsets without signed overflow ([#6140](https://github.com/xadupre/onnx-light/pull/6140), [#6100](https://github.com/xadupre/onnx-light/pull/6100), [#6105](https://github.com/xadupre/onnx-light/pull/6105)).
+- ONNX shape inference validates 64-bit axes before narrowing and handles large or indeterminate `Split-18` sizes. The checker validates text encoding and required types, and the text format preserves quoted identifiers, partial types, and delimiters for empty collections ([#6090](https://github.com/xadupre/onnx-light/pull/6090), [#6141](https://github.com/xadupre/onnx-light/pull/6141)).
+- The version converter handles default-mode `AveragePool` and `DepthToSpace` downgrades, emits a compatible shape initializer for legacy `Reshape` upgrades, and validates converted models when the input passes full validation. The standard ONNX opset ceiling remains 29 ([#6089](https://github.com/xadupre/onnx-light/pull/6089)).
+
+### Documentation & CI
+
+- Fixed the Sphinx release build, added native kernel fuzz coverage, and documented a proposal for proving graph rewrites in Lean 4 ([#6095](https://github.com/xadupre/onnx-light/pull/6095), [#6091](https://github.com/xadupre/onnx-light/pull/6091), [#6134](https://github.com/xadupre/onnx-light/pull/6134)).
 
 ## [0.2.13] – Unreleased
 

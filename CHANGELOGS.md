@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Improvements
 
+- Synced with ONNX weekly: the schema registry and runtime accept standard opset 30, which adds no operator schemas. Updated `MatMul` and `HammingWindow` schema documentation and backend coverage ([#6084](https://github.com/xadupre/onnx-light/pull/6084)).
 - The optimizer normalizes eligible tensor and scalar/list `Constant` nodes into initializers, including in subgraphs, without requiring a rewrite pattern or device-specific kernels. Constant folding runs on the CPU even for GPU-targeted graphs ([#6109](https://github.com/xadupre/onnx-light/pull/6109), [#6110](https://github.com/xadupre/onnx-light/pull/6110), [#6112](https://github.com/xadupre/onnx-light/pull/6112)).
 - Native `ReduceSum`, `ReduceL1`, `ReduceProd`, and `CumProd` accumulate FLOAT16 and BFLOAT16 inputs in FLOAT32 before rounding results to the input type ([#6091](https://github.com/xadupre/onnx-light/pull/6091)).
 - CPU worker threads that are still spinning no longer park when a narrower parallel region skips them, and the adaptive spin policy now spins for 1 ms instead of a fixed number of pause instructions. Wide regions no longer pay one serialized wakeup per worker; Qwen2 1.5B INT4 decode drops from about 88 to 74 ms/token on 8 threads ([#6145](https://github.com/xadupre/onnx-light/pull/6145)).
@@ -26,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `GraphBuilder` keeps node names unique, preserves model and root graph metadata on round trips, retains custom shape callbacks across rebuilds and re-imports, and re-infers affected consumers when input annotations change ([#6130](https://github.com/xadupre/onnx-light/pull/6130), [#6133](https://github.com/xadupre/onnx-light/pull/6133), [#6132](https://github.com/xadupre/onnx-light/pull/6132), [#6131](https://github.com/xadupre/onnx-light/pull/6131)).
 - Shape inference handles `Optional` with an omitted input and preserves decoder sequence lengths for Whisper. Native `Trilu` handles extreme diagonal offsets without signed overflow ([#6140](https://github.com/xadupre/onnx-light/pull/6140), [#6100](https://github.com/xadupre/onnx-light/pull/6100), [#6105](https://github.com/xadupre/onnx-light/pull/6105)).
 - ONNX shape inference validates 64-bit axes before narrowing and handles large or indeterminate `Split-18` sizes. The checker validates text encoding and required types, and the text format preserves quoted identifiers, partial types, and delimiters for empty collections ([#6090](https://github.com/xadupre/onnx-light/pull/6090), [#6141](https://github.com/xadupre/onnx-light/pull/6141)).
-- The version converter handles default-mode `AveragePool` and `DepthToSpace` downgrades, emits a compatible shape initializer for legacy `Reshape` upgrades, and validates converted models when the input passes full validation. The standard ONNX opset ceiling remains 29 ([#6089](https://github.com/xadupre/onnx-light/pull/6089)).
+- The version converter handles default-mode `AveragePool` and `DepthToSpace` downgrades, emits a compatible shape initializer for legacy `Reshape` upgrades, and validates converted models when the input passes full validation ([#6089](https://github.com/xadupre/onnx-light/pull/6089)).
 
 ### Documentation & CI
 

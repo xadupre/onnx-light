@@ -3920,8 +3920,18 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
         GraphBuilder &target = target_owner.Subgraph(target_refs[j]);
         target.device_ = source.device_;
         for (const auto &[name, device] : source.declared_devices_) {
-          const auto renamed =
-              owned && source.inherited_names_.contains(name) ? rename.find(name) : rename.end();
+          const auto inherited_from_function = [&] {
+            if (!owned)
+              return false;
+            const GraphBuilder *scope = &source;
+            while (scope != &function) {
+              if (scope == nullptr || !scope->inherited_names_.contains(name))
+                return false;
+              scope = scope->parent_;
+            }
+            return true;
+          };
+          const auto renamed = inherited_from_function() ? rename.find(name) : rename.end();
           const std::string &target_name = renamed == rename.end() ? name : renamed->second;
           if (!target_name.empty())
             target.declared_devices_.insert_or_assign(target_name, device);

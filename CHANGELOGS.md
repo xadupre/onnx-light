@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Exposed `GraphBuilder.name`, `inputs`, `outputs`, `nodes`, `initializers` and `local_functions` in Python as views over the builder storage, so callers no longer need `build_graph()` or `to_onnx()` to inspect a builder ([#6114](https://github.com/xadupre/onnx-light/pull/6114)).
 - Exposed read-only `GraphBuilder.domain` and `GraphBuilder.overload` in Python so callers can key local functions by `(domain, name, overload)` without exporting the model ([#6115](https://github.com/xadupre/onnx-light/issues/6115)).
 - `GraphBuilder.make_local_function(function)` imports a `FunctionProto`, reuses equivalent local definitions, and returns the retained `(domain, name, overload)`. Conflicting definitions get a numeric name suffix.
+- The version converter downgrades `Resize` from opset 11 to 10 when it uses scales and asymmetric coordinates with linear interpolation or nearest interpolation that rounds down, and `exclude_outside` is disabled ([#6136](https://github.com/xadupre/onnx-light/issues/6136)).
 
 ## [0.2.13] – Unreleased
 

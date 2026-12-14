@@ -52,6 +52,7 @@
 #include "onnx_lib/version_converter/adapters/reshape_4_5.h"
 #include "onnx_lib/version_converter/adapters/reshape_5_4.h"
 #include "onnx_lib/version_converter/adapters/resize_10_11.h"
+#include "onnx_lib/version_converter/adapters/resize_11_10.h"
 #include "onnx_lib/version_converter/adapters/resize_12_13.h"
 #include "onnx_lib/version_converter/adapters/resize_18_17.h"
 #include "onnx_lib/version_converter/adapters/scan_8_9.h"
@@ -385,6 +386,7 @@ public:
     registerAdapter(std::make_unique<CompatibleAdapter>("ReduceSum", OpSetID(11), OpSetID(10)));
     registerAdapter(
         std::make_unique<CompatibleAdapter>("ReduceSumSquare", OpSetID(11), OpSetID(10)));
+    registerAdapter(std::make_unique<Resize_11_10>());
     registerAdapter(std::make_unique<CompatibleAdapter>("Softmax", OpSetID(11), OpSetID(10)));
     registerAdapter(std::make_unique<CompatibleAdapter>("Unsqueeze", OpSetID(11), OpSetID(10)));
 

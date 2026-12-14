@@ -276,7 +276,8 @@ struct PairStringHash {
 class ShapesContext {
 public:
   using CustomComputeShapeFn = std::function<void(ShapesContext &, const NodeProto &)>;
-  using CustomShapeInferenceMap = std::unordered_map<std::string, CustomComputeShapeFn>;
+  using CustomShapeInferenceMap =
+      std::unordered_map<std::pair<std::string, std::string>, CustomComputeShapeFn, PairStringHash>;
 
   ShapesContext() = default;
   ShapesContext(const ShapesContext &) = delete;
@@ -432,6 +433,8 @@ public:
   /// input gets ``"TopK_k_2"``, ``"TopK_k_3"``, and so on, skipping reserved
   /// symbols. Re-inference for the same K input keeps its assigned symbol.
   const std::string &TopKKDimName(const std::string &k_input_name);
+  /// Seeds an imported TopK input with the declared symbol used by its output.
+  void SeedTopKKDimName(const std::string &k_input_name, const std::string &dim_name);
 
   /// Read-only access to the underlying map (useful for iteration).
   const std::unordered_map<std::string, SymTensor> &Tensors() const noexcept { return tensors_; }

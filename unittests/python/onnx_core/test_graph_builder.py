@@ -124,6 +124,77 @@ class TestGraphBuilder(ExtTestCase):
         imported.to_onnx(optimize=optimization.kOptimize)
         self.assertGreater(len(calls), before)
 
+    def test_shape_context_callback_survives_rebuild_and_reimport(self):
+        calls = []
+
+        def infer(ctx, node):
+            calls.append(str(node.name))
+            ctx.set(str(node.output[0]), ctx.get(str(node.input[0])))
+
+        builder = GraphBuilder("g", opsets={"": 18, "custom": 1})
+        builder.shapes.set_custom_shape_inference_function("custom", "Project", infer)
+        x = builder.inp("x", FLOAT, [2, 3])
+        intermediate = builder.op.Identity(x, outputs="intermediate")
+        builder.op.Project(intermediate, domain="custom", outputs="y", name="root_call")
+        builder.out("y")
+
+        for scope in (
+            builder.make_subgraph("branch"),
+            builder.make_local_function("Function", "custom"),
+        ):
+            scope.make_input("a", FLOAT, [2, 3])
+            scope.make_node("Project", ["a"], ["b"], domain="custom")
+            scope.make_output("b")
+            self.assertEqual(list(scope.get_shape("b").shape), [2, 3])
+
+        calls.clear()
+        self.assertEqual(builder.remove_identity_nodes(), 1)
+        self.assertIn("root_call", calls)
+        model = builder.to_onnx()
+        calls.clear()
+        imported = GraphBuilder(model, local_registry=builder.local_registry())
+        self.assertIn("root_call", calls)
+        self.assertEqual(list(imported.get_shape("y").shape), [2, 3])
+        calls.clear()
+        optimization = import_or_skip("onnx_light.onnx_core.graph_builder", "OptimizationMode")
+        builder.to_onnx(optimize=optimization.kOptimize)
+        self.assertIn("root_call", calls)
+
+        graph_graph = import_or_skip("onnx_light.onnx_core.optimization", "GraphGraph")
+        plan = graph_graph(imported).optimize()
+        calls.clear()
+        restored = imported.undo_rewritings(plan)
+        self.assertIn("root_call", calls)
+        calls.clear()
+        replayed = restored.apply_rewritings(plan)
+        self.assertIn("root_call", calls)
+        self.assertEqual(list(replayed.get_shape("y").shape), [2, 3])
+
+    def test_local_registry_snapshots_replacement_and_removal(self):
+        def original(ctx, node):
+            raise AssertionError("The original callback should not be called.")
+
+        calls = []
+
+        def replacement(ctx, node):
+            calls.append(str(node.output[0]))
+            ctx.set(str(node.output[0]), ctx.get(str(node.input[0])))
+
+        registry = OperatorRegistry()
+        registry.register_shape_inference("ai.onnx", "Neg", original)
+        source = GraphBuilder("source", local_registry=registry)
+        source.shapes.set_custom_shape_inference_function("", "Neg", replacement)
+        snapshot = source.local_registry()
+        self.assertTrue(source.shapes.remove_custom_shape_inference_function("ai.onnx", "Neg"))
+
+        for name, local_registry in (
+            ("snapshot", snapshot),
+            ("removed", source.local_registry()),
+        ):
+            builder = GraphBuilder(name, local_registry=local_registry)
+            builder.op.Neg(builder.inp("x", FLOAT, [2, 3]), outputs=name)
+        self.assertEqual(calls, ["snapshot"])
+
     def test_local_schema_registry_is_used_by_compact_authoring(self):
         from onnx_light.onnx_op import FormalParameter, LightOpSchema
 

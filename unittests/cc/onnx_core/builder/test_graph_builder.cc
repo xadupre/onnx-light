@@ -2999,8 +2999,87 @@ TEST(GraphBuilder, ToModelProducesGraphWithOpset) {
 
   const ModelProto model = builder.ToModel();
   EXPECT_GT(model.ir_version(), 0);
+  EXPECT_EQ(model.producer_name(), "onnx-light");
+  EXPECT_EQ(model.graph().name(), "g");
   EXPECT_EQ(model.graph().node().size(), 1);
   ASSERT_GT(model.opset_import().size(), 0);
+}
+
+TEST(GraphBuilder, ImportsModelAndRootGraphMetadata) {
+  core::builder::GraphBuilder source("source", SchemaLookup(), {{"", 18}});
+  source.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2}));
+  source.MakeOutput(source.MakeNode("Identity", {"x"})[0]);
+  ModelProto model = source.ToModel(10);
+  model.set_producer_name("original");
+  model.set_producer_version("2.0");
+  model.set_domain("com.example");
+  model.set_model_version(42);
+  model.set_doc_string("Model documentation");
+  model.add_metadata("description", "model property");
+  auto *graph = model.mutable_graph();
+  graph->set_doc_string("Graph documentation");
+  graph->add_metadata("description", "graph property");
+
+  core::builder::GraphBuilder imported(model, SchemaLookup());
+  const ModelProto exported = imported.ToModel();
+  EXPECT_EQ(exported.ir_version(), 10);
+  EXPECT_EQ(exported.producer_name(), model.producer_name());
+  EXPECT_EQ(exported.producer_version(), model.producer_version());
+  EXPECT_EQ(exported.domain(), model.domain());
+  EXPECT_EQ(exported.model_version(), model.model_version());
+  EXPECT_EQ(exported.doc_string(), model.doc_string());
+  ASSERT_EQ(exported.metadata_props().size(), 1u);
+  EXPECT_TRUE(exported.metadata_props()[0].Equals(model.metadata_props()[0]));
+  EXPECT_EQ(exported.graph().name(), graph->name());
+  EXPECT_EQ(exported.graph().doc_string(), graph->doc_string());
+  ASSERT_EQ(exported.graph().metadata_props().size(), 1u);
+  EXPECT_TRUE(exported.graph().metadata_props()[0].Equals(graph->metadata_props()[0]));
+  EXPECT_EQ(imported.ToModel(11).ir_version(), 11);
+
+  model.clear_producer_name();
+  graph->clear_name();
+  core::builder::GraphBuilder unnamed(model, SchemaLookup());
+  const ModelProto unnamed_export = unnamed.ToModel();
+  EXPECT_FALSE(unnamed_export.has_producer_name());
+  EXPECT_FALSE(unnamed_export.graph().has_name());
+  EXPECT_FALSE(unnamed.ToGraph().has_name());
+
+  model.set_producer_name("");
+  graph->set_name("");
+  core::builder::GraphBuilder empty_names(model, SchemaLookup());
+  const ModelProto empty_export = empty_names.ToModel();
+  EXPECT_TRUE(empty_export.has_producer_name());
+  EXPECT_TRUE(empty_export.producer_name().empty());
+  EXPECT_TRUE(empty_export.graph().has_name());
+  EXPECT_TRUE(empty_export.graph().name().empty());
+}
+
+TEST(GraphBuilder, PreservesImportedTopKDimensionNames) {
+  core::builder::GraphBuilder source("topk", SchemaLookup(), {{"", 18}});
+  core::symbolic::SymShape input_shape;
+  input_shape.PushBack(core::symbolic::SymDim("N"));
+  input_shape.PushBack(core::symbolic::SymDim("D"));
+  source.MakeInput("X", core::symbolic::TensorType::kFloat, input_shape);
+  source.MakeInput("K", core::symbolic::TensorType::kInt64, MakeShape({1}));
+  const auto outputs = source.MakeNode("TopK", {"X", "K"}, {"values", "indices"});
+  source.MakeNode("Identity", {outputs[0]}, {"Y"});
+  source.MakeOutput("Y");
+  ModelProto original = source.ToModel();
+  ValueInfoProto value_info = original.graph().output()[0];
+  value_info.set_name(outputs[0]);
+  original.mutable_graph()->add_value_info(value_info);
+
+  core::builder::GraphBuilder imported(original, SchemaLookup());
+  const ModelProto rebuilt = imported.ToModel();
+  core::builder::GraphBuilder imported_again(rebuilt, SchemaLookup());
+  const ModelProto rebuilt_again = imported_again.ToModel();
+
+  const auto output_dimension = [](const ModelProto &model) {
+    return model.graph().output()[0].type().tensor_type().shape().dim()[1].dim_param().value();
+  };
+  EXPECT_EQ(output_dimension(original), "TopK_k");
+  EXPECT_EQ(output_dimension(rebuilt), output_dimension(original));
+  EXPECT_EQ(output_dimension(rebuilt_again), output_dimension(original));
 }
 
 TEST(GraphBuilder, BuildsTranslatedLinearModel) {

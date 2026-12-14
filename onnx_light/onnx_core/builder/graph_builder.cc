@@ -483,13 +483,22 @@ void OperatorRegistry::ConfigureShapes(ShapesContext &shapes) const {
     shapes.SetCustomShapeInferenceFunction(identity.first, identity.second, fn);
 }
 
+OperatorRegistry GraphBuilder::LocalRegistry() const {
+  OperatorRegistry registry;
+  registry.schemas_ = local_schemas_;
+  registry.shape_inference_ = Shapes().CustomShapeInferenceFunctions();
+  return registry;
+}
+
 GraphBuilder::GraphBuilder(std::string name, SchemaLookupFn schema_lookup,
                            const std::unordered_map<std::string, int> &opsets,
                            const OperatorRegistry &local_registry)
     : name_(std::move(name)), schema_lookup_(std::move(schema_lookup)),
-      local_registry_(local_registry) {
+      local_schemas_(local_registry.Schemas()) {
+  model_template_.set_producer_name("onnx-light");
+  graph_template_.set_name(name_);
   compute_.Shapes().EnableDimensionNameTracking();
-  local_registry_.ConfigureShapes(compute_.Shapes());
+  local_registry.ConfigureShapes(compute_.Shapes());
   for (const auto &[domain, version] : opsets) {
     SetOpsetVersion(domain, version);
   }
@@ -498,9 +507,9 @@ GraphBuilder::GraphBuilder(std::string name, SchemaLookupFn schema_lookup,
 GraphBuilder::GraphBuilder(const ModelProto &model, SchemaLookupFn schema_lookup,
                            const OperatorRegistry &local_registry)
     : name_(model.graph().name().empty() ? std::string("graph") : model.graph().name().value()),
-      schema_lookup_(std::move(schema_lookup)), local_registry_(local_registry) {
+      schema_lookup_(std::move(schema_lookup)), local_schemas_(local_registry.Schemas()) {
   compute_.Shapes().EnableDimensionNameTracking();
-  local_registry_.ConfigureShapes(compute_.Shapes());
+  local_registry.ConfigureShapes(compute_.Shapes());
   // Copy only metadata: copying the optional graph would serialize its payload
   // before discarding it. Graphs, functions, types and opsets are imported below.
   model_template_.ir_version_ = model.ir_version_;
@@ -610,7 +619,7 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) {
   metadata_ = std::move(other.metadata_);
   doc_string_ = std::move(other.doc_string_);
   schema_lookup_ = std::move(other.schema_lookup_);
-  local_registry_ = std::move(other.local_registry_);
+  local_schemas_ = std::move(other.local_schemas_);
   schema_table_ = std::move(other.schema_table_);
   compute_ = std::move(other.compute_);
   inputs_ = std::move(other.inputs_);
@@ -2078,6 +2087,50 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
     }
     compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value), nodes_);
   }
+  std::unordered_map<std::string, const ValueInfoProto *> declared_values;
+  declared_values.reserve(value_infos_.size() + graph.output().size());
+  for (const auto &value : value_infos_) {
+    declared_values.emplace(value.name().value(), &value);
+  }
+  for (const auto &value : graph.output()) {
+    declared_values.emplace(value.name().value(), &value);
+  }
+  for (const auto &node : graph.node()) {
+    if (node.op_type() != "TopK" || node.input_size() < 2) {
+      continue;
+    }
+    const std::string domain = node.domain().empty() ? std::string() : node.domain().value();
+    if (!domain.empty() && domain != "ai.onnx") {
+      continue;
+    }
+    for (const auto &output_name : node.output()) {
+      const auto declared = declared_values.find(output_name);
+      if (declared == declared_values.end() || !declared->second->has_type() ||
+          !declared->second->type().has_tensor_type() ||
+          !declared->second->type().tensor_type().has_shape()) {
+        continue;
+      }
+      const auto &dimensions = declared->second->type().tensor_type().shape().dim();
+      const int64_t rank = static_cast<int64_t>(dimensions.size());
+      const AttributeProto *axis_attribute = FindAttribute(node, "axis");
+      if (axis_attribute != nullptr &&
+          axis_attribute->type() != AttributeProto::AttributeType::INT) {
+        continue;
+      }
+      int64_t axis = axis_attribute == nullptr ? -1 : axis_attribute->ref_i();
+      if (axis < 0) {
+        axis += rank;
+      }
+      if (axis < 0 || axis >= rank) {
+        continue;
+      }
+      const auto &dimension = dimensions[static_cast<std::size_t>(axis)];
+      if (dimension.has_dim_param() && !dimension.dim_param().empty()) {
+        compute_.Shapes().SeedTopKKDimName(node.input(1), dimension.dim_param().value());
+        break;
+      }
+    }
+  }
   for (const auto &input : graph.input()) {
     MakeInput(input);
   }
@@ -2246,7 +2299,7 @@ const LightOpSchema *GraphBuilder::FindSchema(const std::string &op_type, const 
   const std::string normalized = NormaliseDomain(domain);
   const LightOpSchema *selected = nullptr;
   bool known = false;
-  for (const auto &candidate : local_registry_.Schemas()) {
+  for (const auto &candidate : local_schemas_) {
     if (candidate.name() != op_type || NormaliseDomain(candidate.domain()) != normalized)
       continue;
     known = true;
@@ -4086,7 +4139,7 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const std::string &name, const std
     throw BuilderError("GraphBuilder: a local function named '" + name + "' already exists.");
   }
   ReserveName(name);
-  auto child = std::make_shared<GraphBuilder>(name, schema_lookup_, opsets, local_registry_);
+  auto child = std::make_shared<GraphBuilder>(name, schema_lookup_, opsets, LocalRegistry());
   child->is_local_function_ = true;
   child->function_domain_ = domain;
   child->compute_.Shapes().SetStructTypes(Shapes().StructTypes());
@@ -4109,7 +4162,7 @@ GraphBuilder &GraphBuilder::MakeLocalFunction(const FunctionProto &function) {
 
 GraphBuilder &GraphBuilder::ImportLocalFunction(const FunctionProto &function) {
   auto child = std::make_shared<GraphBuilder>(function.name().value(), schema_lookup_, opsets_,
-                                              local_registry_);
+                                              LocalRegistry());
   child->is_local_function_ = true;
   child->function_domain_ = function.domain().value();
   child->compute_.Shapes().SetStructTypes(Shapes().StructTypes());
@@ -4128,9 +4181,9 @@ GraphBuilder &GraphBuilder::MakeSubgraph(const std::string &name) {
     throw BuilderError("GraphBuilder: a subgraph named '" + name + "' already exists.");
   }
   ReserveName(name);
-  auto child = std::make_unique<GraphBuilder>(
-      name, schema_lookup_, std::unordered_map<std::string, int>{}, local_registry_);
+  auto child = std::make_unique<GraphBuilder>(name, schema_lookup_);
   child->parent_ = this;
+  child->local_schemas_ = local_schemas_;
   child->compute_.Shapes() = Shapes().MakeChildContext("builder:" + name);
   for (const auto &entry : opsets_) {
     child->SetOpsetVersion(entry.first, entry.second);
@@ -4181,7 +4234,10 @@ void GraphBuilder::ValidateSubgraphOutput(const std::string &name) const {
 GraphProto GraphBuilder::BuildGraphImpl(bool validate_persistent_bindings,
                                         bool share_initializers) const {
   GraphProto graph = utils::CopyWithSharedTensorStorage(graph_template_);
-  graph.set_name(name_);
+  if (parent_ != nullptr) {
+    // Nested graph names identify subgraph references and rewrite paths.
+    graph.set_name(name_);
+  }
   for (const ValueInfoProto &input : inputs_) {
     graph.add_input(input);
   }
@@ -4692,9 +4748,6 @@ ModelProto GraphBuilder::ToModel(int64_t ir_version) {
       ir_version > 0
           ? ir_version
           : (model.has_ir_version() ? model.ir_version() : static_cast<int64_t>(IR_VERSION)));
-  if (!model.has_producer_name()) {
-    model.set_producer_name("onnx-light");
-  }
   model.ref_struct_types() = Shapes().StructTypes();
   for (const auto &entry : opsets_) {
     model.add_opset(entry.first, entry.second);

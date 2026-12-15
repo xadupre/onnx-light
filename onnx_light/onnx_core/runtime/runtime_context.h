@@ -1040,7 +1040,7 @@ public:
   void RecordRunNodeEvent(const NodeProto &node, const std::string &domain,
                           const std::string &op_type, int64_t start_time_ns, int64_t duration_ns);
 
-  /// Returns the cached :cpp:class:`ExecutionPlan` for ``graph``,
+  /// Returns the cached default :cpp:class:`ExecutionPlan` for ``graph``,
   /// building it on first use. The plan precomputes, for every node in
   /// ``graph``, the list of input names whose last reference falls at
   /// that node and that are not declared inputs / initializers /
@@ -1051,7 +1051,7 @@ public:
   /// once for the lifetime of this :cpp:class:`RuntimeContext`.
   const ExecutionPlan &GetExecutionPlan(const GraphProto &graph);
 
-  /// Returns the cached :cpp:class:`ExecutionPlan` for ``func``,
+  /// Returns the cached default :cpp:class:`ExecutionPlan` for ``func``,
   /// building it on first use. Same caching semantics as the
   /// :cpp:class:`GraphProto` overload — the structural keep set
   /// consists of the function's declared inputs and outputs.
@@ -1061,6 +1061,7 @@ public:
   ///
   /// The plan is cached under the root graph address so a later graph lookup
   /// reuses the model-wide value directory and arena capacity.
+  /// This cache is default-only; session-selected planners do not use it.
   const ExecutionPlan &GetExecutionPlan(const ModelProto &model);
 
   /// Clears every cached :cpp:class:`ExecutionPlan`. Useful when the

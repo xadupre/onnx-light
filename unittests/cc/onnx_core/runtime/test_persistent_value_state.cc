@@ -342,6 +342,42 @@ TEST(PersistentValueState, GenericProducerComputesDirectlyIntoPersistentTail) {
   }
 }
 
+TEST(PersistentValueState, ReorderedProducerReservesPersistentTail) {
+  ModelProto model = Model();
+  TypeProto dynamic;
+  dynamic.mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  dynamic.mutable_tensor_type()->mutable_shape()->add_dim();
+  *model.mutable_graph()->mutable_input(0)->mutable_type() = dynamic;
+  *model.mutable_graph()->mutable_output(0)->mutable_type() = dynamic;
+  model.mutable_graph()->add_node("Other", {"tokens"}, {"unused"}, "test.feedback");
+  RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
+  context.RegisterCustomKernel("test.feedback", "Other",
+                               [](const NodeProto &node, RuntimeContext &rt) {
+                                 rt.Put(node.output(0), rt.Get(node.input(0)).BorrowView());
+                               });
+  context.RegisterCustomKernel(
+      "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
+        const Tensor &past = rt.Get(node.input(0));
+        auto reservation = rt.ReservePersistentAppend(past, {past.shape[0] + 1}, 0, 0, 0);
+        EXT_ENFORCE(reservation.has_value(), "Expected a persistent reservation.");
+        const auto tail = reservation->writable_bytes();
+        EXT_ENFORCE(tail.size() == sizeof(float), "Expected one new float.");
+        *reinterpret_cast<float *>(tail.data()) = rt.Get(node.input(1)).AsFloat()[0];
+        rt.Put(node.output(0), rt.CommitPersistentAppend(0, std::move(*reservation), tail.size()));
+      });
+  RuntimeSessionOptions options;
+  options.execution_planner = [](auto) { return std::vector<size_t>{1, 0}; };
+  options.persistent_tensor_initial_capacity = 4;
+  RuntimeSession session(model, {{"past", RuntimeValue(Tensor::FromFloat("", {0}, {}))}}, options);
+  for (int64_t step = 1; step <= 2; ++step) {
+    const auto output = session.Run(context, {{"tokens", Number(static_cast<float>(step))}});
+    const Tensor &present = output.at("present").tensor;
+    ASSERT_EQ(present.shape, Shape{step});
+    for (int64_t i = 0; i < step; ++i)
+      EXPECT_FLOAT_EQ(present.AsFloat()[i], static_cast<float>(i + 1));
+  }
+}
+
 TEST(PersistentValueState, RuntimeRequiresPersistentInputsToBeUsed) {
   for (int mode = 0; mode < 4; ++mode) {
     SCOPED_TRACE(mode);

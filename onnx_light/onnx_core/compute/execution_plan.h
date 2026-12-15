@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -28,6 +30,12 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 // Forward declaration so ExecutionPlan::ReleaseAfter can reference
 // RuntimeContext by reference without a full definition at this point.
 class RuntimeContext;
+
+/// Selects a permutation of the supplied nodes' original indices. The view and
+/// its nodes are read-only; the view is valid only for the duration of the call.
+/// The runtime validates dependencies and builds the actions for the returned
+/// order. The planner is not involved in kernel dispatch or execution.
+using ExecutionPlanner = std::function<std::vector<size_t>(std::span<const NodeProto *const>)>;
 
 /**
  * Precomputed per-graph release schedule used by :cpp:class:`RuntimeSession`
@@ -73,17 +81,17 @@ public:
   /// Builds the plan for ``graph``. ``keep`` is seeded with the graph's
   /// declared inputs, initializers and declared outputs. Rejects persistent
   /// inputs that have no value-uses in the graph.
-  explicit ExecutionPlan(const GraphProto &graph);
+  explicit ExecutionPlan(const GraphProto &graph, const ExecutionPlanner &planner = {});
 
   /// Builds the root graph plan for ``model`` and extends its stable value
   /// directory with every model-local function. Arena sizing counts each
   /// reachable function call as if its body were inlined with fresh SSA names,
   /// without constructing an inlined model.
-  explicit ExecutionPlan(const ModelProto &model);
+  explicit ExecutionPlan(const ModelProto &model, const ExecutionPlanner &planner = {});
 
   /// Builds the plan for ``func``. ``keep`` is seeded with the
   /// function's declared inputs and outputs.
-  explicit ExecutionPlan(const FunctionProto &func);
+  explicit ExecutionPlan(const FunctionProto &func, const ExecutionPlanner &planner = {});
 
   /// Builds the plan for a free-standing node range. ``keep`` is the
   /// user-supplied set of names that must never be released (typically
@@ -109,6 +117,9 @@ public:
   /// alone. The pointers reference the caller-owned graph / function and are
   /// valid only while it (and this plan) outlive the session.
   const std::vector<const NodeProto *> &nodes() const noexcept { return nodes_; }
+
+  /// Returns the original graph or function index for an execution-order index.
+  size_t original_node_index(size_t index) const noexcept { return original_node_indices_[index]; }
 
   /// Releases from ``rt`` every intermediate whose last use falls at
   /// ``node``. ``node`` must be one of the :cpp:class:`NodeProto` instances
@@ -193,13 +204,14 @@ protected:
   /// for memory profiling), the plan is built best-effort and no completeness
   /// check is performed.
   ///
-  /// Every constructor calls this once, after seeding, so derived plans can
-  /// override the action schedule. Overrides run against the base-class
-  /// members only, since virtual dispatch during construction resolves to
-  /// :cpp:class:`ExecutionPlan`.
+  /// Construction uses the base implementation. To select a different node
+  /// order at construction, supply an :cpp:type:`ExecutionPlanner`.
   virtual void BuildActions();
 
 private:
+  void SetNodes(const utils::RepeatedProtoField<NodeProto> &nodes,
+                const ExecutionPlanner &planner = {});
+  void ApplyNodeOrder(const ExecutionPlanner &planner);
   void BuildValueDirectory(const utils::RepeatedProtoField<NodeProto> &nodes);
 
   std::unordered_set<std::string> keep_;
@@ -212,6 +224,7 @@ private:
   std::vector<std::string> outputs_;
   /// Nodes (in order) whose outputs drive allocation / shape actions.
   std::vector<const NodeProto *> nodes_;
+  std::vector<size_t> original_node_indices_;
   std::vector<ExecuteAction> actions_;
   std::vector<std::string> value_names_;
   /// Value-slot multiplicity after conceptual alpha-renamed function inlining.

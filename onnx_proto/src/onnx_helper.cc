@@ -1225,6 +1225,34 @@ std::shared_ptr<uint8_t[]> ConsolidateTensorsToBuffer(ModelProto &model,
   return storage;
 }
 
+bool utils::TwoFilesWriteStream::SerializeModel(ModelProto &model, const std::string &file_path,
+                                                const std::string &weights_file,
+                                                SerializeOptions &options) {
+  auto mode = WeightsMode::kTruncate;
+#if defined(__linux__)
+  // Avoid ext4 writeback on close after a truncate-to-zero. The writer must own the complete
+  // layout of one sidecar, and its payloads must not borrow from the file being overwritten.
+  if (options.is_parallel() && options.format == SerializeFormat::kOnnx &&
+      options.use_external_data_location && !options.skip_raw_data &&
+      options.max_external_file_size <= 0 && options._external_data_tensors == nullptr &&
+      !options.raw_data_callback && !options.node_callback) {
+    mode = WeightsMode::kOverwrite;
+    IteratorTensorProto it(&model);
+    while (it.next()) {
+      const auto &raw = it->raw_data();
+      if (it->HasDeferredWeight() || it->has_external_data() ||
+          (it->has_data_location() && it->data_location() == TensorProto::DataLocation::EXTERNAL) ||
+          (raw.is_borrowed() && (!raw.is_memory_borrowed() || raw.owner().use_count() == 0))) {
+        mode = WeightsMode::kTruncate;
+        break;
+      }
+    }
+  }
+#endif
+  TwoFilesWriteStream stream(file_path, weights_file, mode);
+  return SerializeModelProtoToStream(model, stream, options);
+}
+
 bool SerializeModelProtoToStream(ModelProto &model, utils::BinaryWriteStream &stream,
                                  SerializeOptions &options, bool clear_external_data) {
   if (model.HasDeferredWeights()) {
@@ -1270,9 +1298,7 @@ bool SerializeModelProtoToStream(ModelProto &model, utils::BinaryWriteStream &st
         model, options.raw_data_threshold, weight_path.string(), options.use_external_data_location,
         options.max_external_file_size, options.alignment);
     if (options.is_parallel() && total_external_size > 0) {
-      // External-data writes are always cold (a brand-new or truncated destination file), so
-      // there is no page-cache residency to probe; resolve the automatic worker count and
-      // minimum block size from that assumption alone.
+      // Use the cold-storage write policy without probing destination residency.
       const utils::IOPolicy write_policy =
           utils::ResolveIOPolicy(utils::IOStorageKind::kColdStorage, total_external_size,
                                  options.num_threads, options.min_parallel_block_size);
@@ -1284,7 +1310,7 @@ bool SerializeModelProtoToStream(ModelProto &model, utils::BinaryWriteStream &st
         options.io_trace->physical_bytes = total_external_size;
       }
       if (options.max_external_file_size <= 0) {
-        // Single weights file: one pre-allocation covers everything.
+        // Single weights file: the computed size covers the entire sidecar.
         two_stream.pre_allocate_weights(total_external_size);
       } else {
         // Multi-file case: tensors have been distributed across several weights files by

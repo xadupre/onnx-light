@@ -440,16 +440,19 @@ void WriteExternalDataFile(int descriptor, const void *source, int64_t size, int
   }
 }
 
-void TruncateExternalDataFile(int descriptor) {
+void TruncateExternalDataFile(int descriptor, int64_t size = 0) {
 #ifdef _WIN32
   HANDLE handle = reinterpret_cast<HANDLE>(::_get_osfhandle(descriptor));
-  LARGE_INTEGER zero{};
-  EXT_ENFORCE(::SetFilePointerEx(handle, zero, nullptr, FILE_BEGIN),
+  LARGE_INTEGER position{};
+  position.QuadPart = size;
+  EXT_ENFORCE(::SetFilePointerEx(handle, position, nullptr, FILE_BEGIN),
               "External data truncate seek failed.");
   if (!::SetEndOfFile(handle))
     EXT_ENFORCE(::GetLastError() == ERROR_USER_MAPPED_FILE, "External data truncate failed.");
 #else
-  EXT_ENFORCE(::ftruncate(descriptor, 0) == 0, "External data truncate failed.");
+  EXT_ENFORCE(size >= 0 && size <= std::numeric_limits<off_t>::max(),
+              "External data truncate size is out of bounds.");
+  EXT_ENFORCE(::ftruncate(descriptor, size) == 0, "External data truncate failed.");
 #endif
 }
 
@@ -1391,8 +1394,13 @@ FileWriteStream::FileWriteStream(const std::string &file_path)
 }
 
 FileWriteStream::FileWriteStream(const std::string &file_path, std::shared_ptr<int> file)
+    : FileWriteStream(file_path, std::move(file), true) {}
+
+FileWriteStream::FileWriteStream(const std::string &file_path, std::shared_ptr<int> file,
+                                 bool truncate)
     : file_path_(file_path), external_file_(std::move(file)), written_bytes_(0) {
-  TruncateExternalDataFile(*external_file_);
+  if (truncate)
+    TruncateExternalDataFile(*external_file_);
 }
 
 void FileWriteStream::write_raw_bytes(const uint8_t *data, offset_t n_bytes) {
@@ -1763,13 +1771,30 @@ int64_t FileStream::TotalDelayedBlockBytes() const {
 
 TwoFilesWriteStream::TwoFilesWriteStream(const std::string &file_path,
                                          const std::string &weights_file)
+    : TwoFilesWriteStream(file_path, weights_file, WeightsMode::kTruncate) {}
+
+TwoFilesWriteStream::TwoFilesWriteStream(const std::string &file_path,
+                                         const std::string &weights_file, WeightsMode mode)
     : FileWriteStream(file_path),
       weights_stream_(validate_weights_file_is_next_to_model(file_path, weights_file),
-                      open_weights_file(file_path, weights_file, true)),
+                      open_weights_file(file_path, weights_file, true),
+                      mode == WeightsMode::kTruncate),
       active_weights_location_(
           std::filesystem::path(weights_stream_.file_path()).filename().string()),
       default_weights_location_(
-          std::filesystem::path(weights_stream_.file_path()).filename().string()) {
+          std::filesystem::path(weights_stream_.file_path()).filename().string()),
+      overwrite_weights_(mode == WeightsMode::kOverwrite) {
+#if defined(__linux__)
+  if (overwrite_weights_) {
+    struct stat weights_metadata{}, model_metadata{};
+    EXT_ENFORCE(::fstat(*weights_stream_.external_file(), &weights_metadata) == 0 &&
+                    ::stat(file_path.c_str(), &model_metadata) == 0,
+                "Cannot compare model and weights output files: ", file_path);
+    EXT_ENFORCE(weights_metadata.st_dev != model_metadata.st_dev ||
+                    weights_metadata.st_ino != model_metadata.st_ino,
+                "Model and weights outputs must be different files: ", file_path);
+  }
+#endif
   std::filesystem::path parent = normalized_model_parent(file_path);
   std::filesystem::path weights = std::filesystem::path(weights_stream_.file_path());
   std::filesystem::path rel =
@@ -1820,6 +1845,7 @@ void TwoFilesWriteStream::set_active_weights_location(const std::string &locatio
     active_weights_location_ = normalized_location;
     return;
   }
+  EXT_ENFORCE(!overwrite_weights_, "Full external-data overwrite requires a single weights file.");
   auto it = extra_weights_streams_.find(normalized_location);
   if (it == extra_weights_streams_.end()) {
     std::filesystem::path path =
@@ -1841,9 +1867,22 @@ void TwoFilesWriteStream::write_raw_bytes(const uint8_t *data, offset_t n_bytes)
 int64_t TwoFilesWriteStream::size() const { return main_buf_.size(); }
 
 void TwoFilesWriteStream::FlushMainToFile() {
+  if (overwrite_weights_) {
+    EXT_ENFORCE(!parallel_write_, "Cannot finalize external data while writes are pending.");
+    const auto descriptor = *weights_stream_.external_file();
+    const auto size = weights_stream_.size();
+    EXT_ENFORCE(virtual_write_pos_ == size, "Incomplete external-data overwrite: wrote ",
+                virtual_write_pos_, " bytes, expected ", size);
+    const auto actual_size = ExternalDataFileSize(descriptor);
+    EXT_ENFORCE(actual_size >= size, "External data file is shorter than the full overwrite.");
+    if (actual_size > size)
+      TruncateExternalDataFile(descriptor, size);
+  }
   int64_t sz = main_buf_.size();
   if (sz > 0) {
     file_stream_.write(reinterpret_cast<const char *>(main_buf_.data()), sz);
+    file_stream_.flush();
+    EXT_ENFORCE(!file_stream_.fail(), "Write failed for model file: ", file_path_);
     written_bytes_ = static_cast<uint64_t>(sz);
   }
 }
@@ -1894,7 +1933,12 @@ void TwoFilesWriteStream::pre_allocate_weights(int64_t total_bytes) {
   EXT_ENFORCE(total_bytes >= 0, "total_bytes must be non-negative, got ", total_bytes);
   if (total_bytes == 0)
     return;
-  weights_stream_.pre_allocate(total_bytes);
+  if (overwrite_weights_) {
+    // Every byte (including padding) is written before the sidecar is resized.
+    weights_stream_.written_bytes_ = static_cast<uint64_t>(total_bytes);
+  } else {
+    weights_stream_.pre_allocate(total_bytes);
+  }
 }
 
 void TwoFilesWriteStream::pre_allocate_weights(const std::string &location, int64_t total_bytes) {
@@ -1907,9 +1951,10 @@ void TwoFilesWriteStream::pre_allocate_weights(const std::string &location, int6
   if (normalized_location.empty() ||
       normalized_location == normalize_external_location(weights_stream_.file_path()) ||
       normalized_location == default_weights_location_) {
-    weights_stream_.pre_allocate(total_bytes);
+    pre_allocate_weights(total_bytes);
     return;
   }
+  EXT_ENFORCE(!overwrite_weights_, "Full external-data overwrite requires a single weights file.");
   auto it = extra_weights_streams_.find(normalized_location);
   if (it == extra_weights_streams_.end()) {
     std::filesystem::path path =
@@ -1950,6 +1995,9 @@ void TwoFilesWriteStream::write_raw_bytes_in_second_stream(const uint8_t *ptr, o
       // written inline below the minimum parallel block size, so later writes keep landing at the
       // right offset either way.
       int64_t offset = virtual_write_pos_;
+      if (overwrite_weights_)
+        EXT_ENFORCE(n_bytes >= 0 && n_bytes <= weights_stream_.size() - offset,
+                    "External-data overwrite exceeds planned size.");
       virtual_write_pos_ += n_bytes;
       // `ptr` points into a TensorProto::raw_data_ vector owned by the ModelProto that was passed
       // to SerializeModelProtoToStream.  WaitForWriteCompletion() is called before that function
@@ -1959,12 +2007,12 @@ void TwoFilesWriteStream::write_raw_bytes_in_second_stream(const uint8_t *ptr, o
         write_thread_pool_.SubmitTask(
             [file, ptr, n_bytes, offset]() { WriteExternalDataFile(*file, ptr, n_bytes, offset); });
       } else {
-        // Below-threshold writes never run concurrently with another writer of this stream (they
-        // execute synchronously on the calling thread), so reuse the already-open weights_stream_
-        // file handle instead of opening a brand-new fstream per call.
+        // Below-threshold writes use the same descriptor synchronously at their assigned offset.
         weights_stream_.write_raw_bytes_at_offset(ptr, n_bytes, offset);
       }
     } else {
+      EXT_ENFORCE(!overwrite_weights_ || n_bytes == 0,
+                  "External-data overwrite requires a planned write range.");
       weights_stream_.write_raw_bytes(ptr, n_bytes);
     }
     return;

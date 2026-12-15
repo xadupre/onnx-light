@@ -800,33 +800,24 @@ template <typename cls> void pyadd_proto_serialization(nb::class_<cls, Message> 
                 stream.WaitForDelayedBlock();
               return;
             }
-            cls *to_write = &self;
-            std::optional<ModelProto> owned_copy;
+            SerializeOptions default_options;
+            auto &opts = nb::isinstance<SerializeOptions &>(options)
+                             ? nb::cast<SerializeOptions &>(options)
+                             : default_options;
             if constexpr (std::is_same_v<cls, ModelProto>) {
               if (!external_data_file.empty()) {
-                owned_copy = utils::detail::MakeExternalDataExportCopy(self);
-                to_write = &(*owned_copy);
+                auto owned_copy = utils::detail::MakeExternalDataExportCopy(self);
+                EXT_ENFORCE(utils::TwoFilesWriteStream::SerializeModel(owned_copy, file_path,
+                                                                       external_data_file, opts),
+                            "SerializeToFile: output exceeded "
+                            "SerializeOptions.max_serialized_size_bytes.");
+                return;
               }
             }
-            std::unique_ptr<utils::BinaryWriteStream> stream =
-                external_data_file.empty()
-                    ? std::unique_ptr<utils::BinaryWriteStream>(
-                          new utils::FileWriteStream(file_path))
-                    : std::unique_ptr<utils::BinaryWriteStream>(
-                          new utils::TwoFilesWriteStream(file_path, external_data_file));
-            if (nb::isinstance<SerializeOptions &>(options)) {
-              if (!SerializeProtoToStream(*to_write, *stream, nb::cast<SerializeOptions &>(options),
-                                          !external_data_file.empty())) {
-                throw std::runtime_error("SerializeToFile: output exceeded "
-                                         "SerializeOptions.max_serialized_size_bytes.");
-              }
-            } else {
-              SerializeOptions opts;
-              if (!SerializeProtoToStream(*to_write, *stream, opts, !external_data_file.empty())) {
-                throw std::runtime_error("SerializeToFile: output exceeded "
-                                         "SerializeOptions.max_serialized_size_bytes.");
-              }
-            }
+            utils::FileWriteStream stream(file_path);
+            EXT_ENFORCE(SerializeProtoToStream(self, stream, opts, false),
+                        "SerializeToFile: output exceeded "
+                        "SerializeOptions.max_serialized_size_bytes.");
           },
           nb::arg("name"), nb::arg("options") = nb::none(), nb::arg("external_data_file") = "",
           "Serializes this instance into a file. Standalone messages require single-file ONNX "

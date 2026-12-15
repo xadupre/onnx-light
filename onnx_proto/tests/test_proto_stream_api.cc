@@ -176,6 +176,11 @@ TEST_F(ExternalDataDescriptorTest, SidecarWritesRejectLinksBeforeTruncation) {
 #endif
       ASSERT_FALSE(error) << error.message();
       if (shared) {
+        ModelProto model;
+        SerializeOptions options;
+        options.num_threads = 4;
+        EXPECT_ANY_THROW(utils::TwoFilesWriteStream::SerializeModel(
+            model, (base / "model.onnx").string(), sidecar.string(), options));
         EXPECT_ANY_THROW(
             utils::TwoFilesWriteStream((base / "model.onnx").string(), sidecar.string()));
       } else {
@@ -210,6 +215,106 @@ TEST_F(ExternalDataDescriptorTest, SidecarWritesTruncateRegularFilesAndPreserveP
     EXPECT_EQ(ReadWholeFile(weights.string()), shared ? "firstsecond" : "first");
     EXPECT_EQ(ReadWholeFile(extra.string()), shared ? std::string(500, 'x') : "second");
   }
+}
+
+TEST_F(ExternalDataDescriptorTest, ParallelFullOverwriteRemovesStaleTailAndZeroesPadding) {
+  const auto base = root / "model";
+  const auto path = (base / "model.onnx").string();
+  const auto weights = (base / "weights.bin").string();
+  WriteWholeFile(weights, std::string(32, 'x'));
+
+  ModelProto model;
+  auto &graph = *model.add_graph();
+  for (const std::string payload : {"abc", "defg"}) {
+    auto &tensor = *graph.add_initializer();
+    tensor.set_name(payload);
+    tensor.set_data_type(TensorProto::DataType::UINT8);
+    tensor.add_dims(payload.size());
+    tensor.set_raw_data(std::vector<uint8_t>(payload.begin(), payload.end()));
+  }
+  SerializeOptions options;
+  options.num_threads = 4;
+  options.min_parallel_block_size = 4;
+  options.raw_data_threshold = 1;
+  options.alignment = 8;
+  ASSERT_TRUE(utils::TwoFilesWriteStream::SerializeModel(model, path, weights, options));
+  EXPECT_EQ(ReadWholeFile(weights), std::string("abc\0\0\0\0\0defg", 12));
+
+  model.ref_graph().ref_initializer()[0].set_raw_data(std::vector<uint8_t>{'h', 'i', 'j'});
+  ASSERT_TRUE(utils::TwoFilesWriteStream::SerializeModel(model, path, weights, options));
+  EXPECT_EQ(ReadWholeFile(weights), std::string("hij\0\0\0\0\0defg", 12));
+
+  options.raw_data_threshold = 8;
+  ASSERT_TRUE(utils::TwoFilesWriteStream::SerializeModel(model, path, weights, options));
+  EXPECT_TRUE(ReadWholeFile(weights).empty());
+}
+
+#if defined(__linux__)
+TEST_F(ExternalDataDescriptorTest, ParallelFullOverwriteDoesNotTruncateBeforeSizeCheck) {
+  const auto base = root / "model";
+  const auto path = (base / "model.onnx").string();
+  const auto weights = (base / "weights.bin").string();
+  const std::string original_weights = "existing weights";
+  WriteWholeFile(weights, original_weights);
+
+  ModelProto model;
+  auto &tensor = *model.add_graph()->add_initializer();
+  tensor.set_name("W");
+  tensor.set_data_type(TensorProto::DataType::UINT8);
+  tensor.add_dims(3);
+  tensor.set_raw_data(std::vector<uint8_t>{'a', 'b', 'c'});
+
+  SerializeOptions options;
+  options.num_threads = 2;
+  options.raw_data_threshold = 1;
+  options.max_serialized_size_bytes = 1;
+  ASSERT_FALSE(utils::TwoFilesWriteStream::SerializeModel(model, path, weights, options));
+  EXPECT_EQ(ReadWholeFile(weights), original_weights);
+}
+
+TEST_F(ExternalDataDescriptorTest, ParallelFullOverwriteRejectsAliasedOutputs) {
+  const auto base = root / "model";
+  const auto path = base / "model.onnx";
+  const auto alias = base / "model-alias.onnx";
+  std::filesystem::create_symlink(path.filename(), alias);
+  ModelProto model;
+  SerializeOptions options;
+  options.num_threads = 4;
+  EXPECT_ANY_THROW(
+      utils::TwoFilesWriteStream::SerializeModel(model, path.string(), path.string(), options));
+  EXPECT_ANY_THROW(
+      utils::TwoFilesWriteStream::SerializeModel(model, alias.string(), path.string(), options));
+}
+#endif
+
+TEST_F(ExternalDataDescriptorTest, ParallelSerializeModelRetainsLegacyLocationMode) {
+  const auto base = root / "model";
+  const auto path = (base / "model.onnx").string();
+  const auto weights = (base / "weights.bin").string();
+  ModelProto model;
+  auto &graph = *model.add_graph();
+  for (const std::string payload : {"abc", "defg"}) {
+    auto &tensor = *graph.add_initializer();
+    tensor.set_name(payload);
+    tensor.set_data_type(TensorProto::DataType::UINT8);
+    tensor.add_dims(payload.size());
+    tensor.set_raw_data(std::vector<uint8_t>(payload.begin(), payload.end()));
+  }
+
+  SerializeOptions options;
+  options.num_threads = 4;
+  options.raw_data_threshold = 1;
+  options.alignment = 8;
+  options.use_external_data_location = false;
+  {
+    utils::TwoFilesWriteStream stream(path, weights);
+    ASSERT_TRUE(SerializeModelProtoToStream(model, stream, options));
+  }
+  const auto original_model = ReadWholeFile(path);
+  const auto original_weights = ReadWholeFile(weights);
+  ASSERT_TRUE(utils::TwoFilesWriteStream::SerializeModel(model, path, weights, options));
+  EXPECT_EQ(ReadWholeFile(path), original_model);
+  EXPECT_EQ(ReadWholeFile(weights), original_weights);
 }
 
 TEST_F(ExternalDataDescriptorTest, ReaderPreservesSupportForConfinedNestedPaths) {

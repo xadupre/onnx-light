@@ -24,6 +24,26 @@ auto ParseModel(ModelProto &model, int opset, const std::string &graph) {
                                       "]>\ng " + graph);
 }
 
+TEST(onnx_version_converter_downgrade, NonMaxSuppressionPreservesNode) {
+  ModelProto model;
+  const auto status =
+      ParseModel(model, 11,
+                 "(float[1, 3, 4] boxes, float[1, 1, 3] scores, int64 max_output, "
+                 "float iou_threshold, float score_threshold) => (int64[N, 3] selected) "
+                 "{ selected = NonMaxSuppression<center_point_box = 1>"
+                 "(boxes, scores, max_output, iou_threshold, score_threshold) }");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  ASSERT_NO_THROW(checker::check_model(model, true));
+
+  const auto converted = version_conversion::ConvertVersion(model, 10);
+  ASSERT_EQ(converted.opset_import_size(), 1);
+  EXPECT_EQ(converted.opset_import(0).version(), 10);
+  ASSERT_EQ(converted.graph().node_size(), 1);
+  EXPECT_EQ(converted.graph().node(0).SerializeAsString(),
+            model.graph().node(0).SerializeAsString());
+  EXPECT_NO_THROW(checker::check_model(converted, true));
+}
+
 TEST(onnx_version_converter_downgrade, AveragePoolAndDepthToSpaceRemoveOnlyDefaults) {
   struct Case {
     int opset;

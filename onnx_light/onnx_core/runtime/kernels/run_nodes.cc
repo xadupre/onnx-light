@@ -1496,7 +1496,7 @@ ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::s
                          const std::string &op_type, const KernelContext &kernel_context,
                          const OpsetImports *opset_imports, std::shared_ptr<ValueStore> value_store,
                          const std::unordered_set<std::string> &immutable_inputs,
-                         const FunctionMap *model_functions) {
+                         const FunctionMap *model_functions, bool allow_function_calls) {
   if (value_store == nullptr) {
     value_store = rt.value_store_owner();
   }
@@ -1578,6 +1578,8 @@ ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::s
       continue;
     auto fit = scope->find(fkey);
     if (fit != scope->end()) {
+      EXT_ENFORCE_INVALID(allow_function_calls,
+                          "RuntimeExecutor: model-local function calls are not supported.");
       return std::make_unique<ModelLocalFunctionKernel>(node, *fit->second, kernel_context,
                                                         opset_imports, std::move(value_store),
                                                         immutable_inputs, model_functions);

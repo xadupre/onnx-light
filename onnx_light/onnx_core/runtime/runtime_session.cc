@@ -637,7 +637,7 @@ RuntimeSession::ResolveNodeKernel(const NodeProto &node, RuntimeContext &rt,
                                   const std::unordered_set<std::string> &preparable_inputs) const {
   return detail::ResolveNodeKernelDefault(node, rt, domain, op_type, kernel_context,
                                           EffectiveOpsetImports(), value_store_, preparable_inputs,
-                                          EffectiveModelFunctions());
+                                          EffectiveModelFunctions(), !execution_executor_);
 }
 
 int32_t
@@ -1205,7 +1205,6 @@ void RuntimeSession::Run(RuntimeContext &rt) {
   if (execution_executor_) {
     EXT_ENFORCE_INVALID(rt.persistent_graph_ == nullptr,
                         "RuntimeExecutor: persistent append bindings are not supported.");
-    const FunctionMap *model_functions = EffectiveModelFunctions();
     for (const NodeProto *node : plan_.nodes()) {
       const auto &domain = NormaliseDispatchDomain(*node);
       const auto &op = node->op_type().value();
@@ -1215,12 +1214,6 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       for (const AttributeProto &attribute : node->attribute())
         EXT_ENFORCE_INVALID(!attribute.has_g() && attribute.graphs().empty(),
                             "RuntimeExecutor: graph attributes are not supported.");
-      if ((model_functions && !model_functions->empty()) || !rt.functions().empty()) {
-        const std::string key = domain + ":" + op + ":" + node->overload().value();
-        EXT_ENFORCE_INVALID((!model_functions || !model_functions->contains(key)) &&
-                                !rt.functions().contains(key),
-                            "RuntimeExecutor: model-local function calls are not supported.");
-      }
     }
     for (const auto &action : plan_.actions())
       EXT_ENFORCE_INVALID(!action.is_inplace(),

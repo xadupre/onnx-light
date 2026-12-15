@@ -241,6 +241,44 @@ TEST(RuntimeExecutor, RejectsControlFlowAndModelLocalCalls) {
   auto &function = *model.add_functions();
   function.set_domain("test.runtime_executor");
   function.set_name("Local");
+  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
   RuntimeSession local_call(model, options);
-  EXPECT_THROW(local_call.Run(rt), std::invalid_argument);
+  try {
+    local_call.Run(rt);
+    FAIL() << "Expected a model-local function rejection.";
+  } catch (const std::invalid_argument &error) {
+    EXPECT_NE(std::string(error.what()).find("model-local function calls are not supported"),
+              std::string::npos);
+  }
+}
+
+TEST(RuntimeExecutor, RegisteredKernelOverridesModelLocalFunction) {
+  const std::string domain = "test.runtime_executor";
+  ModelProto model;
+  model.add_opset(domain, 1);
+  auto &graph = *model.add_graph();
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Local", {"x"}, {"y"}, domain);
+  auto &function = *model.add_functions();
+  function.set_domain(domain);
+  function.set_name("Local");
+  RuntimeContext rt;
+  int calls = 0;
+  int constructions = 0;
+  rt.RegisterKernelFn(domain, "Local", core::symbolic::Device::kCPU,
+                      [&](const NodeProto &node, RuntimeContext &, const KernelContext &context) {
+                        ++constructions;
+                        auto kernel = std::make_unique<CountingKernel>(context, calls);
+                        kernel->set_node(node);
+                        return kernel;
+                      });
+  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  RuntimeSession session(model, {.execution_executor = [](const auto &, RuntimeDispatch &dispatch) {
+                           dispatch.Dispatch(0);
+                         }});
+  session.Run(rt);
+  EXPECT_EQ(constructions, 1);
+  EXPECT_EQ(calls, 1);
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 5);
 }

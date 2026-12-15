@@ -308,11 +308,17 @@ _where_bfloat16_failures = [
     for broadcast in ("", "_bcast")
     for version in (16, 20)
 ]
+_batchnorm_saved_var_failures = [
+    "batchnorm_opset9_training_default_momentum",
+    "batchnorm_opset9_training_explicit_momentum",
+]
 _expected_failure_cases = [
     # ORT 1.32 overflows or underflows intermediate Lp norms for these finite inputs.
     *_lp_normalization_failures,
     # ORT CPU has no BFLOAT16 Where kernel; the native backend still covers these cases.
     *_where_bfloat16_failures,
+    # ORT CPU returns inverse standard deviation in the opset-9 saved_var output.
+    *_batchnorm_saved_var_failures,
     # ORT 1.30 overflows intermediate sums despite finite ReduceMean outputs.
     # Keep the correct expectations executable and track separately from #5626
     # (xadupre/onnx-light#5636).
@@ -426,6 +432,13 @@ class TestOrtBackendErrorHandling(unittest.TestCase):
                 with self.assertRaisesRegex(
                     _ort_errors.NotImplemented,
                     r"Could not find an implementation for Where\(16\) node with name ",
+                ):
+                    method(self)
+        for case_name in _batchnorm_saved_var_failures:
+            with self.subTest(case=case_name):
+                method = getattr(TestOrtBackend, f"test_test_cc_{case_name}")
+                with self.assertRaisesRegex(
+                    AssertionError, f"Output 0/4 mismatch for test 'test_cc_{case_name}'"
                 ):
                     method(self)
 

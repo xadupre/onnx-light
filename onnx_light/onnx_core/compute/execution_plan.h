@@ -118,6 +118,9 @@ public:
   /// valid only while it (and this plan) outlive the session.
   const std::vector<const NodeProto *> &nodes() const noexcept { return nodes_; }
 
+  /// Returns the original graph or function index for an execution-order index.
+  size_t original_node_index(size_t index) const noexcept { return original_node_indices_[index]; }
+
   /// Releases from ``rt`` every intermediate whose last use falls at
   /// ``node``. ``node`` must be one of the :cpp:class:`NodeProto` instances
   /// the plan was built from (lookup is by address); if it is not, this is a
@@ -221,6 +224,7 @@ private:
   std::vector<std::string> outputs_;
   /// Nodes (in order) whose outputs drive allocation / shape actions.
   std::vector<const NodeProto *> nodes_;
+  std::vector<size_t> original_node_indices_;
   std::vector<ExecuteAction> actions_;
   std::vector<std::string> value_names_;
   /// Value-slot multiplicity after conceptual alpha-renamed function inlining.

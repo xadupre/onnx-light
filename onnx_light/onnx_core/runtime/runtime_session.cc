@@ -1179,7 +1179,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       EXT_ENFORCE_INVALID(static_cast<bool>(prepared.instance),
                           "RuntimeSession: kernel for node index ", index,
                           " was not initialized before Run().");
-      rt.set_current_node_index(static_cast<int64_t>(index));
+      rt.set_current_node_index(static_cast<int64_t>(plan_.original_node_index(index)));
       rt.SetCurrentNodeValueSlots(&prepared.input_slots, &prepared.output_slots);
       const NodeProto &node = *nodes[index];
       for (const auto &name : node.input())

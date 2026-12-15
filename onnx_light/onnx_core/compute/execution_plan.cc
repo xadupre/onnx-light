@@ -372,8 +372,11 @@ ExecutionPlan::ExecutionPlan(const FunctionProto &func, const ExecutionPlanner &
 void ExecutionPlan::SetNodes(const utils::RepeatedProtoField<NodeProto> &nodes,
                              const ExecutionPlanner &planner) {
   nodes_.reserve(nodes.size());
-  for (const NodeProto &node : nodes)
+  original_node_indices_.reserve(nodes.size());
+  for (const NodeProto &node : nodes) {
+    original_node_indices_.push_back(nodes_.size());
     nodes_.push_back(&node);
+  }
   if (planner)
     ApplyNodeOrder(planner);
   for (size_t i = 0; i < nodes_.size(); ++i)
@@ -381,7 +384,7 @@ void ExecutionPlan::SetNodes(const utils::RepeatedProtoField<NodeProto> &nodes,
 }
 
 void ExecutionPlan::ApplyNodeOrder(const ExecutionPlanner &planner) {
-  const std::vector<size_t> order = planner(nodes_);
+  std::vector<size_t> order = planner(nodes_);
   EXT_ENFORCE_INVALID(order.size() == nodes_.size(),
                       "ExecutionPlanner: expected one index for each node.");
   std::vector<const NodeProto *> sorted;
@@ -432,6 +435,7 @@ void ExecutionPlan::ApplyNodeOrder(const ExecutionPlanner &planner) {
       later_inputs.insert(std::move(name));
   }
   nodes_ = std::move(sorted);
+  original_node_indices_ = std::move(order);
 }
 
 void ExecutionPlan::BuildValueDirectory(const utils::RepeatedProtoField<NodeProto> &nodes) {

@@ -45,11 +45,11 @@ TEST(ExecutionPlanner, IsSessionLocalAndLeavesNestedBodiesInDefaultOrder) {
   graph.add_node("Probe", {"t"}, {"z"}, domain);
 
   std::vector<std::string> executed;
-  RuntimeContext rt;
+  RuntimeContext rt(RuntimeContextOptions{.events_enabled = true});
   rt.set_release_intermediates(true);
   rt.RegisterCustomKernel(domain, "Probe", [&](const NodeProto &node, RuntimeContext &ctx) {
     executed.push_back(node.output(0));
-    ctx.Set(node.output(0), ctx.Get(node.input(0)));
+    ctx.Set(node.output(0), ctx.Get(node.input(0)), RuntimeEventKind::kIntermediate);
   });
   rt.Set("cond", Tensor::FromBool("cond", {}, {true}));
   rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
@@ -66,8 +66,37 @@ TEST(ExecutionPlanner, IsSessionLocalAndLeavesNestedBodiesInDefaultOrder) {
   EXPECT_THROW(RuntimeSession(cached, options), std::invalid_argument);
   const auto verify = [&](RuntimeSession &session, const std::vector<std::string> &order) {
     executed.clear();
+    rt.ClearEvents();
     session.Run(rt);
     EXPECT_EQ(executed, order);
+    int root_nodes = 0;
+    int branch_nodes = 0;
+    int root_output = 0;
+    for (const auto &event : rt.events()) {
+      if (event.name == "z" && event.kind == RuntimeEventKind::kIntermediate &&
+          event.action != RuntimeEventAction::kRemove) {
+        EXPECT_EQ(event.node_index, 2);
+        ++root_output;
+      }
+      if (event.action != RuntimeEventAction::kRunNode)
+        continue;
+      if (event.subgraph_attr_name == "then_branch" && event.op_type == "Probe" &&
+          event.inputs == std::vector<std::string>{"t"}) {
+        EXPECT_EQ(event.subgraph_node_index, 1);
+        EXPECT_EQ(event.node_index, 0);
+        ++branch_nodes;
+      } else if (event.subgraph_attr_name.empty() && event.op_type == "If") {
+        EXPECT_EQ(event.node_index, 1);
+        ++root_nodes;
+      } else if (event.subgraph_attr_name.empty() && event.op_type == "Probe") {
+        ASSERT_EQ(event.inputs.size(), 1u);
+        EXPECT_EQ(event.node_index, event.inputs[0] == "x" ? 0 : 2);
+        ++root_nodes;
+      }
+    }
+    EXPECT_EQ(root_nodes, 3);
+    EXPECT_EQ(branch_nodes, 1);
+    EXPECT_EQ(root_output, 1);
     EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 5);
     EXPECT_FLOAT_EQ(rt.Get("z").AsFloat()[0], 5);
     EXPECT_FALSE(rt.Has("t"));
@@ -91,9 +120,11 @@ TEST(ExecutionPlanner, SelectsOrderForADirectFunctionSession) {
   function.add_node("Probe", {"x"}, {"y"});
   function.add_node("Probe", {"x"}, {"z"});
   std::vector<std::string> executed;
+  std::vector<int64_t> graph_indices;
   RuntimeContext rt;
   rt.RegisterCustomKernel("", "Probe", [&](const NodeProto &node, RuntimeContext &ctx) {
     executed.push_back(node.output(0));
+    graph_indices.push_back(ctx.current_node_index());
     ctx.Set(node.output(0), ctx.Get(node.input(0)));
   });
   rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
@@ -101,6 +132,7 @@ TEST(ExecutionPlanner, SelectsOrderForADirectFunctionSession) {
                          {.execution_planner = [](auto) { return std::vector<size_t>{1, 0}; }});
   session.Run(rt);
   EXPECT_EQ(executed, (std::vector<std::string>{"z", "y"}));
+  EXPECT_EQ(graph_indices, (std::vector<int64_t>{1, 0}));
   EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 5);
   EXPECT_FLOAT_EQ(rt.Get("z").AsFloat()[0], 5);
 }

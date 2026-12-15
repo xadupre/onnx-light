@@ -14,9 +14,14 @@
 #include <chrono>
 #include <future>
 #include <gtest/gtest.h>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <thread>
+
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 namespace runtime = ONNX_LIGHT_NAMESPACE::core::runtime;
 namespace utils = ONNX_LIGHT_NAMESPACE::utils;
@@ -140,3 +145,39 @@ TEST(StandaloneThreads, ForkJoinCompletesBothBranchesAndOwnsNoContexts) {
   onnx_threads::ForkJoin(&count, increment, &count, increment, true);
   EXPECT_EQ(count.load(), 4);
 }
+
+#if defined(__linux__)
+TEST(StandaloneThreads, SpinningWorkerDoesNotParkDuringConsecutiveNarrowDispatches) {
+  for (bool timed : {false, true}) {
+    SCOPED_TRACE(timed);
+    runtime::ThreadPoolOptions options;
+    options.spin_iterations = timed ? 0 : std::numeric_limits<uint64_t>::max();
+    options.spin_duration_ns = timed ? 30000000000ULL : 0;
+    runtime::ThreadPool pool(2, options);
+    std::array<long, 2> switches{};
+    std::array<int, 2> errors{};
+    // Parking on the condition variable adds a voluntary context switch.
+    const auto sample = [&](int index) {
+      pool.Run(3, [&](int64_t block) {
+        if (block == 2) {
+          rusage usage{};
+          errors[index] = getrusage(RUSAGE_THREAD, &usage);
+          switches[index] = usage.ru_nvcsw;
+        }
+      });
+    };
+    const auto start = std::chrono::steady_clock::now();
+    sample(0);
+    for (int i = 0; i < 20000; ++i) {
+      pool.Run(2, [](int64_t) {});
+    }
+    sample(1);
+    ASSERT_EQ(errors[0], 0);
+    ASSERT_EQ(errors[1], 0);
+    if (timed && std::chrono::steady_clock::now() - start >= std::chrono::seconds(30)) {
+      GTEST_SKIP() << "The timed spin budget expired during the test.";
+    }
+    EXPECT_EQ(switches[1], switches[0]);
+  }
+}
+#endif

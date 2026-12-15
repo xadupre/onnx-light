@@ -54,7 +54,8 @@ TEST(CpuExecutionPolicy, DefaultResolvesToTopologyThreads) {
   }
   EXPECT_EQ(resolved.request, request);
   EXPECT_EQ(resolved.spin.policy, CpuSpinPolicy::kAdaptive);
-  EXPECT_EQ(resolved.spin.iterations, kDefaultAdaptiveSpinIterations);
+  EXPECT_EQ(resolved.spin.iterations, 0u);
+  EXPECT_EQ(resolved.spin.duration_ns, kDefaultAdaptiveSpinDurationNs);
 }
 
 TEST(CpuExecutionPolicy, SerialHasNoWorkerProcessors) {

@@ -77,8 +77,9 @@ ONNX_THREADS_API int64_t ParallelForThreadCount() noexcept;
  * Unlike spawning fresh ``std::thread`` objects per call, the workers are
  * created once and briefly spin before parking on a condition variable. Nearby
  * regions therefore avoid scheduler wakeup latency without busy-waiting
- * indefinitely. After a region that needs only part of the pool, only its
- * participating workers spin; unused workers remain parked.
+ * indefinitely. A spinning worker keeps spinning through regions that do not
+ * admit it, so a later wide region does not pay one wakeup per worker; workers
+ * that are already parked stay parked.
  *
  * The pool exposes a single primitive, :cpp:func:`Run`, that executes a set of
  * indexed blocks: block ``0`` runs on the calling thread and each selected

@@ -250,6 +250,28 @@ TEST_F(ExternalDataDescriptorTest, ParallelFullOverwriteRemovesStaleTailAndZeroe
 }
 
 #if defined(__linux__)
+TEST_F(ExternalDataDescriptorTest, ParallelFullOverwriteDoesNotTruncateBeforeSizeCheck) {
+  const auto base = root / "model";
+  const auto path = (base / "model.onnx").string();
+  const auto weights = (base / "weights.bin").string();
+  const std::string original_weights = "existing weights";
+  WriteWholeFile(weights, original_weights);
+
+  ModelProto model;
+  auto &tensor = *model.add_graph()->add_initializer();
+  tensor.set_name("W");
+  tensor.set_data_type(TensorProto::DataType::UINT8);
+  tensor.add_dims(3);
+  tensor.set_raw_data(std::vector<uint8_t>{'a', 'b', 'c'});
+
+  SerializeOptions options;
+  options.num_threads = 2;
+  options.raw_data_threshold = 1;
+  options.max_serialized_size_bytes = 1;
+  ASSERT_FALSE(utils::TwoFilesWriteStream::SerializeModel(model, path, weights, options));
+  EXPECT_EQ(ReadWholeFile(weights), original_weights);
+}
+
 TEST_F(ExternalDataDescriptorTest, ParallelFullOverwriteRejectsAliasedOutputs) {
   const auto base = root / "model";
   const auto path = base / "model.onnx";

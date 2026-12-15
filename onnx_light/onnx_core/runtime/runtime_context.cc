@@ -162,13 +162,19 @@ int64_t ResolveNodeIndex(RuntimeEventKind kind, int64_t current_node_index) noex
 }
 
 RuntimeEvent MakeAddOrReplaceEvent(RuntimeEventAction action, RuntimeEventKind kind,
-                                   const std::string &name, const Tensor &tensor) {
+                                   const std::string &name, const Tensor &tensor,
+                                   bool capture_values) {
   RuntimeEvent ev;
   ev.action = action;
   ev.kind = kind;
   ev.name = name;
   ev.device = tensor.is_device_resident() ? symbolic::GPUIndex(tensor.device()) : -1;
   const int64_t count = tensor.element_count();
+  if (!capture_values) {
+    ev.data_type = tensor.data_type;
+    ev.shape = tensor.shape;
+    return ev;
+  }
   const int32_t capacity = static_cast<int32_t>(kRuntimeEventValueLimit);
   const int32_t truncated_count = static_cast<int32_t>(std::min<int64_t>(count, capacity));
   // Always populate the fixed-size value buffer with the first
@@ -497,10 +503,11 @@ void RuntimeContext::Set(const std::string &name, Tensor tensor, RuntimeEventKin
     Put(ResolveValueSlot(name), std::move(tensor), kind);
     return;
   }
-  if (!retains_output(name))
+  if (async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
-    RecordEvent(MakeAddOrReplaceEvent(RuntimeEventAction::kAdd, kind, name, tensor));
+    RecordEvent(MakeAddOrReplaceEvent(RuntimeEventAction::kAdd, kind, name, tensor,
+                                      async_workspaces_ == nullptr));
   }
   tensors_[name] = std::move(tensor);
   tensor_map_may_be_modified_ = true;
@@ -513,12 +520,12 @@ void RuntimeContext::Put(const std::string &value_name, Tensor tensor, RuntimeEv
     Put(ResolveValueSlot(name), std::move(tensor), kind);
     return;
   }
-  if (!retains_output(name))
+  if (async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =
         HasValue(name) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
-    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor));
+    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor, async_workspaces_ == nullptr));
   }
   values_.erase(name);
   sequences_.erase(name);
@@ -531,12 +538,12 @@ void RuntimeContext::Put(const std::string &value_name, Tensor tensor, RuntimeEv
 void RuntimeContext::Put(uint32_t slot, Tensor tensor, RuntimeEventKind kind) {
   ValidateTensorDevice(tensor);
   const std::string &name = ValueName(slot);
-  if (!retains_output(name))
+  if (async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =
         HasValue(name) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
-    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor));
+    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor, async_workspaces_ == nullptr));
   }
   values_.erase(name);
   sequences_.erase(name);

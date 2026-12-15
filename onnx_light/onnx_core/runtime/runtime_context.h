@@ -798,10 +798,14 @@ public:
   /// @returns A tensor of the requested type and shape whose storage is owned by
   ///          the execution arena (or inline when no execution allocator exists).
   Tensor MakeTemporaryTensor(int32_t data_type, const Shape &shape, size_t n_bytes) {
-    if (device_arena_)
-      return MakeDeviceTensor(data_type, shape, n_bytes);
-    return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
-                                                                 allocator_);
+    Tensor tensor = device_arena_ ? MakeDeviceTensor(data_type, shape, n_bytes)
+                                  : ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(
+                                        data_type, shape, n_bytes, allocator_);
+    if (async_workspaces_ != nullptr) {
+      async_workspaces_->push_back(std::move(tensor));
+      return async_workspaces_->back().BorrowView();
+    }
+    return tensor;
   }
 
   /// Returns the configured device arena, or ``nullptr`` for host execution.
@@ -1197,6 +1201,9 @@ private:
   std::shared_ptr<DeviceArena> device_arena_;
   bool allow_host_tensors_ = false;
   friend class RuntimeSession;
+  // Non-null only during inline asynchronous submission: keep scratch alive
+  // and publish outputs without reading or moving their pending payloads.
+  std::vector<Tensor> *async_workspaces_ = nullptr;
   friend void RunNode(const NodeProto &node, RuntimeContext &rt);
   size_t persistent_tensor_initial_capacity_ = 0;
   const GraphProto *persistent_graph_ = nullptr;

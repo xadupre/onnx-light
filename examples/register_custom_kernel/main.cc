@@ -26,7 +26,8 @@
  *     device and the default ONNX domain, overriding the built-in ``Abs``.
  *  3. ``main`` — registers the built-in kernels first, then the override,
  *     builds a graph with two independent ``Abs`` nodes and runs it with
- *     both the default planner and an opt-in planner that reverses them.
+ *     the default session, an opt-in planner that reverses the plan, and a
+ *     session-local executor that reverses dispatch without changing the plan.
  *
  * See CMakeLists.txt for build instructions.
  */
@@ -151,23 +152,36 @@ int main() {
   std::cout << "Registered custom kernel class '" << ExampleAbsKernel::name
             << "' for op_type 'Abs' (default domain, CPU device).\n";
 
-  // 2) Select the planner explicitly. Registering the kernel does not select it.
+  // 2) Opt into planning and runtime scheduling independently.
   const GraphProto graph = example::MakeAbsGraph();
   rt::RuntimeSession default_session(graph, rt::RuntimeSessionOptions{});
-  rt::RuntimeSessionOptions options;
-  options.execution_planner = [](std::span<const NodeProto *const> nodes) {
+  rt::RuntimeSessionOptions planner_options;
+  planner_options.execution_planner = [](std::span<const NodeProto *const> nodes) {
     std::vector<size_t> order;
     for (size_t i = nodes.size(); i > 0; --i)
       order.push_back(i - 1);
     return order; // Both nodes are independent in this graph.
   };
-  rt::RuntimeSession custom_session(graph, options);
+  rt::RuntimeSession planner_session(graph, planner_options);
+
+  rt::RuntimeSessionOptions executor_options;
+  executor_options.execution_executor = [](const rt::ExecutionPlan &plan,
+                                           rt::RuntimeDispatch &dispatch) {
+    // Both nodes are independent in this graph; dispatch runs them synchronously.
+    for (size_t i = plan.num_nodes(); i > 0; --i) {
+      const size_t index = i - 1;
+      if (!dispatch.CanDispatch(index))
+        throw std::logic_error("Expected an independent Abs node to be ready.");
+      dispatch.Dispatch(index);
+    }
+  };
+  rt::RuntimeSession executor_session(graph, executor_options);
 
   rt::RuntimeContext ctx(rt::KernelContext(rt::DefaultOpset(18)));
   ctx.Set("x", rt::Tensor::FromFloat("x", {4}, {-1.0f, 2.0f, -3.5f, 0.0f}));
 
-  // 3) Verify the registered kernel ran in each requested order and both
-  //    sessions produced the same expected results.
+  // 3) Verify the execution orders and outputs, including that the custom
+  //    executor does not affect a subsequent run of the default session.
   const std::vector<float> expected = {1.0f, 2.0f, 3.5f, 0.0f};
   const auto verify = [&](rt::RuntimeSession &session, const std::vector<std::string> &order) {
     example::abs_run_order.clear();
@@ -186,11 +200,13 @@ int main() {
     }
     return true;
   };
-  if (!verify(default_session, {"y", "z"}) || !verify(custom_session, {"z", "y"})) {
+  if (!verify(executor_session, {"z", "y"}) || !verify(default_session, {"y", "z"}) ||
+      !verify(planner_session, {"z", "y"})) {
     std::cerr << "ERROR: unexpected execution order or output values.\n";
     return 1;
   }
 
-  std::cout << "PASS: default order y, z and custom order z, y produced the same results.\n";
+  std::cout << "PASS: default order y, z and opt-in planner/executor order z, y "
+               "produced the same results.\n";
   return 0;
 }

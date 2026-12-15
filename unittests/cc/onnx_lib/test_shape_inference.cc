@@ -2501,6 +2501,9 @@ TEST(onnx_shape_inference, InferShapesImpl_AttentionCachedQkSequenceLength) {
   }
 }
 
+static constexpr std::pair<int, const char *> space_depth_opsets[] = {
+    {1, ""}, {11, ""}, {13, ""}, {21, ""}, {28, ", mode = \"DCR\""}, {28, ", mode = \"CRD\""}};
+
 TEST(onnx_shape_inference, InferShapesImpl_SpaceDepthDivisibility) {
   const std::vector<std::tuple<std::string, std::string, int64_t>> cases = {
       {"SpaceToDepth", "1,1,7,8", 2}, {"SpaceToDepth", "1,1,8,7", 2},
@@ -2508,27 +2511,19 @@ TEST(onnx_shape_inference, InferShapesImpl_SpaceDepthDivisibility) {
       {"SpaceToDepth", "1,1,7,W", 2}, {"DepthToSpace", "1,5,2,2", 2},
       {"DepthToSpace", "1,6,2,2", 2}, {"DepthToSpace", "1,7,2,2", 2}};
   for (const auto &[op_type, shape, blocksize] : cases) {
-    for (const int64_t version : {13, 21, 28}) {
-      for (const std::string mode : {"DCR", "CRD"}) {
-        SCOPED_TRACE(op_type + " " + shape + " " + mode);
-        SCOPED_TRACE(version);
-        ModelProto model;
-        const std::string text =
-            "<ir_version: 12, opset_import: [\"\" : " + std::to_string(version) +
-            "]> graph (float[" + shape + "] X) => (float[] Y) { Y = " + op_type +
-            " <blocksize = " + std::to_string(blocksize) + ", mode = \"" + mode + "\"> (X) }";
-        OnnxParser parser(text);
-        const auto status = parser.Parse(model);
-        ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
-        if (version == 28) {
-          EXPECT_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
-                                                    ShapeInferenceOptions(false, 1, false)),
-                       ONNX_LIGHT_NAMESPACE::InferenceError);
-        } else {
-          EXPECT_NO_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
-                                                       ShapeInferenceOptions(false, 1, false)));
-        }
-      }
+    for (const auto &[version, mode_attr] : space_depth_opsets) {
+      SCOPED_TRACE(op_type + " " + shape + mode_attr);
+      SCOPED_TRACE(version);
+      ModelProto model;
+      const std::string text = "<ir_version: 12, opset_import: [\"\" : " + std::to_string(version) +
+                               "]> graph (float[" + shape + "] X) => (float[] Y) { Y = " + op_type +
+                               " <blocksize = " + std::to_string(blocksize) + mode_attr + "> (X) }";
+      OnnxParser parser(text);
+      const auto status = parser.Parse(model);
+      ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+      EXPECT_THROW(shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                                ShapeInferenceOptions(false, 1, false)),
+                   ONNX_LIGHT_NAMESPACE::InferenceError);
     }
   }
 }
@@ -2544,13 +2539,13 @@ TEST(onnx_shape_inference, InferShapesImpl_SpaceDepthValidDimensions) {
       {"SpaceToDepth", "2,3,7,9", 1, {2, 3, 7, 9}},
       {"DepthToSpace", "2,3,7,9", 1, {2, 3, 7, 9}}};
   for (const auto &[op_type, shape, blocksize, expected] : cases) {
-    for (const std::string mode : {"DCR", "CRD"}) {
-      SCOPED_TRACE(op_type + " " + shape + " " + mode);
+    for (const auto &[version, mode_attr] : space_depth_opsets) {
+      SCOPED_TRACE(op_type + " " + shape + mode_attr);
+      SCOPED_TRACE(version);
       ModelProto model;
-      const std::string text = "<ir_version: 12, opset_import: [\"\" : 28]> graph (float[" + shape +
-                               "] X) => (float[] Y) { Y = " + op_type +
-                               " <blocksize = " + std::to_string(blocksize) + ", mode = \"" + mode +
-                               "\"> (X) }";
+      const std::string text = "<ir_version: 12, opset_import: [\"\" : " + std::to_string(version) +
+                               "]> graph (float[" + shape + "] X) => (float[] Y) { Y = " + op_type +
+                               " <blocksize = " + std::to_string(blocksize) + mode_attr + "> (X) }";
       OnnxParser parser(text);
       const auto status = parser.Parse(model);
       ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
@@ -2563,6 +2558,7 @@ TEST(onnx_shape_inference, InferShapesImpl_SpaceDepthValidDimensions) {
         if (expected[dim] == -1) {
           EXPECT_FALSE(tensor.shape().dim(dim).has_dim_value());
         } else {
+          EXPECT_TRUE(tensor.shape().dim(dim).has_dim_value());
           EXPECT_EQ(tensor.shape().dim(dim).dim_value(), expected[dim]);
         }
       }

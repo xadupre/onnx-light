@@ -46,8 +46,10 @@ class TestGraphBuilder(ExtTestCase):
             builder.set_device("missing", 0)
         with self.assertRaisesRegex(ValueError, "invalid device"):
             builder.set_device("x", 8192)
-        with self.assertRaises(TypeError):
-            builder.set_device("x", "cuda")
+        for device in ("GPU0", "0", "CPU"):
+            with self.subTest(device=device), self.assertRaises(TypeError):
+                builder.set_device("x", device)
+        self.assertFalse(builder.has_device("x"))
 
         builder.set_device("x", 2)
         self.assertEqual(builder.get_device("y"), 2)
@@ -102,6 +104,9 @@ class TestGraphBuilder(ExtTestCase):
             builder.set_device_annotation("missing", 0)
         with self.assertRaisesRegex(ValueError, "invalid device"):
             builder.set_device_annotation("x", 8192)
+        for device in ("GPU0", "0", "CPU"):
+            with self.subTest(device=device), self.assertRaises(TypeError):
+                builder.set_device_annotation("x", device)
         self.assertEqual(builder.get_device_annotation("x"), 0)
 
     def test_converter_device_annotations_do_not_constrain_rewrites(self):

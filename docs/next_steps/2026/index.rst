@@ -64,8 +64,9 @@ Discussion
     * - Plan
       - Contribution
     * - :ref:`l-next-steps-rust-c-api`
-      - Adds a versioned C API for CPU inference and builds a safe Rust
-        binding over it, with separate steps for validation and distribution.
+      - Builds a safe Rust binding over a versioned C API for CPU inference,
+        then extends it to graph construction, model tools, operators,
+        custom kernels, zero-copy tensors, and GPU execution.
     * - :ref:`l-next-steps-lean-graph-rewrites`
       - Specifies graph semantics in Lean and checks concrete optimizer edits,
         starting with a bit-exact proof for composing transposes.

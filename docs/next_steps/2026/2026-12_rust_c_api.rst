@@ -1,7 +1,7 @@
 .. _l-next-steps-rust-c-api:
 
-C API and Rust bindings for CPU inference
-=========================================
+C API and Rust bindings for ONNX models
+=======================================
 
 :Date: 2026-12
 
@@ -10,18 +10,20 @@ C API and Rust bindings for CPU inference
 Objective
 +++++++++
 
-Make onnx-light's native runtime usable from Rust without Python. Start with a
-small versioned C ABI and a safe Rust wrapper, rather than wrapping C++ types
-directly. The same C header can serve other languages without exposing the C++
-compiler ABI or tying them to the Rust implementation.
+Make onnx-light's native runtime and graph tools usable from Rust without Python.
+Start with a small versioned C ABI and a safe Rust wrapper, rather than wrapping
+C++ types directly. The same C header can serve other languages without exposing
+the C++ compiler ABI or tying them to the Rust implementation.
 
 The first release runs an ONNX model repeatedly on CPU using named, dense,
 contiguous ``FLOAT`` (32-bit) and ``INT64`` inputs and outputs. The C API accepts
 serialized ONNX bytes with embedded weights; the Rust API can also read a local
-file and pass its bytes to the same entry point. External data, GPU execution,
-zero-copy tensors, custom kernel registration, graph construction, and
-optimization are out of scope. The tensor type restriction applies at the API
-boundary, not to values internal to a supported model.
+file and pass its bytes to the same entry point. Sessions already dispatch to
+the built-in CPU kernels; clients do not need to register them or bind each
+one separately. The tensor type restriction applies at the API boundary, not
+to values internal to a supported model. External data is not covered by this
+roadmap; graph construction and the other runtime APIs below are follow-ups,
+not prerequisites for the first release.
 
 Boundary contract
 +++++++++++++++++
@@ -91,8 +93,8 @@ Implementation sequence
    version and compatibility policy before publishing. Treat macOS, Windows,
    and bundled native binaries as follow-up decisions, not release claims.
 
-Acceptance criteria
-+++++++++++++++++++
+First release acceptance criteria
++++++++++++++++++++++++++++++++++
 
 A C client and a safe Rust example can each load the same small model and
 execute it twice with different named inputs using one session. Their named
@@ -101,3 +103,51 @@ produce errors rather than partial outputs, output lifetimes are independent of
 the session, and a clean Linux build and test use neither Python nor the
 nanobind extensions. The existing default C++ and Python builds remain
 unchanged.
+
+Extensions after the first release
+++++++++++++++++++++++++++++++++++
+
+Deliver these as separate changes with their own C and Rust tests. Add new
+entry points without changing the existing session and copy-based tensor
+contracts, and document the minimum ABI version required for each extension.
+
+5. **Graph construction.** Wrap ``GraphBuilder`` in an opaque builder handle.
+   Start with explicit opset imports, typed graph inputs, initializers, node
+   creation with typed attributes, and declared outputs. Validate that value
+   references belong to the same builder and keep shape inference in the
+   native builder. Export ONNX bytes that remain valid after the builder is
+   destroyed. Build a model from Rust, export it, and verify that the existing
+   session API runs it with the same results as a native C++ fixture.
+6. **Model tools.** Expose validation, shape inference, and optimization as
+   separate operations on serialized models, using ``check_model``,
+   ``InferShapes``, and ``OptimizeModel`` respectively. Do not expose mutable
+   protobuf objects or resolve external data. Test that validation rejects an
+   invalid graph, shape inference adds the expected annotations, and the
+   optimized model both contains the expected rewrite and preserves the
+   fixture's outputs when run through the session API.
+7. **Single-operator execution.** Accept a domain, operator name, opset,
+   attributes, and tensor inputs. Use native dispatch and the existing
+   tensor and result contracts, not a C function per kernel. Compare the
+   result to an equivalent single-node ONNX model and test that unsupported
+   opsets and invalid attributes return errors.
+8. **Custom CPU kernels.** Add registration for callbacks in a custom domain
+   on one session's runtime context before its first run; leave the global
+   registry untouched. Start with synchronous calls and define callback
+   threading, call-scoped tensor views, state ownership, and error reporting.
+   Do not allow exceptions or Rust unwinding to cross the ABI. Run a small
+   Rust-defined operator, verify a second session cannot see the registration,
+   and cover callback failure and state destruction.
+9. **Zero-copy CPU tensors.** Add a separate opt-in tensor API with explicit
+   borrowing or ownership transfer, using DLPack for managed interchange.
+   Start with contiguous CPU tensors and preserve the copy-based default.
+   Keep owners alive until the last use and do not give borrowed read-only
+   inputs to kernels for in-place writes. A rejected transfer leaves ownership
+   with the caller; an accepted transfer is released exactly once, even if
+   execution fails. Test both cases and verify that supported imports preserve
+   the original data address.
+10. **GPU execution.** Start with one native GPU backend and require explicit
+    device selection and transfers. Report unsupported device or kernel
+    combinations instead of silently falling back to CPU. Compare results with
+    CPU on a hardware-backed fixture and test device mismatch reporting.
+    Extend zero-copy interchange to device buffers only after specifying
+    stream synchronization and ownership through completion of GPU work.

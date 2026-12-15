@@ -260,17 +260,13 @@ size_t ExpandedFunctionValueCount(const FunctionProto &function,
 ExecutionPlan::ExecutionPlan(const utils::RepeatedProtoField<NodeProto> &nodes,
                              std::unordered_set<std::string> keep)
     : keep_(std::move(keep)) {
-  nodes_.reserve(nodes.size());
-  for (size_t i = 0; i < nodes.size(); ++i) {
-    nodes_.push_back(&nodes[i]);
-    node_index_.emplace(&nodes[i], i);
-  }
+  SetNodes(nodes);
   BuildValueDirectory(nodes);
   kernel_workspace_slot_count_ = MaxNodeArity(nodes);
   BuildActions();
 }
 
-ExecutionPlan::ExecutionPlan(const GraphProto &graph) {
+ExecutionPlan::ExecutionPlan(const GraphProto &graph, const ExecutionPlanner &planner) {
   VerifyPersistentInputUses(graph);
   inputs_.reserve(graph.input().size());
   for (size_t i = 0; i < graph.input().size(); ++i) {
@@ -296,11 +292,7 @@ ExecutionPlan::ExecutionPlan(const GraphProto &graph) {
       outputs_.push_back(name);
     }
   }
-  nodes_.reserve(graph.node().size());
-  for (size_t i = 0; i < graph.node().size(); ++i) {
-    nodes_.push_back(&graph.node()[i]);
-    node_index_.emplace(&graph.node()[i], i);
-  }
+  SetNodes(graph.node(), planner);
   for (const std::string &name : core::graph::CollectExternalInputs(graph.node())) {
     keep_.insert(name);
   }
@@ -310,7 +302,8 @@ ExecutionPlan::ExecutionPlan(const GraphProto &graph) {
   BuildActions();
 }
 
-ExecutionPlan::ExecutionPlan(const ModelProto &model) : ExecutionPlan(model.graph()) {
+ExecutionPlan::ExecutionPlan(const ModelProto &model, const ExecutionPlanner &planner)
+    : ExecutionPlan(model.graph(), planner) {
   const size_t root_value_slot_count = value_names_.size();
   std::unordered_set<std::string> seen(value_names_.begin(), value_names_.end());
   LocalFunctionIndex functions;
@@ -341,7 +334,7 @@ ExecutionPlan::ExecutionPlan(const ModelProto &model) : ExecutionPlan(model.grap
                         expanded_value_slot_count_);
 }
 
-ExecutionPlan::ExecutionPlan(const FunctionProto &func) {
+ExecutionPlan::ExecutionPlan(const FunctionProto &func, const ExecutionPlanner &planner) {
   inputs_.reserve(func.input_size());
   for (size_t i = 0; i < static_cast<std::size_t>(func.input_size()); ++i) {
     const std::string name = func.input(i);
@@ -358,11 +351,7 @@ ExecutionPlan::ExecutionPlan(const FunctionProto &func) {
       outputs_.push_back(name);
     }
   }
-  nodes_.reserve(func.node().size());
-  for (size_t i = 0; i < func.node().size(); ++i) {
-    nodes_.push_back(&func.node()[i]);
-    node_index_.emplace(&func.node()[i], i);
-  }
+  SetNodes(func.node(), planner);
   for (const std::string &name : core::graph::CollectExternalInputs(func.node())) {
     keep_.insert(name);
   }
@@ -378,6 +367,71 @@ ExecutionPlan::ExecutionPlan(const FunctionProto &func) {
     AddValueName(output, seen, value_names_);
   }
   BuildActions();
+}
+
+void ExecutionPlan::SetNodes(const utils::RepeatedProtoField<NodeProto> &nodes,
+                             const ExecutionPlanner &planner) {
+  nodes_.reserve(nodes.size());
+  for (const NodeProto &node : nodes)
+    nodes_.push_back(&node);
+  if (planner)
+    ApplyNodeOrder(planner);
+  for (size_t i = 0; i < nodes_.size(); ++i)
+    node_index_.emplace(nodes_[i], i);
+}
+
+void ExecutionPlan::ApplyNodeOrder(const ExecutionPlanner &planner) {
+  const std::vector<size_t> order = planner(nodes_);
+  EXT_ENFORCE_INVALID(order.size() == nodes_.size(),
+                      "ExecutionPlanner: expected one index for each node.");
+  std::vector<const NodeProto *> sorted;
+  sorted.reserve(order.size());
+  std::vector<bool> seen(order.size());
+  for (size_t index : order) {
+    EXT_ENFORCE_INVALID(index < order.size(), "ExecutionPlanner: node index ", index,
+                        " is out of range.");
+    EXT_ENFORCE_INVALID(!seen[index], "ExecutionPlanner: duplicate node index ", index, ".");
+    seen[index] = true;
+    sorted.push_back(nodes_[index]);
+  }
+
+  std::unordered_map<std::string, size_t> producers;
+  for (size_t i = 0; i < sorted.size(); ++i) {
+    for (const std::string &name : sorted[i]->output()) {
+      if (!name.empty()) {
+        EXT_ENFORCE_INVALID(producers.emplace(name, i).second,
+                            "ExecutionPlanner: multiple producers for value '", name, "'.");
+      }
+    }
+  }
+  std::unordered_set<std::string> later_inputs;
+  for (size_t i = sorted.size(); i-- > 0;) {
+    const NodeProto &node = *sorted[i];
+    auto inputs = core::graph::CollectNodeInputs(node);
+    for (const std::string &name : inputs) {
+      const auto producer = producers.find(name);
+      EXT_ENFORCE_INVALID(producer == producers.end() || producer->second < i,
+                          "ExecutionPlanner: node ", order[i], " consumes '", name,
+                          "' before its producer.");
+    }
+    for (const auto &reuse :
+         ParseInPlaceReuse(ReadNodeMetadata(node, compute::kInPlaceReuseMetadataKey))) {
+      if (reuse.input_index >= 0 && reuse.input_index < node.input_size()) {
+        const std::string &name = node.input(static_cast<int>(reuse.input_index));
+        EXT_ENFORCE_INVALID(!later_inputs.contains(name), "ExecutionPlanner: in-place reuse of '",
+                            name, "' precedes its last topological use.");
+      }
+    }
+    for (const std::string &name : ReadLifetimeNames(node, compute::kReleaseAfterMetadataKey)) {
+      const auto producer = producers.find(name);
+      EXT_ENFORCE_INVALID(producer == producers.end() || producer->second <= i,
+                          "ExecutionPlanner: release_after for '", name,
+                          "' precedes its producer.");
+    }
+    for (std::string &name : inputs)
+      later_inputs.insert(std::move(name));
+  }
+  nodes_ = std::move(sorted);
 }
 
 void ExecutionPlan::BuildValueDirectory(const utils::RepeatedProtoField<NodeProto> &nodes) {

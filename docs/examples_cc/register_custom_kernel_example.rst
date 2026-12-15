@@ -37,10 +37,10 @@ The example has three parts:
   the default ONNX domain, overriding the built-in ``Abs`` entry.
 * ``main`` — registers the built-in kernels with
   :cpp:func:`onnx_light::onnx_kernels::RegisterKernelFunctions`, installs the
-  override, builds a one-node ``Abs`` graph, runs it through a
-  :cpp:class:`onnx_light::core::runtime::RuntimeSession` and checks both that
-  the output equals ``|x|`` and that ``ExampleAbsKernel`` — not the built-in —
-  produced it (a run counter is bumped on every dispatch).
+  override, and builds a graph with two independent ``Abs`` nodes. It runs the
+  graph in two sessions, one with the default planner and one with a custom
+  planner, and checks that the registered kernel runs in the requested orders
+  and that both sessions compute ``|x|``.
 
 Registration order does not matter
 -----------------------------------
@@ -61,6 +61,30 @@ across runs, even when the input shape changes. Register replacements before
 resolution: replacing a registration never invalidates an existing kernel.
 The original model must outlive the session. Independent sessions must not
 share mutable kernel state; concurrent runs on one session are not supported.
+
+Select a planner per session
+----------------------------
+
+Set ``RuntimeSessionOptions::execution_planner`` when constructing a session
+from a model, graph, or function. The callback sees the root nodes in serialized
+order and returns a permutation of their indices. The runtime validates
+producer/consumer dependencies, including values captured by graph attributes,
+and builds the actions and value directory. Existing explicit release and
+in-place annotations must remain valid in the selected order; unannotated
+releases are derived from the new last uses. Custom kernels that depend on
+execution order beyond the model's declared dependencies must preserve that
+order in the planner.
+
+The callback runs at construction and is not retained. The plan is owned by the
+session; ``RuntimeContext::GetExecutionPlan`` caches only default plans.
+Control-flow bodies and called functions always use their own default plans,
+even when the caller uses a custom planner. A function supplied directly to
+``RuntimeSession`` can opt in as a root. For a prebuilt plan, select the planner
+when constructing the plan rather than when binding it to a session.
+
+Kernel registration never selects a planner. The planner changes only the
+static node order: the existing executor runs nodes sequentially. This API
+does not schedule concurrent kernels or manage CUDA streams.
 
 Step 1 -- Install the onnx_light C++ library
 ---------------------------------------------
@@ -94,14 +118,13 @@ Step 3 -- Run the example
 
     ./build-register-custom-kernel/register_custom_kernel
 
-It prints the registered kernel name, the computed output and a ``PASS`` line
-confirming the custom kernel ran:
+It prints the registered kernel name and confirms that both orders produced
+the expected output:
 
 .. code-block:: text
 
     Registered custom kernel class 'example:CPU:ai.onnx:Abs' for op_type 'Abs' (default domain, CPU device).
-    y = [1, 2, 3.5, 0]
-    PASS: the custom 'example:CPU:ai.onnx:Abs' kernel ran and produced the expected output.
+    PASS: default order y, z and custom order z, y produced the same results.
 
 One-shot script
 ---------------

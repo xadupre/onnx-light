@@ -38,9 +38,8 @@
  * :cpp:func:`RegisterModelFunctions` followed by their own
  * :cpp:class:`RuntimeSession`), :cpp:class:`SubgraphSession`, the model-local
  * function call helper, and the ``If`` / ``Loop`` / ``Scan`` control-flow
- * kernels — constructs one of these sessions (over the graph's or
- * function's cached :cpp:class:`ExecutionPlan`) and calls :cpp:func:`Run` a
- * single time.
+ * kernels — uses one of these sessions over the graph's or function's
+ * :cpp:class:`ExecutionPlan`.
  */
 
 namespace ONNX_LIGHT_NAMESPACE::core {
@@ -95,6 +94,10 @@ struct RuntimeSessionOptions {
   std::unordered_set<std::string> immutable_inputs = {};
   /// Transfers initializer payloads to preparations. The supplied model must not be reused.
   bool consume_initializers = false;
+  /// Selects the node order for the root graph or directly supplied function at construction.
+  /// Empty uses serialized order. Control-flow bodies and called functions use the default
+  /// order in their own sessions. Custom plans are owned by the session, not the context cache.
+  ExecutionPlanner execution_planner = {};
 };
 
 /** Reports the one-time kernel tuning work performed by a runtime session. */
@@ -182,6 +185,7 @@ public:
   explicit RuntimeSession(const ModelProto &model, int verbose = 0);
   RuntimeSession(const ModelProto &model, RuntimeSessionOptions options);
   RuntimeSession(ModelProto &model, RuntimeSessionOptions options);
+  RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options);
 
   /**
    * Builds a session over ``plan``. Kernel resolution is deferred to the first
@@ -482,6 +486,8 @@ protected:
 
 private:
   RuntimeSession(const ModelProto &model, RuntimeSessionOptions options, GraphProto *consumable);
+  RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options,
+                 const OpsetImports *inherited_opset_imports, const FunctionMap *model_functions);
   /// A node's kernel instance built once during
   /// :cpp:func:`InitializeKernels`, together with the normalised ``domain``
   /// and ``op_type`` fused into a single ``"<domain>:<op_type>"`` key (the

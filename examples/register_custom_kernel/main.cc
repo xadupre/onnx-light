@@ -25,10 +25,8 @@
  *     :cpp:func:`onnx_light::core::runtime::RegisterKernelFn` for the CPU
  *     device and the default ONNX domain, overriding the built-in ``Abs``.
  *  3. ``main`` — registers the built-in kernels first, then the override,
- *     builds a one-node ``Abs`` graph, runs it through a
- *     :cpp:class:`onnx_light::core::runtime::RuntimeSession` and checks both
- *     that the output equals ``|x|`` and that ``ExampleAbsKernel`` — not the
- *     built-in — produced it (a run counter is bumped on every dispatch).
+ *     builds a graph with two independent ``Abs`` nodes and runs it with
+ *     both the default planner and an opt-in planner that reverses them.
  *
  * See CMakeLists.txt for build instructions.
  */
@@ -48,6 +46,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -56,13 +55,11 @@ namespace rt = ONNX_LIGHT_NAMESPACE::core::runtime;
 namespace sym = ONNX_LIGHT_NAMESPACE::core::symbolic;
 using ONNX_LIGHT_NAMESPACE::GraphProto;
 using ONNX_LIGHT_NAMESPACE::NodeProto;
-using ONNX_LIGHT_NAMESPACE::ValueInfoProto;
 
 namespace example {
 
-// Counts how many times ExampleAbsKernel::Run was invoked, so the example can
-// prove the custom kernel — and not the built-in one — executed the node.
-int g_example_abs_run_count = 0;
+// Records the order in which the registered kernel executes.
+std::vector<std::string> abs_run_order;
 
 /// A brand-new kernel *class* for the existing ONNX ``Abs`` operator.
 ///
@@ -93,7 +90,7 @@ public:
     for (int64_t i = 0; i < n; ++i) {
       out[static_cast<size_t>(i)] = std::fabs(src[static_cast<size_t>(i)]);
     }
-    ++g_example_abs_run_count;
+    abs_run_order.push_back(node.output(0));
     rt::SetOutput(node, 0, rt::Tensor::FromFloat(node.output(0), x.shape, out, ctx.allocator()),
                   ctx);
   }
@@ -113,22 +110,18 @@ void RegisterExampleAbsKernel() {
       });
 }
 
-// Builds a single-node graph ``y = Abs(x)`` with FLOAT input ``x`` and output
-// ``y``.
+// Builds a graph with two independent Abs nodes sharing a FLOAT input.
 GraphProto MakeAbsGraph() {
   GraphProto graph;
   graph.set_name("abs_graph");
-  ValueInfoProto vi_x;
-  vi_x.set_name("x");
-  ValueInfoProto vi_y;
-  vi_y.set_name("y");
-  graph.ref_input().push_back(vi_x);
-  graph.ref_output().push_back(vi_y);
-  NodeProto node;
-  node.set_op_type("Abs");
-  node.add_input("x");
-  node.add_output("y");
-  graph.ref_node().push_back(node);
+  graph.add_input()->set_name("x");
+  for (const char *name : {"y", "z"}) {
+    graph.add_output()->set_name(name);
+    auto *node = graph.add_node();
+    node->set_op_type("Abs");
+    node->add_input("x");
+    node->add_output(name);
+  }
   return graph;
 }
 
@@ -158,46 +151,46 @@ int main() {
   std::cout << "Registered custom kernel class '" << ExampleAbsKernel::name
             << "' for op_type 'Abs' (default domain, CPU device).\n";
 
-  // 2) Build a tiny model ``y = Abs(x)`` and run it through a RuntimeSession.
+  // 2) Select the planner explicitly. Registering the kernel does not select it.
   const GraphProto graph = example::MakeAbsGraph();
+  rt::RuntimeSession default_session(graph, rt::RuntimeSessionOptions{});
+  rt::RuntimeSessionOptions options;
+  options.execution_planner = [](std::span<const NodeProto *const> nodes) {
+    std::vector<size_t> order;
+    for (size_t i = nodes.size(); i > 0; --i)
+      order.push_back(i - 1);
+    return order; // Both nodes are independent in this graph.
+  };
+  rt::RuntimeSession custom_session(graph, options);
 
   rt::RuntimeContext ctx(rt::KernelContext(rt::DefaultOpset(18)));
   ctx.Set("x", rt::Tensor::FromFloat("x", {4}, {-1.0f, 2.0f, -3.5f, 0.0f}));
 
-  const rt::ExecutionPlan &plan = ctx.GetExecutionPlan(graph);
-  rt::RuntimeSession session(plan);
-  session.Run(ctx);
-
-  // 3) Verify the output equals |x|.
-  const rt::Tensor &y = ctx.Get("y");
+  // 3) Verify the registered kernel ran in each requested order and both
+  //    sessions produced the same expected results.
   const std::vector<float> expected = {1.0f, 2.0f, 3.5f, 0.0f};
-  if (y.element_count() != static_cast<int64_t>(expected.size())) {
-    std::cerr << "ERROR: unexpected output element count " << y.element_count() << ".\n";
-    return 1;
-  }
-  const float *py = y.AsFloat();
-  for (size_t i = 0; i < expected.size(); ++i) {
-    if (std::fabs(py[i] - expected[i]) > 1e-6f) {
-      std::cerr << "ERROR: output[" << i << "] = " << py[i] << ", expected " << expected[i]
-                << ".\n";
-      return 1;
+  const auto verify = [&](rt::RuntimeSession &session, const std::vector<std::string> &order) {
+    example::abs_run_order.clear();
+    session.Run(ctx);
+    if (example::abs_run_order != order)
+      return false;
+    for (const auto &name : order) {
+      const rt::Tensor &output = ctx.Get(name);
+      if (output.element_count() != static_cast<int64_t>(expected.size()))
+        return false;
+      for (size_t i = 0; i < expected.size(); ++i) {
+        if (output.AsFloat()[i] != expected[i])
+          return false;
+      }
+      ctx.Remove(name);
     }
-  }
-
-  // 4) Verify the custom kernel — not the built-in — actually ran.
-  if (example::g_example_abs_run_count != 1) {
-    std::cerr << "ERROR: expected ExampleAbsKernel to run exactly once, but it ran "
-              << example::g_example_abs_run_count << " time(s). The built-in Abs kernel was "
-              << "probably dispatched instead of the override.\n";
+    return true;
+  };
+  if (!verify(default_session, {"y", "z"}) || !verify(custom_session, {"z", "y"})) {
+    std::cerr << "ERROR: unexpected execution order or output values.\n";
     return 1;
   }
 
-  std::cout << "y = [";
-  for (size_t i = 0; i < expected.size(); ++i) {
-    std::cout << (i ? ", " : "") << py[i];
-  }
-  std::cout << "]\n";
-  std::cout << "PASS: the custom '" << ExampleAbsKernel::name
-            << "' kernel ran and produced the expected output.\n";
+  std::cout << "PASS: default order y, z and custom order z, y produced the same results.\n";
   return 0;
 }

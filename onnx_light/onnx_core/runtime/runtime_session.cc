@@ -148,7 +148,7 @@ RuntimeSession::RuntimeSession(ModelProto &model, RuntimeSessionOptions options)
 
 RuntimeSession::RuntimeSession(const ModelProto &model, RuntimeSessionOptions options,
                                GraphProto *consumable)
-    : default_plan_(model), plan_(default_plan_),
+    : default_plan_(model, options.execution_planner), plan_(default_plan_),
       value_store_(SessionValueStore(std::move(options.value_store))),
       check_shapes_(options.check_shapes),
       allow_external_output_allocators_(options.allow_external_output_allocators),
@@ -178,13 +178,37 @@ RuntimeSession::RuntimeSession(const GraphProto &graph, const OpsetImports *inhe
                                int verbose, std::shared_ptr<ValueStore> value_store,
                                std::unordered_set<std::string> immutable_inputs,
                                const FunctionMap *model_functions)
-    : default_plan_(graph), plan_(default_plan_), inherited_opset_imports_(inherited_opset_imports),
+    : RuntimeSession(graph,
+                     RuntimeSessionOptions{.verbose = verbose,
+                                           .value_store = std::move(value_store),
+                                           .immutable_inputs = std::move(immutable_inputs)},
+                     inherited_opset_imports, model_functions) {}
+
+RuntimeSession::RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options)
+    : RuntimeSession(graph, std::move(options), nullptr, nullptr) {}
+
+RuntimeSession::RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options,
+                               const OpsetImports *inherited_opset_imports,
+                               const FunctionMap *model_functions)
+    : default_plan_(graph, options.execution_planner), plan_(default_plan_),
+      inherited_opset_imports_(inherited_opset_imports),
       inherited_model_functions_(model_functions),
-      value_store_(SessionValueStore(std::move(value_store))),
-      cpu_execution_(DefaultCpuExecutionPolicy(parameters_)), verbose_(verbose) {
+      value_store_(SessionValueStore(std::move(options.value_store))),
+      inherited_immutable_inputs_(std::move(options.immutable_inputs)),
+      check_shapes_(options.check_shapes),
+      allow_external_output_allocators_(options.allow_external_output_allocators),
+      parameters_(std::move(options.parameters)),
+      cpu_execution_(options.cpu_execution.has_value() ? *options.cpu_execution
+                                                       : DefaultCpuExecutionPolicy(parameters_)),
+      cpu_execution_explicit_(options.cpu_execution.has_value()),
+      cpu_execution_counters_(options.cpu_execution_counters),
+      parallel_region_collector_(std::move(options.parallel_region_collector)),
+      verbose_(options.verbose) {
+  EXT_ENFORCE_INVALID(
+      !options.consume_initializers,
+      "RuntimeSession: initializer consumption requires an exclusive mutable model.");
   SetDeclaredShapes(graph);
   SetInitializers(graph);
-  inherited_immutable_inputs_ = std::move(immutable_inputs);
 }
 
 RuntimeSession::RuntimeSession(const ExecutionPlan &plan, int verbose)
@@ -204,7 +228,10 @@ RuntimeSession::RuntimeSession(const ExecutionPlan &plan, RuntimeSessionOptions 
       cpu_execution_explicit_(options.cpu_execution.has_value()),
       cpu_execution_counters_(options.cpu_execution_counters),
       parallel_region_collector_(std::move(options.parallel_region_collector)),
-      verbose_(options.verbose) {}
+      verbose_(options.verbose) {
+  EXT_ENFORCE_INVALID(!options.execution_planner,
+                      "RuntimeSession: cannot select a planner for an existing execution plan.");
+}
 
 RuntimeSession::RuntimeSession(const FunctionProto &function, RuntimeSessionOptions options)
     : RuntimeSession(function, nullptr, std::move(options)) {}
@@ -212,7 +239,7 @@ RuntimeSession::RuntimeSession(const FunctionProto &function, RuntimeSessionOpti
 RuntimeSession::RuntimeSession(const FunctionProto &function,
                                const OpsetImports *inherited_opset_imports,
                                RuntimeSessionOptions options, const FunctionMap *model_functions)
-    : default_plan_(function), plan_(default_plan_),
+    : default_plan_(function, options.execution_planner), plan_(default_plan_),
       inherited_opset_imports_(inherited_opset_imports),
       inherited_model_functions_(model_functions),
       value_store_(SessionValueStore(std::move(options.value_store))),

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_core/runtime/generation.h"
-#include "onnx_core/runtime/kernels/float16_promote.h"
+#include "onnx_core/runtime/kernels/cast_helper.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
 #include "onnx_core/runtime/persistent_value_state.h"
@@ -196,15 +196,15 @@ void AppendColumn(std::vector<int64_t> &matrix, const std::vector<int64_t> &colu
   matrix.swap(next);
 }
 
-int64_t Sample(const Tensor &logits, int64_t offset, int64_t vocabulary,
-               const GenerationOptions &options, std::mt19937_64 &random) {
+template <typename ReadLogit>
+int64_t SampleRow(int64_t vocabulary, const GenerationOptions &options, std::mt19937_64 &random,
+                  ReadLogit read_logit) {
   const double temperature = options.temperature;
   int64_t best = 0;
   double maximum = -std::numeric_limits<double>::infinity();
   if (temperature == 0.) {
     for (int64_t token = 0; token < vocabulary; ++token) {
-      const double value = logits.data_type == DataType::DOUBLE ? logits.AsDouble()[offset + token]
-                                                                : logits.AsFloat()[offset + token];
+      const double value = read_logit(token);
       EXT_ENFORCE_INVALID(!std::isnan(value) && value != std::numeric_limits<double>::infinity(),
                           "Generate: logits must not contain NaN or positive infinity.");
       if (value > maximum) {
@@ -218,8 +218,7 @@ int64_t Sample(const Tensor &logits, int64_t offset, int64_t vocabulary,
 
   std::vector<double> weights(static_cast<size_t>(vocabulary));
   for (int64_t token = 0; token < vocabulary; ++token) {
-    const double value = logits.data_type == DataType::DOUBLE ? logits.AsDouble()[offset + token]
-                                                              : logits.AsFloat()[offset + token];
+    const double value = read_logit(token);
     EXT_ENFORCE_INVALID(!std::isnan(value) && value != std::numeric_limits<double>::infinity(),
                         "Generate: logits must not contain NaN or positive infinity.");
     weights[token] = value;
@@ -259,6 +258,30 @@ int64_t Sample(const Tensor &logits, int64_t offset, int64_t vocabulary,
   }
   std::discrete_distribution<int64_t> distribution(weights.begin(), weights.end());
   return distribution(random);
+}
+
+int64_t Sample(const Tensor &logits, int64_t offset, int64_t vocabulary,
+               const GenerationOptions &options, std::mt19937_64 &random) {
+  if (logits.data_type == DataType::DOUBLE) {
+    const double *row = logits.AsDouble() + offset;
+    return SampleRow(vocabulary, options, random, [row](int64_t token) { return row[token]; });
+  }
+  if (logits.data_type == DataType::FLOAT) {
+    const float *row = logits.AsFloat() + offset;
+    return SampleRow(vocabulary, options, random, [row](int64_t token) { return row[token]; });
+  }
+  const uint8_t *row = logits.bytes() + static_cast<size_t>(offset) * sizeof(uint16_t);
+  const auto bits_at = [row](int64_t token) {
+    uint16_t bits;
+    std::memcpy(&bits, row + static_cast<size_t>(token) * sizeof(bits), sizeof(bits));
+    return bits;
+  };
+  if (logits.data_type == DataType::FLOAT16) {
+    return SampleRow(vocabulary, options, random,
+                     [&](int64_t token) { return Float16BitsToFloat(bits_at(token)); });
+  }
+  return SampleRow(vocabulary, options, random,
+                   [&](int64_t token) { return Bfloat16BitsToFloat(bits_at(token)); });
 }
 
 void RunGraph(const ModelProto &model, RuntimeContext &invocation, RuntimeValueMap &values,
@@ -1705,9 +1728,7 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
         (logits.shape.size() == 2 || logits.shape.size() == 3) && logits.shape[0] == batch &&
             logits.shape.back() > 0 && (logits.shape.size() == 2 || logits.shape[1] > 0),
         "Generate: logits must have shape [batch, vocabulary] or [batch, sequence, vocabulary].");
-    EXT_ENFORCE_INVALID(logits.data_type == DataType::FLOAT ||
-                            logits.data_type == DataType::DOUBLE ||
-                            IsHalfPrecision(logits.data_type),
+    EXT_ENFORCE_INVALID(GenerationFloat(logits.data_type),
                         "Generate: logits must have a floating-point type.");
     ValidateStorage(logits);
     const int64_t vocabulary = logits.shape.back();
@@ -1719,13 +1740,6 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
     if (options.on_step && remaining_logit_bytes > 0) {
       row_bytes = PackedByteSize(logits.data_type, vocabulary);
       capture_logits = row_bytes <= remaining_logit_bytes / static_cast<size_t>(batch);
-    }
-    std::optional<Tensor> original_logits;
-    if (capture_logits && IsHalfPrecision(logits.data_type)) {
-      original_logits.emplace(std::move(logits));
-      logits = PromoteToFloat32(*original_logits);
-    } else if (IsHalfPrecision(logits.data_type)) {
-      logits = PromoteToFloat32(logits);
     }
     EXT_ENFORCE_INVALID(!options.pad_token_id || *options.pad_token_id < vocabulary,
                         "Generate: pad_token_id is outside the vocabulary.");
@@ -1762,17 +1776,16 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
       observation.completed_at = std::chrono::steady_clock::now();
       observation.token_ids = next;
       if (capture_logits) {
-        const Tensor &raw = original_logits ? *original_logits : logits;
         const size_t snapshot_bytes = row_bytes * static_cast<size_t>(batch);
         Tensor snapshot;
         snapshot.name = options.logits_name;
-        snapshot.data_type = raw.data_type;
+        snapshot.data_type = logits.data_type;
         snapshot.shape = {batch, vocabulary};
         snapshot.data.resize(snapshot_bytes);
-        const size_t stride_bytes = raw.size_bytes() / static_cast<size_t>(batch);
+        const size_t stride_bytes = logits.size_bytes() / static_cast<size_t>(batch);
         for (size_t row = 0; row < static_cast<size_t>(batch); ++row)
           std::memcpy(snapshot.mutable_bytes() + row * row_bytes,
-                      raw.bytes() + (row + 1) * stride_bytes - row_bytes, row_bytes);
+                      logits.bytes() + (row + 1) * stride_bytes - row_bytes, row_bytes);
         observation.raw_logits.emplace(std::move(snapshot));
         remaining_logit_bytes -= snapshot_bytes;
       }

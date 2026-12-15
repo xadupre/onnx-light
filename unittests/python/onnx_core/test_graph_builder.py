@@ -28,7 +28,6 @@ GraphBuilder = import_or_skip("onnx_light.onnx_core.graph_builder", "GraphBuilde
 ProtoKind = import_or_skip("onnx_light.onnx_core.graph_builder", "ProtoKind")
 OperatorRegistry = import_or_skip("onnx_light.onnx_core.graph_builder", "OperatorRegistry")
 ShapesContext = import_or_skip("onnx_light.onnx_core.shape_inference", "ShapesContext")
-Device = import_or_skip("onnx_light.onnx_core.shape_inference", "Device")
 
 FLOAT = onnxl.TensorProto.FLOAT
 
@@ -47,12 +46,11 @@ class TestGraphBuilder(ExtTestCase):
             builder.set_device("missing", 0)
         with self.assertRaisesRegex(ValueError, "invalid device"):
             builder.set_device("x", 8192)
+        builder.set_device("x", 2)
         for device in ("GPU0", "0", "CPU"):
             with self.subTest(device=device), self.assertRaises(TypeError):
                 builder.set_device("x", device)
-        self.assertFalse(builder.has_device("x"))
-
-        builder.set_device("x", 2)
+        self.assertEqual(builder.get_device("x"), 2)
         self.assertEqual(builder.get_device("y"), 2)
         builder.set_device("z", -1)
         self.assertFalse(builder.has_device("sum"))
@@ -70,13 +68,14 @@ class TestGraphBuilder(ExtTestCase):
         builder = GraphBuilder("g", opsets=18)
         builder.inp("x", FLOAT, [2])
         builder.inp("p", onnxl.TensorProto.INT64, [1])
-        builder.set_device_annotation("x", Device.kGPU0)
-        builder.set_device_annotation("p", Device.kCPU)
+        builder.set_device_annotation("x", 0)
+        builder.set_device_annotation("p", -1)
         builder.op.Shape("x", outputs="shape")
         builder.op.Add("shape", "p", outputs="sum")
         builder.op.Identity("sum", outputs="identity")
-        self.assertIs(builder.get_device_annotation("x"), Device.kGPU0)
-        self.assertIs(builder.get_device_annotation("p"), Device.kCPU)
+        self.assertEqual(builder.get_device_annotation("x"), 0)
+        self.assertEqual(builder.get_device_annotation("p"), -1)
+        self.assertIs(type(builder.get_device_annotation("p")), int)
         self.assertFalse(builder.has_device("x"))
         for name in ("shape", "sum", "identity"):
             self.assertEqual(builder.get_device(name), -1)
@@ -84,12 +83,12 @@ class TestGraphBuilder(ExtTestCase):
             with self.assertRaises(KeyError):
                 builder.get_device_annotation(name)
 
-        for device in (Device(2), Device.kGPU8191):
+        for device in (2, 8191):
             builder.set_device_annotation("sum", device)
             self.assertTrue(builder.has_device_annotation("sum"))
-            self.assertIs(builder.get_device_annotation("sum"), device)
+            self.assertEqual(builder.get_device_annotation("sum"), device)
             self.assertEqual(builder.get_device("sum"), -1)
-        builder.set_device_annotation("sum", Device.kUndefined)
+        builder.set_device_annotation("sum", -2)
         self.assertFalse(builder.has_device_annotation("sum"))
         with self.assertRaises(KeyError):
             builder.get_device_annotation("sum")
@@ -98,18 +97,18 @@ class TestGraphBuilder(ExtTestCase):
         child = builder.make_subgraph("scope")
         child.make_node("Identity", ["x"], ["captured"])
         self.assertFalse(child.has_device_annotation("x"))
-        child.set_device_annotation("x", Device.kCPU)
-        self.assertIs(child.get_device_annotation("x"), Device.kCPU)
-        self.assertIs(builder.get_device_annotation("x"), Device.kGPU0)
+        child.set_device_annotation("x", -1)
+        self.assertEqual(child.get_device_annotation("x"), -1)
+        self.assertEqual(builder.get_device_annotation("x"), 0)
         self.assertFalse(child.has_device_annotation("captured"))
         with self.assertRaisesRegex(ValueError, "unknown value"):
-            builder.set_device_annotation("missing", Device.kGPU0)
-        for invalid in ("GPU0", "0", "CPU", 0):
-            with self.subTest(device=invalid), self.assertRaises(TypeError):
-                builder.set_device_annotation("x", invalid)
-        with self.assertRaises(ValueError):
-            Device(8192)
-        self.assertIs(builder.get_device_annotation("x"), Device.kGPU0)
+            builder.set_device_annotation("missing", 0)
+        with self.assertRaisesRegex(ValueError, "invalid device"):
+            builder.set_device_annotation("x", 8192)
+        for device in ("GPU0", "0", "CPU"):
+            with self.subTest(device=device), self.assertRaises(TypeError):
+                builder.set_device_annotation("x", device)
+        self.assertEqual(builder.get_device_annotation("x"), 0)
 
     def test_converter_device_annotations_do_not_constrain_rewrites(self):
         optimization = import_or_skip("onnx_light.onnx_core.graph_builder", "OptimizationMode")
@@ -120,18 +119,18 @@ class TestGraphBuilder(ExtTestCase):
         builder.op.Neg("alias", outputs="y")
         builder.out("y")
         canonical = builder.to_onnx().SerializeToString()
-        builder.set_device_annotation("x", Device.kGPU0)
-        builder.set_device_annotation("alias", Device.kCPU)
+        builder.set_device_annotation("x", 0)
+        builder.set_device_annotation("alias", -1)
         self.assertEqual(builder.get_device("alias"), 0)
         self.assertEqual(builder.to_onnx().SerializeToString(), canonical)
 
         optimized = builder.to_onnx(optimize=optimization.kOptimize, canonicalize=True)
         self.assertEqual([node.op_type for node in optimized.graph.node], ["Neg"])
         self.assertEqual(list(optimized.graph.node[0].input), ["x"])
-        self.assertIs(builder.get_device_annotation("alias"), Device.kCPU)
+        self.assertEqual(builder.get_device_annotation("alias"), -1)
         self.assertEqual(builder.remove_identity_nodes(), 1)
         self.assertFalse(builder.has_device_annotation("alias"))
-        self.assertIs(builder.get_device_annotation("x"), Device.kGPU0)
+        self.assertEqual(builder.get_device_annotation("x"), 0)
 
     def test_shape_and_size_have_host_placement(self):
         builder = GraphBuilder("g", opsets={"": 18, "custom": 1})

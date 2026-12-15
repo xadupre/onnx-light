@@ -782,8 +782,8 @@ TEST(CHECKER, TensorSegmentTypedData) {
     const int count = dtype == TensorProto::COMPLEX64 || dtype == TensorProto::COMPLEX128 ? 34
                       : dtype == TensorProto::INT4 || dtype == TensorProto::UINT4 ||
                               dtype == TensorProto::FLOAT4E2M1
-                          ? 3
-                      : dtype == TensorProto::INT2 || dtype == TensorProto::UINT2 ? 2
+                          ? 9
+                      : dtype == TensorProto::INT2 || dtype == TensorProto::UINT2 ? 5
                                                                                   : 17;
     auto resize_data = [&](int size) {
       switch (dtype) {

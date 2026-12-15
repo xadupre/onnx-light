@@ -20,6 +20,9 @@
 
 namespace ONNX_LIGHT_NAMESPACE {
 
+class ModelProto;
+struct SerializeOptions;
+
 constexpr int64_t kSmallTensorDataThresholdBytes = 8 * static_cast<int64_t>(sizeof(int64_t));
 
 /** Splits serialized bytes between the protobuf payload and separate tensor data. */
@@ -611,6 +614,10 @@ protected:
  *  Also supports parallel offset-based writes via an internal thread pool
  *  after the file has been pre-allocated with pre_allocate(). */
 class ONNX_LIGHT_PROTO_API FileWriteStream : public BinaryWriteStream {
+  friend class TwoFilesWriteStream;
+
+  FileWriteStream(const std::string &file_path, std::shared_ptr<int> file, bool truncate);
+
 public:
   /** Opens the file at *file_path* for writing (creates or truncates). */
   explicit FileWriteStream(const std::string &file_path);
@@ -764,9 +771,19 @@ protected:
  *  Supports parallel offset-based writes to the weights file via
  *  StartWriteThreadPool(). */
 class ONNX_LIGHT_PROTO_API TwoFilesWriteStream : public FileWriteStream {
+  enum class WeightsMode { kTruncate, kOverwrite };
+
+  TwoFilesWriteStream(const std::string &file_path, const std::string &weights_file,
+                      WeightsMode mode);
+
 public:
   /** Opens *file_path* for protobuf data and *weights_file* for weight data. */
   explicit TwoFilesWriteStream(const std::string &file_path, const std::string &weights_file);
+  /** Serializes a model and its external weights, reusing the verified weights file in place
+   *  when its entire contents can be overwritten. Returns false if the size limit is exceeded.
+   *  As with the stream constructor, the output files are not transactional. */
+  static bool SerializeModel(ModelProto &model, const std::string &file_path,
+                             const std::string &weights_file, SerializeOptions &options);
   /** Returns the path of the separate weights file. */
   inline const std::string &weights_file_path() const { return weights_stream_.file_path(); }
   /** Selects the active external weights location for subsequent tensor raw-data writes. */
@@ -785,7 +802,7 @@ public:
   /** Returns the number of bytes written so far for one weights location. */
   virtual int64_t weights_size_for_location(const std::string &location) const override;
 
-  /** Pre-allocates the weights file to *total_bytes* by writing a zero at the last position.
+  /** Sets the planned length of the weights file, growing it if needed outside full overwrites.
    *  Must be called before StartWriteThreadPool. */
   void pre_allocate_weights(int64_t total_bytes);
 
@@ -852,6 +869,8 @@ protected:
   // Parallel-write state
   /** Set to true once StartWriteThreadPool() has been called. */
   bool parallel_write_ = false;
+  /** Set for complete overwrites of a single default weights file. */
+  bool overwrite_weights_ = false;
   /** Tracks the sequential write position for offset validation during parallel writes. */
   int64_t virtual_write_pos_ = 0;
   /** Per-location virtual write positions for parallel writes to extra weights files.

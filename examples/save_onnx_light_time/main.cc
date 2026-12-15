@@ -187,8 +187,9 @@ int main(int argc, char *argv[]) {
       opts.num_threads = num_threads;
       const auto begin = std::chrono::steady_clock::now();
       if (use_external_data) {
-        ONNX_LIGHT_NAMESPACE::utils::TwoFilesWriteStream stream(out_onnx, out_data);
-        ONNX_LIGHT_NAMESPACE::SerializeModelProtoToStream(model, stream, opts);
+        EXT_ENFORCE(ONNX_LIGHT_NAMESPACE::utils::TwoFilesWriteStream::SerializeModel(
+                        model, out_onnx, out_data, opts),
+                    "External-data serialization exceeded the size limit.");
       } else {
         ONNX_LIGHT_NAMESPACE::utils::FileWriteStream stream(out_onnx);
         ONNX_LIGHT_NAMESPACE::SerializeModelProtoToStream(model, stream, opts);

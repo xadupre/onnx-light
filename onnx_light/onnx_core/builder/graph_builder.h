@@ -863,6 +863,15 @@ public:
   /// Overrides placement for a named value. kUndefined removes the override.
   void SetDevice(const std::string &name, Device device);
 
+  /// Returns whether the current scope has an explicit converter annotation.
+  bool HasDeviceAnnotation(const std::string &name) const {
+    return device_annotations_.contains(name);
+  }
+  /// Returns the local converter annotation, or kUndefined if absent.
+  Device GetDeviceAnnotation(const std::string &name) const;
+  /// Stores metadata without affecting placement or rewrites. kUndefined removes it.
+  void SetDeviceAnnotation(const std::string &name, Device device);
+
   // ── Finalization ─────────────────────────────────────────────────────
 
   /// Returns the finalized :cpp:class:`GraphProto`.
@@ -1201,6 +1210,7 @@ private:
   Device device_ = Device::kUndefined;
   std::unordered_map<std::string, Device> declared_devices_;
   std::unordered_map<std::string, Device> inferred_devices_;
+  std::unordered_map<std::string, Device> device_annotations_;
   std::uint64_t auto_counter_ = 0;
   std::uint64_t node_name_counter_ = 0;
   bool ancestor_refresh_suppressed_ = false;

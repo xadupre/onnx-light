@@ -654,6 +654,7 @@ GraphBuilder &GraphBuilder::operator=(GraphBuilder &&other) {
   device_ = other.device_;
   declared_devices_ = std::move(other.declared_devices_);
   inferred_devices_ = std::move(other.inferred_devices_);
+  device_annotations_ = std::move(other.device_annotations_);
   auto_counter_ = other.auto_counter_;
   node_name_counter_ = other.node_name_counter_;
   for (const auto &child : local_functions_) {
@@ -1038,11 +1039,30 @@ void GraphBuilder::SetDevice(const std::string &name, Device device) {
   InvalidateRewritings();
 }
 
+Device GraphBuilder::GetDeviceAnnotation(const std::string &name) const {
+  const auto found = device_annotations_.find(name);
+  return found == device_annotations_.end() ? Device::kUndefined : found->second;
+}
+
+void GraphBuilder::SetDeviceAnnotation(const std::string &name, Device device) {
+  if (name.empty() || !HasName(name))
+    throw BuilderError("SetDeviceAnnotation: unknown value '" + name + "'.");
+  if (device != Device::kUndefined && device != Device::kCPU && !core::symbolic::IsGPU(device))
+    throw BuilderError("SetDeviceAnnotation: invalid device index.");
+  if (device == Device::kUndefined)
+    device_annotations_.erase(name);
+  else
+    device_annotations_.insert_or_assign(name, device);
+}
+
 void GraphBuilder::InferNodeDevices(const NodeProto &node,
                                     std::unordered_set<std::string> *changed) {
   Device device = Device::kUndefined;
-  // A control-flow input (for example an If condition) does not place its outputs.
-  if (!NodeCarriesSubgraph(node)) {
+  if ((node.op_type() == "Shape" || node.op_type() == "Size") &&
+      NormaliseDispatchDomain(node) == kDefaultOnnxDomain) {
+    device = Device::kCPU;
+  } else if (!NodeCarriesSubgraph(node)) {
+    // A control-flow input (for example an If condition) does not place its outputs.
     for (const auto &input : node.input()) {
       if (input.empty())
         continue;
@@ -1512,6 +1532,7 @@ void GraphBuilder::RefreshAfterRewriting(const std::vector<std::size_t> &old_ind
     if (!available.contains(name) && !output_names.contains(name)) {
       declared_devices_.erase(name);
       inferred_devices_.erase(name);
+      device_annotations_.erase(name);
     } else if (!output_names.contains(name)) {
       // A folded result keeps its placement when it becomes an initializer.
       if (auto placement = inferred_devices_.extract(name); !placement.empty())
@@ -3194,6 +3215,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
       for (const auto &name : nodes_[i].output()) {
         declared_devices_.erase(name.value());
         inferred_devices_.erase(name.value());
+        device_annotations_.erase(name.value());
       }
       ++local_removed;
       if (removed_nodes != nullptr)
@@ -3216,6 +3238,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
   for (auto it = initializers_.begin(); it != initializers_.end();) {
     if (used.find(it->name().value()) == used.end()) {
       declared_devices_.erase(it->name().value());
+      device_annotations_.erase(it->name().value());
       it = initializers_.erase(it);
     } else {
       ++it;
@@ -3224,6 +3247,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
   for (auto it = extended_initializers_.begin(); it != extended_initializers_.end();) {
     if (used.count(it->name().value()) == 0) {
       declared_devices_.erase(it->name().value());
+      device_annotations_.erase(it->name().value());
       it = extended_initializers_.erase(it);
     } else {
       ++it;
@@ -4585,8 +4609,10 @@ void GraphBuilder::RewriteInitializerReferences(
   if (rename.empty()) {
     return;
   }
-  for (const auto &entry : rename)
+  for (const auto &entry : rename) {
     inferred_devices_.erase(entry.first);
+    device_annotations_.erase(entry.first);
+  }
   for (NodeProto &node : nodes_) {
     for (std::size_t i = 0; i < node.input().size(); ++i) {
       auto it = rename.find(node.input(static_cast<std::size_t>(i)));
@@ -4619,6 +4645,7 @@ void GraphBuilder::RewriteCapturedReferences(
   for (const auto &[source, target] : rename) {
     if (source != target && inherited_names_.erase(source) != 0) {
       inherited_names_.insert(target);
+      device_annotations_.erase(source);
       compute_.Shapes().Remove(source);
       compute_.RemoveValue(source);
     }

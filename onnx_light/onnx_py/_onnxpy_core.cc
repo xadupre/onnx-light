@@ -2504,6 +2504,25 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           nb::arg("name"), nb::arg("device"),
           "Overrides placement for the named value (-1 for CPU, nonnegative for GPU, "
           "-2 to clear the override).")
+      .def("has_device_annotation", &GraphBuilder::HasDeviceAnnotation, nb::arg("name"),
+           "Returns whether the named value has a local converter device annotation.")
+      .def(
+          "get_device_annotation",
+          [](const GraphBuilder &self, const std::string &name) {
+            const auto device = self.GetDeviceAnnotation(name);
+            if (device == Device::kUndefined)
+              throw nb::key_error(name.c_str());
+            return static_cast<int32_t>(device);
+          },
+          nb::arg("name"), "Returns the explicit converter annotation or raises KeyError.")
+      .def(
+          "set_device_annotation",
+          [](GraphBuilder &self, const std::string &name, int32_t device) {
+            self.SetDeviceAnnotation(name, static_cast<Device>(device));
+          },
+          nb::arg("name"), nb::arg("device"),
+          "Stores a local converter device annotation without affecting placement or "
+          "rewrites (-1 for CPU, nonnegative for GPU, -2 to clear the annotation).")
       .def("copy_device_targets_from", &GraphBuilder::CopyDeviceTargetsFrom, nb::arg("source"),
            "Copies target and value devices from an equivalent builder, including nested "
            "scopes and exported functions; rejects incompatible scopes before changing devices.")

@@ -107,12 +107,14 @@ are not serialized into ONNX. Native rewrite copies preserve placements for
 surviving values.
 
 Converters that manage their own propagation can instead use
-``set_device_annotation(name, index)``, ``has_device_annotation(name)``, and
-``get_device_annotation(name)``. These methods use the same integer device
-indices and likewise reject device strings. They read and write only explicit
-annotations in the current builder scope. They neither inherit annotations
-from parent scopes nor read inferred placements.
-Setting ``-2`` clears the annotation; the getter then raises ``KeyError``.
+``set_device_annotation(name, device)``, ``has_device_annotation(name)``, and
+``get_device_annotation(name)``. The setter and getter use the ``Device`` enum
+from ``onnx_light.onnx_core.shape_inference``: ``Device.kCPU`` for CPU and
+``Device.kGPU0`` through ``Device.kGPU8191`` for GPUs. The setter does not
+accept strings or raw integers. These methods read and write only explicit
+annotations in the current builder scope, without inheriting parent annotations
+or reading inferred placements. Setting ``Device.kUndefined`` clears the
+annotation; the getter then raises ``KeyError``.
 Annotations do not affect active placement or native rewrites, and are not
 carried into placement copies or serialized into ONNX.
 

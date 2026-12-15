@@ -1334,13 +1334,18 @@ void AddOnnxPyShapeInference(nb::module_ &m) {
   // -----------------------------------------------------------------------
   // Peak-memory estimation
   // -----------------------------------------------------------------------
-  nb::enum_<Device>(shape_mod, "Device", nb::is_arithmetic(),
-                    "Logical device an operator executes on, passed as the first argument to a "
-                    "peak-memory function. ``kUndefined`` is the \"no information\" default, "
-                    "``kCPU`` is the host CPU and ``kGPU0`` is the first GPU device.")
-      .value("kUndefined", Device::kUndefined, "No device information.")
+  nb::enum_<Device> device_enum(
+      shape_mod, "Device", nb::is_arithmetic(),
+      "Logical device an operator executes on, passed as the first argument to a "
+      "peak-memory function. ``kUndefined`` is the \"no information\" default, "
+      "``kCPU`` is the host CPU and ``kGPU0`` through ``kGPU8191`` are GPU devices.");
+  device_enum.value("kUndefined", Device::kUndefined, "No device information.")
       .value("kCPU", Device::kCPU, "The host CPU.")
       .value("kGPU0", Device::kGPU0, "The first GPU device.");
+  for (int index = 1; index <= core::symbolic::kMaxGPUIndex; ++index) {
+    const auto name = "kGPU" + std::to_string(index);
+    device_enum.value(name.c_str(), core::symbolic::MakeGPUDevice(index));
+  }
 
   nb::class_<onnx_shapes::PeakMemoryEstimate>(
       shape_mod, "PeakMemoryEstimate", "Symbolic worst-case and optional average peak memory.")
@@ -2512,17 +2517,13 @@ void AddOnnxPyBuilder(nb::module_ &m) {
             const auto device = self.GetDeviceAnnotation(name);
             if (device == Device::kUndefined)
               throw nb::key_error(name.c_str());
-            return static_cast<int32_t>(device);
+            return device;
           },
           nb::arg("name"), "Returns the explicit converter annotation or raises KeyError.")
-      .def(
-          "set_device_annotation",
-          [](GraphBuilder &self, const std::string &name, int32_t device) {
-            self.SetDeviceAnnotation(name, static_cast<Device>(device));
-          },
-          nb::arg("name"), nb::arg("device"),
-          "Stores a local converter device annotation without affecting placement or "
-          "rewrites (-1 for CPU, nonnegative for GPU, -2 to clear the annotation).")
+      .def("set_device_annotation", &GraphBuilder::SetDeviceAnnotation, nb::arg("name"),
+           nb::arg("device").noconvert(),
+           "Stores a local converter Device without affecting placement or rewrites. "
+           "Device.kUndefined clears the annotation.")
       .def("copy_device_targets_from", &GraphBuilder::CopyDeviceTargetsFrom, nb::arg("source"),
            "Copies target and value devices from an equivalent builder, including nested "
            "scopes and exported functions; rejects incompatible scopes before changing devices.")

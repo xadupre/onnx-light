@@ -8,6 +8,7 @@
     :maxdepth: 1
     :hidden:
 
+    2026-12_rust_c_api
     2026-12_lean_graph_rewrites
     2026-08_kernel_parallelization
     2026-10_kernel_parallelization_completion
@@ -62,6 +63,10 @@ Discussion
 
     * - Plan
       - Contribution
+    * - :ref:`l-next-steps-rust-c-api`
+      - Builds a safe Rust binding over a versioned C API for CPU inference,
+        then extends it to graph construction, model tools, operators,
+        custom kernels, zero-copy tensors, and GPU execution.
     * - :ref:`l-next-steps-lean-graph-rewrites`
       - Specifies graph semantics in Lean and checks concrete optimizer edits,
         starting with a bit-exact proof for composing transposes.

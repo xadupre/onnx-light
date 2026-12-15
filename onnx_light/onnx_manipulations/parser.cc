@@ -641,15 +641,34 @@ Common::Status OnnxParser::Parse(TensorProto &tensorProto, const TypeProto &tens
   std::string strval;
   if (Matches('{')) {
     if (!Matches('}')) {
+      int packed_shift = 0;
       do {
         switch (static_cast<TensorProto::DataType>(elem_type)) {
         case TensorProto::DataType::INT2:
         case TensorProto::DataType::INT4:
+        case TensorProto::DataType::UINT2:
+        case TensorProto::DataType::UINT4:
+        case TensorProto::DataType::FLOAT4E2M1: {
+          PARSE_TOKEN(intval);
+          const int bits =
+              elem_type == TensorProto::INT2 || elem_type == TensorProto::UINT2 ? 2 : 4;
+          const bool is_signed = elem_type == TensorProto::INT2 || elem_type == TensorProto::INT4;
+          const int32_t mask = (1 << bits) - 1;
+          const int32_t limit = 1 << (bits - is_signed);
+          if (intval < (is_signed ? -limit : 0) || intval >= limit) {
+            return ParseError("Sub-byte tensor literal out of range: ", intval);
+          }
+          auto &data = tensorProto.ref_int32_data();
+          if (packed_shift == 0) {
+            data.push_back(0);
+          }
+          data.back() |= (static_cast<int32_t>(intval) & mask) << packed_shift;
+          packed_shift = (packed_shift + bits) % 8;
+          break;
+        }
         case TensorProto::DataType::INT8:
         case TensorProto::DataType::INT16:
         case TensorProto::DataType::INT32:
-        case TensorProto::DataType::UINT2:
-        case TensorProto::DataType::UINT4:
         case TensorProto::DataType::UINT8:
         case TensorProto::DataType::UINT16:
         case TensorProto::DataType::FLOAT16:
@@ -662,7 +681,6 @@ Common::Status OnnxParser::Parse(TensorProto &tensorProto, const TypeProto &tens
         case TensorProto::DataType::FLOAT6E3M2:
         case TensorProto::DataType::FLOAT8E8M0:
         case TensorProto::DataType::BOOL:
-        case TensorProto::DataType::FLOAT4E2M1:
           PARSE_TOKEN(intval);
           if (intval > std::numeric_limits<int32_t>::max() ||
               intval < std::numeric_limits<int32_t>::min()) {

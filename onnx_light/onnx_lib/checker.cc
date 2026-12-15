@@ -523,14 +523,6 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
                    ") is too small for the declared shape (", expected_count, " values required).");
       }
     };
-    if (((dtype == TensorProto::UINT4 || dtype == TensorProto::INT4 ||
-          dtype == TensorProto::FLOAT4E2M1) &&
-         nelem > std::numeric_limits<int64_t>::max() - 7) ||
-        ((dtype == TensorProto::UINT2 || dtype == TensorProto::INT2) &&
-         nelem > std::numeric_limits<int64_t>::max() - 15)) {
-      fail_check("TensorProto (tensor name: ", tensor.name(),
-                 ") has a shape too large for packed-element rounding.");
-    }
     switch (tensor.data_type()) {
     case TensorProto::FLOAT:
     case TensorProto::COMPLEX64:
@@ -589,32 +581,21 @@ void check_tensor(const TensorProto &tensor, const CheckerContext &ctx) {
     case TensorProto::UINT4:
     case TensorProto::INT4:
     case TensorProto::FLOAT4E2M1:
-      check_field(int32_data);
-      if (nelem > 0) {
-        // Each int32 stores 4 bytes = 8 4-bit elements.
-        const int64_t expected_int32s = (nelem + 7) / 8;
-        if (static_cast<int64_t>(tensor.int32_data().size()) < expected_int32s) {
-          fail_check("TensorProto (tensor name: ", tensor.name(), ") int32_data size (",
-                     tensor.int32_data().size(),
-                     ") is too small for the declared shape and packed type (", expected_int32s,
-                     " int32 values required).");
-        }
-      }
-      break;
     case TensorProto::UINT2:
-    case TensorProto::INT2:
+    case TensorProto::INT2: {
       check_field(int32_data);
-      if (nelem > 0) {
-        // Each int32 stores 4 bytes = 16 2-bit elements.
-        const int64_t expected_int32s = (nelem + 15) / 16;
-        if (static_cast<int64_t>(tensor.int32_data().size()) < expected_int32s) {
-          fail_check("TensorProto (tensor name: ", tensor.name(), ") int32_data size (",
-                     tensor.int32_data().size(),
-                     ") is too small for the declared shape and packed type (", expected_int32s,
-                     " int32 values required).");
-        }
+      // Each int32_data entry stores one packed byte.
+      const int64_t elems_per_byte =
+          dtype == TensorProto::UINT2 || dtype == TensorProto::INT2 ? 4 : 2;
+      const int64_t expected_int32s = nelem / elems_per_byte + (nelem % elems_per_byte != 0);
+      if (tensor.int32_data().size() < static_cast<uint64_t>(expected_int32s)) {
+        fail_check("TensorProto (tensor name: ", tensor.name(), ") int32_data size (",
+                   tensor.int32_data().size(),
+                   ") is too small for the declared shape and packed type (", expected_int32s,
+                   " int32 values required).");
       }
       break;
+    }
 
     case TensorProto::INT64:
     case TensorProto::TIMESTAMP:

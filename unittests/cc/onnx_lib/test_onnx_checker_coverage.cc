@@ -972,9 +972,7 @@ TEST(CHECKER_COVERAGE, TensorUnpackedInt32DataTooSmall) {
         TensorProto::UINT16, TensorProto::FLOAT16, TensorProto::BFLOAT16, TensorProto::FLOAT8E4M3FN,
         TensorProto::FLOAT8E4M3FNUZ, TensorProto::FLOAT8E5M2, TensorProto::FLOAT8E5M2FNUZ,
         TensorProto::FLOAT8E8M0}) {
-    // 4 int32_data entries for a 32-element tensor: the 4-bit packed formula
-    // ceil(nelem/8) = ceil(32/8) = 4 would incorrectly accept this, but these
-    // types require nelem=32 entries (one per element), not the packed count.
+    // These types require nelem=32 entries (one per element).
     TensorProto t;
     t.set_name("t");
     t.set_data_type(dtype);
@@ -998,41 +996,24 @@ TEST(CHECKER_COVERAGE, TensorUnpackedInt32DataTooSmall) {
 
 // Reject packed sub-byte tensors whose int32_data payload is too small.
 TEST(CHECKER_COVERAGE, TensorPackedSubByteInt32DataTooSmall) {
-  // 4-bit types: 8 elements per int32.
-  for (TensorProto::DataType dtype :
-       {TensorProto::INT4, TensorProto::UINT4, TensorProto::FLOAT4E2M1}) {
-    TensorProto t;
-    t.set_name("t");
-    t.set_data_type(dtype);
-    t.add_dims(10);
-    t.add_int32_data(0); // 1 int32, need 2
-    EXPECT_THROW(checker::check_tensor(t, MakeCtx()), ValidationError);
+  for (const auto &[dtype, elems_per_byte] : {std::pair{TensorProto::INT4, 2},
+                                              {TensorProto::UINT4, 2},
+                                              {TensorProto::FLOAT4E2M1, 2},
+                                              {TensorProto::INT2, 4},
+                                              {TensorProto::UINT2, 4}}) {
+    SCOPED_TRACE(static_cast<int>(dtype));
+    TensorProto tensor;
+    tensor.set_name("t");
+    tensor.set_data_type(dtype);
+    tensor.add_dims(elems_per_byte);
+    tensor.add_int32_data(0xFF);
+    EXPECT_NO_THROW(checker::check_tensor(tensor, MakeCtx()));
 
-    TensorProto ok;
-    ok.set_name("t");
-    ok.set_data_type(dtype);
-    ok.add_dims(10);
-    ok.add_int32_data(0);
-    ok.add_int32_data(0); // ceil(10/8) = 2
-    EXPECT_NO_THROW(checker::check_tensor(ok, MakeCtx()));
-  }
-
-  // 2-bit types: 16 elements per int32.
-  for (TensorProto::DataType dtype : {TensorProto::INT2, TensorProto::UINT2}) {
-    TensorProto t;
-    t.set_name("t");
-    t.set_data_type(dtype);
-    t.add_dims(20);
-    t.add_int32_data(0); // 1 int32, need 2
-    EXPECT_THROW(checker::check_tensor(t, MakeCtx()), ValidationError);
-
-    TensorProto ok;
-    ok.set_name("t");
-    ok.set_data_type(dtype);
-    ok.add_dims(20);
-    ok.add_int32_data(0);
-    ok.add_int32_data(0); // ceil(20/16) = 2
-    EXPECT_NO_THROW(checker::check_tensor(ok, MakeCtx()));
+    // One more element needs a second entry even though its byte is only partially filled.
+    tensor.ref_dims()[0] = elems_per_byte + 1;
+    EXPECT_THROW(checker::check_tensor(tensor, MakeCtx()), ValidationError);
+    tensor.add_int32_data(1);
+    EXPECT_NO_THROW(checker::check_tensor(tensor, MakeCtx()));
   }
 }
 
@@ -1041,23 +1022,16 @@ TEST(CHECKER_COVERAGE, TensorPackedInt32DataSizeDoesNotOverflow) {
        {TensorProto::INT4, TensorProto::UINT4, TensorProto::FLOAT4E2M1, TensorProto::INT2,
         TensorProto::UINT2}) {
     SCOPED_TRACE(static_cast<int>(dtype));
-    const int64_t padding = dtype == TensorProto::INT2 || dtype == TensorProto::UINT2 ? 15 : 7;
-    const int64_t limit = std::numeric_limits<int64_t>::max() - padding;
-    for (const int64_t nelem : {limit, limit + 1, std::numeric_limits<int64_t>::max()}) {
-      SCOPED_TRACE(nelem);
-      TensorProto tensor;
-      tensor.set_name("t");
-      tensor.set_data_type(dtype);
-      tensor.add_dims(nelem);
-      tensor.add_int32_data(0);
-      try {
-        checker::check_tensor(tensor, MakeCtx());
-        FAIL() << "Expected invalid packed tensor to be rejected";
-      } catch (const ValidationError &error) {
-        const char *message =
-            nelem > limit ? "too large for packed-element rounding" : "int32_data size";
-        EXPECT_NE(std::string(error.what()).find(message), std::string::npos);
-      }
+    TensorProto tensor;
+    tensor.set_name("t");
+    tensor.set_data_type(dtype);
+    tensor.add_dims(std::numeric_limits<int64_t>::max());
+    tensor.add_int32_data(0);
+    try {
+      checker::check_tensor(tensor, MakeCtx());
+      FAIL() << "Expected invalid packed tensor to be rejected";
+    } catch (const ValidationError &error) {
+      EXPECT_NE(std::string(error.what()).find("int32_data size"), std::string::npos);
     }
   }
 }

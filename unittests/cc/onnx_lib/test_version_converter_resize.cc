@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_lib/version_converter/convert.h"
+#include "onnx_manipulations/attr_proto_util.h"
 
 #include <gtest/gtest.h>
 
@@ -12,6 +13,25 @@
 #include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
+
+namespace {
+
+void ExpectResize10(const ModelProto &model, const NodeProto &resize, const std::string &mode) {
+  ASSERT_EQ(model.ref_opset_import().size(), 1u);
+  EXPECT_EQ(model.ref_opset_import()[0].ref_version(), 10);
+  ASSERT_EQ(resize.ref_input().size(), 2u);
+  EXPECT_EQ(resize.ref_input()[0], "X");
+  EXPECT_EQ(resize.ref_input()[1], "scales");
+  ASSERT_EQ(resize.ref_attribute().size(), mode.empty() ? 0u : 1u);
+  if (!mode.empty()) {
+    const auto &attribute = resize.ref_attribute()[0];
+    EXPECT_EQ(attribute.ref_name(), "mode");
+    EXPECT_EQ(attribute.ref_type(), AttributeProto::STRING);
+    EXPECT_EQ(attribute.ref_s(), mode);
+  }
+}
+
+} // namespace
 
 TEST(onnx_version_converter, Resize10To11PreservesSemantics) {
   for (const std::string mode : {"", "nearest", "linear"}) {
@@ -91,13 +111,21 @@ TEST(onnx_version_converter, Resize10To11PreservesSemantics) {
     } else {
       EXPECT_EQ(attributes["mode"], mode);
     }
+
+    const ModelProto round_trip = version_conversion::ConvertVersion(converted, 10);
+    const auto &round_trip_nodes = round_trip.ref_graph().ref_node();
+    const auto downgraded = std::find_if(
+        round_trip_nodes.begin(), round_trip_nodes.end(),
+        [](const NodeProto &candidate) { return candidate.ref_op_type() == "Resize"; });
+    ASSERT_NE(downgraded, round_trip_nodes.end());
+    ExpectResize10(round_trip, *downgraded, mode);
   }
 }
 
 namespace {
 
-ModelProto MakeResize12Model(int64_t opset, const std::vector<std::string> &inputs,
-                             const std::string &coordinate_mode = "") {
+ModelProto MakeResizeModel(int64_t opset, const std::vector<std::string> &inputs,
+                           const std::string &coordinate_mode = "") {
   ModelProto model;
   model.set_ir_version(9);
   model.add_opset_import()->set_version(opset);
@@ -135,12 +163,72 @@ const NodeProto &ConvertedResize(const ModelProto &model) {
 
 } // namespace
 
+TEST(onnx_version_converter, Resize11To10PreservesNearestAndLinear) {
+  for (const std::string mode : {"nearest", "linear"}) {
+    SCOPED_TRACE(mode);
+    const std::vector<std::string> inputs =
+        mode == "nearest" ? std::vector<std::string>{"X", "roi", "scales"}
+                          : std::vector<std::string>{"X", "roi", "scales", ""};
+    ModelProto model = MakeResizeModel(11, inputs, "asymmetric");
+    auto *resize = model.mutable_graph()->mutable_node(0);
+    *resize->add_attribute() = MakeAttribute("mode", mode);
+    *resize->add_attribute() =
+        MakeAttribute("nearest_mode", std::string(mode == "nearest" ? "floor" : "ceil"));
+    *resize->add_attribute() = MakeAttribute("exclude_outside", 0);
+    *resize->add_attribute() = MakeAttribute("cubic_coeff_a", -0.5f);
+    *resize->add_attribute() = MakeAttribute("extrapolation_value", 1.0f);
+
+    const ModelProto converted = version_conversion::ConvertVersion(model, 10);
+    ASSERT_EQ(converted.ref_graph().ref_node().size(), 1u);
+    const auto &downgraded = converted.ref_graph().ref_node()[0];
+    ASSERT_EQ(downgraded.ref_op_type(), "Resize");
+    ExpectResize10(converted, downgraded, mode);
+  }
+}
+
+TEST(onnx_version_converter, Resize11To10RejectsIncompatibleAttributes) {
+  const auto linear = MakeAttribute("mode", std::string("linear"));
+  const std::vector<std::vector<AttributeProto>> cases = {
+      {linear},
+      {linear, MakeAttribute("coordinate_transformation_mode", std::string("tf_crop_and_resize"))},
+      {MakeAttribute("coordinate_transformation_mode", std::string("asymmetric"))},
+      {MakeAttribute("coordinate_transformation_mode", std::string("asymmetric")),
+       MakeAttribute("nearest_mode", std::string("ceil"))},
+      {linear, MakeAttribute("coordinate_transformation_mode", std::string("asymmetric")),
+       MakeAttribute("exclude_outside", 1)},
+      {MakeAttribute("mode", std::string("cubic")),
+       MakeAttribute("coordinate_transformation_mode", std::string("asymmetric"))},
+  };
+  for (size_t i = 0; i < cases.size(); ++i) {
+    SCOPED_TRACE(i);
+    ModelProto model = MakeResizeModel(11, {"X", "roi", "scales"});
+    for (const auto &attribute : cases[i]) {
+      *model.mutable_graph()->mutable_node(0)->add_attribute() = attribute;
+    }
+    EXPECT_THROW(version_conversion::ConvertVersion(model, 10), std::runtime_error);
+  }
+}
+
+TEST(onnx_version_converter, Resize11To10RejectsIncompatibleInputs) {
+  for (const std::vector<std::string> &inputs : {std::vector<std::string>{"X", "roi"},
+                                                 {"X", "roi", ""},
+                                                 {"X", "roi", "", "sizes"},
+                                                 {"X", "roi", "scales", "sizes"},
+                                                 {"X", "roi", "scales", "", ""}}) {
+    SCOPED_TRACE(::testing::PrintToString(inputs));
+    ModelProto model = MakeResizeModel(11, inputs, "asymmetric");
+    *model.mutable_graph()->mutable_node(0)->add_attribute() =
+        MakeAttribute("mode", std::string("linear"));
+    EXPECT_THROW(version_conversion::ConvertVersion(model, 10), std::runtime_error);
+  }
+}
+
 TEST(onnx_version_converter, Resize12To13RejectsRemovedMode) {
   for (int64_t opset : {11, 12}) {
     for (int64_t target : {13, 18}) {
       EXPECT_THROW(
           version_conversion::ConvertVersion(
-              MakeResize12Model(opset, {"X", "roi", "scales"}, "tf_half_pixel_for_nn"), target),
+              MakeResizeModel(opset, {"X", "roi", "scales"}, "tf_half_pixel_for_nn"), target),
           std::runtime_error);
     }
   }
@@ -150,7 +238,7 @@ TEST(onnx_version_converter, Resize12To13OmitsScalesWhenSizesProvided) {
   for (int64_t opset : {11, 12}) {
     for (const std::string source : {"input", "initializer", "constant"}) {
       SCOPED_TRACE(source);
-      ModelProto model = MakeResize12Model(opset, {"X", "empty", "empty", "sizes"});
+      ModelProto model = MakeResizeModel(opset, {"X", "empty", "empty", "sizes"});
       GraphProto *graph = model.mutable_graph();
       if (source == "initializer" || source == "constant") {
         auto &graph_inputs = graph->ref_input();
@@ -195,7 +283,7 @@ TEST(onnx_version_converter, Resize12To13PreservesScalesAndSupportedModes) {
       for (const std::vector<std::string> &inputs :
            {std::vector<std::string>{"X", "roi", "scales"}, {"X", "roi", "scales", ""}}) {
         SCOPED_TRACE(mode);
-        const ModelProto model = MakeResize12Model(opset, inputs, mode);
+        const ModelProto model = MakeResizeModel(opset, inputs, mode);
         const ModelProto converted = version_conversion::ConvertVersion(model, 13);
         const auto &resize = ConvertedResize(converted);
         ASSERT_EQ(resize.ref_input().size(), inputs.size());

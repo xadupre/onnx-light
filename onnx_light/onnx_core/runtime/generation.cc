@@ -270,7 +270,10 @@ int64_t Sample(const Tensor &logits, int64_t offset, int64_t vocabulary,
     const float *row = logits.AsFloat() + offset;
     return SampleRow(vocabulary, options, random, [row](int64_t token) { return row[token]; });
   }
-  const uint8_t *row = logits.bytes() + static_cast<size_t>(offset) * sizeof(uint16_t);
+  EXT_ENFORCE_INVALID(logits.data_type == DataType::FLOAT16 ||
+                          logits.data_type == DataType::BFLOAT16,
+                      "Generate: unsupported logits type.");
+  const uint8_t *row = logits.bytes() + PackedByteSize(logits.data_type, offset);
   const auto bits_at = [row](int64_t token) {
     uint16_t bits;
     std::memcpy(&bits, row + static_cast<size_t>(token) * sizeof(bits), sizeof(bits));

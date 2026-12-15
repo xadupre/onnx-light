@@ -2555,7 +2555,7 @@ TEST(Generation, FilteringDoesNotHideNonfiniteLogits) {
   }
 }
 
-TEST(Generation, GreedyHalfLogitsUseTheLastPositionOfEachBatchRow) {
+TEST(Generation, HalfLogitsUseTheLastPositionOfEachBatchRow) {
   for (const int32_t dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
     SCOPED_TRACE(dtype);
     auto model = PipelineModel("Step", {{"input_ids", TensorProto::INT64}}, "logits");
@@ -2574,6 +2574,19 @@ TEST(Generation, GreedyHalfLogitsUseTheLastPositionOfEachBatchRow) {
     options.max_new_tokens = 1;
     EXPECT_EQ(Tokens(Generate(model, context, feeds, options)),
               (std::vector<int64_t>{1, 0, 0, 0, 1, 2}));
+
+    options.temperature = 1.;
+    for (uint64_t seed = 0; seed < 16; ++seed) {
+      SCOPED_TRACE(seed);
+      options.seed = seed;
+      std::mt19937_64 random(seed);
+      std::discrete_distribution<int64_t> first({1., 1., std::exp(-3.)});
+      std::discrete_distribution<int64_t> second({std::exp(-2.), std::exp(-1.), 1.});
+      const int64_t first_token = first(random);
+      const int64_t second_token = second(random);
+      EXPECT_EQ(Tokens(Generate(model, context, feeds, options)),
+                (std::vector<int64_t>{1, 0, first_token, 0, 1, second_token}));
+    }
   }
 }
 

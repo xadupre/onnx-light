@@ -963,10 +963,11 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
         route_declared_outputs_to_io_ && output_names_set_.find(name) != output_names_set_.end();
     const bool slot_to_io = session_io_allocator_ != nullptr && declared_output;
     RawBufferAllocator *expected = slot_to_io ? session_io_allocator_ : session_allocator_;
+    const bool retained_output = rt.retains_output(name);
     const auto needs_migration = [&](const Tensor &tensor) {
       return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&
              tensor.borrowed_owner().use_count() == 0 &&
-             (!rt.retains_output(name) || rt.OwnsExecutionAllocation(tensor));
+             (!retained_output || rt.OwnsExecutionAllocation(tensor));
     };
     auto value = rt.values().find(name);
     if (value != rt.values().end()) {

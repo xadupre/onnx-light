@@ -87,9 +87,10 @@ void ComputeShapeDFT(ShapesContext &ctx, const NodeProto &node) {
   }
 
   // Try to read dft_length as a constant when available.
+  const bool has_dft_length = node.input_size() >= 2 && !node.input(1).empty();
   bool dft_length_known = false;
   int64_t dft_length = 0;
-  if (node.input_size() >= 2 && !node.input(1).empty() && ctx.Has(node.input(1))) {
+  if (has_dft_length && ctx.Has(node.input(1))) {
     int64_t v = 0;
     if (ReadScalarInt(ctx.Get(node.input(1)), v)) {
       dft_length = v;
@@ -114,6 +115,8 @@ void ComputeShapeDFT(ShapesContext &ctx, const NodeProto &node) {
         } else {
           out_shape.PushBack(SymDim(dft_length));
         }
+      } else if (has_dft_length) {
+        out_shape.PushBack(SymDim(""));
       } else if (onesided || inverse) {
         // Cannot infer the output axis dim without dft_length.
         out_shape.PushBack(SymDim(ctx.InferredDimensionName(sym)));

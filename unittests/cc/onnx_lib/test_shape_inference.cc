@@ -1584,6 +1584,37 @@ TEST(onnx_shape_inference, SliceInputDimensions) {
   }
 }
 
+TEST(onnx_shape_inference, InferShapesImpl_DFTDynamicLengthDoesNotReuseInputAxis) {
+  for (const bool dynamic_length : {false, true}) {
+    SCOPED_TRACE(dynamic_length);
+    ModelProto model;
+    const auto status = OnnxParser::Parse(model, R"ONNX(
+      <ir_version: 10, opset_import: [ "" : 20 ]>
+      dft_graph (float[batch, signal_length, 1] X, int64 length) => (float[] Y) {
+        Y = DFT(X)
+      }
+    )ONNX");
+    ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+    if (dynamic_length) {
+      model.mutable_graph()->mutable_node(0)->add_input("length");
+    }
+
+    shape_inference::InferShapes(model, OpSchemaRegistry::Instance(),
+                                 ShapeInferenceOptions(false, 1, false));
+
+    const auto &shape = model.graph().output(0).type().tensor_type().shape();
+    ASSERT_EQ(shape.dim_size(), 3);
+    EXPECT_EQ(shape.dim(0).dim_param(), "batch");
+    EXPECT_FALSE(shape.dim(1).has_dim_value());
+    if (dynamic_length) {
+      EXPECT_NE(shape.dim(1).dim_param(), "signal_length");
+    } else {
+      EXPECT_EQ(shape.dim(1).dim_param(), "signal_length");
+    }
+    EXPECT_EQ(shape.dim(2).dim_value(), 2);
+  }
+}
+
 TEST(onnx_shape_inference, InferShapesImpl_DFTOnesidedLengths) {
   for (const int64_t version : {17, 20}) {
     for (const int64_t length :

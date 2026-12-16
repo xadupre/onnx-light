@@ -13,3 +13,4 @@ This section gathers the design documentation for the incremental
 
     graph_builder
     optimization
+    ../../md/pattern_optimization_comparison

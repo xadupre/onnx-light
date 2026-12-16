@@ -54,6 +54,7 @@ adapters
     split_13_12
     split_17_18
     sum_8_7
+    topk_10_9
     topk_9_10
     transformers
     type_restriction

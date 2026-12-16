@@ -247,6 +247,62 @@ TEST(RuntimeExecutor, RetainsPublishedWorkspaceViewWithoutAllocatorVerification)
   EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 3);
 }
 
+TEST(RuntimeExecutor, MaterializesBorrowedOutputBeforeReleasingIntermediate) {
+  class ObservedArena final : public ExecutionArena {
+  public:
+    using ExecutionArena::ExecutionArena;
+
+    void Free(RawBuffer *buffer) override {
+      if (const auto rt = context.lock(); rt && output != nullptr)
+        released_after_materialization = !output->is_borrowed();
+      ExecutionArena::Free(buffer);
+    }
+
+    std::weak_ptr<RuntimeContext> context;
+    const Tensor *output = nullptr;
+    bool released_after_materialization = false;
+  } arena(1);
+  auto rt = std::make_shared<RuntimeContext>(
+      RuntimeContextOptions{.allocator = &arena, .release_intermediates = true});
+  arena.context = rt;
+
+  const std::string domain = "test.runtime_executor";
+  GraphProto graph;
+  graph.add_output()->set_name("y");
+  graph.add_node("Produce", {}, {"x"}, domain);
+  graph.add_node("PublishView", {"x"}, {"y"}, domain);
+  rt->RegisterCustomKernel(domain, "Produce", [](const NodeProto &, RuntimeContext &ctx) {
+    Tensor intermediate = ctx.MakeOutputTensor(0, DataType::FLOAT, {1}, sizeof(float));
+    intermediate.AsFloat()[0] = 3;
+    ctx.Put("x", std::move(intermediate));
+  });
+  rt->RegisterCustomKernel(domain, "PublishView", [&](const NodeProto &, RuntimeContext &ctx) {
+    Tensor view = ctx.Get("x").BorrowView();
+    ASSERT_TRUE(view.is_borrowed());
+    ASSERT_FALSE(view.borrowed_owner());
+    ctx.Put("y", std::move(view));
+    arena.output = &ctx.Get("y");
+  });
+  RuntimeSession session(graph,
+                         {.allow_external_output_allocators = true,
+                          .execution_executor = [](const auto &plan, RuntimeDispatch &dispatch) {
+                            const RuntimeDispatch::Submit submit =
+                                [](auto, const auto &kernel) -> std::unique_ptr<RuntimeCompletion> {
+                              kernel();
+                              return nullptr;
+                            };
+                            for (size_t i = 0; i < plan.num_nodes(); ++i)
+                              dispatch.Dispatch(i, submit);
+                          }});
+  session.Run(*rt);
+  EXPECT_TRUE(arena.released_after_materialization);
+  EXPECT_EQ(arena.TotalAllocatedSize(), 0u);
+  EXPECT_FALSE(rt->Has("x"));
+  ASSERT_TRUE(rt->Has("y"));
+  EXPECT_FALSE(rt->Get("y").is_borrowed());
+  EXPECT_FLOAT_EQ(rt->Get("y").AsFloat()[0], 3);
+}
+
 TEST(RuntimeExecutor, RetainsRepeatedWorkspacesWithSynchronousSubmitter) {
   const std::string domain = "test.runtime_executor";
   GraphProto graph;

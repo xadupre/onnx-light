@@ -1425,6 +1425,13 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       }
     }
   };
+  const auto finalize_outputs = [&] {
+    // The plan also keeps pass-through outputs that no node produces.
+    for (const std::string &name : plan_.keep())
+      rt.ValidateStoredValueDevices(name);
+    if (materialize_outputs_)
+      MaterializeBorrowedOutputs(rt);
+  };
   if (execution_executor_) {
     const bool device_dependencies = rt.device_arena() && !rt.allow_host_tensors_;
     const ExecutorDispatch::Invoke dispatch = invoke;
@@ -1437,9 +1444,11 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       };
     }
     ExecutorDispatch(plan_, dispatch, verify, device_dependencies).Run(plan_, execution_executor_);
+    // A borrowed output can alias an intermediate that the release actions destroy.
+    finalize_outputs();
   }
   // Sequential execution interleaves prepared-node dispatch and planned releases.
-  // With a custom executor, drain all in-flight consumers before replaying releases.
+  // With a custom executor, only releases remain after output finalization.
   for (size_t action_index = 0; action_index < plan_.actions().size(); ++action_index) {
     const ExecuteAction &action = plan_.actions()[action_index];
     switch (action.kind()) {
@@ -1493,15 +1502,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       break;
     }
   }
-  // The plan also keeps pass-through outputs that no node produces.
-  for (const std::string &name : plan_.keep())
-    rt.ValidateStoredValueDevices(name);
-  // Detach any graph output that borrows into the model (e.g. a Constant's
-  // raw_data value or a pass-through initializer) so the returned outputs own
-  // their bytes and stay valid once the model is released.
-  if (materialize_outputs_) {
-    MaterializeBorrowedOutputs(rt);
-  }
+  if (!execution_executor_)
+    finalize_outputs();
 }
 
 void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {

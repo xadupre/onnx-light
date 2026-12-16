@@ -192,10 +192,11 @@ still duplicate their payload. An explicit ``BorrowView()`` of a submitted
 workspace retains its storage independently of the fence and allocator
 verification, so a published view stays valid for its consumers. Other scratch
 used asynchronously must be owned by the backend until completion. Named
-intermediates stay live until all work drains; only then are the plan's release
-actions replayed on success. This conservative policy can require more memory
-than sequential replay. The default host arena for custom execution grows on
-demand, unlike the fixed-slot sequential arena.
+intermediates stay live until all work drains and borrowed graph outputs are
+materialized, when enabled. The plan's release actions are then replayed on
+success. This conservative policy can require more memory than sequential
+replay. The default host arena for custom execution grows on demand, unlike
+the fixed-slot sequential arena.
 Submitted host workspaces use the growable arena even if the caller supplies an
 execution allocator; any caller-supplied allocator must still have room for
 the longer-lived values assigned to it.

@@ -189,25 +189,29 @@ TEST(RuntimeExecutor, CopiesAndPublishesAnOwningWorkspace) {
   GraphProto graph;
   graph.add_output()->set_name("y");
   graph.add_node("Workspace", {}, {"y"}, domain);
-  RuntimeContext rt;
-  rt.RegisterCustomKernel(domain, "Workspace", [](const NodeProto &, RuntimeContext &ctx) {
-    Tensor workspace = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
-    workspace.AsFloat()[0] = 3;
-    Tensor copy = workspace;
-    copy.AsFloat()[0] = 7;
-    EXPECT_FLOAT_EQ(workspace.AsFloat()[0], 3);
-    ctx.Put("y", copy);
-  });
-  RuntimeSession session(
-      graph, {.execution_executor = [](const auto &, RuntimeDispatch &dispatch) {
-        dispatch.Dispatch(0, [](auto, const auto &kernel) -> std::unique_ptr<RuntimeCompletion> {
-          kernel();
-          return nullptr;
-        });
-      }});
-  session.Run(rt);
-  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 7);
-  EXPECT_EQ(rt.Get("y").allocation_owner(), rt.io_allocator());
+  Tensor output;
+  {
+    RuntimeContext rt;
+    rt.RegisterCustomKernel(domain, "Workspace", [](const NodeProto &, RuntimeContext &ctx) {
+      Tensor workspace = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
+      workspace.AsFloat()[0] = 3;
+      Tensor copy = workspace;
+      copy.AsFloat()[0] = 7;
+      EXPECT_FLOAT_EQ(workspace.AsFloat()[0], 3);
+      ctx.Put("y", copy);
+    });
+    RuntimeSession session(
+        graph, {.execution_executor = [](const auto &, RuntimeDispatch &dispatch) {
+          dispatch.Dispatch(0, [](auto, const auto &kernel) -> std::unique_ptr<RuntimeCompletion> {
+            kernel();
+            return nullptr;
+          });
+        }});
+    session.Run(rt);
+    ASSERT_TRUE(rt.Get("y").borrowed_owner());
+    output = std::move(rt.Get("y"));
+  }
+  EXPECT_FLOAT_EQ(output.AsFloat()[0], 7);
 }
 
 TEST(RuntimeExecutor, RetainsRepeatedWorkspacesWithSynchronousSubmitter) {

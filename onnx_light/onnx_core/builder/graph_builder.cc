@@ -2793,6 +2793,26 @@ bool GraphBuilder::HasLocalFunction(const std::string &name, const std::string &
   return Shapes().HasLocalFunction(key) || contains(contains, ModelBuilder());
 }
 
+std::shared_ptr<GraphBuilder> GraphBuilder::FindLocalFunction(const std::string &name,
+                                                              const std::string &domain,
+                                                              const std::string &overload) const {
+  for (const auto &function : local_functions_) {
+    if (function->name() == name && function->domain() == domain &&
+        function->overload() == overload)
+      return function;
+  }
+  return nullptr;
+}
+
+std::vector<std::tuple<std::string, std::string, std::string>>
+GraphBuilder::LocalFunctionKeys() const {
+  std::vector<FunctionIdentifier> keys;
+  keys.reserve(local_functions_.size());
+  for (const auto &function : local_functions_)
+    keys.emplace_back(function->domain(), function->name(), function->overload());
+  return keys;
+}
+
 bool GraphBuilder::ShapeFunctionAvailable(const NodeProto &node) const {
   return core::shapes::HasShapeInference(compute_.Shapes(), node);
 }

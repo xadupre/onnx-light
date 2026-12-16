@@ -1811,7 +1811,10 @@ class TestGraphBuilder(ExtTestCase):
         builder.set_opset_version("custom", 1)
         functions = builder.local_functions
         self.assertEqual(len(functions), 0)
+        self.assertEqual(builder.local_function_keys(), [])
         fct = builder.make_local_function("MyFct", "custom")
+        self.assertEqual(builder.local_function_keys(), [("custom", "MyFct", "")])
+        self.assertIs(builder.get_local_function("MyFct", "custom"), fct)
         fct.make_input("a", FLOAT, [2, 3])
         (fout,) = fct.make_node("Neg", ["a"])
         fct.make_output(fout)
@@ -1867,7 +1870,27 @@ class TestGraphBuilder(ExtTestCase):
         builder = GraphBuilder(model)
         self.assertEqual((builder.domain, builder.overload), ("", ""))
         self.assertEqual([(f.domain, f.name, f.overload) for f in builder.local_functions], keys)
-        function = builder.local_functions[1]
+        self.assertEqual(builder.local_function_keys(), keys)
+        for index, (domain, name, overload) in enumerate(keys):
+            with self.subTest(domain=domain, name=name, overload=overload):
+                self.assertTrue(builder.has_local_function(name, domain, overload))
+                self.assertIs(
+                    builder.get_local_function(name, domain, overload),
+                    builder.local_functions[index],
+                )
+        for domain, name, overload in [
+            ("missing", "MyFct", ""),
+            ("custom", "Missing", ""),
+            ("other", "MyFct", "variant"),
+        ]:
+            with self.subTest(domain=domain, name=name, overload=overload):
+                self.assertFalse(builder.has_local_function(name, domain, overload))
+                with self.assertRaises(KeyError) as error:
+                    builder.get_local_function(name, domain, overload)
+                self.assertEqual(error.exception.args, ((domain, name, overload),))
+        function = builder.get_local_function("MyFct", "custom", "variant")
+        proto = function.to_function(domain=function.domain)
+        self.assertEqual((proto.domain, proto.name, proto.overload), keys[1])
         for attr in ("domain", "overload"):
             with self.subTest(attr=attr), self.assertRaises(AttributeError):
                 setattr(function, attr, "changed")
@@ -2019,10 +2042,13 @@ class TestGraphBuilder(ExtTestCase):
         builder.make_output(out)
 
         functions = builder.local_functions
-        fct = functions[0]
+        fct = builder.get_local_function("MyFct", "custom")
         pending = iter(functions)
         self.assertEqual(builder.inline_local_functions(), 1)
         self.assertEqual(list(functions), [])
+        self.assertEqual(builder.local_function_keys(), [])
+        with self.assertRaises(KeyError):
+            builder.get_local_function("MyFct", "custom")
         self.assertEqual(list(pending), [])
         with self.assertRaises(IndexError):
             functions[0]

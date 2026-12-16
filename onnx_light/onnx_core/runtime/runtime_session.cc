@@ -14,6 +14,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <utility>
 
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
@@ -948,7 +949,6 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
     if (name.empty()) {
       continue;
     }
-    const bool retained_output = rt.retains_output(name);
     // Resolve the allocation role of this individual output slot rather than of
     // the node as a whole. A declared graph output belongs to the I/O arena;
     // every other (intermediate) output belongs to the execution arena. This is
@@ -963,6 +963,12 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
         route_declared_outputs_to_io_ && output_names_set_.find(name) != output_names_set_.end();
     const bool slot_to_io = session_io_allocator_ != nullptr && declared_output;
     RawBufferAllocator *expected = slot_to_io ? session_io_allocator_ : session_allocator_;
+    const bool retained_output = rt.retains_output(name);
+    const auto needs_migration = [&](const Tensor &tensor) {
+      return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&
+             tensor.borrowed_owner().use_count() == 0 &&
+             (!retained_output || rt.OwnsExecutionAllocation(tensor));
+    };
     auto value = rt.values().find(name);
     if (value != rt.values().end()) {
       const auto migrate = [&](auto &&self, RuntimeValue &item, size_t depth) -> void {
@@ -976,9 +982,8 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
           }
           if (expected == nullptr)
             return;
-          if ((!retained_output || rt.OwnsExecutionAllocation(tensor)) && tensor.size_bytes() > 0 &&
-              tensor.data_type != DataType::STRING && tensor.borrowed_owner().use_count() == 0 &&
-              (!tensor.has_allocation() || tensor.allocation_owner() != expected)) {
+          if ((!tensor.has_allocation() || tensor.allocation_owner() != expected) &&
+              needs_migration(tensor)) {
             EXT_ENFORCE_INVALID(tensor.bytes() != nullptr,
                                 "RuntimeSession: structured output has a null data pointer.");
             Tensor owned =
@@ -998,18 +1003,18 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
       };
       migrate(migrate, value->second, 0);
     }
-    if (!rt.Has(name))
+    const auto &tensors = std::as_const(rt).tensors();
+    const auto tensor = tensors.find(name);
+    if (tensor == tensors.end())
       continue;
-    Tensor &output = rt.Get(name);
-    if (output.is_device_resident() || expected == nullptr) {
+    const Tensor &output = tensor->second;
+    rt.ValidateTensorDevice(output);
+    if (output.is_device_resident() || expected == nullptr ||
+        (output.has_allocation() && output.allocation_owner() == expected)) {
       continue;
     }
-    const char *expected_name =
-        slot_to_io ? "the session's I/O allocator" : "the session's execution allocator";
-    if ((!retained_output || rt.OwnsExecutionAllocation(output)) && output.size_bytes() > 0 &&
-        static_cast<DataType>(output.data_type) != DataType::STRING &&
-        output.borrowed_owner().use_count() == 0 &&
-        (!output.has_allocation() || output.allocation_owner() != expected)) {
+    const Tensor *verified_output = &output;
+    if (needs_migration(output)) {
       const size_t output_size_bytes = output.size_bytes();
       const uint8_t *output_bytes = output.bytes();
       EXT_ENFORCE_INVALID(output_bytes != nullptr,
@@ -1024,19 +1029,16 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
       const RuntimeEventKind migrated_kind =
           declared_output ? RuntimeEventKind::kOutput : RuntimeEventKind::kIntermediate;
       rt.Put(name, std::move(migrated), migrated_kind);
+      verified_output = &rt.Get(name);
     }
-    const Tensor &verified_output = rt.Get(name);
-    if (static_cast<DataType>(verified_output.data_type) == DataType::STRING)
-      continue;
-    if (!verified_output.has_allocation()) {
-      continue;
-    }
-    if (verified_output.size_bytes() == 0) {
+    if (verified_output->data_type == DataType::STRING || !verified_output->has_allocation() ||
+        verified_output->size_bytes() == 0) {
       continue;
     }
-    EXT_ENFORCE_INVALID(verified_output.allocation_owner() == expected, "RuntimeSession: op '",
-                        node.op_type(), "' produced output '", name,
-                        "' backed by an allocator other than ", expected_name, ".");
+    EXT_ENFORCE_INVALID(
+        verified_output->allocation_owner() == expected, "RuntimeSession: op '", node.op_type(),
+        "' produced output '", name, "' backed by an allocator other than ",
+        slot_to_io ? "the session's I/O allocator" : "the session's execution allocator", ".");
   }
 }
 

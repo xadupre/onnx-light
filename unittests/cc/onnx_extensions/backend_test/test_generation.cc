@@ -2555,6 +2555,41 @@ TEST(Generation, FilteringDoesNotHideNonfiniteLogits) {
   }
 }
 
+TEST(Generation, HalfLogitsUseTheLastPositionOfEachBatchRow) {
+  for (const int32_t dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
+    SCOPED_TRACE(dtype);
+    auto model = PipelineModel("Step", {{"input_ids", TensorProto::INT64}}, "logits");
+    model.mutable_graph()->mutable_output(0)->mutable_type()->mutable_tensor_type()->set_elem_type(
+        dtype);
+    RuntimeContext context;
+    context.RegisterCustomKernel(
+        "test.pipeline", "Step", [dtype](const NodeProto &node, RuntimeContext &rt) {
+          const float nan = std::numeric_limits<float>::quiet_NaN();
+          auto logits =
+              Tensor::FromFloat("", {2, 2, 3}, {nan, 100, 100, 3, 3, 0, nan, 100, 100, 0, 1, 2});
+          rt.Put(node.output(0), DemoteFromFloat32(logits, dtype));
+        });
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 2}, {1, 0, 0, 1}))}};
+    GenerationOptions options;
+    options.max_new_tokens = 1;
+    EXPECT_EQ(Tokens(Generate(model, context, feeds, options)),
+              (std::vector<int64_t>{1, 0, 0, 0, 1, 2}));
+
+    options.temperature = 1.;
+    for (uint64_t seed = 0; seed < 16; ++seed) {
+      SCOPED_TRACE(seed);
+      options.seed = seed;
+      std::mt19937_64 random(seed);
+      std::discrete_distribution<int64_t> first({1., 1., std::exp(-3.)});
+      std::discrete_distribution<int64_t> second({std::exp(-2.), std::exp(-1.), 1.});
+      const int64_t first_token = first(random);
+      const int64_t second_token = second(random);
+      EXPECT_EQ(Tokens(Generate(model, context, feeds, options)),
+                (std::vector<int64_t>{1, 0, first_token, 0, 1, second_token}));
+    }
+  }
+}
+
 TEST(Generation, GeneratedMasksAndPositionsOutliveGenerationAndContextValues) {
   PipelineProto pipeline =
       MakeGenerationPipeline(PipelineModel("Step",

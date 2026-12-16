@@ -14,8 +14,8 @@ using namespace ONNX_LIGHT_NAMESPACE;
 namespace Test {
 
 constexpr size_t kExpectedBernoulliSchemaCount = 2;
-constexpr size_t kExpectedConstantSchemaCount = 10;
-constexpr size_t kExpectedConstantOfShapeSchemaCount = 6;
+constexpr size_t kExpectedConstantSchemaCount = 11;
+constexpr size_t kExpectedConstantOfShapeSchemaCount = 7;
 constexpr size_t kExpectedEyeLikeSchemaCount = 2;
 constexpr size_t kExpectedRandomNormalSchemaCount = 2;
 constexpr size_t kExpectedRandomNormalLikeSchemaCount = 2;

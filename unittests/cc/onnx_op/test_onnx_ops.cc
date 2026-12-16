@@ -8,6 +8,7 @@
 
 #include "onnx_lib/defs/operator_sets.h"
 #include "onnx_lib/defs/schema.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <string_view>
 
@@ -169,6 +170,57 @@ TEST(OnnxOpSchemaParityTest, MatchesOnnxLibDefinitionsForAllOnnxOpSchemas) {
       }
     }
     ExpectSameTypeConstraints(schema.type_constraints(), expected_constraints);
+  }
+}
+
+TEST(LightOpSchemaTest, Opset30Fp6TypeConstraints) {
+  using core::schema::TensorType;
+  for (const auto *name :
+       {"BitCast", "CastLike", "Constant", "ConstantOfShape", "Flatten", "Identity", "If", "Loop",
+        "Pad", "Reshape", "Scan", "Shape", "Size", "Squeeze", "Transpose", "Unsqueeze"}) {
+    SCOPED_TRACE(name);
+    const std::string_view op(name);
+    const auto schemas = onnx_op::GetAllOnnxOpSchemasWithHistory(name, false);
+    ASSERT_GE(schemas.size(), 2u);
+    ASSERT_EQ(std::count_if(schemas.begin(), schemas.end(),
+                            [](const auto &schema) { return schema.since_version() == 30; }),
+              1);
+    const bool optional_fp6 = op == "If" || op == "Loop";
+    const bool casts = op == "BitCast" || op == "CastLike";
+    for (const auto &schema : schemas) {
+      SCOPED_TRACE(schema.since_version());
+      const auto &fp6_type_param = op == "Shape" || op == "Size" ? schema.inputs().front().type
+                                                                 : schema.outputs().front().type;
+      for (const auto &constraint : schema.type_constraints()) {
+        SCOPED_TRACE(constraint.type_param_str);
+        const auto has = [&](TensorType type) {
+          const auto &allowed = constraint.allowed_type_strs;
+          return std::find(allowed.begin(), allowed.end(), type) != allowed.end();
+        };
+        const bool fp6 = schema.since_version() == 30 &&
+                         (constraint.type_param_str == fp6_type_param ||
+                          (casts && constraint.type_param_str == schema.inputs().front().type));
+        for (const auto type : {TensorType::kFloat6e2m3, TensorType::kFloat6e3m2}) {
+          EXPECT_EQ(has(type), fp6);
+          EXPECT_EQ(has(onnx_proto::SeqTypeOf(type)), fp6 && optional_fp6);
+          EXPECT_EQ(has(onnx_proto::OptTypeOf(type)), fp6 && optional_fp6);
+          EXPECT_EQ(has(onnx_proto::OptSeqTypeOf(type)), fp6 && optional_fp6);
+        }
+        if (fp6) {
+          EXPECT_EQ(has(TensorType::kString), op != "BitCast" && op != "ConstantOfShape");
+          EXPECT_EQ(has(TensorType::kComplex64), op != "CastLike" && op != "ConstantOfShape");
+          EXPECT_EQ(has(TensorType::kComplex128), op != "CastLike" && op != "ConstantOfShape");
+          EXPECT_TRUE(has(TensorType::kBool));
+          EXPECT_TRUE(has(TensorType::kUint2));
+          if (optional_fp6 || op == "Identity") {
+            EXPECT_TRUE(has(TensorType::kOptSeqFloat));
+            EXPECT_EQ(has(TensorType::kSeqInt2), optional_fp6);
+            EXPECT_EQ(has(TensorType::kOptInt2), optional_fp6);
+            EXPECT_FALSE(has(TensorType::kOptSeqInt2));
+          }
+        }
+      }
+    }
   }
 }
 

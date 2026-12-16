@@ -485,6 +485,8 @@ std::vector<TensorType> FlattenTypesIr13() {
 
 std::vector<TensorType> FlattenTypes(int since_version) {
   switch (since_version) {
+  case 30:
+    return AllTensorTypesIr14();
   case 25:
     return FlattenTypesIr13();
   case 24:
@@ -543,6 +545,8 @@ const char *FlattenTypeConstraintDescription(int since_version) {
     return "Constrain input and output to all tensor types up to IRv12.";
   case 25:
     return "Constrain input and output to all tensor types up to IRv13.";
+  case 30:
+    return "Constrain input and output to all tensor types up to IRv14.";
   case 9:
   case 11:
   case 13:
@@ -2317,9 +2321,9 @@ std::vector<LightOpSchema> GetAllOnnxOpNnSchemasWithHistory(const std::string &o
       {"Flatten",
        [] {
          return std::vector<LightOpSchema>{
-             MakeFlattenSchema(25), MakeFlattenSchema(24), MakeFlattenSchema(23),
-             MakeFlattenSchema(21), MakeFlattenSchema(13), MakeFlattenSchema(11),
-             MakeFlattenSchema(9),  MakeFlattenSchema(1),
+             MakeFlattenSchema(30), MakeFlattenSchema(25), MakeFlattenSchema(24),
+             MakeFlattenSchema(23), MakeFlattenSchema(21), MakeFlattenSchema(13),
+             MakeFlattenSchema(11), MakeFlattenSchema(9),  MakeFlattenSchema(1),
          };
        }},
       {"GlobalAveragePool",

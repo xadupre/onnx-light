@@ -616,7 +616,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           PropagateShapeDataFromInputToOutput(ctx, 0);
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     CastLike, 25,
     OpSchema()
         .SetDoc(kDoc_CastLike_ver24)
@@ -645,9 +645,13 @@ ONNX_OPERATOR_SET_SCHEMA(
                 "Output tensor produced by casting the first input tensor to have the same type as "
                 "the second input tensor.",
                 "T2", OpSchema::Single, true, 1, OpSchema::Differentiable)
-        .TypeConstraint("T1", OpSchema::all_non_complex_tensor_types_ir13(),
+        .TypeConstraint("T1",
+                        ir14 ? OpSchema::all_non_complex_tensor_types_ir14()
+                             : OpSchema::all_non_complex_tensor_types_ir13(),
                         "Constrain input types. Casting from complex is not supported.")
-        .TypeConstraint("T2", OpSchema::all_non_complex_tensor_types_ir13(),
+        .TypeConstraint("T2",
+                        ir14 ? OpSchema::all_non_complex_tensor_types_ir14()
+                             : OpSchema::all_non_complex_tensor_types_ir13(),
                         "Constrain output types. Casting to complex is not supported.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
           propagateElemTypeFromInputToOutput(ctx, 1, 0);
@@ -673,7 +677,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           return true;
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     BitCast, 26,
     OpSchema()
         .SetDoc(kDoc_BitCast_ver26)
@@ -686,9 +690,13 @@ ONNX_OPERATOR_SET_SCHEMA(
                OpSchema::NonDifferentiable)
         .Output(0, "output", "Output tensor with the same shape as the input.", "T2",
                 OpSchema::Single, true, 1, OpSchema::NonDifferentiable)
-        .TypeConstraint("T1", OpSchema::all_non_string_tensor_types_ir13(),
+        .TypeConstraint("T1",
+                        ir14 ? OpSchema::all_non_string_tensor_types_ir14()
+                             : OpSchema::all_non_string_tensor_types_ir13(),
                         "Constrain input types. Bitcasting from string is not supported.")
-        .TypeConstraint("T2", OpSchema::all_non_string_tensor_types_ir13(),
+        .TypeConstraint("T2",
+                        ir14 ? OpSchema::all_non_string_tensor_types_ir14()
+                             : OpSchema::all_non_string_tensor_types_ir13(),
                         "Constrain output types. Bitcasting to string is not supported.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
           // Validate that input and output types have the same bit-width
@@ -727,7 +735,7 @@ ONNX_OPERATOR_SET_SCHEMA(
         })
         .SetNodeDeterminism(OpSchema::NodeDeterminism::Deterministic));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Reshape, 25,
     OpSchema()
         .SetDoc(kDoc_Reshape_ver24)
@@ -743,7 +751,9 @@ ONNX_OPERATOR_SET_SCHEMA(
                1, OpSchema::NonDifferentiable)
         .Output(0, "reshaped", "Reshaped data.", "T", OpSchema::Single, true, 1,
                 OpSchema::Differentiable)
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
                         "Constrain input and output types to all tensor types.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
           // Type inference
@@ -869,7 +879,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Shape, 25,
     OpSchema()
         .SetDoc(kDoc_Shape_ver24)
@@ -886,7 +896,9 @@ ONNX_OPERATOR_SET_SCHEMA(
               "Negative value means counting dimensions from the back. "
               "If omitted, sizes of all axes upto (including) the last one will be included.",
               AttributeProto::INT, OPTIONAL_VALUE)
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
                         "Input tensor can be of arbitrary type.")
         .TypeConstraint("T1", {"tensor(int64)"}, "Constrain output to int64 tensor.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
@@ -930,7 +942,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Size, 25,
     OpSchema()
         .SetDoc(kDoc_Size_ver24)
@@ -938,7 +950,9 @@ ONNX_OPERATOR_SET_SCHEMA(
                OpSchema::NonDifferentiable)
         .Output(0, "size", "Total number of elements of the input tensor", "T1", OpSchema::Single,
                 true, 1, OpSchema::NonDifferentiable)
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
                         "Input tensor can be of arbitrary type.")
         .TypeConstraint("T1", {"tensor(int64)"},
                         "Constrain output to int64 tensor, which should be a scalar though.")
@@ -1441,7 +1455,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Transpose, 25,
     OpSchema()
         .SetDoc(kDoc_Transpose_ver13)
@@ -1455,7 +1469,9 @@ ONNX_OPERATOR_SET_SCHEMA(
                OpSchema::Differentiable)
         .Output(0, "transposed", "Transposed output.", "T", OpSchema::Single, true, 1,
                 OpSchema::Differentiable)
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
                         "Constrain input and output types to all tensor types.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
           propagateElemTypeFromInputToOutput(ctx, 0, 0);
@@ -1666,7 +1682,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Squeeze, 25,
     OpSchema()
         .SetDoc(kDoc_Squeeze_ver24)
@@ -1679,8 +1695,11 @@ ONNX_OPERATOR_SET_SCHEMA(
                "tensor(int64)", OpSchema::Optional, true, 1, OpSchema::NonDifferentiable)
         .Output(0, "squeezed", "Reshaped tensor with same data as input.", "T", OpSchema::Single,
                 true, 1, OpSchema::Differentiable)
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
-                        "Constrain input and output types to all tensor types up to IRv13.")
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
+                        ir14 ? "Constrain input and output types to all tensor types up to IRv14."
+                             : "Constrain input and output types to all tensor types up to IRv13.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
           propagateElemTypeFromInputToOutput(ctx, 0, 0);
           if (!hasNInputShapes(ctx, 1)) {
@@ -1742,7 +1761,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           PropagateShapeDataFromInputToOutput(ctx, 0);
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Unsqueeze, 25,
     OpSchema()
         .SetDoc(kDoc_Unsqueeze_ver24)
@@ -1755,8 +1774,11 @@ ONNX_OPERATOR_SET_SCHEMA(
                "tensor(int64)", OpSchema::Single, true, 1, OpSchema::NonDifferentiable)
         .Output(0, "expanded", "Reshaped tensor with same data as input.", "T", OpSchema::Single,
                 true, 1, OpSchema::Differentiable)
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
-                        "Constrain input and output types to all tensor types up to IRv13.")
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
+                        ir14 ? "Constrain input and output types to all tensor types up to IRv14."
+                             : "Constrain input and output types to all tensor types up to IRv13.")
         .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
           propagateElemTypeFromInputToOutput(ctx, 0, 0);
           if (!hasNInputShapes(ctx, 1)) {
@@ -2540,7 +2562,7 @@ ONNX_OPERATOR_SET_SCHEMA(
           }
         }));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Identity, 25,
     OpSchema()
         .SetDoc(kDoc_Identity_ver25)
@@ -2549,8 +2571,8 @@ ONNX_OPERATOR_SET_SCHEMA(
                 OpSchema::Differentiable)
         .TypeConstraint(
             "V",
-            []() {
-              auto t = OpSchema::all_tensor_types_ir13();
+            [ir14]() {
+              auto t = ir14 ? OpSchema::all_tensor_types_ir14() : OpSchema::all_tensor_types_ir13();
               auto s = OpSchema::all_tensor_sequence_types();
               auto o = OpSchema::all_optional_types();
               t.insert(t.end(), s.begin(), s.end());
@@ -2987,12 +3009,13 @@ ONNX_OPERATOR_SET_SCHEMA(
 
 ONNX_OPERATOR_SET_SCHEMA(GatherND, 29, GatherNDSchema(true));
 
-ONNX_OPERATOR_SET_SCHEMA(Pad, 25,
-                         OpSchema().FillUsing(PadDocGenerator(
-                             kDoc_Pad_ver24,
-                             "Supported modes: `constant`(default), `reflect`, `edge`, `wrap`",
-                             OpSchema::all_tensor_types_ir13(),
-                             "Constrain input and output types to all tensor types up to IRv13.")));
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
+    Pad, 25,
+    OpSchema().FillUsing(PadDocGenerator(
+        kDoc_Pad_ver24, "Supported modes: `constant`(default), `reflect`, `edge`, `wrap`",
+        ir14 ? OpSchema::all_tensor_types_ir14() : OpSchema::all_tensor_types_ir13(),
+        ir14 ? "Constrain input and output types to all tensor types up to IRv14."
+             : "Constrain input and output types to all tensor types up to IRv13.")));
 
 ONNX_OPERATOR_SET_SCHEMA(
     Trilu, 14,

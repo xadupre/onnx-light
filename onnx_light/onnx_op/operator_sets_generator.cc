@@ -73,6 +73,8 @@ std::vector<TensorType> AllTensorTypesIr13() {
 
 std::vector<TensorType> ConstantTypes(int since_version) {
   switch (since_version) {
+  case 30:
+    return AllTensorTypesIr14();
   case 25:
     return AllTensorTypesIr13();
   case 24:
@@ -190,7 +192,7 @@ std::vector<TensorType> ConstantOfShapeTypesV9() {
   };
 }
 
-// The ConstantOfShape T2 type sets below are spelled out in full per version
+// The ConstantOfShape T2 type sets for v20 through v25 are spelled out in full
 // rather than built incrementally from the previous version with
 // ``reserve()``/``push_back()``. Growing a vector that was copied from a
 // fixed-size initializer-list literal triggers a false-positive
@@ -257,8 +259,16 @@ std::vector<TensorType> ConstantOfShapeTypesV25() {
   };
 }
 
+std::vector<TensorType> ConstantOfShapeTypesV30() {
+  auto types = ConstantOfShapeTypesV25();
+  types.insert(types.end(), {TensorType::kFloat6e2m3, TensorType::kFloat6e3m2});
+  return types;
+}
+
 std::vector<TensorType> ConstantOfShapeTypes(int since_version) {
   switch (since_version) {
+  case 30:
+    return ConstantOfShapeTypesV30();
   case 25:
     return ConstantOfShapeTypesV25();
   case 24:
@@ -669,18 +679,19 @@ std::vector<LightOpSchema> GetAllOnnxOpGeneratorSchemasWithHistory(const std::st
       {"Constant",
        [] {
          return std::vector<LightOpSchema>{
-             MakeConstantSchema(25), MakeConstantSchema(24), MakeConstantSchema(23),
-             MakeConstantSchema(21), MakeConstantSchema(19), MakeConstantSchema(13),
-             MakeConstantSchema(12), MakeConstantSchema(11), MakeConstantSchema(9),
-             MakeConstantSchema(1),
+             MakeConstantSchema(30), MakeConstantSchema(25), MakeConstantSchema(24),
+             MakeConstantSchema(23), MakeConstantSchema(21), MakeConstantSchema(19),
+             MakeConstantSchema(13), MakeConstantSchema(12), MakeConstantSchema(11),
+             MakeConstantSchema(9),  MakeConstantSchema(1),
          };
        }},
       {"ConstantOfShape",
        [] {
          return std::vector<LightOpSchema>{
-             MakeConstantOfShapeSchema(25), MakeConstantOfShapeSchema(24),
-             MakeConstantOfShapeSchema(23), MakeConstantOfShapeSchema(21),
-             MakeConstantOfShapeSchema(20), MakeConstantOfShapeSchema(9),
+             MakeConstantOfShapeSchema(30), MakeConstantOfShapeSchema(25),
+             MakeConstantOfShapeSchema(24), MakeConstantOfShapeSchema(23),
+             MakeConstantOfShapeSchema(21), MakeConstantOfShapeSchema(20),
+             MakeConstantOfShapeSchema(9),
          };
        }},
       {"EyeLike",

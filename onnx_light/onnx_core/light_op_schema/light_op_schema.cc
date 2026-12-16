@@ -339,6 +339,16 @@ std::vector<TensorType> ConcatTypesVer13() {
   };
 }
 
+std::vector<TensorType> AllTensorTypesIr14() {
+  auto types = ConcatTypesVer13();
+  types.insert(types.end(),
+               {TensorType::kFloat8e4m3fn, TensorType::kFloat8e4m3fnuz, TensorType::kFloat8e5m2,
+                TensorType::kFloat8e5m2fnuz, TensorType::kUint4, TensorType::kInt4,
+                TensorType::kFloat4e2m1, TensorType::kFloat8e8m0, TensorType::kUint2,
+                TensorType::kInt2, TensorType::kFloat6e2m3, TensorType::kFloat6e3m2});
+  return types;
+}
+
 std::vector<LightOpSchema> StripDocs(const std::vector<LightOpSchema> &schemas) {
   std::vector<LightOpSchema> result;
   result.reserve(schemas.size());

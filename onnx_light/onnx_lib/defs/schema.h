@@ -626,6 +626,8 @@ public:
 
   ONNX_API static const std::vector<std::string> &all_optional_types_ir13();
 
+  ONNX_API static const std::vector<std::string> &all_optional_types_ir14();
+
   // Calls the passed function with `this` as an argument. Useful for
   // adding docs for templated/macro ops.
   ONNX_API OpSchema &FillUsing(const std::function<void(OpSchema &)> &populator);
@@ -969,6 +971,12 @@ template <typename T> ONNX_API OpSchema GetOpSchema();
 
 #define ONNX_OPERATOR_SET_SCHEMA(name, ver, impl)                                                  \
   ONNX_OPERATOR_SET_SCHEMA_EX(name, Onnx, ONNX_DOMAIN, ver, true, impl)
+
+// Shares a schema definition whose opset-30 revision only widens its type constraints.
+#define ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(name, old_ver, impl)                                    \
+  static OpSchema Make##name##Schema(bool ir14) { return impl; }                                   \
+  ONNX_OPERATOR_SET_SCHEMA(name, old_ver, Make##name##Schema(false));                              \
+  ONNX_OPERATOR_SET_SCHEMA(name, 30, Make##name##Schema(true))
 
 #define ONNX_ML_OPERATOR_SET_SCHEMA(name, ver, impl)                                               \
   ONNX_OPERATOR_SET_SCHEMA_EX(name, OnnxML, AI_ONNX_ML_DOMAIN, ver, true, impl)

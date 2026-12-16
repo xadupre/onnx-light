@@ -73,6 +73,7 @@ void RunBranches(bool fail_dispatch, bool fail_completion) {
   rt.set_release_intermediates(true);
   rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
   bool asynchronous = false;
+  size_t workspaces_per_branch = 1;
   std::function<void()> pending;
   const uint8_t *first_workspace = nullptr;
   size_t completed = 0;
@@ -83,6 +84,8 @@ void RunBranches(bool fail_dispatch, bool fail_completion) {
                                  : ctx.MakeOutputTensor(0, DataType::FLOAT, {1}, sizeof(float));
     const bool left = node.output(0) == "left";
     if (asynchronous) {
+      for (size_t i = 1; i < workspaces_per_branch; ++i)
+        ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
       if (first_workspace == nullptr)
         first_workspace = scratch.bytes();
       else
@@ -125,6 +128,7 @@ void RunBranches(bool fail_dispatch, bool fail_completion) {
   RuntimeSession custom(
       graph, {.execution_executor = [&](const ExecutionPlan &plan, RuntimeDispatch &dispatch) {
         ASSERT_EQ(plan.num_nodes(), 3u);
+        workspaces_per_branch = plan.arena_capacity() / 2 + 1;
         EXPECT_FALSE(dispatch.CanDispatch(2));
         const RuntimeDispatch::Submit submit = [&](auto dependencies, const auto &kernel) {
           EXPECT_TRUE(dependencies.empty());
@@ -179,6 +183,63 @@ TEST(RuntimeExecutor, OverlapsIndependentBranchesAndWaitsForJoin) { RunBranches(
 TEST(RuntimeExecutor, DrainsPendingWorkAfterDispatchFailure) { RunBranches(true, true); }
 
 TEST(RuntimeExecutor, PropagatesTheCompletionFailureAndSkipsConsumers) { RunBranches(false, true); }
+
+TEST(RuntimeExecutor, CopiesAndPublishesAnOwningWorkspace) {
+  const std::string domain = "test.runtime_executor";
+  GraphProto graph;
+  graph.add_output()->set_name("y");
+  graph.add_node("Workspace", {}, {"y"}, domain);
+  RuntimeContext rt;
+  rt.RegisterCustomKernel(domain, "Workspace", [](const NodeProto &, RuntimeContext &ctx) {
+    Tensor workspace = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
+    workspace.AsFloat()[0] = 3;
+    Tensor copy = workspace;
+    copy.AsFloat()[0] = 7;
+    EXPECT_FLOAT_EQ(workspace.AsFloat()[0], 3);
+    ctx.Put("y", copy);
+  });
+  RuntimeSession session(
+      graph, {.execution_executor = [](const auto &, RuntimeDispatch &dispatch) {
+        dispatch.Dispatch(0, [](auto, const auto &kernel) -> std::unique_ptr<RuntimeCompletion> {
+          kernel();
+          return nullptr;
+        });
+      }});
+  session.Run(rt);
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 7);
+  EXPECT_EQ(rt.Get("y").allocation_owner(), rt.io_allocator());
+}
+
+TEST(RuntimeExecutor, RetainsRepeatedWorkspacesWithSynchronousSubmitter) {
+  const std::string domain = "test.runtime_executor";
+  GraphProto graph;
+  graph.add_output()->set_name("y");
+  graph.add_node("Workspace", {}, {"y"}, domain);
+  RuntimeContext rt;
+  size_t allocation_count = 0;
+  rt.RegisterCustomKernel(domain, "Workspace", [&](const NodeProto &, RuntimeContext &ctx) {
+    std::vector<const float *> pointers;
+    for (size_t i = 0; i < allocation_count; ++i) {
+      Tensor scratch = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
+      scratch.AsFloat()[0] = static_cast<float>(i);
+      pointers.push_back(scratch.AsFloat());
+    }
+    for (size_t i = 0; i < pointers.size(); ++i)
+      EXPECT_FLOAT_EQ(*pointers[i], static_cast<float>(i));
+    ctx.Put("y", Tensor::FromFloat("y", {1}, {9}));
+  });
+  RuntimeSession session(
+      graph, {.execution_executor = [&](const auto &plan, RuntimeDispatch &dispatch) {
+        allocation_count = plan.arena_capacity() + 1;
+        dispatch.Dispatch(0, [](auto, const auto &kernel) -> std::unique_ptr<RuntimeCompletion> {
+          kernel();
+          return nullptr;
+        });
+      }});
+  session.Run(rt);
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 9);
+  EXPECT_EQ(rt.execution_allocator()->TotalAllocatedSize(), 0u);
+}
 
 TEST(RuntimeExecutor, ReusesPreparedKernelInstances) {
   GraphProto graph;

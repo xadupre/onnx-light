@@ -187,10 +187,15 @@ potentially unfinished payload.
 
 The runtime owns allocation and value bookkeeping. It pins scratch allocated
 through ``MakeTemporaryTensor`` during a submission until that node's fence
-has completed. Other scratch used asynchronously must be owned by the
-backend until completion. Named intermediates stay live until all work drains;
+has completed, without turning workspace tensors into views: ordinary copies
+still duplicate their payload. Other scratch used asynchronously must be owned
+by the backend until completion. Named intermediates stay live until all work drains;
 only then are the plan's release actions replayed on success. This conservative
-policy can require more memory than sequential replay.
+policy can require more memory than sequential replay. The default host arena
+for custom execution grows on demand, unlike the fixed-slot sequential arena.
+Submitted host workspaces use the growable arena even if the caller supplies an
+execution allocator; any caller-supplied allocator must still have room for
+the longer-lived values assigned to it.
 
 Custom execution supports flat dataflow graphs, including a directly supplied
 flat function body. It rejects control flow, graph-valued attributes,

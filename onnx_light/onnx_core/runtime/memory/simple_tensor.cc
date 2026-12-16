@@ -28,7 +28,7 @@ AllocationHandle::AllocationHandle(RawBufferAllocator *owner, IOLease lease)
       retained_capacity_(lease.buffer() == nullptr ? 0 : lease.buffer()->capacity()) {
   EXT_ENFORCE(owner != nullptr, "AllocationHandle: allocator owner must not be null.");
   EXT_ENFORCE(static_cast<bool>(lease), "AllocationHandle: lease must pin an allocation.");
-  lease_ = std::make_unique<IOLease>(std::move(lease));
+  lease_ = std::make_shared<IOLease>(std::move(lease));
 }
 
 AllocationHandle::~AllocationHandle() { Reset(); }
@@ -499,6 +499,14 @@ Tensor Tensor::BorrowView() const {
   auto view = Tensor::Borrow(name, data_type, shape, bytes(), size_bytes(), borrow_owner_);
   view.initializer_view_ = initializer_view_;
   return view;
+}
+
+std::shared_ptr<const IOLease> Tensor::PinIOAllocation(IOArena &arena) {
+  EXT_ENFORCE_INVALID(allocation_.owner() == &arena,
+                      "Tensor::PinIOAllocation: tensor must be backed by the given arena.");
+  if (!allocation_.holds_lease())
+    allocation_ = arena.ExportHandle(std::move(allocation_));
+  return allocation_.lease_;
 }
 
 Tensor Tensor::ToOwned() const {

@@ -92,7 +92,8 @@ private:
 class ExecutorDispatch final : public RuntimeDispatch {
 public:
   using Launch = std::function<void(const std::function<void()> &)>;
-  using Invoke = std::function<void(size_t, const Launch *, std::vector<Tensor> *, bool)>;
+  using Workspaces = std::vector<std::shared_ptr<const void>>;
+  using Invoke = std::function<void(size_t, const Launch *, Workspaces *, bool)>;
   using Verify = std::function<void(size_t)>;
 
   ExecutorDispatch(const ExecutionPlan &plan, const Invoke &invoke, const Verify &verify,
@@ -195,7 +196,7 @@ public:
 private:
   struct Node {
     std::vector<size_t> dependencies;
-    std::vector<Tensor> workspaces;
+    Workspaces workspaces;
     std::unique_ptr<RuntimeCompletion> completion;
     bool submitted = false;
     bool verify_on_completion = false;
@@ -207,7 +208,6 @@ private:
       RememberFailure(node.completion->Wait());
       node.completion.reset();
     }
-    node.workspaces.clear();
     if (std::exchange(node.verify_on_completion, false) && !failure_) {
       try {
         verify_(index);
@@ -215,6 +215,7 @@ private:
         RememberFailure(std::current_exception());
       }
     }
+    node.workspaces.clear();
   }
 
   void RememberFailure(std::exception_ptr error) noexcept {
@@ -1219,7 +1220,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       EXT_ENFORCE_INVALID(!action.is_inplace(),
                           "RuntimeExecutor: planned in-place reuse is not supported.");
   }
-  rt.BindExecutionPlan(plan_);
+  rt.BindExecutionPlan(plan_, static_cast<bool>(execution_executor_));
   const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
   if (resolve_value_slots) {
     action_value_slots_.clear();
@@ -1314,7 +1315,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     }
   }
   const auto invoke = [&](size_t index, const ExecutorDispatch::Launch *launch,
-                          std::vector<Tensor> *workspaces, bool defer_verification) {
+                          ExecutorDispatch::Workspaces *workspaces, bool defer_verification) {
     const PreparedKernel &prepared = kernels_[index];
     if (prepared.tuning_deferred)
       ResolveDeferredTuning(index, rt, available_preparation_outputs, true);

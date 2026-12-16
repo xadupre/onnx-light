@@ -111,6 +111,13 @@ Deliver these as separate changes with their own C and Rust tests. Add new
 entry points without changing the existing session and copy-based tensor
 contracts, and document the minimum ABI version required for each extension.
 
+The C++ runtime already exposes two independent, per-session hooks through
+``RuntimeSessionOptions``: ``execution_planner`` chooses the static node order
+at construction, and ``execution_executor`` schedules prepared kernels at run
+time. Neither hook is selected by registering kernels. Steps 11 and 12
+propose exposing them through the C ABI after the first release; see
+:doc:`/api/cpp/onnx_core/runtime/runtime_session` for the native contract.
+
 5. **Graph construction.** Wrap ``GraphBuilder`` in an opaque builder handle.
    Start with explicit opset imports, typed graph inputs, initializers, node
    creation with typed attributes, and declared outputs. Validate that value
@@ -151,3 +158,33 @@ contracts, and document the minimum ABI version required for each extension.
     CPU on a hardware-backed fixture and test device mismatch reporting.
     Extend zero-copy interchange to device buffers only after specifying
     stream synchronization and ownership through completion of GPU work.
+11. **Custom planning.** Add a versioned session creation option for a C
+    callback that receives read-only, call-scoped node metadata in serialized
+    order and writes a permutation of node indices into a runtime-owned
+    buffer. The runtime validates the order and derives the execution and
+    release actions; do not expose mutable plans or allocator state. Apply
+    the callback only to the root graph. Nested graphs and model-local
+    functions retain their default order. Test that reordering independent
+    nodes preserves results, invalid orders fail session creation with a
+    diagnostic, and a separate default session retains serialized order.
+12. **Custom execution.** Add a separate, optional per-session callback that
+    sees the validated plan in plan order and dispatches ready nodes by plan
+    index through a call-scoped opaque handle. Start with synchronous CPU
+    dispatch on the calling thread; the runtime still owns kernel resolution,
+    prepared kernels, values, and allocation. Reject duplicate, missing, or
+    dependency-violating dispatches. Match the native flat-dataflow limits:
+    reject control flow, graph-valued attributes, model-local function calls,
+    planned in-place reuse, persistent append bindings, and preparations
+    that depend on node execution. Do not silently fall back. If no executor
+    is selected, replay the plan sequentially, even with a custom planner.
+    Test a branched graph with a join, compare with sequential results, and
+    verify that dispatch failure yields no result and prevents session reuse.
+
+For both scheduling hooks, specify callback state ownership and cleanup on
+failed creation and session destruction. Return status codes instead of
+allowing C++ exceptions or Rust panics across the ABI, and do not let callers
+retain borrowed views or dispatcher handles beyond the callback. Test callback
+failure and cleanup in both languages before exposing safe Rust wrappers.
+Defer asynchronous submission until a backend-neutral fence contract defines
+producer waits, buffer and workspace lifetimes through completion, and draining
+submitted work on failure without losing the original error.

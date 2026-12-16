@@ -5,6 +5,7 @@
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_extensions/shapes/dispatch_table.h"
+#include "onnx_proto/onnx_helper.h"
 
 #include <gtest/gtest.h>
 
@@ -80,6 +81,57 @@ TEST(KernelRegistration, MissingEstimatorExplicitlySelectsZero) {
   ASSERT_TRUE(RegisterKernelFn("registration_test", op, Device::kCPU, Implementation(44)));
   ASSERT_TRUE(RegisterKernelFn("registration_test", op, Device::kCPU, registration.factory));
   EXPECT_EQ(GlobalMemory(op), 0);
+}
+
+TEST(KernelRegistration, ConstantOverrideIsNotFolded) {
+  onnx_kernels::RegisterKernelFunctions();
+  struct RestoreConstant {
+    NodeKernelFn factory = KernelDispatchTable().at("ai.onnx:Constant");
+    ~RestoreConstant() { RegisterKernelFn("", "Constant", Device::kCPU, factory); }
+  } restore;
+
+  GraphProto graph;
+  graph.add_output()->set_name("Y");
+  auto &literal = graph.add_node("Constant", {}, {"Y"});
+  AddAttribute<int64_t>(literal, "value_int", 7);
+  RuntimeContext rt;
+  RuntimeSession builtin(graph, RuntimeSessionOptions{});
+  builtin.Prepare(rt);
+  ASSERT_EQ(rt.Get("Y").AsInt64()[0], 7);
+
+  ASSERT_TRUE(RegisterKernelFn("", "Constant", Device::kCPU, Implementation(11, 9).factory));
+  RuntimeContext overridden;
+  RuntimeSession replacement(graph, RuntimeSessionOptions{});
+  replacement.Prepare(overridden);
+  EXPECT_FALSE(overridden.Has("Y"));
+  replacement.Run(overridden);
+  EXPECT_FLOAT_EQ(overridden.Get("Y").AsFloat()[0], 9);
+  EXPECT_EQ(replacement.used_kernels(), (std::vector<std::string>{"ai.onnx:Constant"}));
+  builtin.Run(rt);
+  EXPECT_EQ(rt.Get("Y").AsInt64()[0], 7);
+}
+
+TEST(KernelRegistration, RuntimeExecutorSubmitsBuiltinConstant) {
+  onnx_kernels::RegisterKernelFunctions();
+  GraphProto graph;
+  graph.add_output()->set_name("Y");
+  auto &literal = graph.add_node("Constant", {}, {"Y"});
+  AddAttribute<int64_t>(literal, "value_int", 7);
+  RuntimeContext rt;
+  size_t submissions = 0;
+  RuntimeSession session(graph,
+                         {.execution_executor = [&](const auto &, RuntimeDispatch &dispatch) {
+                           dispatch.Dispatch(0, [&](auto, const auto &kernel) {
+                             ++submissions;
+                             kernel();
+                             return nullptr;
+                           });
+                         }});
+  session.Prepare(rt);
+  EXPECT_FALSE(rt.Has("Y"));
+  session.Run(rt);
+  EXPECT_EQ(submissions, 1u);
+  EXPECT_EQ(rt.Get("Y").AsInt64()[0], 7);
 }
 
 TEST(KernelRegistration, CollectionAndFactoryConstructionArePure) {

@@ -29,6 +29,12 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime::detail {
 /// Builds a borrowed model-local lookup for the lifetime of its owning session.
 FunctionMap ModelFunctions(const ModelProto &model);
 
+/// Looks up a function in model scope first, then in context scope.
+const FunctionProto *FindModelLocalFunction(const NodeProto &node, const std::string &domain,
+                                            const std::string &op_type,
+                                            const FunctionMap *model_functions,
+                                            const FunctionMap &context_functions);
+
 /// Returns a function body with referenced attributes resolved for one call site.
 FunctionProto BindFunctionAttributes(const FunctionProto &function, const NodeProto &call);
 

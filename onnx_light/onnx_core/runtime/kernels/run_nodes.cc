@@ -1477,6 +1477,24 @@ bool HasRegisteredNodeKernel(const NodeProto &node, symbolic::Device device,
          GlobalCustomKernels().contains(key) || FindKernelFn(key, device) != nullptr;
 }
 
+const FunctionProto *FindModelLocalFunction(const NodeProto &node, const std::string &domain,
+                                            const std::string &op_type,
+                                            const FunctionMap *model_functions,
+                                            const FunctionMap &context_functions) {
+  const std::string key = FunctionLookupKey(domain, op_type, node.overload());
+  for (const FunctionMap *scope : {model_functions, &context_functions}) {
+    if (scope == nullptr)
+      continue;
+    const auto found = scope->find(key);
+    if (found != scope->end()) {
+      EXT_ENFORCE_INVALID(found->second != nullptr, "RunNode: null function definition for '", key,
+                          "'.");
+      return found->second;
+    }
+  }
+  return nullptr;
+}
+
 // Resolves how ``node`` must be dispatched, building and returning the
 // ready-to-invoke kernel instance (without any progress printing or event
 // logging). This is the "kernel initialization" step: the (domain, op_type)
@@ -1571,19 +1589,13 @@ ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::s
     NodeKernelFn fn = *factory;
     return fn(node, rt, kernel_context);
   }
-  const std::string fkey = FunctionLookupKey(domain, op_type, node.overload());
-  const FunctionMap *scopes[] = {model_functions, &rt.functions()};
-  for (const FunctionMap *scope : scopes) {
-    if (scope == nullptr)
-      continue;
-    auto fit = scope->find(fkey);
-    if (fit != scope->end()) {
-      EXT_ENFORCE_INVALID(allow_function_calls,
-                          "RuntimeExecutor: model-local function calls are not supported.");
-      return std::make_unique<ModelLocalFunctionKernel>(node, *fit->second, kernel_context,
-                                                        opset_imports, std::move(value_store),
-                                                        immutable_inputs, model_functions);
-    }
+  if (const auto *function =
+          FindModelLocalFunction(node, domain, op_type, model_functions, rt.functions())) {
+    EXT_ENFORCE_INVALID(allow_function_calls,
+                        "RuntimeExecutor: model-local function calls are not supported.");
+    return std::make_unique<ModelLocalFunctionKernel>(node, *function, kernel_context,
+                                                      opset_imports, std::move(value_store),
+                                                      immutable_inputs, model_functions);
   }
   if (device_suffix.empty())
     EXT_THROW_INVALID("RunNode: unsupported op_type '", op_type, "' in domain '", domain, "'.");

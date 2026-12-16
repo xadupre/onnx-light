@@ -43,6 +43,9 @@ enum class ConstantInfo : uint8_t {
   kConstant = 1,
 };
 
+/// Returns the literal attribute of a dense Constant, without reading its payload.
+const AttributeProto *ConstantValueAttribute(const NodeProto &node);
+
 /// Returns a dense Constant's tensor declaration without loading external data.
 /// Returns nothing for non-Constant nodes, sparse values, or attribute references.
 std::optional<TensorProto> ConstantTensor(const NodeProto &node);

@@ -3971,15 +3971,14 @@ TEST(RunLoopWithSequenceState, SequenceOnlyStateAllocatorBacksIterAndCondScalars
 
     RunNode(MakeLoopNode({"M", "cond", "seq_init"}, {"seq_out"}, BuildSequenceLoopBody()), rt);
 
-    // Body operators and their sequence elements inherit the parent allocator,
-    // not only the transient iter and cond_in scalars. Three tensors remain in
-    // the returned sequence until the parent context is destroyed.
-    EXPECT_EQ(alloc.allocate_calls(), 24u);
-    EXPECT_EQ(alloc.free_calls(), 21u);
+    // The folded axes Constant no longer allocates once per iteration. Three
+    // tensors remain in the returned sequence until the parent context is destroyed.
+    EXPECT_EQ(alloc.allocate_calls(), 21u);
+    EXPECT_EQ(alloc.free_calls(), 18u);
     EXPECT_EQ(alloc.allocated_count(), 3u);
   }
-  EXPECT_EQ(alloc.allocate_calls(), 24u);
-  EXPECT_EQ(alloc.free_calls(), 24u);
+  EXPECT_EQ(alloc.allocate_calls(), 21u);
+  EXPECT_EQ(alloc.free_calls(), 21u);
   EXPECT_EQ(alloc.allocated_count(), 0u);
 }
 

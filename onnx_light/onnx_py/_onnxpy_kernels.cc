@@ -887,6 +887,11 @@ nb::object TensorToNumpy(Tensor &tensor, RuntimeContext &rt, nb::handle source =
     }
   } else if (tensor.is_initializer_view() && source.is_valid()) {
     owner = nb::borrow<nb::object>(source);
+  } else if (tensor.borrowed_owner().use_count() != 0) {
+    auto *storage = new std::shared_ptr<void>(tensor.borrowed_owner());
+    owner = nb::capsule(storage, [](void *pointer) noexcept {
+      delete static_cast<std::shared_ptr<void> *>(pointer);
+    });
   } else if (data == tensor.data.data()) {
     auto *owned = new core::runtime::RawByteBuffer(tensor.data.release());
     data = owned->data();

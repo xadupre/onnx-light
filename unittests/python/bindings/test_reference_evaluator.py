@@ -991,25 +991,34 @@ class TestReferenceEvaluator(ExtTestCase):
 
     def test_constant_output_survives_model_release(self):
         # A ``Constant`` graph output whose value tensor stores ``raw_data``
-        # borrows its bytes directly from the model proto while the graph runs.
-        # ``RuntimeSession`` detaches such borrowed graph outputs into owned
-        # buffers before returning, so the returned array remains valid after
-        # the evaluator -- and the model proto it borrowed from -- are released.
+        # aliases the session's retained literal storage while the graph runs.
         model = _make_raw_data_constant_model()
         sess = ReferenceEvaluator(model)
         (y,) = sess.run(None, {})
         expected = np.array([1.0, 2.0, 3.0], dtype=np.float32)
         np.testing.assert_array_equal(y, expected)
-        # The runtime output for ``y`` no longer borrows from the proto: the
-        # session materialized it into an owned tensor.
-        self.assertFalse(sess._last_ctx.get("y").has_borrowed_data())
-        # Drop the evaluator and the model proto, then force collection.
+        sess._ctx.clear()
         del sess
         del model
         gc.collect()
-        # The array kept its own heap copy, so it is still valid and unchanged.
+        # The array retains its storage, whether the runtime copied it or shared it.
         self.assertTrue(y.flags.owndata or y.base is not None)
         np.testing.assert_array_equal(y, expected)
+
+    def test_scalar_constant_output_survives_context_and_evaluator_release(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "agraph () => (int64 y) {\n"
+            "  y = Constant <value_int = 42> ()\n"
+            "}\n"
+        )
+        sess = ReferenceEvaluator(model)
+        (y,) = sess.run(None, {})
+        self.assertTrue(sess._ctx.get("y").has_borrowed_data())
+        sess._ctx.clear()
+        del sess
+        gc.collect()
+        np.testing.assert_array_equal(y, np.array(42, dtype=np.int64))
 
     def test_construct_from_bytes(self):
         model = parser.parse_model(_ABS_ADD_MODEL_SRC)

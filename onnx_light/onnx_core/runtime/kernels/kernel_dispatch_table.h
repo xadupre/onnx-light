@@ -114,6 +114,12 @@ bool RegisterDeviceAgnosticKernelFn(const std::string &domain, const std::string
 /// Finds the factory for a normalized dispatch key and execution device.
 const NodeKernelFn *FindKernelFn(const std::string &key, symbolic::Device device);
 
+/// Marks the built-in ONNX Constant factory as replaceable by seeding a literal.
+NodeKernelFn MakeLiteralConstantFactory(NodeKernelFn factory);
+
+/// Returns whether a registered factory permits seeding ONNX Constant literals.
+bool SupportsLiteralConstant(const NodeKernelFn &factory);
+
 /**
  * Registers (or replaces) the kernel factory for the identifier
  * (@p domain, @p op_type, @p device) in the shared

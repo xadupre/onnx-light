@@ -30,6 +30,7 @@ private:
 
 struct RegisteredKernelFactory {
   KernelRegistration registration;
+  bool supports_literal_constant = false;
 
   std::unique_ptr<KernelBase> operator()(const NodeProto &node, RuntimeContext &rt,
                                          const KernelContext &ctx) const {
@@ -63,6 +64,20 @@ std::string DispatchKey(const std::string &domain, const std::string &op_type,
 std::unordered_map<std::string, NodeKernelFn> &MutableKernelDispatchTable() {
   static std::unordered_map<std::string, NodeKernelFn> table;
   return table;
+}
+
+bool RegisterFactory(const std::string &domain, const std::string &op_type, symbolic::Device device,
+                     RegisteredKernelFactory factory, bool overwrite) {
+  auto &table = MutableKernelDispatchTable();
+  const std::string key = DispatchKey(domain, op_type, device);
+  if (!overwrite && table.contains(key))
+    return false;
+  EXT_ENFORCE_INVALID(factory.registration.factory, "Kernel registration requires a factory.");
+  auto estimator = factory.registration.peak_memory;
+  NodeKernelFn dispatch = std::move(factory);
+  shapes::RegisterComputePeakMemoryFn(domain, op_type, device, std::move(estimator));
+  table[key] = std::move(dispatch);
+  return true;
 }
 
 std::unordered_map<std::string, NodeKernelFn> &DeviceAgnosticKernelTable() {
@@ -119,10 +134,26 @@ const NodeKernelFn *FindKernelFn(const std::string &key, symbolic::Device device
   return nullptr;
 }
 
+NodeKernelFn MakeLiteralConstantFactory(NodeKernelFn factory) {
+  EXT_ENFORCE_INVALID(factory, "Kernel registration requires a factory.");
+  return RegisteredKernelFactory{{std::move(factory), {}}, true};
+}
+
+bool SupportsLiteralConstant(const NodeKernelFn &factory) {
+  for (const NodeKernelFn *current = &factory;;) {
+    const auto *registered = current->target<RegisteredKernelFactory>();
+    if (registered == nullptr)
+      return false;
+    if (registered->supports_literal_constant)
+      return true;
+    current = &registered->registration.factory;
+  }
+}
+
 bool RegisterKernelFn(const std::string &domain, const std::string &op_type,
                       symbolic::Device device, NodeKernelFn fn, bool overwrite) {
-  if (const auto *registered = fn.target<RegisteredKernelFactory>())
-    return RegisterKernelFn(domain, op_type, device, registered->registration, overwrite);
+  if (auto *registered = fn.target<RegisteredKernelFactory>())
+    return RegisterFactory(domain, op_type, device, std::move(*registered), overwrite);
   return RegisterKernelFn(domain, op_type, device, KernelRegistration{std::move(fn), {}},
                           overwrite);
 }
@@ -134,16 +165,7 @@ NodeKernelFn MakeKernelFactory(KernelRegistration registration) {
 
 bool RegisterKernelFn(const std::string &domain, const std::string &op_type,
                       symbolic::Device device, KernelRegistration registration, bool overwrite) {
-  auto &table = MutableKernelDispatchTable();
-  const std::string key = DispatchKey(domain, op_type, device);
-  if (!overwrite && table.find(key) != table.end()) {
-    return false;
-  }
-  auto estimator = registration.peak_memory;
-  auto factory = MakeKernelFactory(std::move(registration));
-  shapes::RegisterComputePeakMemoryFn(domain, op_type, device, std::move(estimator));
-  table[key] = std::move(factory);
-  return true;
+  return RegisterFactory(domain, op_type, device, {std::move(registration)}, overwrite);
 }
 
 const CustomKernelMap &GlobalCustomKernels() { return MutableGlobalCustomKernels(); }

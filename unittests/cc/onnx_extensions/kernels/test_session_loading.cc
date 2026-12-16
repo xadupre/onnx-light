@@ -33,8 +33,10 @@ namespace {
 
 class LoadingPreparedIdentity : public KernelBase {
 public:
-  LoadingPreparedIdentity(const NodeProto &node, std::shared_ptr<size_t> executions)
-      : KernelBase(KernelContext{}), executions_(std::move(executions)) {
+  LoadingPreparedIdentity(const NodeProto &node, std::shared_ptr<size_t> executions,
+                          size_t temporary_bytes = 0)
+      : KernelBase(KernelContext{}), executions_(std::move(executions)),
+        temporary_bytes_(temporary_bytes) {
     set_node(node);
   }
 
@@ -45,7 +47,9 @@ public:
     KernelPreparation preparation;
     if (node_->input_size() != 0)
       preparation.info.source_inputs = {node_->input(0)};
-    preparation.estimate_memory = [](const RuntimeContext &) { return KernelPreparationMemory{}; };
+    preparation.estimate_memory = [this](const RuntimeContext &) {
+      return KernelPreparationMemory{.temporary_bytes = temporary_bytes_};
+    };
     preparation.execute = [this](RuntimeContext &) {
       ++*executions_;
       ready_ = true;
@@ -62,6 +66,7 @@ public:
 
 private:
   std::shared_ptr<size_t> executions_;
+  size_t temporary_bytes_;
   bool ready_ = false;
 };
 
@@ -1012,6 +1017,42 @@ TEST_F(RuntimeSessionLoading, PreparationBudgetRejectsWithoutLazyFallback) {
   EXPECT_THROW(LoadedRuntimeSession(Path(), rt, {}, options), std::length_error);
   EXPECT_FALSE(rt.Has("B0"));
   EXPECT_FALSE(rt.Has("B1"));
+}
+
+TEST_F(RuntimeSessionLoading, AdmitsConstantPreparationDuringLoading) {
+  ModelProto model;
+  model.set_ir_version(9);
+  model.add_opset("", 18);
+  model.add_opset("test.loading", 1);
+  auto &graph = *model.add_graph();
+  graph.add_output()->set_name("Y");
+  auto &constant = graph.add_node("Constant", {}, {"weight"});
+  AddAttribute<int64_t>(constant, "value_int", 7);
+  graph.add_node("PreparedIdentity", {"weight"}, {"Y"}, "test.loading");
+  SaveModel(model);
+
+  RuntimeContext rt;
+  auto executions = std::make_shared<size_t>(0);
+  ASSERT_TRUE(rt.RegisterKernelFn(
+      "test.loading", "PreparedIdentity", rt.device(),
+      [executions](const NodeProto &node, RuntimeContext &, const KernelContext &) {
+        return std::make_unique<LoadingPreparedIdentity>(node, executions, 16);
+      }));
+  RuntimeLoadOptions options;
+  options.memory_limit = 3 * sizeof(int64_t) + 15;
+  EXPECT_THROW(LoadedRuntimeSession(Path(), rt, {}, options), std::length_error);
+  EXPECT_EQ(*executions, 0u);
+  EXPECT_FALSE(rt.HasValue("weight"));
+
+  ++options.memory_limit;
+  LoadedRuntimeSession loaded(Path(), rt, {}, options);
+  EXPECT_EQ(*executions, 1u);
+  EXPECT_TRUE(loaded.session().pending_preparations().empty());
+  EXPECT_EQ(loaded.statistics().peak_admitted_bytes, options.memory_limit);
+  EXPECT_FALSE(rt.HasValue("weight"));
+  loaded.session().Run(rt);
+  EXPECT_EQ(*executions, 1u);
+  EXPECT_EQ(rt.Get("Y").AsInt64()[0], 7);
 }
 
 TEST_F(RuntimeSessionLoading, RetiredSourcesAdmitAllPackingAtTheExactBudget) {

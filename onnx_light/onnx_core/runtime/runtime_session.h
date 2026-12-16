@@ -307,9 +307,11 @@ public:
 
   /// Resolves and tunes kernels and declares work without seeding or reading payloads.
   void DeclarePreparations(RuntimeContext &rt);
-  /// Seeds available initializers and completes ready work without running inference.
+  /// Seeds available initializers, including eligible literal Constant nodes, and completes
+  /// ready work without running inference.
   void Prepare(RuntimeContext &rt);
-  /// Drains ready work within a peak-byte budget without seeding initializer payloads.
+  /// Drains ready work within a peak-byte budget. Graph initializer inputs must be
+  /// supplied by the caller; folded Constant inputs are seeded for the call.
   /// Calls on this session and sessions sharing its store must be serialized.
   void ExecutePreparations(RuntimeContext &rt,
                            size_t memory_limit = std::numeric_limits<size_t>::max());
@@ -317,6 +319,10 @@ public:
   /// Source names are scheduling hints; availability and provenance are still checked.
   void ExecutePreparations(RuntimeContext &rt, size_t memory_limit,
                            std::span<const std::string> changed_sources);
+  /// Returns whether a resolved output is supplied by a folded Constant.
+  bool IsConstantInitializer(const std::string &name) const {
+    return constant_initializer_indices_.contains(name);
+  }
   /// Returns the number of pending declarations inspected for readiness.
   size_t preparation_readiness_checks() const noexcept { return preparation_readiness_checks_; }
   /// Returns deferred declarations, including unavailable sources and budget-limited work.
@@ -542,16 +548,19 @@ private:
     size_t preparation_begin = 0;
     size_t preparation_end = 0;
     bool tuning_deferred = false;
+    bool constant_initializer = false;
   };
 
   /// Resolves and builds the kernel instance for every node the plan executes,
   /// resolving against ``rt``, and records the external inputs those nodes
   /// read in :cpp:member:`required_inputs_`.
-  void InitializeKernels(RuntimeContext &rt,
-                         const std::unordered_set<std::string> &preparable_inputs);
+  void InitializeKernels(RuntimeContext &rt, std::unordered_set<std::string> preparable_inputs);
+  Tensor ConstantInitializerView(size_t index);
+  std::unordered_set<std::string> SeedConstants(RuntimeContext &rt);
   void CheckKernelDevice(symbolic::Device device) const;
   void ExecutePreparationsImpl(RuntimeContext &rt, size_t memory_limit,
-                               const std::unordered_set<std::string> &available_outputs);
+                               const std::unordered_set<std::string> &available_outputs,
+                               bool seed_constants = false);
   void QueuePreparation(size_t index);
   void QueuePreparationsForSource(const std::string &name);
   void ConsumePreparationSources(size_t index, RuntimeContext &rt);
@@ -597,14 +606,9 @@ private:
   void VerifyDeclaredShape(const std::string &name, const RuntimeContext &rt,
                            core::shapes::ShapesContext &bindings) const;
 
-  /// Detaches every graph output present in ``rt`` from any external memory it
-  /// borrows: for each name in :cpp:member:`output_names_` whose tensor is a
-  /// borrowed view (:cpp:func:`Tensor::is_borrowed`), the entry is replaced
-  /// with an owned deep copy (:cpp:func:`Tensor::ToOwned`). A graph output can
-  /// borrow into the model (e.g. a ``Constant`` reading its value's
-  /// ``raw_data`` or an initializer passed straight through), which would
-  /// dangle once the model is released; owning the bytes keeps the output
-  /// valid independently of the model's lifetime. Called at the end of
+  /// Detaches graph outputs in ``rt`` that borrow from storage without a
+  /// retained owner. Borrowed outputs with a shared owner remain views, keeping
+  /// their storage alive independently of the model. Called at the end of
   /// :cpp:func:`Run`. Only runs when :cpp:member:`output_names_` is populated
   /// (sessions built from a :cpp:class:`ModelProto` / :cpp:class:`GraphProto`).
   void MaterializeBorrowedOutputs(RuntimeContext &rt) const;
@@ -626,6 +630,13 @@ private:
   std::shared_ptr<ValueStore> value_store_;
   std::unique_ptr<PersistentValueState> persistent_state_;
   std::vector<PreparedKernel> kernels_;
+  struct ConstantInitializer {
+    const NodeProto *node;
+    const AttributeProto *value;
+    std::optional<Tensor> tensor;
+  };
+  std::vector<ConstantInitializer> constant_initializers_;
+  std::unordered_map<std::string, size_t> constant_initializer_indices_;
   std::vector<KernelPreparation> preparations_;
   std::vector<size_t> preparation_node_indices_;
   std::vector<bool> preparation_complete_;

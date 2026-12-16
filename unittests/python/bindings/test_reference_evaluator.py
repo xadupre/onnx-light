@@ -991,23 +991,17 @@ class TestReferenceEvaluator(ExtTestCase):
 
     def test_constant_output_survives_model_release(self):
         # A ``Constant`` graph output whose value tensor stores ``raw_data``
-        # borrows its bytes directly from the model proto while the graph runs.
-        # ``RuntimeSession`` detaches such borrowed graph outputs into owned
-        # buffers before returning, so the returned array remains valid after
-        # the evaluator -- and the model proto it borrowed from -- are released.
+        # aliases the session's retained literal storage while the graph runs.
         model = _make_raw_data_constant_model()
         sess = ReferenceEvaluator(model)
         (y,) = sess.run(None, {})
         expected = np.array([1.0, 2.0, 3.0], dtype=np.float32)
         np.testing.assert_array_equal(y, expected)
-        # The runtime output for ``y`` no longer borrows from the proto: the
-        # session materialized it into an owned tensor.
-        self.assertFalse(sess._last_ctx.get("y").has_borrowed_data())
-        # Drop the evaluator and the model proto, then force collection.
+        # Drop the evaluator and model proto, then ensure the returned array remains valid.
         del sess
         del model
         gc.collect()
-        # The array kept its own heap copy, so it is still valid and unchanged.
+        # The array retains its storage, whether the runtime copied it or shared it.
         self.assertTrue(y.flags.owndata or y.base is not None)
         np.testing.assert_array_equal(y, expected)
 

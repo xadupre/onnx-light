@@ -154,7 +154,8 @@ TEST(RuntimeSessionConstants, PreparesAndReseedsLiteralsWithoutDispatch) {
   second.Set("scalar", Tensor::FromInt64("scalar", {}, {-1}));
   session.Run(second);
   EXPECT_EQ(second.Get("scalar").AsInt64()[0], 7);
-  EXPECT_FALSE(second.Get("value").is_borrowed());
+  EXPECT_TRUE(second.Get("value").is_borrowed());
+  EXPECT_NE(second.Get("value").borrowed_owner().use_count(), 0);
 }
 
 TEST(RuntimeSessionConstants, PreservesCustomConstantDispatch) {

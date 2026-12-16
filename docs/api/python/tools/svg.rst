@@ -8,7 +8,7 @@ Example
 -------
 
 The following snippet builds a small model and renders it with
-:func:`onnx_light.tools.to_svg`. The resulting image is embedded below the
+:func:`~onnx_light.tools.svg.to_svg`. The resulting image is embedded below the
 code so it can be inspected directly in the documentation.
 
 .. to-svg-example::

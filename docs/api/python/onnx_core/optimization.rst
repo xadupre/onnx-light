@@ -349,6 +349,12 @@ Custom Python pattern
 API
 +++
 
+The rewriting message types are documented in :mod:`onnx_light.onnx`:
+:class:`~onnx_light.onnx.RewritingProto`,
+:class:`~onnx_light.onnx.LocalRewritingProto` and
+:class:`~onnx_light.onnx.MoveNodeProto`.
+
 .. automodule:: onnx_light.onnx_core.optimization
     :members:
     :imported-members:
+    :exclude-members: LocalRewritingProto, MoveNodeProto, RewritingProto

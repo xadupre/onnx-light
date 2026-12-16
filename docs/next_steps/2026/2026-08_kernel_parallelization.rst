@@ -234,7 +234,7 @@ ranking -- it does not substitute for Step D's ORT attribution. Running the
 corpus never writes to the kernel tuning cache: it only reads
 ``kernel_tuning_parameters()`` and constructs ordinary ``RuntimeSession``
 instances. Developers can invoke
-:func:`onnx_light.tools.run_kernel_baseline_report` directly when updating a
+:func:`~onnx_light.tools.kernel_baseline.run_kernel_baseline_report` directly when updating a
 published machine report.
 
 Published machine reports live under

@@ -16,8 +16,8 @@ Retrieve and display the case
 :func:`onnx_light.onnx.backend.get_test_case` performs an exact-name lookup.
 The ``test_cc_abs`` case is compiled into the regular wheel and contains one
 node and a small, fixed ``float32`` input.  The public
-:func:`onnx_light.tools.translate` helper renders its model with the
-``onnx-compact`` representation; :func:`onnx_light.tools.translate_header`
+:func:`~onnx_light.tools.translate.translate` helper renders its model with the
+``onnx-compact`` representation; :func:`~onnx_light.tools.translate.translate_header`
 adds the imports needed to execute the generated expression.
 
 .. runpython::

@@ -23,6 +23,84 @@ class TestDocumentationSources(unittest.TestCase):
         self.assertIn("release = onnx_light.__version__", config)
         self.assertIn('today_fmt = "%Y-%m-%d"', config)
 
+    @unittest.skipUnless(importlib.util.find_spec("sphinx"), "Sphinx is not installed")
+    def test_python_api_references_use_dedicated_pages(self):
+        pages = {
+            "onnx": ("python/onnx/index", "automodule"),
+            "onnx_pb": ("python/onnx/onnx_pb", "automodule"),
+            "affine_layout_proto": ("protos/affine_layout_proto", "autoclass"),
+            "tools": ("python/tools/index", "automodule"),
+            "pretty_print": ("python/tools/pretty_print", "automodule"),
+            "translate": ("python/tools/translate", "automodule"),
+        }
+        gallery = (self.ROOT / "docs/examples/proto/plot_pretty_onnx.py").read_text(
+            encoding="utf-8"
+        )
+        pretty_refs = re.findall(r":func:`[^`]*\.pretty_onnx`", gallery)
+        self.assertTrue(pretty_refs)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "conf.py").write_text(
+                'extensions = ["sphinx.ext.autodoc", "sphinx.ext.napoleon"]\n', encoding="utf-8"
+            )
+            for name, (path, directive) in pages.items():
+                text = (self.ROOT / "docs/api" / f"{path}.rst").read_text(encoding="utf-8")
+                # Keep the autodoc options without building the surrounding toctrees.
+                marker = f".. {directive}::"
+                api = marker + text.split(marker, 1)[1]
+                (source / f"{name}.rst").write_text(
+                    f"{name}\n{'=' * len(name)}\n\n{api}", encoding="utf-8"
+                )
+            (source / "gallery.rst").write_text(
+                ".. _l-example-plot-pretty-onnx:\n\n"
+                "Gallery\n=======\n\n" + "\n\n".join(pretty_refs) + "\n",
+                encoding="utf-8",
+            )
+            (source / "index.rst").write_text(
+                "Python API\n==========\n\n"
+                ":class:`onnx_light.onnx.AffineLayoutProto`\n"
+                ":meth:`onnx_light.onnx.AffineLayoutProto.Clear`\n"
+                ":func:`onnx_light.onnx.load`\n"
+                ":mod:`onnx_light.tools.translate`\n"
+                ":func:`onnx_light.tools.translate.translate`\n\n"
+                ".. toctree::\n\n"
+                "   gallery\n" + "".join(f"   {name}\n" for name in pages),
+                encoding="utf-8",
+            )
+            html = root / "html"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "sphinx",
+                    "-q",
+                    "-W",
+                    "-b",
+                    "html",
+                    str(source),
+                    str(html),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            index = (html / "index.html").read_text(encoding="utf-8")
+            for target in (
+                "affine_layout_proto.html#onnx_light.onnx.AffineLayoutProto",
+                "affine_layout_proto.html#onnx_light.onnx.AffineLayoutProto.Clear",
+                "onnx.html#onnx_light.onnx.load",
+                "translate.html#module-onnx_light.tools.translate",
+                "translate.html#onnx_light.tools.translate.translate",
+            ):
+                self.assertIn(f'href="{target}"', index)
+            gallery_html = (html / "gallery.html").read_text(encoding="utf-8")
+            pretty_link = 'href="pretty_print.html#onnx_light.tools.pretty_print.pretty_onnx"'
+            self.assertEqual(gallery_html.count(pretty_link), len(pretty_refs))
+            tools = (html / "tools.html").read_text(encoding="utf-8")
+            self.assertIn('href="translate.html#onnx_light.tools.translate.translate"', tools)
+
     @unittest.skipUnless(
         all(importlib.util.find_spec(name) for name in ("sphinx_issues", "sphinx_datatables")),
         "Sphinx issue and DataTables extensions are not installed",

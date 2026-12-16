@@ -9,7 +9,7 @@ written to a ``.svg`` file or embedded directly in an HTML page::
     with open("model.svg", "w", encoding="utf-8") as f:
         f.write(to_svg(model))
 
-Unlike :func:`onnx_light.tools.to_mermaid`, which produces source that
+Unlike :func:`~onnx_light.tools.mermaid.to_mermaid`, which produces source that
 still needs a Mermaid renderer, :func:`to_svg` performs a simple layered
 layout itself and emits ready-to-display SVG.  The converter is
 implemented in pure Python and only depends on the attributes of the

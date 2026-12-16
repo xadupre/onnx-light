@@ -37,6 +37,8 @@ public:
     return immutable.contains(node_->input(0));
   }
 
+  int32_t TuningInputIndex() const noexcept override { return node_->input_size() - 1; }
+
   void DeclarePreparations(const std::unordered_set<std::string> &,
                            std::vector<core::runtime::KernelPreparation> &preparations) override {
     auto &preparation = preparations.emplace_back();
@@ -81,6 +83,42 @@ TEST(RuntimeSessionConstants, SuppliesImmutableSourcesDuringPreparation) {
   session.Run(rt);
   EXPECT_EQ(rt.Get("value").AsInt64()[0], 7);
   EXPECT_FALSE(rt.Has("weight"));
+}
+
+TEST(RuntimeSessionConstants, ResumesPreparationWhenTuningInputArrives) {
+  GraphProto graph;
+  graph.add_input()->set_name("input");
+  graph.add_output()->set_name("value");
+  auto &constant = graph.add_node("Constant", {}, {"weight"});
+  AddAttribute<int64_t>(constant, "value_int", 7);
+  graph.add_node("Consumer", {"weight", "input"}, {"value"}, "test.constants");
+
+  for (const bool incremental : {false, true}) {
+    SCOPED_TRACE(incremental);
+    int64_t prepared = 0;
+    RuntimeContext rt;
+    ASSERT_TRUE(rt.RegisterKernelFn(
+        "test.constants", "Consumer", rt.device(),
+        [&](const NodeProto &node, RuntimeContext &, const KernelContext &ctx) {
+          return std::make_unique<PreparedConstantConsumer>(node, ctx, prepared);
+        }));
+    RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+    session.Prepare(rt);
+    ASSERT_EQ(session.pending_preparations().size(), 1u);
+    EXPECT_EQ(prepared, 0);
+
+    rt.Set("weight", Tensor::FromInt64("weight", {}, {-1}));
+    rt.Set("input", Tensor::FromFloat("input", {}, {1}));
+    if (incremental) {
+      const std::string changed[] = {"input"};
+      session.ExecutePreparations(rt, 0, changed);
+    } else {
+      session.ExecutePreparations(rt, 0);
+    }
+    EXPECT_TRUE(session.pending_preparations().empty());
+    EXPECT_EQ(prepared, 7);
+    EXPECT_EQ(rt.Get("weight").AsInt64()[0], -1);
+  }
 }
 
 TEST(RuntimeSessionConstants, PreparesAndReseedsLiteralsWithoutDispatch) {

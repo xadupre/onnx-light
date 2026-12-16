@@ -578,10 +578,12 @@ void RuntimeSession::InitializeKernels(RuntimeContext &rt,
   kernels_.resize(nodes.size());
   const auto *imports = EffectiveOpsetImports();
   const std::string constant_key = kDefaultOnnxDomain + ":Constant";
+  const auto *constant_factory = FindKernelFn(constant_key, kernel_device_);
   if ((kernel_device_ == Device::kCPU || kernel_device_ == Device::kUndefined) &&
       (imports == nullptr || imports->contains(kDefaultOnnxDomain)) &&
       !rt.custom_kernels().contains(constant_key + symbolic::DeviceKeySuffix(kernel_device_)) &&
-      !GlobalCustomKernels().contains(constant_key)) {
+      !GlobalCustomKernels().contains(constant_key) &&
+      (constant_factory == nullptr || SupportsLiteralConstant(*constant_factory))) {
     for (const ExecuteAction &action : plan_.actions()) {
       if (action.kind() != ExecuteActionKind::kExecuteNode || action.node_index() >= nodes.size())
         continue;
@@ -594,6 +596,7 @@ void RuntimeSession::InitializeKernels(RuntimeContext &rt,
            (value->t().data_location() == TensorProto::EXTERNAL && !value->t().is_raw_data())))
         continue;
       kernels_[action.node_index()].constant_initializer = true;
+      constant_initializer_indices_.emplace(node.output(0), constant_initializers_.size());
       constant_initializers_.push_back({&node, value, std::nullopt});
       preparable_inputs.insert(node.output(0));
     }
@@ -825,30 +828,34 @@ void RuntimeSession::Prepare(RuntimeContext &rt) {
   ExecutePreparationsImpl(rt, std::numeric_limits<size_t>::max(), available);
 }
 
+Tensor RuntimeSession::ConstantInitializerView(size_t index) {
+  auto &[node, value, tensor] = constant_initializers_[index];
+  const auto &name = node->output(0);
+  if (!tensor) {
+    const auto attribute_tensor =
+        value->type() == AttributeProto::TENSOR ? std::nullopt : compute::ConstantTensor(*node);
+    const auto &proto =
+        value->type() == AttributeProto::TENSOR ? value->t() : attribute_tensor.value();
+    Tensor decoded = TensorFromProto(proto);
+    if (decoded.is_borrowed() && decoded.borrowed_owner().use_count() == 0) {
+      auto owner = proto.raw_data().share_storage();
+      decoded = owner.use_count() != 0
+                    ? Tensor::Borrow(name, decoded.data_type, decoded.shape, decoded.bytes(),
+                                     decoded.size_bytes(), std::move(owner))
+                    : decoded.ToOwned();
+    }
+    decoded.name = name;
+    tensor = decoded.data_type == DataType::STRING ? std::move(decoded)
+                                                   : std::move(decoded).RetainStorage();
+  }
+  return tensor->data_type == DataType::STRING ? tensor->ToOwned() : tensor->BorrowView();
+}
+
 std::unordered_set<std::string> RuntimeSession::SeedConstants(RuntimeContext &rt) {
   std::unordered_set<std::string> available;
-  for (auto &[node, value, tensor] : constant_initializers_) {
-    const auto &name = node->output(0);
-    if (!tensor) {
-      const auto attribute_tensor =
-          value->type() == AttributeProto::TENSOR ? std::nullopt : compute::ConstantTensor(*node);
-      const auto &proto =
-          value->type() == AttributeProto::TENSOR ? value->t() : attribute_tensor.value();
-      Tensor decoded = TensorFromProto(proto);
-      if (decoded.is_borrowed() && decoded.borrowed_owner().use_count() == 0) {
-        auto owner = proto.raw_data().share_storage();
-        decoded = owner.use_count() != 0
-                      ? Tensor::Borrow(name, decoded.data_type, decoded.shape, decoded.bytes(),
-                                       decoded.size_bytes(), std::move(owner))
-                      : decoded.ToOwned();
-      }
-      decoded.name = name;
-      tensor = decoded.data_type == DataType::STRING ? std::move(decoded)
-                                                     : std::move(decoded).RetainStorage();
-    }
-    Tensor initializer =
-        tensor->data_type == DataType::STRING ? tensor->ToOwned() : tensor->BorrowView();
-    rt.Put(name, std::move(initializer), RuntimeEventKind::kInitializer);
+  for (size_t index = 0; index < constant_initializers_.size(); ++index) {
+    const auto &name = constant_initializers_[index].node->output(0);
+    rt.Put(name, ConstantInitializerView(index), RuntimeEventKind::kInitializer);
     available.insert(name);
   }
   return available;
@@ -858,7 +865,7 @@ void RuntimeSession::ExecutePreparations(RuntimeContext &rt, size_t memory_limit
   DeclarePreparations(rt);
   for (size_t index = 0; index < preparations_.size(); ++index)
     QueuePreparation(index);
-  ExecutePreparationsImpl(rt, memory_limit, {});
+  ExecutePreparationsImpl(rt, memory_limit, {}, true);
 }
 
 void RuntimeSession::ExecutePreparations(RuntimeContext &rt, size_t memory_limit,
@@ -866,7 +873,7 @@ void RuntimeSession::ExecutePreparations(RuntimeContext &rt, size_t memory_limit
   DeclarePreparations(rt);
   for (const auto &source : changed_sources)
     QueuePreparationsForSource(source);
-  ExecutePreparationsImpl(rt, memory_limit, {});
+  ExecutePreparationsImpl(rt, memory_limit, {}, true);
 }
 
 void RuntimeSession::QueuePreparation(size_t index) {
@@ -885,10 +892,67 @@ void RuntimeSession::QueuePreparationsForSource(const std::string &name) {
 
 void RuntimeSession::ExecutePreparationsImpl(
     RuntimeContext &rt, size_t memory_limit,
-    const std::unordered_set<std::string> &available_outputs) {
+    const std::unordered_set<std::string> &available_outputs, bool seed_constants) {
   DeclarePreparations(rt);
   if (pending_preparation_count_ == 0)
     return;
+  // Loading and incremental preparation borrow the caller's context. Preserve any
+  // values that share a name with a folded output without copying their payloads.
+  struct ScopedConstants {
+    RuntimeContext &rt;
+    struct SavedValue {
+      uint32_t slot;
+      decltype(rt.tensors_)::node_type tensor;
+      decltype(rt.values_)::node_type value;
+      decltype(rt.sequences_)::node_type sequence;
+      decltype(rt.maps_)::node_type map;
+      decltype(rt.shapes_)::node_type shape;
+    };
+    std::vector<SavedValue> saved;
+    std::unordered_set<std::string> available;
+
+    void Put(const std::string &name, Tensor tensor) {
+      const auto slot = rt.ResolveValueSlot(name);
+      auto &entry = saved.emplace_back();
+      entry.slot = slot;
+      entry.tensor = rt.tensors_.extract(name);
+      entry.value = rt.values_.extract(name);
+      entry.sequence = rt.sequences_.extract(name);
+      entry.map = rt.maps_.extract(name);
+      entry.shape = rt.shapes_.extract(name);
+      rt.tensor_slots_[slot] = nullptr;
+      rt.Put(slot, std::move(tensor), RuntimeEventKind::kInitializer);
+      available.insert(name);
+    }
+
+    ~ScopedConstants() {
+      for (auto &entry : saved) {
+        const auto &name = rt.ValueName(entry.slot);
+        rt.tensors_.erase(name);
+        rt.values_.erase(name);
+        rt.sequences_.erase(name);
+        rt.maps_.erase(name);
+        rt.shapes_.erase(name);
+        rt.tensor_slots_[entry.slot] =
+            entry.tensor.empty() ? nullptr
+                                 : &rt.tensors_.insert(std::move(entry.tensor)).position->second;
+        if (!entry.value.empty())
+          rt.values_.insert(std::move(entry.value));
+        if (!entry.sequence.empty())
+          rt.sequences_.insert(std::move(entry.sequence));
+        if (!entry.map.empty())
+          rt.maps_.insert(std::move(entry.map));
+        if (!entry.shape.empty())
+          rt.shapes_.insert(std::move(entry.shape));
+      }
+    }
+  } constants{rt, {}, {}};
+  const auto &available = seed_constants ? constants.available : available_outputs;
+  const auto seed = [&](const std::string &name) {
+    const auto found = constant_initializer_indices_.find(name);
+    if (found != constant_initializer_indices_.end() && !available.contains(name))
+      constants.Put(name, ConstantInitializerView(found->second));
+  };
   const bool inherits_executor = !cpu_execution_explicit_ && rt.cpu_executor() != nullptr;
   const SessionExecutorScope executor_scope(rt, inherits_executor ? rt.cpu_executor()
                                                                   : cpu_executor().get());
@@ -908,14 +972,25 @@ void RuntimeSession::ExecutePreparationsImpl(
         continue;
       ++preparation_readiness_checks_;
       const size_t node_index = preparation_node_indices_[index];
-      ResolveDeferredTuning(node_index, rt, available_outputs);
+      const KernelPreparation &preparation = preparations_[index];
+      if (seed_constants) {
+        for (const auto &name : preparation.info.source_inputs)
+          seed(name);
+        if (kernels_[node_index].tuning_deferred) {
+          const auto &node = *plan_.nodes()[node_index];
+          const int32_t selected = kernels_[node_index].instance->TuningInputIndex();
+          for (int input = 0; input < node.input_size(); ++input)
+            if (selected < 0 || selected == input)
+              seed(node.input(input));
+        }
+      }
+      ResolveDeferredTuning(node_index, rt, available);
       if (kernels_[node_index].tuning_deferred)
         continue;
-      const KernelPreparation &preparation = preparations_[index];
       bool ready = true;
       for (const std::string &name : preparation.info.source_inputs)
         ready = ready && rt.HasValue(name) &&
-                (!node_output_names_.contains(name) || available_outputs.contains(name));
+                (!node_output_names_.contains(name) || available.contains(name));
       for (size_t dependency : preparation.info.dependencies)
         ready = ready && preparation_complete_[dependency];
       if (!ready)

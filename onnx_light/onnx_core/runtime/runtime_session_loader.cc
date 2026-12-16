@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_core/runtime/runtime_session_loader.h"
+#include "onnx_core/compute/constant_info.h"
 #include "onnx_core/runtime/kernels/value_store.h"
 #include "onnx_core/runtime/quantization.h"
 #include "onnx_proto/onnx_helper.h"
@@ -100,6 +101,34 @@ size_t InlineBytes(const TensorProto &tensor) {
   for (const auto &value : tensor.string_data())
     result = Add(result, Add(value.size(), sizeof(std::string)));
   return result;
+}
+
+size_t LiteralAttributeBytes(const AttributeProto &attribute) {
+  const auto repeated_bytes = [](size_t count, size_t width) {
+    if (count > std::numeric_limits<size_t>::max() / width)
+      throw std::overflow_error("Runtime loader Constant byte count overflow.");
+    return count * width;
+  };
+  switch (attribute.type()) {
+  case AttributeProto::INT:
+    return sizeof(int64_t);
+  case AttributeProto::INTS:
+    return repeated_bytes(attribute.ints().size(), sizeof(int64_t));
+  case AttributeProto::FLOAT:
+    return sizeof(float);
+  case AttributeProto::FLOATS:
+    return repeated_bytes(attribute.floats().size(), sizeof(float));
+  case AttributeProto::STRING:
+    return Add(attribute.s().size(), sizeof(std::string));
+  case AttributeProto::STRINGS: {
+    size_t bytes = 0;
+    for (const auto &value : attribute.strings())
+      bytes = Add(bytes, Add(value.size(), sizeof(std::string)));
+    return bytes;
+  }
+  default:
+    return 0;
+  }
 }
 
 size_t ExternalBytes(const TensorProto &tensor) {
@@ -395,10 +424,26 @@ LoadSessions(std::span<ModelProto *> models, const std::string &path, RuntimeCon
         source_bytes = Add(source_bytes, length);
       }
     }
+    size_t extra_constant_conversion_bytes = 0;
+    for (const auto &node : model->graph().node()) {
+      const auto *literal = compute::ConstantValueAttribute(node);
+      if (literal == nullptr)
+        continue;
+      const size_t inline_bytes = LiteralAttributeBytes(*literal);
+      source_bytes = Add(source_bytes, inline_bytes);
+      // Attribute conversion can hold a temporary proto alongside its decoded tensor.
+      // A string tensor can also hold its decoded cache and a separate seeded copy.
+      const size_t extra_bytes = literal->type() == AttributeProto::TENSOR &&
+                                         literal->t().data_type() == TensorProto::STRING
+                                     ? InlineBytes(literal->t())
+                                     : inline_bytes;
+      extra_constant_conversion_bytes = Add(extra_constant_conversion_bytes, extra_bytes);
+    }
     const auto binding = FunctionBindingBytes(*model, rt);
     statistics.source_bytes = Add(statistics.source_bytes, source_bytes);
     statistics.conversion_reserve_bytes =
-        Add(statistics.conversion_reserve_bytes, std::max(source_bytes, binding.temporary_bytes));
+        Add(statistics.conversion_reserve_bytes,
+            std::max(Add(source_bytes, extra_constant_conversion_bytes), binding.temporary_bytes));
     statistics.function_binding_bytes =
         Add(statistics.function_binding_bytes, binding.retained_bytes);
     statistics.external_tensors = Add(statistics.external_tensors, plan.external.size());
@@ -535,6 +580,8 @@ LoadSessions(std::span<ModelProto *> models, const std::string &path, RuntimeCon
     for (const auto &preparation : session->pending_preparations()) {
       bool waits_for_runtime = preparation.awaits_runtime_tuning;
       for (const auto &name : preparation.source_inputs) {
+        if (session->IsConstantInitializer(name))
+          continue;
         if (produced_sources.contains(name)) {
           waits_for_runtime = true;
           continue;

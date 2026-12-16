@@ -270,7 +270,8 @@ public:
   /// Seeds available initializers, including eligible literal Constant nodes, and completes
   /// ready work without running inference.
   void Prepare(RuntimeContext &rt);
-  /// Drains ready work within a peak-byte budget without seeding initializer payloads.
+  /// Drains ready work within a peak-byte budget. Graph initializer inputs must be
+  /// supplied by the caller; folded Constant inputs are seeded for the call.
   /// Calls on this session and sessions sharing its store must be serialized.
   void ExecutePreparations(RuntimeContext &rt,
                            size_t memory_limit = std::numeric_limits<size_t>::max());
@@ -278,6 +279,10 @@ public:
   /// Source names are scheduling hints; availability and provenance are still checked.
   void ExecutePreparations(RuntimeContext &rt, size_t memory_limit,
                            std::span<const std::string> changed_sources);
+  /// Returns whether a resolved output is supplied by a folded Constant.
+  bool IsConstantInitializer(const std::string &name) const {
+    return constant_initializer_indices_.contains(name);
+  }
   /// Returns the number of pending declarations inspected for readiness.
   size_t preparation_readiness_checks() const noexcept { return preparation_readiness_checks_; }
   /// Returns deferred declarations, including unavailable sources and budget-limited work.
@@ -510,10 +515,12 @@ private:
   /// resolving against ``rt``, and records the external inputs those nodes
   /// read in :cpp:member:`required_inputs_`.
   void InitializeKernels(RuntimeContext &rt, std::unordered_set<std::string> preparable_inputs);
+  Tensor ConstantInitializerView(size_t index);
   std::unordered_set<std::string> SeedConstants(RuntimeContext &rt);
   void CheckKernelDevice(symbolic::Device device) const;
   void ExecutePreparationsImpl(RuntimeContext &rt, size_t memory_limit,
-                               const std::unordered_set<std::string> &available_outputs);
+                               const std::unordered_set<std::string> &available_outputs,
+                               bool seed_constants = false);
   void QueuePreparation(size_t index);
   void QueuePreparationsForSource(const std::string &name);
   void ConsumePreparationSources(size_t index, RuntimeContext &rt);
@@ -593,6 +600,7 @@ private:
     std::optional<Tensor> tensor;
   };
   std::vector<ConstantInitializer> constant_initializers_;
+  std::unordered_map<std::string, size_t> constant_initializer_indices_;
   std::vector<KernelPreparation> preparations_;
   std::vector<size_t> preparation_node_indices_;
   std::vector<bool> preparation_complete_;

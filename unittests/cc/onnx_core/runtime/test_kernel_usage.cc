@@ -249,6 +249,35 @@ TEST(RuntimeSessionConstants, RetainsRawStorageWithoutCopyingOwnedBytes) {
   }
 }
 
+TEST(RuntimeSessionConstants, RetainsOwnedRawStorageWithCleanupToken) {
+  bool cleaned = false;
+  RuntimeContext rt;
+  {
+    GraphProto graph;
+    graph.add_output()->set_name("value");
+    auto *attribute = graph.add_node("Constant", {}, {"value"}).add_attribute();
+    attribute->set_name("value");
+    attribute->set_type(AttributeProto::TENSOR);
+    auto *tensor = attribute->mutable_t();
+    tensor->set_data_type(TensorProto::FLOAT);
+    const float payload = 3.0f;
+    tensor->set_raw_data(reinterpret_cast<const uint8_t *>(&payload), sizeof(payload));
+    tensor->attach_raw_data_deleter([&cleaned] { cleaned = true; });
+    const auto *source = std::as_const(*tensor).raw_data().data();
+
+    RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+    session.Run(rt);
+    ASSERT_TRUE(rt.Has("value"));
+    EXPECT_EQ(rt.Get("value").bytes(), source);
+    tensor->ref_raw_data()[0] ^= 1;
+    ASSERT_NE(std::as_const(*tensor).raw_data().data(), source);
+  }
+  EXPECT_FALSE(cleaned);
+  EXPECT_FLOAT_EQ(rt.Get("value").AsFloat()[0], 3.0f);
+  rt.Clear();
+  EXPECT_TRUE(cleaned);
+}
+
 TEST(RuntimeSessionConstants, RejectsMalformedTensorPayload) {
   GraphProto graph;
   graph.add_output()->set_name("value");

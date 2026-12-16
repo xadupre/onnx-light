@@ -997,13 +997,28 @@ class TestReferenceEvaluator(ExtTestCase):
         (y,) = sess.run(None, {})
         expected = np.array([1.0, 2.0, 3.0], dtype=np.float32)
         np.testing.assert_array_equal(y, expected)
-        # Drop the evaluator and model proto, then ensure the returned array remains valid.
+        sess._ctx.clear()
         del sess
         del model
         gc.collect()
         # The array retains its storage, whether the runtime copied it or shared it.
         self.assertTrue(y.flags.owndata or y.base is not None)
         np.testing.assert_array_equal(y, expected)
+
+    def test_scalar_constant_output_survives_context_and_evaluator_release(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>\n'
+            "agraph () => (int64 y) {\n"
+            "  y = Constant <value_int = 42> ()\n"
+            "}\n"
+        )
+        sess = ReferenceEvaluator(model)
+        (y,) = sess.run(None, {})
+        self.assertTrue(sess._ctx.get("y").has_borrowed_data())
+        sess._ctx.clear()
+        del sess
+        gc.collect()
+        np.testing.assert_array_equal(y, np.array(42, dtype=np.int64))
 
     def test_construct_from_bytes(self):
         model = parser.parse_model(_ABS_ADD_MODEL_SRC)

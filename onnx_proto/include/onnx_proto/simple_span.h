@@ -417,7 +417,12 @@ public:
   inline std::shared_ptr<void> share_storage() const {
     if (borrowed_)
       return owner_;
-    return has_active_exports() ? std::shared_ptr<void>{} : owned_.storage_owner();
+    if (has_active_exports())
+      return {};
+    auto storage = owned_.storage_owner();
+    if (storage.use_count() != 0 && owner_.use_count() != 0)
+      return std::make_shared<ExportGuard>(std::move(storage), owner_);
+    return storage;
   }
 
   /** Returns whether the borrowed allocation is explicitly known to be independent of files. */

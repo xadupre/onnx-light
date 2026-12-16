@@ -995,7 +995,7 @@ Tensor RuntimeSession::ConstantInitializerView(size_t index) {
     const auto &proto =
         value->type() == AttributeProto::TENSOR ? value->t() : attribute_tensor.value();
     Tensor decoded = TensorFromProto(proto);
-    if (decoded.is_borrowed() && decoded.borrowed_owner().use_count() == 0) {
+    if (decoded.is_borrowed()) {
       auto owner = proto.raw_data().share_storage();
       decoded = owner.use_count() != 0
                     ? Tensor::Borrow(name, decoded.data_type, decoded.shape, decoded.bytes(),

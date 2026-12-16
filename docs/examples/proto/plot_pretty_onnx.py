@@ -92,8 +92,8 @@ print(pretty_onnx(model))
 # Pass ``shape_inference=True`` to run :mod:`onnx_light.onnx_core.shape_inference`
 # shape inference before rendering.  After inference every value in
 # ``model.graph.value_info`` and ``model.graph.output`` carries its inferred
-# dtype and shape, which :func:`~onnx_light.tools.pretty_onnx` then shows
-# next to every input/output/intermediate name.
+# dtype and shape, which :func:`~onnx_light.tools.pretty_print.pretty_onnx`
+# then shows next to every input/output/intermediate name.
 #
 # .. note::
 #   ``shape_inference=True`` creates a *copy* of the model with the

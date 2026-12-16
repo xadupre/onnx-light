@@ -30,8 +30,14 @@ class TestDocumentationSources(unittest.TestCase):
             "onnx_pb": ("python/onnx/onnx_pb", "automodule"),
             "affine_layout_proto": ("protos/affine_layout_proto", "autoclass"),
             "tools": ("python/tools/index", "automodule"),
+            "pretty_print": ("python/tools/pretty_print", "automodule"),
             "translate": ("python/tools/translate", "automodule"),
         }
+        gallery = (self.ROOT / "docs/examples/proto/plot_pretty_onnx.py").read_text(
+            encoding="utf-8"
+        )
+        pretty_refs = re.findall(r":func:`[^`]*\.pretty_onnx`", gallery)
+        self.assertTrue(pretty_refs)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "source"
@@ -47,6 +53,11 @@ class TestDocumentationSources(unittest.TestCase):
                 (source / f"{name}.rst").write_text(
                     f"{name}\n{'=' * len(name)}\n\n{api}", encoding="utf-8"
                 )
+            (source / "gallery.rst").write_text(
+                ".. _l-example-plot-pretty-onnx:\n\n"
+                "Gallery\n=======\n\n" + "\n\n".join(pretty_refs) + "\n",
+                encoding="utf-8",
+            )
             (source / "index.rst").write_text(
                 "Python API\n==========\n\n"
                 ":class:`onnx_light.onnx.AffineLayoutProto`\n"
@@ -54,7 +65,8 @@ class TestDocumentationSources(unittest.TestCase):
                 ":func:`onnx_light.onnx.load`\n"
                 ":mod:`onnx_light.tools.translate`\n"
                 ":func:`onnx_light.tools.translate.translate`\n\n"
-                ".. toctree::\n\n" + "".join(f"   {name}\n" for name in pages),
+                ".. toctree::\n\n"
+                "   gallery\n" + "".join(f"   {name}\n" for name in pages),
                 encoding="utf-8",
             )
             html = root / "html"
@@ -83,6 +95,9 @@ class TestDocumentationSources(unittest.TestCase):
                 "translate.html#onnx_light.tools.translate.translate",
             ):
                 self.assertIn(f'href="{target}"', index)
+            gallery_html = (html / "gallery.html").read_text(encoding="utf-8")
+            pretty_link = 'href="pretty_print.html#onnx_light.tools.pretty_print.pretty_onnx"'
+            self.assertEqual(gallery_html.count(pretty_link), len(pretty_refs))
             tools = (html / "tools.html").read_text(encoding="utf-8")
             self.assertIn('href="translate.html#onnx_light.tools.translate.translate"', tools)
 

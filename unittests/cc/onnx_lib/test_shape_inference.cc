@@ -1662,6 +1662,37 @@ TEST(onnx_shape_inference, InferShapesImpl_MelWeightMatrixLengths) {
   }
 }
 
+TEST(onnx_shape_inference, TfIdfVectorizerOutputDimension) {
+  ModelProto model;
+  const auto status = OnnxParser::Parse(model, R"ONNX(
+    <ir_version: 8, opset_import: [ "" : 9 ]>
+    tfidf_graph (int64[2,4] X) => (Y) {
+      Y = TfIdfVectorizer<mode="TF", min_gram_length=1, max_gram_length=1,
+                          max_skip_count=0, ngram_counts=[0], pool_int64s=[1,2]>(X)
+    }
+  )ONNX");
+  ASSERT_TRUE(status.IsOK()) << status.ErrorMessage();
+  constexpr int64_t limit = std::numeric_limits<int64_t>::max();
+  for (const int64_t index : {int64_t{2}, limit - 1, limit}) {
+    SCOPED_TRACE(index);
+    ModelProto test_model = model;
+    AddAttribute(*test_model.mutable_graph()->mutable_node(0), "ngram_indexes",
+                 std::vector<int64_t>{index, 0});
+    const ShapeInferenceOptions options(false, 1, false);
+    if (index == limit) {
+      EXPECT_THROW(shape_inference::InferShapes(test_model, OpSchemaRegistry::Instance(), options),
+                   InferenceError);
+    } else {
+      ASSERT_NO_THROW(
+          shape_inference::InferShapes(test_model, OpSchemaRegistry::Instance(), options));
+      const auto &shape = test_model.graph().output(0).type().tensor_type().shape();
+      ASSERT_EQ(shape.dim_size(), 2);
+      EXPECT_EQ(shape.dim(0).dim_value(), 2);
+      EXPECT_EQ(shape.dim(1).dim_value(), index + 1);
+    }
+  }
+}
+
 TEST(onnx_shape_inference, InferShapesImpl_MatMulMovedShape) {
   for (const int64_t version : {9, 13}) {
     SCOPED_TRACE(version);

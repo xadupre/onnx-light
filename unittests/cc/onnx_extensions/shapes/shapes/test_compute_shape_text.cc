@@ -4,10 +4,13 @@
 
 #include "onnx_core/shapes/shapes_context.h"
 #include "onnx_extensions/shapes/shapes/text/shape_text.h"
+#include "onnx_proto/onnx_helper.h"
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <stdexcept>
+#include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
 
@@ -308,6 +311,32 @@ TEST(OnnxOptimShapesTextRegexFullMatch, ThrowsWhenInputMissingFromContext) {
   core::shapes::ShapesContext ctx;
   EXPECT_THROW(onnx_shapes::shapes::text::ComputeShapeRegexFullMatch(ctx, node, "X"),
                std::out_of_range);
+}
+
+TEST(OnnxOptimShapesTextTfIdfVectorizer, ChecksOutputDimension) {
+  NodeProto node;
+  node.set_op_type("TfIdfVectorizer");
+  node.add_input("X");
+  node.add_output("Y");
+  constexpr int64_t limit = std::numeric_limits<int64_t>::max();
+  auto *indexes = AddAttribute(node, "ngram_indexes", std::vector<int64_t>{limit, 0});
+
+  using core::symbolic::SymDim;
+  using core::symbolic::SymShape;
+  using core::symbolic::SymTensor;
+  using core::symbolic::TensorType;
+  core::shapes::ShapesContext ctx;
+  ctx.Set("X", SymTensor(nullptr, TensorType::kInt64, SymShape{SymDim(2), SymDim(4)}));
+
+  EXPECT_THROW(onnx_shapes::shapes::text::ComputeShapeTfIdfVectorizer(ctx, node, "X"),
+               std::invalid_argument);
+  EXPECT_FALSE(ctx.Has("Y"));
+
+  indexes->ref_ints()[0] = 2;
+  onnx_shapes::shapes::text::ComputeShapeTfIdfVectorizer(ctx, node, "X");
+  ASSERT_TRUE(ctx.Has("Y"));
+  EXPECT_EQ(ctx.Get("Y").Dtype(), TensorType::kFloat);
+  EXPECT_EQ(ctx.Get("Y").Shape(), (SymShape{SymDim(2), SymDim(3)}));
 }
 
 } // namespace Test

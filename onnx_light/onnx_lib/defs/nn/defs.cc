@@ -1791,8 +1791,13 @@ ONNX_OPERATOR_SET_SCHEMA(
               fail_shape_inference("ngram_indexes must be non-empty with no negative values");
             }
 
-            auto greatest_hit = std::max_element(ngram_indexes.cbegin(), ngram_indexes.cend());
-            auto max_last_axis = *greatest_hit + 1;
+            const int64_t max_index =
+                *std::max_element(ngram_indexes.cbegin(), ngram_indexes.cend());
+            if (max_index == std::numeric_limits<int64_t>::max()) {
+              fail_shape_inference(
+                  "ngram_indexes would produce an output dimension exceeding int64");
+            }
+            const int64_t max_last_axis = max_index + 1;
 
             TensorShapeProto output_shape;
             auto &input_shape = ctx.getInputTypeOrFail(0).tensor_type().shape();

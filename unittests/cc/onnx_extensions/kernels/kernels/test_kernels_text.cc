@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,8 +21,34 @@ using onnx_kernels::kernel::RegexFullMatch;
 using onnx_kernels::kernel::StringConcat;
 using onnx_kernels::kernel::StringNormalizer;
 using onnx_kernels::kernel::StringSplit;
+using onnx_kernels::kernel::TfIdfVectorizer;
 
 namespace Test {
+
+TEST(KernelClass, TfIdfVectorizerRejectsOutputDimensionOverflow) {
+  const KernelContext ctx{DefaultOpset(9)};
+  const TfIdfVectorizer tf_idf{ctx};
+  const Tensor x = Tensor::FromStrings("", {1}, {"a"});
+  try {
+    tf_idf(x, TfIdfVectorizer::Mode::kTF, 1, 1, 0, {0}, {std::numeric_limits<int64_t>::max()}, {},
+           {"a"}, {});
+    FAIL() << "Expected the output dimension to be rejected";
+  } catch (const std::invalid_argument &error) {
+    EXPECT_NE(std::string(error.what()).find("output dimension exceeding int64"), std::string::npos)
+        << error.what();
+  }
+}
+
+TEST(KernelClass, TfIdfVectorizerUsesLargestIndexForOutputDimension) {
+  const KernelContext ctx{DefaultOpset(9)};
+  const TfIdfVectorizer tf_idf{ctx};
+  const Tensor x = Tensor::FromStrings("", {2, 3}, {"a", "a", "b", "b", "b", "x"});
+  const Tensor y = tf_idf(x, TfIdfVectorizer::Mode::kTF, 1, 1, 0, {0}, {2, 0}, {}, {"a", "b"}, {});
+  ASSERT_EQ(y.shape, (std::vector<int64_t>{2, 3}));
+  const float *values = y.AsFloat();
+  ASSERT_NE(values, nullptr);
+  EXPECT_EQ((std::vector<float>{values, values + 6}), (std::vector<float>{1, 0, 2, 2, 0, 0}));
+}
 
 TEST(KernelClass, StringConcatEqualShapeMatchesReference) {
   const KernelContext ctx{DefaultOpset(20)};

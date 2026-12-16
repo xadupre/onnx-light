@@ -46,10 +46,11 @@ class TestGraphBuilder(ExtTestCase):
             builder.set_device("missing", 0)
         with self.assertRaisesRegex(ValueError, "invalid device"):
             builder.set_device("x", 8192)
-        with self.assertRaises(TypeError):
-            builder.set_device("x", "cuda")
-
         builder.set_device("x", 2)
+        for device in ("GPU0", "0", "CPU"):
+            with self.subTest(device=device), self.assertRaises(TypeError):
+                builder.set_device("x", device)
+        self.assertEqual(builder.get_device("x"), 2)
         self.assertEqual(builder.get_device("y"), 2)
         builder.set_device("z", -1)
         self.assertFalse(builder.has_device("sum"))
@@ -62,6 +63,101 @@ class TestGraphBuilder(ExtTestCase):
         self.assertEqual(builder.get_device("y"), 2)
         self.assertEqual(builder.op.Abs("y", outputs="abs"), "abs")
         self.assertEqual(builder.get_device("abs"), 2)
+
+    def test_converter_device_annotations_are_explicit_and_local(self):
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.inp("p", onnxl.TensorProto.INT64, [1])
+        builder.set_device_annotation("x", 0)
+        builder.set_device_annotation("p", -1)
+        builder.op.Shape("x", outputs="shape")
+        builder.op.Add("shape", "p", outputs="sum")
+        builder.op.Identity("sum", outputs="identity")
+        self.assertEqual(builder.get_device_annotation("x"), 0)
+        self.assertEqual(builder.get_device_annotation("p"), -1)
+        self.assertIs(type(builder.get_device_annotation("p")), int)
+        self.assertFalse(builder.has_device("x"))
+        for name in ("shape", "sum", "identity"):
+            self.assertEqual(builder.get_device(name), -1)
+            self.assertFalse(builder.has_device_annotation(name))
+            with self.assertRaises(KeyError):
+                builder.get_device_annotation(name)
+
+        for device in (2, 8191):
+            builder.set_device_annotation("sum", device)
+            self.assertTrue(builder.has_device_annotation("sum"))
+            self.assertEqual(builder.get_device_annotation("sum"), device)
+            self.assertEqual(builder.get_device("sum"), -1)
+        builder.set_device_annotation("sum", -2)
+        self.assertFalse(builder.has_device_annotation("sum"))
+        with self.assertRaises(KeyError):
+            builder.get_device_annotation("sum")
+        self.assertEqual(builder.get_device("sum"), -1)
+
+        child = builder.make_subgraph("scope")
+        child.make_node("Identity", ["x"], ["captured"])
+        self.assertFalse(child.has_device_annotation("x"))
+        child.set_device_annotation("x", -1)
+        self.assertEqual(child.get_device_annotation("x"), -1)
+        self.assertEqual(builder.get_device_annotation("x"), 0)
+        self.assertFalse(child.has_device_annotation("captured"))
+        with self.assertRaisesRegex(ValueError, "unknown value"):
+            builder.set_device_annotation("missing", 0)
+        with self.assertRaisesRegex(ValueError, "invalid device"):
+            builder.set_device_annotation("x", 8192)
+        for device in ("GPU0", "0", "CPU"):
+            with self.subTest(device=device), self.assertRaises(TypeError):
+                builder.set_device_annotation("x", device)
+        self.assertEqual(builder.get_device_annotation("x"), 0)
+
+    def test_converter_device_annotations_do_not_constrain_rewrites(self):
+        optimization = import_or_skip("onnx_light.onnx_core.graph_builder", "OptimizationMode")
+        builder = GraphBuilder("g", opsets=18)
+        builder.inp("x", FLOAT, [2])
+        builder.set_device("x", 0)
+        builder.op.Identity("x", outputs="alias")
+        builder.op.Neg("alias", outputs="y")
+        builder.out("y")
+        canonical = builder.to_onnx().SerializeToString()
+        builder.set_device_annotation("x", 0)
+        builder.set_device_annotation("alias", -1)
+        self.assertEqual(builder.get_device("alias"), 0)
+        self.assertEqual(builder.to_onnx().SerializeToString(), canonical)
+
+        optimized = builder.to_onnx(optimize=optimization.kOptimize, canonicalize=True)
+        self.assertEqual([node.op_type for node in optimized.graph.node], ["Neg"])
+        self.assertEqual(list(optimized.graph.node[0].input), ["x"])
+        self.assertEqual(builder.get_device_annotation("alias"), -1)
+        self.assertEqual(builder.remove_identity_nodes(), 1)
+        self.assertFalse(builder.has_device_annotation("alias"))
+        self.assertEqual(builder.get_device_annotation("x"), 0)
+
+    def test_shape_and_size_have_host_placement(self):
+        builder = GraphBuilder("g", opsets={"": 18, "custom": 1})
+        function = builder.make_local_function("Shape", "custom")
+        function.make_input("input", onnxl.TensorProto.INT64, [1])
+        function.make_node("Identity", ["input"], ["result"])
+        function.make_output("result")
+
+        builder.inp("x", onnxl.TensorProto.INT64, [1])
+        builder.inp("p", onnxl.TensorProto.INT64, [1])
+        builder.set_device("x", 0)
+        builder.set_device("p", -1)
+        builder.op.Shape("x", outputs="shape")
+        builder.op.Size("x", outputs="size")
+        builder.op.Add("shape", "p", outputs="sum")
+        builder.make_node("Shape", ["x"], ["custom_shape"], domain="custom")
+        for name in ("shape", "size", "sum"):
+            self.assertEqual(builder.get_device(name), -1)
+            self.assertFalse(builder.has_device_annotation(name))
+        self.assertEqual(builder.get_device("custom_shape"), 0)
+        self.assertFalse(builder.has_device_annotation("custom_shape"))
+
+        builder.set_device("shape", 1)
+        self.assertEqual(builder.get_device("shape"), 1)
+        self.assertFalse(builder.has_device("sum"))
+        builder.set_device("shape", -2)
+        self.assertEqual(builder.get_device("sum"), -1)
 
     def test_value_device_inference_ignores_scalar_ref_attributes(self):
         function = oh.make_function(

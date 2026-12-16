@@ -89,18 +89,32 @@ See :ref:`l-example-plot-pattern-replay` for a save/load/replay example.
 Per-value device placement
 --------------------------
 
-Use ``builder.set_device(name, index)`` to annotate a named value, independently
-of the graph-wide ``builder.device`` target. The index is ``-1`` for CPU or
-``0`` through ``8191`` for GPU. ``builder.has_device(name)`` tests whether a
-placement is known; ``builder.get_device(name)`` returns the index or raises
-``KeyError`` if it is unknown. Use ``-2`` to clear an explicit placement.
+Use ``builder.set_device(name, index)`` to override placement for a named
+value, independently of the graph-wide ``builder.device`` target. The index
+is the integer ``-1`` for CPU or an integer from ``0`` through ``8191`` for
+GPU. Strings such as ``"CPU"``, ``"GPU0"`` and ``"0"`` are not accepted.
+``builder.has_device(name)`` tests whether a placement is known;
+``builder.get_device(name)`` returns the integer or raises ``KeyError`` if it
+is unknown. Use the integer ``-2`` to clear an explicit placement.
 
 An ordinary node inherits a placement when at least one of its inputs has a
-known placement and all known input placements agree. An explicit output
-placement takes precedence. Captured values inherit their enclosing scope's
-placement unless overridden locally. These annotations do not place runtime
-tensors or change the execution target, and are not serialized into ONNX.
-Native rewrite copies preserve annotations for surviving values.
+known placement and all known input placements agree. Standard ONNX ``Shape``
+and ``Size`` infer CPU placement because the native kernels produce host
+outputs. An explicit output placement takes precedence. Captured values
+inherit their enclosing scope's placement unless overridden locally. These
+placements do not place runtime tensors or change the execution target, and
+are not serialized into ONNX. Native rewrite copies preserve placements for
+surviving values.
+
+Converters that manage their own propagation can instead use
+``set_device_annotation(name, index)``, ``has_device_annotation(name)``, and
+``get_device_annotation(name)``. These methods use the same integer device
+indices and likewise reject device strings. They read and write only explicit
+annotations in the current builder scope. They neither inherit annotations
+from parent scopes nor read inferred placements.
+Setting ``-2`` clears the annotation; the getter then raises ``KeyError``.
+Annotations do not affect active placement or native rewrites, and are not
+carried into placement copies or serialized into ONNX.
 
 Builder-local operator registries
 ---------------------------------

@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -133,6 +134,41 @@ TEST(RuntimeSessionConstants, PreservesCustomConstantDispatch) {
   session.Run(rt);
   EXPECT_EQ(rt.Get("value").AsInt64()[0], 9);
   EXPECT_EQ(session.used_kernels(), (std::vector<std::string>{"ai.onnx:Constant"}));
+}
+
+TEST(RuntimeSessionConstants, RetainsRawStorageWithoutCopyingOwnedBytes) {
+  for (const bool borrowed : {false, true}) {
+    SCOPED_TRACE(borrowed);
+    const float payload = 3.0f;
+    RuntimeContext rt;
+    {
+      GraphProto graph;
+      graph.add_output()->set_name("value");
+      auto *attribute = graph.add_node("Constant", {}, {"value"}).add_attribute();
+      attribute->set_name("value");
+      attribute->set_type(AttributeProto::TENSOR);
+      auto *tensor = attribute->mutable_t();
+      tensor->set_data_type(TensorProto::FLOAT);
+      const auto *bytes = reinterpret_cast<const uint8_t *>(&payload);
+      if (borrowed)
+        tensor->ref_raw_data().assign_borrowed(bytes, sizeof(payload));
+      else
+        tensor->set_raw_data(bytes, sizeof(payload));
+      const auto *source = std::as_const(*tensor).raw_data().data();
+
+      RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+      session.Prepare(rt);
+      ASSERT_TRUE(rt.Has("value"));
+      if (borrowed) {
+        EXPECT_NE(rt.Get("value").bytes(), source);
+      } else {
+        EXPECT_EQ(rt.Get("value").bytes(), source);
+        tensor->ref_raw_data()[0] ^= 1;
+        EXPECT_NE(std::as_const(*tensor).raw_data().data(), source);
+      }
+    }
+    EXPECT_FLOAT_EQ(rt.Get("value").AsFloat()[0], 3.0f);
+  }
 }
 
 TEST(RuntimeSessionConstants, RejectsMalformedTensorPayload) {

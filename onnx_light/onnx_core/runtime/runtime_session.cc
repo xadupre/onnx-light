@@ -832,11 +832,16 @@ std::unordered_set<std::string> RuntimeSession::SeedConstants(RuntimeContext &rt
     if (!tensor) {
       const auto attribute_tensor =
           value->type() == AttributeProto::TENSOR ? std::nullopt : compute::ConstantTensor(*node);
-      Tensor decoded = value->type() == AttributeProto::TENSOR
-                           ? TensorFromProto(value->t())
-                           : TensorFromProto(attribute_tensor.value());
-      if (decoded.is_borrowed() && decoded.borrowed_owner() == nullptr)
-        decoded = decoded.ToOwned();
+      const auto &proto =
+          value->type() == AttributeProto::TENSOR ? value->t() : attribute_tensor.value();
+      Tensor decoded = TensorFromProto(proto);
+      if (decoded.is_borrowed() && decoded.borrowed_owner().use_count() == 0) {
+        auto owner = proto.raw_data().share_storage();
+        decoded = owner.use_count() != 0
+                      ? Tensor::Borrow(name, decoded.data_type, decoded.shape, decoded.bytes(),
+                                       decoded.size_bytes(), std::move(owner))
+                      : decoded.ToOwned();
+      }
       decoded.name = name;
       tensor = decoded.data_type == DataType::STRING ? std::move(decoded)
                                                      : std::move(decoded).RetainStorage();

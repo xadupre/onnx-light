@@ -411,6 +411,15 @@ public:
   /** Returns the token retaining borrowed storage, or an empty token when caller-owned. */
   inline const std::shared_ptr<void> &owner() const { return owner_; }
 
+  /** Returns a lifetime token for a read-only snapshot of the current bytes.
+   *  Owned storage detaches on subsequent writes. An empty token means the
+   *  bytes have no retainable owner or are already exported. */
+  inline std::shared_ptr<void> share_storage() const {
+    if (borrowed_)
+      return owner_;
+    return has_active_exports() ? std::shared_ptr<void>{} : owned_.storage_owner();
+  }
+
   /** Returns whether the borrowed allocation is explicitly known to be independent of files. */
   inline bool is_memory_borrowed() const {
     return borrowed_ && borrowed_storage_ == BorrowedStorage::kMemory;

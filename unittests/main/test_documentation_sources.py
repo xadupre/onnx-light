@@ -1,6 +1,10 @@
 import importlib.util
+import os
 import re
 import runpy
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from io import StringIO
@@ -78,6 +82,64 @@ class TestDocumentationSources(unittest.TestCase):
                 [*headers, "ns"],
                 [name.text for name in ElementTree.parse(index_path).findall("./compound/name")],
             )
+
+    @unittest.skipUnless(
+        shutil.which("doxygen") and importlib.util.find_spec("breathe"),
+        "Doxygen and Breathe are required",
+    )
+    def test_cpp_declarations_render_without_warnings(self):
+        docs = self.ROOT / "docs"
+        config = runpy.run_path(str(docs / "conf.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(
+                ["doxygen", str(docs / "Doxyfile")],
+                cwd=docs,
+                env={**os.environ, "DOXYGEN_OUTPUT_DIR": directory},
+                check=True,
+            )
+            config["_qualify_doxygen_file_names"](root / "xml")
+            source = root / "source"
+            source.mkdir()
+            for page in (
+                "onnx_defs/reduction_utils",
+                "onnx_proto/onnx",
+                "onnx_proto/stream_class",
+            ):
+                shutil.copyfile(
+                    docs / "api/cpp" / f"{page}.rst", source / Path(f"{page}.rst").name
+                )
+            (source / "index.rst").write_text(
+                "C++ API\n=======\n\n.. toctree::\n\n"
+                "   reduction_utils\n   onnx\n   stream_class\n",
+                encoding="utf-8",
+            )
+            (source / "conf.py").write_text(
+                'extensions = ["breathe"]\n'
+                f'breathe_projects = {{"onnx-light": {str(root / "xml")!r}}}\n'
+                f'suppress_warnings = {config["suppress_warnings"]!r}\n',
+                encoding="utf-8",
+            )
+            html = root / "html"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "sphinx",
+                    "-q",
+                    "-W",
+                    "-b",
+                    "html",
+                    str(source),
+                    str(html),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            onnx = (html / "onnx.html").read_text(encoding="utf-8")
+            self.assertRegex(onnx, r'id="_CPPv4[^"]*9TypeProto8has_typeE')
+            self.assertRegex(onnx, r'id="_CPPv4[^"]*10ModelProto10ModelProtoERK')
 
     def test_workflow_badges_link_to_matching_runs(self):
         readme = (self.ROOT / "README.md").read_text(encoding="utf-8")

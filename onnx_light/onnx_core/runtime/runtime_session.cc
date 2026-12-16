@@ -1677,7 +1677,8 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
         EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                             "RuntimeSession: maximum structured output depth exceeded.");
         if (item.kind == RuntimeValue::Kind::kTensor) {
-          if (item.tensor.data_type == DataType::STRING || item.tensor.is_borrowed())
+          if (item.tensor.data_type == DataType::STRING ||
+              (item.tensor.is_borrowed() && item.tensor.borrowed_owner().use_count() == 0))
             item.tensor = item.tensor.ToOwned();
           if (item.tensor.data_type != DataType::STRING && rt.OwnsIOAllocation(item.tensor))
             item.tensor = std::move(item.tensor).RetainStorage();
@@ -1699,7 +1700,8 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
       continue;
     }
     Tensor &output = rt.Get(name);
-    if (output.data_type == DataType::STRING || output.is_borrowed()) {
+    if (output.data_type == DataType::STRING ||
+        (output.is_borrowed() && output.borrowed_owner().use_count() == 0)) {
       output = output.ToOwned();
     }
     if (output.data_type != DataType::STRING && rt.OwnsIOAllocation(output)) {

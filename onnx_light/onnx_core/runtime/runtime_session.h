@@ -606,14 +606,9 @@ private:
   void VerifyDeclaredShape(const std::string &name, const RuntimeContext &rt,
                            core::shapes::ShapesContext &bindings) const;
 
-  /// Detaches every graph output present in ``rt`` from any external memory it
-  /// borrows: for each name in :cpp:member:`output_names_` whose tensor is a
-  /// borrowed view (:cpp:func:`Tensor::is_borrowed`), the entry is replaced
-  /// with an owned deep copy (:cpp:func:`Tensor::ToOwned`). A graph output can
-  /// borrow into the model (e.g. a ``Constant`` reading its value's
-  /// ``raw_data`` or an initializer passed straight through), which would
-  /// dangle once the model is released; owning the bytes keeps the output
-  /// valid independently of the model's lifetime. Called at the end of
+  /// Detaches graph outputs in ``rt`` that borrow from storage without a
+  /// retained owner. Borrowed outputs with a shared owner remain views, keeping
+  /// their storage alive independently of the model. Called at the end of
   /// :cpp:func:`Run`. Only runs when :cpp:member:`output_names_` is populated
   /// (sessions built from a :cpp:class:`ModelProto` / :cpp:class:`GraphProto`).
   void MaterializeBorrowedOutputs(RuntimeContext &rt) const;

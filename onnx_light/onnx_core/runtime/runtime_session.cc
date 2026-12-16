@@ -90,6 +90,154 @@ private:
   RawBufferAllocator *execution_allocator_;
 };
 
+class ExecutorDispatch final : public RuntimeDispatch {
+public:
+  using Launch = std::function<void(const std::function<void()> &)>;
+  using Workspaces = std::vector<std::shared_ptr<const void>>;
+  using Invoke = std::function<void(size_t, const Launch *, Workspaces *, bool)>;
+  using Verify = std::function<void(size_t)>;
+
+  ExecutorDispatch(const ExecutionPlan &plan, const Invoke &invoke, const Verify &verify,
+                   bool device_dependencies)
+      : invoke_(invoke), verify_(verify), device_dependencies_(device_dependencies),
+        nodes_(plan.num_nodes()) {
+    std::unordered_map<std::string, size_t> producers;
+    for (size_t i = 0; i < nodes_.size(); ++i)
+      for (const auto &name : plan.nodes()[i]->output())
+        EXT_ENFORCE_INVALID(name.empty() || producers.emplace(name, i).second,
+                            "RuntimeExecutor: multiple producers for '", name, "'.");
+    for (size_t i = 0; i < nodes_.size(); ++i) {
+      auto &dependencies = nodes_[i].dependencies;
+      for (const auto &name : plan.nodes()[i]->input()) {
+        const auto producer = producers.find(name);
+        if (producer == producers.end())
+          continue;
+        EXT_ENFORCE_INVALID(producer->second < i, "RuntimeExecutor: non-topological input '", name,
+                            "'.");
+        dependencies.push_back(producer->second);
+      }
+      std::sort(dependencies.begin(), dependencies.end());
+      dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
+    }
+  }
+
+  bool CanDispatch(size_t index) const noexcept override {
+    return !failure_ && !dispatching_ && index < nodes_.size() && !nodes_[index].submitted &&
+           std::ranges::all_of(
+               nodes_[index].dependencies,
+               [&](size_t producer) { return nodes_[producer].submitted; });
+  }
+
+  void Dispatch(size_t index, const Submit &submit) override {
+    try {
+      RethrowFailure();
+      EXT_ENFORCE_INVALID(CanDispatch(index), "RuntimeExecutor: node ", index,
+                          " is not ready for dispatch.");
+      dispatching_ = true;
+      Node &node = nodes_[index];
+      std::vector<RuntimeCompletion *> dependencies;
+      for (size_t producer : node.dependencies) {
+        if (submit && device_dependencies_) {
+          if (auto *fence = nodes_[producer].completion.get())
+            dependencies.push_back(fence);
+        } else {
+          Complete(producer);
+          RethrowFailure();
+        }
+      }
+      if (submit) {
+        const Launch launch = [&](const std::function<void()> &kernel) {
+          bool invoked = false;
+          node.completion = submit(dependencies, [&] {
+            try {
+              RethrowFailure();
+              EXT_ENFORCE_INVALID(!std::exchange(invoked, true),
+                                  "RuntimeExecutor: submitter invoked the kernel twice.");
+              kernel();
+            } catch (...) {
+              RememberFailure(std::current_exception());
+              throw;
+            }
+          });
+          RethrowFailure();
+          EXT_ENFORCE_INVALID(invoked, "RuntimeExecutor: submitter did not invoke the kernel.");
+        };
+        const bool defer_verification = verify_ && !device_dependencies_;
+        invoke_(index, &launch, &node.workspaces, defer_verification);
+        node.verify_on_completion = defer_verification;
+        if (!node.completion)
+          Complete(index);
+      } else {
+        invoke_(index, nullptr, nullptr, false);
+      }
+      RethrowFailure();
+      node.submitted = true;
+      ++submitted_;
+      dispatching_ = false;
+    } catch (...) {
+      RememberFailure(std::current_exception());
+      RethrowFailure();
+    }
+  }
+
+  void Run(const ExecutionPlan &plan, const RuntimeExecutor &executor) {
+    try {
+      executor(plan, *this);
+      RethrowFailure();
+      EXT_ENFORCE_INVALID(submitted_ == nodes_.size(),
+                          "RuntimeExecutor: executor did not dispatch every node.");
+    } catch (...) {
+      RememberFailure(std::current_exception());
+    }
+    for (size_t i = 0; i < nodes_.size(); ++i)
+      Complete(i);
+    RethrowFailure();
+  }
+
+private:
+  struct Node {
+    std::vector<size_t> dependencies;
+    Workspaces workspaces;
+    std::unique_ptr<RuntimeCompletion> completion;
+    bool submitted = false;
+    bool verify_on_completion = false;
+  };
+
+  void Complete(size_t index) noexcept {
+    Node &node = nodes_[index];
+    if (node.completion) {
+      RememberFailure(node.completion->Wait());
+      node.completion.reset();
+    }
+    if (std::exchange(node.verify_on_completion, false) && !failure_) {
+      try {
+        verify_(index);
+      } catch (...) {
+        RememberFailure(std::current_exception());
+      }
+    }
+    node.workspaces.clear();
+  }
+
+  void RememberFailure(std::exception_ptr error) noexcept {
+    if (!failure_)
+      failure_ = std::move(error);
+  }
+
+  void RethrowFailure() const {
+    if (failure_)
+      std::rethrow_exception(failure_);
+  }
+
+  const Invoke &invoke_;
+  const Verify &verify_;
+  bool device_dependencies_;
+  std::vector<Node> nodes_;
+  std::exception_ptr failure_;
+  size_t submitted_ = 0;
+  bool dispatching_ = false;
+};
+
 OpsetImports ParseOpsetImports(const utils::RepeatedProtoField<OperatorSetIdProto> &imports) {
   OpsetImports versions;
   for (const auto &import : imports) {
@@ -150,6 +298,7 @@ RuntimeSession::RuntimeSession(ModelProto &model, RuntimeSessionOptions options)
 RuntimeSession::RuntimeSession(const ModelProto &model, RuntimeSessionOptions options,
                                GraphProto *consumable)
     : default_plan_(model, options.execution_planner), plan_(default_plan_),
+      execution_executor_(std::move(options.execution_executor)),
       value_store_(SessionValueStore(std::move(options.value_store))),
       check_shapes_(options.check_shapes),
       allow_external_output_allocators_(options.allow_external_output_allocators),
@@ -192,6 +341,7 @@ RuntimeSession::RuntimeSession(const GraphProto &graph, RuntimeSessionOptions op
                                const OpsetImports *inherited_opset_imports,
                                const FunctionMap *model_functions)
     : default_plan_(graph, options.execution_planner), plan_(default_plan_),
+      execution_executor_(std::move(options.execution_executor)),
       inherited_opset_imports_(inherited_opset_imports),
       inherited_model_functions_(model_functions),
       value_store_(SessionValueStore(std::move(options.value_store))),
@@ -220,7 +370,8 @@ RuntimeSession::RuntimeSession(const ExecutionPlan &plan, int verbose)
                            }) {}
 
 RuntimeSession::RuntimeSession(const ExecutionPlan &plan, RuntimeSessionOptions options)
-    : plan_(plan), value_store_(SessionValueStore(std::move(options.value_store))),
+    : plan_(plan), execution_executor_(std::move(options.execution_executor)),
+      value_store_(SessionValueStore(std::move(options.value_store))),
       check_shapes_(options.check_shapes),
       allow_external_output_allocators_(options.allow_external_output_allocators),
       parameters_(std::move(options.parameters)),
@@ -241,6 +392,7 @@ RuntimeSession::RuntimeSession(const FunctionProto &function,
                                const OpsetImports *inherited_opset_imports,
                                RuntimeSessionOptions options, const FunctionMap *model_functions)
     : default_plan_(function, options.execution_planner), plan_(default_plan_),
+      execution_executor_(std::move(options.execution_executor)),
       inherited_opset_imports_(inherited_opset_imports),
       inherited_model_functions_(model_functions),
       value_store_(SessionValueStore(std::move(options.value_store))),
@@ -487,7 +639,7 @@ RuntimeSession::ResolveNodeKernel(const NodeProto &node, RuntimeContext &rt,
                                   const std::unordered_set<std::string> &preparable_inputs) const {
   return detail::ResolveNodeKernelDefault(node, rt, domain, op_type, kernel_context,
                                           EffectiveOpsetImports(), value_store_, preparable_inputs,
-                                          EffectiveModelFunctions());
+                                          EffectiveModelFunctions(), !execution_executor_);
 }
 
 int32_t
@@ -1053,7 +1205,24 @@ void RuntimeSession::VerifyDeclaredShape(const std::string &name, const RuntimeC
 
 void RuntimeSession::Run(RuntimeContext &rt) {
   CheckKernelDevice(rt.device());
-  rt.BindExecutionPlan(plan_);
+  if (execution_executor_) {
+    EXT_ENFORCE_INVALID(rt.persistent_graph_ == nullptr,
+                        "RuntimeExecutor: persistent append bindings are not supported.");
+    for (const NodeProto *node : plan_.nodes()) {
+      const auto &domain = NormaliseDispatchDomain(*node);
+      const auto &op = node->op_type().value();
+      EXT_ENFORCE_INVALID(domain != kDefaultOnnxDomain ||
+                              (op != "If" && op != "Loop" && op != "Scan" && op != "SequenceMap"),
+                          "RuntimeExecutor: control-flow nodes are not supported.");
+      for (const AttributeProto &attribute : node->attribute())
+        EXT_ENFORCE_INVALID(!attribute.has_g() && attribute.graphs().empty(),
+                            "RuntimeExecutor: graph attributes are not supported.");
+    }
+    for (const auto &action : plan_.actions())
+      EXT_ENFORCE_INVALID(!action.is_inplace(),
+                          "RuntimeExecutor: planned in-place reuse is not supported.");
+  }
+  rt.BindExecutionPlan(plan_, static_cast<bool>(execution_executor_));
   const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
   if (resolve_value_slots) {
     action_value_slots_.clear();
@@ -1099,6 +1268,9 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     std::rethrow_exception(preparation_failure_);
   if (pending_preparation_count_ != 0)
     ExecutePreparations(rt);
+  if (execution_executor_)
+    EXT_ENFORCE_INVALID(pending_preparation_count_ == 0,
+                        "RuntimeExecutor: execution-dependent preparations are not supported.");
   if (resolve_value_slots) {
     ResolveKernelValueSlots(rt);
     value_directory_identity_ = rt.value_directory_identity();
@@ -1144,117 +1316,148 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       }
     }
   }
-  // Replay the plan's ordered action list. Each kExecuteNode action invokes
-  // the kernel prepared during initialization; each kRemoveBuffer /
-  // kRemoveShape action frees the intermediate the plan scheduled for release.
-  // Every other action (lock / unlock / allocate / transfer / temporary-buffer
-  // bookkeeping) is informational for this session — the kernels manage their
-  // own allocations — but is still matched by an explicit case so no scheduled
-  // event is silently ignored.
+  const auto invoke = [&](size_t index, const ExecutorDispatch::Launch *launch,
+                          ExecutorDispatch::Workspaces *workspaces, bool defer_verification) {
+    const PreparedKernel &prepared = kernels_[index];
+    if (prepared.tuning_deferred)
+      ResolveDeferredTuning(index, rt, available_preparation_outputs, true);
+    if (pending_preparation_count_ != 0 && prepared.preparation_begin != prepared.preparation_end) {
+      for (size_t preparation = prepared.preparation_begin; preparation < prepared.preparation_end;
+           ++preparation)
+        QueuePreparation(preparation);
+      ExecutePreparationsImpl(rt, std::numeric_limits<size_t>::max(),
+                              available_preparation_outputs);
+      for (size_t preparation = prepared.preparation_begin; preparation < prepared.preparation_end;
+           ++preparation)
+        EXT_ENFORCE_INVALID(preparation_complete_[preparation],
+                            "RuntimeSession: preparation sources or dependencies are "
+                            "unavailable before consumer node ",
+                            index, ".");
+    }
+    NodeDispatchScope dispatch_scope(rt);
+    // Every kExecuteNode index is resolved by InitializeKernels (which
+    // walks the same plan), so a missing kernel instance here means the
+    // plan was mutated after initialization — surface it as a clear error
+    // instead of dereferencing an empty pointer.
+    EXT_ENFORCE_INVALID(static_cast<bool>(prepared.instance),
+                        "RuntimeSession: kernel for node index ", index,
+                        " was not initialized before Run().");
+    rt.set_current_node_index(static_cast<int64_t>(plan_.original_node_index(index)));
+    rt.SetCurrentNodeValueSlots(&prepared.input_slots, &prepared.output_slots);
+    const NodeProto &node = *nodes[index];
+    for (const auto &name : node.input())
+      rt.ValidateStoredValueDevices(name);
+    const std::string &domain = ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node);
+    const std::string &op_type = node.op_type().value();
+    detail::PrintNodeProgress(rt, node, domain, op_type, effective_verbose);
+
+    // Route this node's kernel invocation through the I/O allocator instead
+    // of the execution allocator when it produces at least one declared
+    // graph output and an I/O allocator is attached to ``rt``. This lets a
+    // kernel's zero-copy MakeOutputTensor call allocate the final result
+    // directly from the I/O arena, with no promotion copy afterwards.
+    const bool routed_to_io = session_io_allocator_ != nullptr && ProducesDeclaredOutput(node);
+    if (!rt.device_arena())
+      rt.SetActiveAllocator(routed_to_io ? session_io_allocator_ : session_allocator_);
+
+    // Record the per-output-slot allocation roles so a slot-aware kernel can
+    // materialize each output directly in its final arena (a declared graph
+    // output in the I/O arena, every other output in the execution arena),
+    // avoiding the migration copy VerifyOutputAllocators would otherwise
+    // perform for a mixed-output node. Kernels that do not use the slot-aware
+    // MakeOutputTensor API are unaffected and keep node-scoped routing.
+    if (session_io_allocator_ != nullptr && route_declared_outputs_to_io_) {
+      std::vector<bool> io_roles(static_cast<size_t>(node.output_size()), false);
+      for (int slot = 0; slot < node.output_size(); ++slot) {
+        const std::string &output_name = node.output(slot);
+        io_roles[static_cast<size_t>(slot)] =
+            !output_name.empty() && output_names_set_.find(output_name) != output_names_set_.end();
+      }
+      rt.set_output_slot_io_roles(std::move(io_roles));
+    } else {
+      rt.clear_output_slot_io_roles();
+    }
+
+    // Only capture timing when event logging is active.
+    const bool logging = rt.events_enabled();
+    int64_t start_time_ns = 0;
+    std::chrono::steady_clock::time_point t0;
+    if (logging) {
+      start_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+      t0 = std::chrono::steady_clock::now();
+    }
+
+    if (launch != nullptr) {
+      (*launch)([&] {
+        auto *previous = std::exchange(rt.async_workspaces_, workspaces);
+        try {
+          prepared.instance->Run(rt);
+        } catch (...) {
+          rt.async_workspaces_ = previous;
+          throw;
+        }
+        rt.async_workspaces_ = previous;
+      });
+    } else {
+      prepared.instance->Run(rt);
+    }
+    for (const auto &name : node.output())
+      rt.ValidateStoredValueDevices(name);
+    if (pending_preparation_count_ != 0 || pending_tuning_count_ != 0)
+      for (const auto &output : node.output()) {
+        available_preparation_outputs.insert(output);
+        QueuePreparationsForSource(output);
+      }
+
+    if (logging) {
+      const int64_t duration_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - t0)
+                                      .count();
+      rt.RecordRunNodeEvent(node, domain, op_type, start_time_ns, duration_ns);
+    }
+    if (!allow_external_output_allocators_ && !defer_verification) {
+      VerifyOutputAllocators(*nodes[index], rt);
+    }
+    if (check_shapes) {
+      const NodeProto &executed = *nodes[index];
+      for (int i = 0; i < executed.output_size(); ++i) {
+        VerifyDeclaredShape(executed.output(i), rt, shape_bindings);
+      }
+    }
+  };
+  const auto finalize_outputs = [&] {
+    // The plan also keeps pass-through outputs that no node produces.
+    for (const std::string &name : plan_.keep())
+      rt.ValidateStoredValueDevices(name);
+    if (materialize_outputs_)
+      MaterializeBorrowedOutputs(rt);
+  };
+  if (execution_executor_) {
+    const bool device_dependencies = rt.device_arena() && !rt.allow_host_tensors_;
+    const ExecutorDispatch::Invoke dispatch = invoke;
+    ExecutorDispatch::Verify verify;
+    if (!allow_external_output_allocators_) {
+      verify = [&](size_t index) {
+        NodeDispatchScope scope(rt);
+        rt.set_current_node_index(static_cast<int64_t>(plan_.original_node_index(index)));
+        VerifyOutputAllocators(*nodes[index], rt);
+      };
+    }
+    ExecutorDispatch(plan_, dispatch, verify, device_dependencies).Run(plan_, execution_executor_);
+    // A borrowed output can alias an intermediate that the release actions destroy.
+    finalize_outputs();
+  }
+  // Sequential execution interleaves prepared-node dispatch and planned releases.
+  // With a custom executor, only releases remain after output finalization.
   for (size_t action_index = 0; action_index < plan_.actions().size(); ++action_index) {
     const ExecuteAction &action = plan_.actions()[action_index];
     switch (action.kind()) {
-    case ExecuteActionKind::kExecuteNode: {
-      const size_t index = action.node_index();
-      const PreparedKernel &prepared = kernels_[index];
-      if (prepared.tuning_deferred)
-        ResolveDeferredTuning(index, rt, available_preparation_outputs, true);
-      if (pending_preparation_count_ != 0 &&
-          prepared.preparation_begin != prepared.preparation_end) {
-        for (size_t preparation = prepared.preparation_begin;
-             preparation < prepared.preparation_end; ++preparation)
-          QueuePreparation(preparation);
-        ExecutePreparationsImpl(rt, std::numeric_limits<size_t>::max(),
-                                available_preparation_outputs);
-        for (size_t preparation = prepared.preparation_begin;
-             preparation < prepared.preparation_end; ++preparation)
-          EXT_ENFORCE_INVALID(preparation_complete_[preparation],
-                              "RuntimeSession: preparation sources or dependencies are "
-                              "unavailable before consumer node ",
-                              index, ".");
-      }
-      NodeDispatchScope dispatch_scope(rt);
-      // Every kExecuteNode index is resolved by InitializeKernels (which
-      // walks the same plan), so a missing kernel instance here means the
-      // plan was mutated after initialization — surface it as a clear error
-      // instead of dereferencing an empty pointer.
-      EXT_ENFORCE_INVALID(static_cast<bool>(prepared.instance),
-                          "RuntimeSession: kernel for node index ", index,
-                          " was not initialized before Run().");
-      rt.set_current_node_index(static_cast<int64_t>(plan_.original_node_index(index)));
-      rt.SetCurrentNodeValueSlots(&prepared.input_slots, &prepared.output_slots);
-      const NodeProto &node = *nodes[index];
-      for (const auto &name : node.input())
-        rt.ValidateStoredValueDevices(name);
-      const std::string &domain = ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node);
-      const std::string &op_type = node.op_type().value();
-      detail::PrintNodeProgress(rt, node, domain, op_type, effective_verbose);
-
-      // Route this node's kernel invocation through the I/O allocator instead
-      // of the execution allocator when it produces at least one declared
-      // graph output and an I/O allocator is attached to ``rt``. This lets a
-      // kernel's zero-copy MakeOutputTensor call allocate the final result
-      // directly from the I/O arena, with no promotion copy afterwards.
-      const bool routed_to_io = session_io_allocator_ != nullptr && ProducesDeclaredOutput(node);
-      if (!rt.device_arena())
-        rt.SetActiveAllocator(routed_to_io ? session_io_allocator_ : session_allocator_);
-
-      // Record the per-output-slot allocation roles so a slot-aware kernel can
-      // materialize each output directly in its final arena (a declared graph
-      // output in the I/O arena, every other output in the execution arena),
-      // avoiding the migration copy VerifyOutputAllocators would otherwise
-      // perform for a mixed-output node. Kernels that do not use the slot-aware
-      // MakeOutputTensor API are unaffected and keep node-scoped routing.
-      if (session_io_allocator_ != nullptr && route_declared_outputs_to_io_) {
-        std::vector<bool> io_roles(static_cast<size_t>(node.output_size()), false);
-        for (int slot = 0; slot < node.output_size(); ++slot) {
-          const std::string &output_name = node.output(slot);
-          io_roles[static_cast<size_t>(slot)] =
-              !output_name.empty() &&
-              output_names_set_.find(output_name) != output_names_set_.end();
-        }
-        rt.set_output_slot_io_roles(std::move(io_roles));
-      } else {
-        rt.clear_output_slot_io_roles();
-      }
-
-      // Only capture timing when event logging is active.
-      const bool logging = rt.events_enabled();
-      int64_t start_time_ns = 0;
-      std::chrono::steady_clock::time_point t0;
-      if (logging) {
-        start_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::system_clock::now().time_since_epoch())
-                            .count();
-        t0 = std::chrono::steady_clock::now();
-      }
-
-      prepared.instance->Run(rt);
-      for (const auto &name : node.output())
-        rt.ValidateStoredValueDevices(name);
-      if (pending_preparation_count_ != 0 || pending_tuning_count_ != 0)
-        for (const auto &output : node.output()) {
-          available_preparation_outputs.insert(output);
-          QueuePreparationsForSource(output);
-        }
-
-      if (logging) {
-        const int64_t duration_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                        std::chrono::steady_clock::now() - t0)
-                                        .count();
-        rt.RecordRunNodeEvent(node, domain, op_type, start_time_ns, duration_ns);
-      }
-      if (!allow_external_output_allocators_) {
-        VerifyOutputAllocators(*nodes[index], rt);
-      }
-      if (check_shapes) {
-        const NodeProto &executed = *nodes[index];
-        for (int i = 0; i < executed.output_size(); ++i) {
-          VerifyDeclaredShape(executed.output(i), rt, shape_bindings);
-        }
-      }
+    case ExecuteActionKind::kExecuteNode:
+      if (!execution_executor_)
+        invoke(action.node_index(), nullptr, nullptr, false);
       break;
-    }
     case ExecuteActionKind::kRemoveBuffer:
       // Releasing intermediates is opt-in (RuntimeContext::release_intermediates);
       // when it is disabled every intermediate stays observable in ``rt`` after
@@ -1301,15 +1504,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       break;
     }
   }
-  // The plan also keeps pass-through outputs that no node produces.
-  for (const std::string &name : plan_.keep())
-    rt.ValidateStoredValueDevices(name);
-  // Detach any graph output that borrows into the model (e.g. a Constant's
-  // raw_data value or a pass-through initializer) so the returned outputs own
-  // their bytes and stay valid once the model is released.
-  if (materialize_outputs_) {
-    MaterializeBorrowedOutputs(rt);
-  }
+  if (!execution_executor_)
+    finalize_outputs();
 }
 
 void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {

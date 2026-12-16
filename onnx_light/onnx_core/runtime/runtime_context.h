@@ -640,6 +640,9 @@ public:
     if (execution_arena_owner_ != nullptr &&
         tensor.allocation_owner() == execution_arena_owner_.get())
       return true;
+    if (scheduled_arena_owner_ != nullptr &&
+        tensor.allocation_owner() == scheduled_arena_owner_.get())
+      return true;
     for (const auto &arena : retired_execution_arena_owners_)
       if (tensor.allocation_owner() == arena.get())
         return true;
@@ -798,6 +801,8 @@ public:
   /// @returns A tensor of the requested type and shape whose storage is owned by
   ///          the execution arena (or inline when no execution allocator exists).
   Tensor MakeTemporaryTensor(int32_t data_type, const Shape &shape, size_t n_bytes) {
+    if (async_workspaces_ != nullptr)
+      return MakeSubmittedWorkspace(data_type, shape, n_bytes);
     if (device_arena_)
       return MakeDeviceTensor(data_type, shape, n_bytes);
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
@@ -1188,6 +1193,8 @@ public:
   }
 
 private:
+  void BindExecutionPlan(const ExecutionPlan &plan, bool custom_execution);
+  Tensor MakeSubmittedWorkspace(int32_t data_type, const Shape &shape, size_t n_bytes);
   Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
   void ValidateTensorDevice(const Tensor &tensor) const;
   void ValidateValueDevices(const RuntimeValue &value, size_t depth = 0) const;
@@ -1197,6 +1204,9 @@ private:
   std::shared_ptr<DeviceArena> device_arena_;
   bool allow_host_tensors_ = false;
   friend class RuntimeSession;
+  // Non-null only during inline asynchronous submission: keep scratch alive
+  // and publish outputs without reading or moving their pending payloads.
+  std::vector<std::shared_ptr<const void>> *async_workspaces_ = nullptr;
   friend void RunNode(const NodeProto &node, RuntimeContext &rt);
   size_t persistent_tensor_initial_capacity_ = 0;
   const GraphProto *persistent_graph_ = nullptr;
@@ -1228,6 +1238,9 @@ private:
   /// it outlives every allocator-backed value.
   std::shared_ptr<ExecutionArena> execution_arena_owner_;
   std::vector<std::shared_ptr<ExecutionArena>> retired_execution_arena_owners_;
+  /// Owns host scratch for custom execution and, absent an external allocator,
+  /// backs intermediates whose lifetimes are not bounded by the sequential plan.
+  std::shared_ptr<IOArena> scheduled_arena_owner_;
   /// Owns the growable I/O arena installed when the caller did not provide one.
   std::shared_ptr<IOArena> io_arena_owner_;
   TensorMap tensors_;

@@ -436,6 +436,7 @@ private:
 };
 
 class RawBufferAllocator;
+class IOArena;
 class IOLease;
 
 class DeviceArena;
@@ -529,14 +530,14 @@ public:
   void Reset() noexcept;
 
 private:
+  friend struct Tensor;
   RawBufferAllocator *owner_ = nullptr;
   RawBuffer *buffer_ = nullptr;
   size_t logical_size_ = 0;
   size_t retained_capacity_ = 0;
-  /// Non-null when the handle owns its allocation through a reference-counted
-  /// lease that keeps the :cpp:class:`IOArena` alive. Held by pointer so the
-  /// header only needs a forward declaration of :cpp:class:`IOLease`.
-  std::unique_ptr<IOLease> lease_;
+  /// Non-null for a leased allocation. Asynchronous workspace retention can
+  /// share the lease without changing the owning tensor's copy semantics.
+  std::shared_ptr<IOLease> lease_;
 };
 
 /**
@@ -744,8 +745,9 @@ struct Tensor {
   bool is_initializer_view() const noexcept { return initializer_view_; }
 
   /// Creates an immutable-storage view whose metadata is independent while its
-  /// payload aliases this tensor. Device views retain their storage; host views
-  /// without an owner token require this tensor to outlive the returned view.
+  /// payload aliases this tensor. Device storage and host allocation leases are
+  /// retained; host views without an owner token require this tensor to outlive
+  /// the returned view.
   Tensor BorrowView() const;
 
   /**
@@ -782,7 +784,10 @@ struct Tensor {
   /// Transfers the allocator-backed storage out of this tensor in O(1).
   AllocationHandle ReleaseAllocation() noexcept { return std::move(allocation_); }
 
-  /// Returns allocator-backed storage immediately and leaves the tensor empty.
+  /// Pins this arena-backed allocation without turning the tensor into a view.
+  std::shared_ptr<const IOLease> PinIOAllocation(IOArena &arena);
+
+  /// Releases this tensor's ownership of the allocation and leaves it empty.
   void ResetAllocation() noexcept { allocation_.Reset(); }
 
   /// Returns the product of all shape dimensions; 1 for an empty shape.

@@ -7,6 +7,7 @@
 #include "onnx_proto/onnx_helper.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -21,7 +22,11 @@ void ComputeShapeTfIdfVectorizer(ShapesContext &ctx, const NodeProto &node, cons
         !std::all_of(ngram_indexes.cbegin(), ngram_indexes.cend(),
                      [](int64_t i) { return i >= 0; })),
       "ComputeShapeTfIdfVectorizer: ngram_indexes must be non-empty with no negative values.");
-  const int64_t max_last_axis = *std::max_element(ngram_indexes.cbegin(), ngram_indexes.cend()) + 1;
+  const int64_t max_index = *std::max_element(ngram_indexes.cbegin(), ngram_indexes.cend());
+  EXT_ENFORCE_INVALID(max_index < std::numeric_limits<int64_t>::max(),
+                      "ComputeShapeTfIdfVectorizer: ngram_indexes would produce an output "
+                      "dimension exceeding int64.");
+  const int64_t max_last_axis = max_index + 1;
 
   const SymTensor &input = ctx.Get(a);
   const SymShape &in_shape = input.Shape();

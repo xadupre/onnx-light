@@ -9,6 +9,7 @@
 #include "onnx_light_helpers.h"
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -323,7 +324,11 @@ Tensor TfIdfVectorizer::operator()(const Tensor &x, Mode mode, int64_t min_gram_
                       "kernel::TfIdfVectorizer: exactly one of pool_int64s and pool_strings "
                       "must be set.");
 
-  const int64_t output_size = *std::max_element(ngram_indexes.cbegin(), ngram_indexes.cend()) + 1;
+  const int64_t max_index = *std::max_element(ngram_indexes.cbegin(), ngram_indexes.cend());
+  EXT_ENFORCE_INVALID(
+      max_index < std::numeric_limits<int64_t>::max(),
+      "kernel::TfIdfVectorizer: ngram_indexes would produce an output dimension exceeding int64.");
+  const int64_t output_size = max_index + 1;
   EXT_ENFORCE_INVALID(output_size > 0,
                       "kernel::TfIdfVectorizer: ngram_indexes must contain non-negative entries.");
 

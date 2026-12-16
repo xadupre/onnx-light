@@ -113,7 +113,7 @@ The builder reserves the name immediately, even before it appears in a shape.
 Dimension names are separate from value names and shared with nested subgraphs.
 
 Borrow a NumPy initializer without copying
------------------------------------------
+------------------------------------------
 
 ``builder.init(array, copy=False)`` borrows the array's payload instead of
 allocating or copying a weight buffer. The default ``copy=True`` keeps the
@@ -158,7 +158,7 @@ Shape analysis retains the tensor's type and dimensions but does not decode
 managed borrowed payloads to cache numeric bounds or shape values.
 
 Transfer an existing initializer
--------------------------------
+--------------------------------
 
 ``builder.make_initializer(tensor)`` copies a ``TensorProto`` and leaves it
 unchanged. When the caller no longer needs the tensor, the explicit
@@ -189,7 +189,7 @@ insertion copy; subsequent graph export operations retain their existing
 copying behavior.
 
 Structured values and encoded initializers
------------------------------------------
+------------------------------------------
 
 Native models can declare reusable ``StructTypeProto`` types and store
 ``EncodedValueProto`` initializers. These are onnx-light protobuf extensions,

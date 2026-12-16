@@ -2,7 +2,7 @@
 .. _l-example-tensor-statistics:
 
 Statistics of float, integer, and quantized tensors
-=================================================
+===================================================
 
 This example uses
 :func:`onnx_light.onnx_core.tensor_statistics.compute_tensor_statistics`
@@ -88,7 +88,7 @@ for name, tensor in tensors.items():
 
 # %%
 # Plots distributions and rectangle maps
-# -------------------------------------
+# --------------------------------------
 #
 # Histogram edges and counts come directly from the statistics result.
 # ``rectangle_map`` is a flat row-major list: reshaping it to

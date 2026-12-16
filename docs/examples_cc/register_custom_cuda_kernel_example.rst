@@ -1,7 +1,7 @@
 .. _l-cpp-register-custom-cuda-kernel-example:
 
 Standalone C++ example: register a custom CUDA kernel
-====================================================
+=====================================================
 
 The project ``examples/register_custom_cuda_kernel``
 (`view on GitHub <https://github.com/xadupre/onnx-light/tree/main/examples/register_custom_cuda_kernel>`_)

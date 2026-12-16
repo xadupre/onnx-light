@@ -79,7 +79,7 @@ Patterns intentionally matching functions check their expected identities and
 semantics before returning the usual ``self.result(...)``.
 
 Define a pattern with two ONNX functions
----------------------------------------
+----------------------------------------
 
 :class:`~onnx_light.onnx_core.optimization.FunctionPattern` builds the matcher
 and replacement automatically from two ``FunctionProto`` bodies:

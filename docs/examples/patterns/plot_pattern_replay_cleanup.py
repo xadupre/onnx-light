@@ -2,7 +2,7 @@
 .. _l-example-plot-pattern-replay-cleanup:
 
 Separating cleanup from reversible rewrites
-==========================================
+===========================================
 
 Explicit cleanups that redirect value references establish the canonical graph before
 capture. Reversible records restore this cleaned graph, not the source graph
@@ -75,7 +75,7 @@ print(pretty_onnx(optimized_graph))
 
 #####################################
 # Replay and undo only the captured modifications
-# ++++++++++++++++++++++++++++++++++++++++++++++
+# +++++++++++++++++++++++++++++++++++++++++++++++
 #
 # Forward replay starts from the cleaned canonical model. Inverse replay
 # restores the Cast and dead-end node, but not the pre-capture Identity or

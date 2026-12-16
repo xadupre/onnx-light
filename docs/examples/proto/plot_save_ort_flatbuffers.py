@@ -112,7 +112,7 @@ for n, s_onnx, s_ort in zip(node_counts, onnx_sizes, ort_sizes):
 
 # %%
 # Verify inference with ONNX Runtime
-# ---------------------------------
+# ----------------------------------
 #
 # Load the first model in both formats and compare its outputs. The
 # native writer emits the ``ORTM`` identifier and ORT format version 4.
@@ -131,7 +131,7 @@ print("ONNX Runtime inference agrees for the ONNX and native ORT files.")
 
 # %%
 # Read the ORT file with onnx-light
-# --------------------------------
+# ---------------------------------
 #
 # The native reader reconstructs a model that can be serialized as ONNX
 # protobuf and executed. It does not preserve the original protobuf bytes:

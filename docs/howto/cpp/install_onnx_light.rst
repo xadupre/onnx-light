@@ -44,7 +44,7 @@ Configure with ``-DONNX_LIGHT_USE_PCH=OFF`` to disable PCHs. When ``ccache`` or
 ``-DONNX_LIGHT_USE_PCH=ON`` explicitly overrides that default.
 
 Shape and pattern precompiled headers
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 A single clean-build comparison for the shape and pattern PCHs used GCC 13.3,
 Unix Makefiles, Release ``-O3 -DNDEBUG``, kernels, Python bindings and tests

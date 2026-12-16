@@ -179,7 +179,7 @@ assert [node.op_type for node in fully_optimized.graph.node] == [
 
 #####################################
 # Select patterns by name, regex or target device
-# ++++++++++++++++++++++++++++++++++++++++++++++
+# +++++++++++++++++++++++++++++++++++++++++++++++
 #
 # Lists are exclusive; they do not implicitly add registered defaults.
 # Regexes use ``fullmatch``. ``None`` selects all device-independent defaults,

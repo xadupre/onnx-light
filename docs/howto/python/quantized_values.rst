@@ -274,7 +274,7 @@ restrictions do not prevent reference decoding of the serialized layouts.
 .. _l-paroquant-checkpoints:
 
 Native GPTQModel ParoQuant operators
------------------------------------
+------------------------------------
 
 ``onnx_light.onnx_core.paroquant`` imports/exports one loaded ParoLinear module
 from GPTQModel revision ``c1976918cfe3703fbcf6d1ce2440a82b26394375``.
@@ -390,7 +390,7 @@ allocation, including identity and empty-input paths.
 .. _l-marlin-bitblas-checkpoints:
 
 Explicit GPTQModel Marlin and BitBLAS layouts
--------------------------------------------
+---------------------------------------------
 
 These adapters pin GPTQModel
 ``c1976918cfe3703fbcf6d1ce2440a82b26394375``. A backend name is **not**
@@ -408,7 +408,7 @@ and `CPU transcoders <https://github.com/ModelCloud/GPTQModel/blob/c1976918cfe37
 not merely the compatibility wiki's format names.
 
 Historical Marlin: import versus export
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``marlin.import_marlin_weights`` requires both ``method`` and ``layout``:
 
@@ -459,7 +459,7 @@ rejects new quantization to ``FORMAT.MARLIN`` and the AWQ processor does not
 export it. This adapter does not invent a compatible reader for runtime tiles.
 
 BitBLAS row-packed checkpoint: reversible import and export
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``bitblas.import_bitblas_weights`` requires ``layout="row-packed-v1"``
 and ``method="gptq"`` or ``"awq"``. This identifier explicitly selects the
@@ -518,7 +518,7 @@ four-bit zero mask). Those conversions are not implicitly applied here.
 .. _l-gptqmodel-fp8-checkpoints:
 
 Native GPTQModel FP8 weight checkpoints
---------------------------------------
+---------------------------------------
 
 ``onnx_light.onnx_core.gptqmodel_fp8`` supports the **native weight-only**
 FP8 checkpoint schema at GPTQModel revision
@@ -654,7 +654,7 @@ with FP32 inverse scales are not MXFP8's E8M0 **scale bytes**.
 .. _l-qqq-checkpoints:
 
 Native GPTQModel QQQ weight checkpoints
---------------------------------------
+---------------------------------------
 
 ``onnx_light.onnx_core.qqq`` imports, exports, packs native codes and reconstructs
 **weights only**. It does not implement QQQ calibration, dynamic INT8 activation
@@ -766,7 +766,7 @@ required only for regeneration.
 .. _l-bitsandbytes-checkpoints:
 
 Native GPTQModel bitsandbytes checkpoints
----------------------------------------
+-----------------------------------------
 
 ``onnx_light.onnx_core.bitsandbytes`` imports and exports **one module's loaded
 checkpoint tensors**, retaining the original codes, scale state and JSON bytes.
@@ -883,7 +883,7 @@ raises ``ValueError`` before allocating logical output buffers.
 .. _l-exl3-checkpoints:
 
 Native GPTQModel EXL3 checkpoints
---------------------------------
+---------------------------------
 
 ``onnx_light.onnx_core.exl3`` provides lossless import/export, cyclic state
 unpacking and deterministic reference reconstruction for **one module**.
@@ -1244,7 +1244,7 @@ for this optional interoperability check.
 .. _l-mxfp6-e2m3-weights:
 
 Complete MXFP6 E2M3 profile
--------------------------
+---------------------------
 
 ``QuantizationFormat.MXFP6_E2M3`` (``mxfp6_e2m3``) implements the
 compressed-tensors E2M3/group-32/E8M0 weight contract. The existing ``mxfp6``
@@ -1325,7 +1325,7 @@ This is not a general checkpoint importer or accelerated matrix multiplication.
 .. _l-mxfp8-weights:
 
 Complete MXFP8 profile
----------------------
+----------------------
 
 ``QuantizationFormat.MXFP8`` (``mxfp8``) implements E4M3FN values with
 automatically selected E8M0 scales for groups of 32. Unlike the existing

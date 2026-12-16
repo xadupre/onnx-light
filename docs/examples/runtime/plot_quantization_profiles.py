@@ -2,7 +2,7 @@
 .. _l-example-quantization-profiles:
 
 Uses every quantization format from Python
-=========================================
+==========================================
 
 This example exercises all 47 formats in the unified catalogue exposed by
 :mod:`onnx_light.onnx_core.quantization`: it quantizes numerical profiles
@@ -76,7 +76,7 @@ def roundtrip(values, plan):
 
 # %%
 # Affine integers and grouped quantization
-# ---------------------------------------
+# ----------------------------------------
 #
 # ``int8`` and ``eetq`` start with signed 8-bit codes; ``int4`` starts with
 # signed 4-bit codes. ``gptq``, ``awq`` and ``matmulnbits`` start with unsigned
@@ -137,7 +137,7 @@ numpy.testing.assert_allclose(restored, weights, rtol=0, atol=1e-6)
 
 # %%
 # Mixed precision: HQQ, EXL2 and EXL3 families
-# ------------------------------------------
+# --------------------------------------------
 #
 # These profiles start with signed 4-bit affine blocks. The caller supplies
 # the bit allocation and quantization parameters; the profile name does not
@@ -161,7 +161,7 @@ for profile in (QuantizationFormat.HQQ, QuantizationFormat.EXL2, QuantizationFor
 
 # %%
 # Fixed scalar codebooks and low-bit floating-point levels
-# -------------------------------------------------------
+# --------------------------------------------------------
 #
 # ``nf4`` provides 16 normal-float levels.
 # ``log`` provides zero and signed powers of two from 1/8 to 8.
@@ -206,7 +206,7 @@ for profile in (
 
 # %%
 # Supplied vector and additive codebooks
-# -------------------------------------
+# --------------------------------------
 #
 # Defaults are 32 entries of width 4 for ``stq1_0``, 256 entries of width 8
 # for ``quip_sharp``, and two such 256-entry books for ``aqlm``.
@@ -244,7 +244,7 @@ for profile in (
 
 # %%
 # Sparse outliers: SpQR and SqueezeLLM families
-# -------------------------------------------
+# ---------------------------------------------
 #
 # ``spqr`` starts with signed 4-bit affine blocks. ``squeezellm`` starts
 # with a scalar codebook whose 16 levels must be supplied.
@@ -270,7 +270,7 @@ for profile in (QuantizationFormat.SPQR, QuantizationFormat.SQUEEZELLM):
 
 # %%
 # Rotations and rescaling: QuaRot and SmoothQuant families
-# ------------------------------------------------------
+# --------------------------------------------------------
 #
 # ``quarot`` starts with signed 4-bit affine blocks; ``smoothquant`` with
 # signed 8-bit blocks. Both require an explicit inverse pair.
@@ -300,7 +300,7 @@ for profile in (QuantizationFormat.QUAROT, QuantizationFormat.SMOOTHQUANT):
 
 # %%
 # Cast storage, tiles and column-major order
-# -----------------------------------------
+# ------------------------------------------
 #
 # ``tiled_float`` and ``column_major`` default to FLOAT cast storage,
 # without an implicit reordering. Supply the permutation explicitly.
@@ -349,7 +349,7 @@ numpy.testing.assert_array_equal(
 
 # %%
 # ONNX Runtime MatMulNBits input packing
-# -------------------------------------
+# --------------------------------------
 #
 # These profiles use the actual ORT B/scales/zero_points input layout.
 # Quantization groups run along K within each column, with a padded final
@@ -399,7 +399,7 @@ numpy.testing.assert_array_equal(restored, weights)
 
 # %%
 # Native GGML formats in the same catalogue
-# ----------------------------------------
+# -----------------------------------------
 #
 # These formats consume existing quantized blocks without repacking. Floating-point
 # quantization is not implemented; decoding uses the same API as the other formats.

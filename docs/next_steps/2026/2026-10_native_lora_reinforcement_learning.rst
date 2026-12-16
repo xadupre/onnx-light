@@ -1,7 +1,7 @@
 .. _l-next-steps-native-lora-reinforcement-learning:
 
 Native LoRA fine-tuning and reinforcement learning
-=================================================
+==================================================
 
 :Date: 2026-10-18
 
@@ -121,7 +121,7 @@ base-weight bytes across updates, shared-use accumulation, checkpoint round-trip
 and separate/merged inference equivalence within declared FLOAT32 tolerances.
 
 3. Native training step and state
-++++++++++++++++++++++++++++++++
++++++++++++++++++++++++++++++++++
 
 Builds a reusable sequence of native graphs/sessions for forward loss,
 backward, gradient accumulation/clipping and optimizer updates. Host code
@@ -154,7 +154,7 @@ and the next generation uses updated parameters without rebuilding the model
 for every token.
 
 4. Agent trajectories and policy-gradient loss
-+++++++++++++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++++++++++++
 
 An episode records observation/action token IDs, causal context, attention
 masks, action-token mask, termination reason, reward and generating policy

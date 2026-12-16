@@ -169,7 +169,7 @@ class TestDocumentationSources(unittest.TestCase):
                     self.assertTrue(path.is_relative_to(self.ROOT))
                     self.assertTrue(path.exists(), path)
 
-    def test_api_heading_underlines(self):
+    def test_heading_underlines(self):
         for source, title, adornment in [
             (
                 "docs/api/python/onnx_core/graph_builder.rst",
@@ -177,12 +177,30 @@ class TestDocumentationSources(unittest.TestCase):
                 "-",
             ),
             ("docs/api/python/tools/kernel_reports.rst", "onnx_light.tools.kernel_reports", "="),
+            ("docs/api/python/onnx_core/bitblas.rst", "onnx_light.onnx_core.bitblas", "="),
+            ("docs/design/threading.rst", "Threading implementation and ownership", "="),
+            (
+                "docs/howto/benchmark_methodology.rst",
+                "Explicit generation-only TinyLLM benchmark",
+                "-",
+            ),
+            (
+                "docs/examples/runtime/plot_quantization_profiles.py",
+                "Uses every quantization format from Python",
+                "=",
+            ),
+            (
+                "docs/examples/patterns/plot_pattern_replay.py",
+                "# ApplyRewriting without matching patterns",
+                "+",
+            ),
         ]:
-            with self.subTest(source=source):
+            with self.subTest(source=source, title=title):
                 lines = (self.ROOT / source).read_text(encoding="utf-8").splitlines()
-                underline = lines[lines.index(title) + 1]
+                prefix = "# " if title.startswith("# ") else ""
+                underline = lines[lines.index(title) + 1].removeprefix(prefix)
                 self.assertEqual(set(underline), {adornment})
-                self.assertGreaterEqual(len(underline), len(title))
+                self.assertGreaterEqual(len(underline), len(title.removeprefix(prefix)))
 
     @unittest.skipUnless(importlib.util.find_spec("docutils"), "docutils is not installed")
     def test_pattern_progress_table(self):

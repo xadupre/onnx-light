@@ -247,7 +247,7 @@ kernel *before* running the evaluators that should use it.
     UnregisterGlobalCustomKernel("my.domain", "Scale");  // remove global
 
 Associate implementation-specific peak memory
---------------------------------------------
+---------------------------------------------
 
 Pass a ``KernelRegistration`` to global or context-local ``RegisterKernelFn``
 to select a factory and its additional-memory estimator together:

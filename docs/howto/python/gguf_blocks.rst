@@ -1,7 +1,7 @@
 .. _l-gguf-blocks:
 
 Exact GGUF-family block payloads
-===============================
+================================
 
 ``onnx_light.onnx_core.gguf`` and ``onnx_core/runtime/gguf.h`` store exact
 little-endian GGML weight blocks in the standard ``EncodedValueProto``.

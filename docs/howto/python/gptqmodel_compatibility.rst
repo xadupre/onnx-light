@@ -1,7 +1,7 @@
 .. _l-gptqmodel-compatibility:
 
 GPTQModel checkpoint compatibility
-=================================
+==================================
 
 This is the format-level tracker for :issue:`5792`, alongside
 :ref:`compressed-tensors support <l-compressed-tensors-checkpoints>`.
@@ -13,7 +13,7 @@ The detailed guides linked below define the accepted geometry, dtypes,
 parameters and reconstruction arithmetic; a family name alone is insufficient.
 
 Revision and container boundaries
---------------------------------
+---------------------------------
 
 The GPTQModel baseline for every row is
 ``c1976918cfe3703fbcf6d1ce2440a82b26394375``:
@@ -137,7 +137,7 @@ FP8 inverse-to-direct scales and dense requantization can be lossy. Neither is
 performed implicitly.
 
 Reuse and independent work
--------------------------
+--------------------------
 
 * :issue:`5781` owns compressed-tensors adapters and common loaded-array,
   metadata, fixture and low-bit facilities. Its ``pack-quantized``

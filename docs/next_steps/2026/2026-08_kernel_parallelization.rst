@@ -214,7 +214,7 @@ unclassified.
     value instead of requiring a hand-picked one.
 
 Benchmark corpus and machine reports
-+++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++
 
 ``onnx_light.tools.kernel_baseline`` runs a deliberately small and
 representative benchmark corpus rather than an exhaustive one: one

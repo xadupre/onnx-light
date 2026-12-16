@@ -1,5 +1,5 @@
 onnx_light.onnx_core.bitblas
-===========================
+============================
 
 .. automodule:: onnx_light.onnx_core.bitblas
     :members:

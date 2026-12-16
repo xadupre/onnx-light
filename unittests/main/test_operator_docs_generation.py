@@ -404,6 +404,27 @@ class TestGenOperators(ExtTestCase):
         content = doc_module._format_doc("delimited by `NaN`s.")
         self.assertIn("``NaN``\\ s.", content)
 
+    def test_gelu_attribute_renders_inline_literals(self):
+        description = (
+            'Gelu approximation algorithm: `"tanh"`, `"none"`(default).'
+            '`"none"`: do not use approximation.'
+            '`"tanh"`: use tanh approximation.'
+        )
+        lines: list[str] = []
+        doc_module._append_operator_field(lines, "**approximate** (*string*)", description)
+        docutils_core = import_or_skip("docutils.core")
+        nodes = import_or_skip("docutils.nodes")
+        document = docutils_core.publish_doctree(
+            "\n".join(lines), settings_overrides={"halt_level": 2}
+        )
+        self.assertEqual(
+            [literal.astext() for literal in document.findall(nodes.literal)],
+            ['"tanh"', '"none"', '"none"', '"tanh"'],
+        )
+        self.assertEqual(
+            document.astext(), "approximate (string): " + description.replace("`", "")
+        )
+
     def test_format_doc_escapes_pipe_tokens(self):
         # |x| would be interpreted as an RST substitution reference and must be
         # wrapped in inline code so Sphinx renders it as ``|x|``.

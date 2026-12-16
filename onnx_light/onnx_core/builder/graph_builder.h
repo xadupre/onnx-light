@@ -739,6 +739,14 @@ public:
     return NamedBuilderOrThrow(local_functions_, name, "local function");
   }
 
+  /// Returns the retained child matching this exact identity, or nullptr if not found.
+  std::shared_ptr<GraphBuilder> FindLocalFunction(const std::string &name,
+                                                  const std::string &domain,
+                                                  const std::string &overload = "") const;
+
+  /// Returns the (domain, name, overload) keys of the direct children in declaration order.
+  std::vector<std::tuple<std::string, std::string, std::string>> LocalFunctionKeys() const;
+
   /// Read-only access to the local function list, in declaration order.
   const std::vector<std::shared_ptr<GraphBuilder>> &LocalFunctions() const noexcept {
     return local_functions_;

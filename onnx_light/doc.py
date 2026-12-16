@@ -581,19 +581,18 @@ def _convert_markdown_inline_code(text: str) -> str:
             and text[match.end() : match.end() + 1] == "_"
         ):
             return match.group(0)
-        start = match.start()
-        prefix = text[:start]
+        prefix = text[: match.start()]
         # Skip explicit RST roles such as :math:`...`.
         role_match = _RST_ROLE_PREFIX_RE.search(prefix)
         if role_match is not None:
             return match.group(0)
-        # RST requires whitespace or punctuation after an inline literal's
-        # closing ``. When the next character is a word character (e.g.
-        # ``NaN``s in the TreeEnsemble docs), insert an escaped space so the
-        # literal terminates cleanly without altering the rendered text.
+        # A period cannot precede an RST opening delimiter, and an opening
+        # parenthesis or word character cannot follow a closing delimiter.
+        # Escaped spaces separate them without changing the rendered text.
         suffix = text[match.end() : match.end() + 1]
-        trailing = "\\ " if suffix.isalnum() or suffix == "_" else ""
-        return f"``{code_text}``{trailing}"
+        leading = "\\ " if prefix.endswith(".") else ""
+        trailing = "\\ " if suffix.isalnum() or suffix in ("_", "(") else ""
+        return f"{leading}``{code_text}``{trailing}"
 
     return _MARKDOWN_INLINE_CODE_RE.sub(replace_inline_code, text)
 

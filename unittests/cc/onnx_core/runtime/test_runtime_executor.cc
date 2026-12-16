@@ -214,6 +214,39 @@ TEST(RuntimeExecutor, CopiesAndPublishesAnOwningWorkspace) {
   EXPECT_FLOAT_EQ(output.AsFloat()[0], 7);
 }
 
+TEST(RuntimeExecutor, RetainsPublishedWorkspaceViewWithoutAllocatorVerification) {
+  const std::string domain = "test.runtime_executor";
+  GraphProto graph;
+  graph.add_output()->set_name("y");
+  graph.add_node("PublishWorkspace", {}, {"x"}, domain);
+  graph.add_node("ReadWorkspace", {"x"}, {"y"}, domain);
+  RuntimeContext rt;
+  rt.RegisterCustomKernel(domain, "PublishWorkspace", [](const NodeProto &, RuntimeContext &ctx) {
+    Tensor scratch = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
+    scratch.AsFloat()[0] = 3;
+    ctx.Put("x", scratch.BorrowView());
+  });
+  rt.RegisterCustomKernel(domain, "ReadWorkspace", [](const NodeProto &, RuntimeContext &ctx) {
+    Tensor scratch = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
+    scratch.AsFloat()[0] = 9;
+    EXPECT_NE(ctx.Get("x").bytes(), scratch.bytes());
+    ctx.Put("y", Tensor::FromFloat("y", {1}, {ctx.Get("x").AsFloat()[0]}));
+  });
+  RuntimeSession session(graph,
+                         {.allow_external_output_allocators = true,
+                          .execution_executor = [](const auto &plan, RuntimeDispatch &dispatch) {
+                            const RuntimeDispatch::Submit submit =
+                                [](auto, const auto &kernel) -> std::unique_ptr<RuntimeCompletion> {
+                              kernel();
+                              return nullptr;
+                            };
+                            for (size_t i = 0; i < plan.num_nodes(); ++i)
+                              dispatch.Dispatch(i, submit);
+                          }});
+  session.Run(rt);
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 3);
+}
+
 TEST(RuntimeExecutor, RetainsRepeatedWorkspacesWithSynchronousSubmitter) {
   const std::string domain = "test.runtime_executor";
   GraphProto graph;

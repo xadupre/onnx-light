@@ -745,8 +745,9 @@ struct Tensor {
   bool is_initializer_view() const noexcept { return initializer_view_; }
 
   /// Creates an immutable-storage view whose metadata is independent while its
-  /// payload aliases this tensor. Device views retain their storage; host views
-  /// without an owner token require this tensor to outlive the returned view.
+  /// payload aliases this tensor. Device storage and host allocation leases are
+  /// retained; host views without an owner token require this tensor to outlive
+  /// the returned view.
   Tensor BorrowView() const;
 
   /**

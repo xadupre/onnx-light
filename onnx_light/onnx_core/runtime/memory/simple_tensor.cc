@@ -496,7 +496,8 @@ Tensor Tensor::BorrowView() const {
   if (static_cast<DataType>(data_type) == DataType::STRING) {
     return Tensor::BorrowStrings(name, shape, AsStrings());
   }
-  auto view = Tensor::Borrow(name, data_type, shape, bytes(), size_bytes(), borrow_owner_);
+  std::shared_ptr<void> owner = allocation_.lease_ ? allocation_.lease_ : borrow_owner_;
+  auto view = Tensor::Borrow(name, data_type, shape, bytes(), size_bytes(), std::move(owner));
   view.initializer_view_ = initializer_view_;
   return view;
 }

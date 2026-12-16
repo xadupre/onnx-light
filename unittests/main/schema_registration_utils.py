@@ -32,7 +32,9 @@ MACRO_INFO = {
 }
 
 _DEFINITION_RE = re.compile(
-    r"\b(" + "|".join(MACRO_INFO) + r")\s*\(\s*([A-Za-z0-9_]+)\s*,\s*(\d+)\s*,"
+    r"\b("
+    + "|".join(MACRO_INFO)
+    + r"|ONNX_OPERATOR_SET_SCHEMA_WITH_IR14)\s*\(\s*([A-Za-z0-9_]+)\s*,\s*(\d+)\s*,"
 )
 # Only a full fn(GetOpSchema<...>()) call counts, not a forward declaration.
 _REGISTRATION_RE = re.compile(
@@ -83,6 +85,9 @@ def defined_schemas(source: str) -> dict[str, set[tuple[str, int]]]:
     defined: dict[str, set[tuple[str, int]]] = {macro: set() for macro in MACRO_INFO}
     for match in _DEFINITION_RE.finditer(strip_comments(source)):
         macro, name, version = match.groups()
+        if macro == "ONNX_OPERATOR_SET_SCHEMA_WITH_IR14":
+            macro = "ONNX_OPERATOR_SET_SCHEMA"
+            defined[macro].add((name, 30))
         defined[macro].add((name, int(version)))
     return defined
 

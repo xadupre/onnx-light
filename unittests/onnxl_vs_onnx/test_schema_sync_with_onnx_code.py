@@ -92,15 +92,15 @@ class TestSchemaSyncWithOnnxCode(ExtTestCase):
         cls, source: str, helper_sources: tuple[str, ...] = ()
     ) -> list[tuple[str, int, set[str]]]:
         """Extracts schema macro tuples: operator name, opset version, and explicit attributes."""
-        token = "ONNX_OPERATOR_SET_SCHEMA("
+        token = re.compile(r"\bONNX_OPERATOR_SET_SCHEMA(_WITH_IR14)?\s*\(")
         blocks: list[tuple[str, int, set[str]]] = []
         index = 0
         while True:
-            start = source.find(token, index)
-            if start < 0:
+            match = token.search(source, index)
+            if match is None:
                 return blocks
 
-            open_paren = start + len(token) - 1
+            open_paren = match.end() - 1
             close_paren = cls._find_matching_parenthesis(source, open_paren)
             if close_paren < 0:
                 return blocks
@@ -117,6 +117,8 @@ class TestSchemaSyncWithOnnxCode(ExtTestCase):
 
                 attributes = cls._extract_attributes(source, schema_body, helper_sources)
                 blocks.append((op_name, opset_version, attributes))
+                if match.group(1):
+                    blocks.append((op_name, 30, attributes.copy()))
 
             index = close_paren + 1
 
@@ -465,6 +467,27 @@ class TestSchemaSyncWithOnnxCode(ExtTestCase):
             self._extract_schema_blocks(source), [("Example", 25, {"alpha", "beta"})]
         )
 
+    def test_extract_ir14_schema_attributes(self):
+        source = """
+        ONNX_OPERATOR_SET_SCHEMA_WITH_IR14 (
+            Example, 26, OpSchema().Attr("axis", "axis", AttributeProto::INT)
+                .FillUsing(ExampleGenerator()));
+        ONNX_OPERATOR_SET_SCHEMA(Other, 7, OpSchema().Attr("other", "other"));
+        """
+        helper_source = """
+        void ExampleGenerator() {
+            schema.Attr("mode", "mode", AttributeProto::INT);
+        }
+        """
+        self.assertEqual(
+            self._extract_schema_blocks(source, (helper_source,)),
+            [
+                ("Example", 26, {"axis", "mode"}),
+                ("Example", 30, {"axis", "mode"}),
+                ("Other", 7, {"other"}),
+            ],
+        )
+
     def test_extract_schema_attributes_from_namespaced_filler(self):
         source = """
         ONNX_OPERATOR_SET_SCHEMA(
@@ -575,7 +598,8 @@ class TestSchemaSyncWithOnnxCode(ExtTestCase):
             root = Path(directory)
             (root / "defs.cc").write_text(
                 'ONNX_OPERATOR_SET_SCHEMA(Example, 11, OpSchema().Attr("axis", "old"));\n'
-                'ONNX_OPERATOR_SET_SCHEMA(Example, 28, OpSchema().Attr("mode", "new"));\n',
+                "ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(Example, 28,\n"
+                '    OpSchema().Attr("mode", "new"));\n',
                 encoding="utf-8",
             )
             self.assertEqual(
@@ -584,6 +608,9 @@ class TestSchemaSyncWithOnnxCode(ExtTestCase):
             )
             self.assertEqual(
                 self._collect_operator_schemas(root, 28), {"Example": (28, {"mode"})}
+            )
+            self.assertEqual(
+                self._collect_operator_schemas(root, 30), {"Example": (30, {"mode"})}
             )
 
     def test_preview_operators_separated_from_preview_training(self):

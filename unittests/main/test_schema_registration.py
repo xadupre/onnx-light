@@ -70,6 +70,21 @@ class TestSchemaRegistration(unittest.TestCase):
                 """
                 self.assertEqual(defined_schemas(source)[macro], {("Live", 3)})
 
+    def test_ir14_definitions_include_both_versions(self):
+        source = """
+        // ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(Ignored, 25, OpSchema());
+        ONNX_OPERATOR_SET_SCHEMA_WITH_IR14 (Example, /* old */ 26, OpSchema());
+        ONNX_OPERATOR_SET_SCHEMA(Other, 7, OpSchema());
+        """
+        self.assertEqual(
+            defined_schemas(source)["ONNX_OPERATOR_SET_SCHEMA"],
+            {("Example", 26), ("Example", 30), ("Other", 7)},
+        )
+        self.assertTrue(
+            {("If", 25), ("If", 30), ("Pad", 25), ("Pad", 30), ("BitCast", 26), ("BitCast", 30)}
+            <= all_defined_schemas()["ONNX_OPERATOR_SET_SCHEMA"]
+        )
+
     def test_strip_comments_preserves_literals(self):
         for literal in (
             '"https://onnx.ai/*docs*/"',

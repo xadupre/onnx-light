@@ -640,7 +640,8 @@ public:
     if (execution_arena_owner_ != nullptr &&
         tensor.allocation_owner() == execution_arena_owner_.get())
       return true;
-    if (tensor.allocation_owner() == scheduled_arena_owner_.get())
+    if (scheduled_arena_owner_ != nullptr &&
+        tensor.allocation_owner() == scheduled_arena_owner_.get())
       return true;
     for (const auto &arena : retired_execution_arena_owners_)
       if (tensor.allocation_owner() == arena.get())

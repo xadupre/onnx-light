@@ -4,7 +4,7 @@
 translate: turn an ONNX model back into Python code
 ====================================================
 
-:func:`~onnx_light.tools.translate` converts an existing ``ModelProto``
+:func:`~onnx_light.tools.translate.translate` converts an existing ``ModelProto``
 (or ``GraphProto``) into Python code that rebuilds an equivalent model.
 Two *flavours* are available:
 
@@ -18,7 +18,7 @@ Two *flavours* are available:
 * ``api="cpp"`` — a C++ function that rebuilds the model with
   :cpp:class:`~onnx_light::core::builder::GraphBuilder`.
 
-:func:`~onnx_light.tools.translate_header` returns the matching import
+:func:`~onnx_light.tools.translate.translate_header` returns the matching import
 header, so ``translate_header(api) + translate(model, api)`` is a fully
 runnable Python snippet.  The example below builds a small model, prints
 both flavours and then executes the generated code to rebuild the model.

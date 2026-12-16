@@ -16,4 +16,5 @@ onnx_light.tools
     translate
 
 .. automodule:: onnx_light.tools
-    :members:
+    :members: compute_value_and_node_tags, infer_value_and_node_tags,
+              write_value_and_node_tags_to_metadata

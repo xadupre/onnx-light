@@ -23,3 +23,4 @@ copies.
 .. automodule:: onnx_light.onnx_core.shape_inference
     :members:
     :imported-members:
+    :exclude-members: compute_peak_memory

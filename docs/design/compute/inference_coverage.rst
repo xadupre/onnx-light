@@ -15,7 +15,7 @@ For every collected case, the report:
 
 #. renders the original model — including the expected ``value_info`` and
    output shapes — as a compact text listing via
-   :func:`~onnx_light.tools.pretty_onnx`;
+   :func:`~onnx_light.tools.pretty_print.pretty_onnx`;
 #. clones the model and **strips its ``graph.value_info``** so shape
    inference cannot just reuse the recorded intermediate shapes;
 #. runs :func:`onnx_light.onnx_core.shape_inference.infer_shapes_model`
@@ -68,4 +68,4 @@ See also
 * :doc:`/api/cpp/onnx_extensions/backend_test/index`
 * :ref:`l-design-runtime-coverage`
 * :func:`onnx_light.onnx_core.shape_inference.infer_shapes_model`
-* :func:`onnx_light.tools.pretty_onnx`
+* :func:`~onnx_light.tools.pretty_print.pretty_onnx`

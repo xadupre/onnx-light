@@ -37,6 +37,10 @@ declaring model will not accompany the encoded value.
 For explicitly pinned compressed-tensors checkpoint interoperability, see
 :ref:`the support matrix and adapter boundary <l-compressed-tensors-checkpoints>`.
 
+The re-exported :class:`~onnx_light.onnx_core.shape_inference.Shape` type is
+documented in :mod:`onnx_light.onnx_core.shape_inference`.
+
 .. automodule:: onnx_light.onnx_core.quantization
     :members:
     :imported-members:
+    :exclude-members: Shape

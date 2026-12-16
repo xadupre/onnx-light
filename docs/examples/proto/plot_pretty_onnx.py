@@ -4,7 +4,7 @@
 pretty_onnx: shape info, shape tags, inplace and release annotations
 ======================================================================
 
-:func:`~onnx_light.tools.pretty_onnx` renders any ONNX proto as a
+:func:`~onnx_light.tools.pretty_print.pretty_onnx` renders any ONNX proto as a
 compact, human-readable text listing.  Beyond the basic node-by-node
 view it supports four optional annotation layers:
 
@@ -20,8 +20,8 @@ view it supports four optional annotation layers:
   metadata).
 
 The example below builds a small graph, enriches it with all four kinds
-of metadata and then shows the output of :func:`~onnx_light.tools.pretty_onnx`
-at each level of verbosity.
+of metadata and then shows the output of
+:func:`~onnx_light.tools.pretty_print.pretty_onnx` at each level of verbosity.
 
 Graph structure
 ++++++++++++++++

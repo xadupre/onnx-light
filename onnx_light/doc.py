@@ -1779,7 +1779,8 @@ class InferenceCaseReport:
 
     model_str: str
     """Compact text rendering of the *original* model (with its expected
-    ``value_info`` annotations), produced by :func:`~onnx_light.tools.pretty_onnx`."""
+    ``value_info`` annotations), produced by
+    :func:`~onnx_light.tools.pretty_print.pretty_onnx`."""
 
     error: str | None
     """Error message raised by :func:`infer_shapes_model`, or ``None`` when
@@ -2023,7 +2024,7 @@ def render_rst_case(case: InferenceCaseReport) -> str:
     The section contains:
 
     * a ``.. code-block:: text`` block rendering the original model via
-      :func:`~onnx_light.tools.pretty_onnx`;
+      :func:`~onnx_light.tools.pretty_print.pretty_onnx`;
     * either an error admonition (when shape inference raised) or a
       ``list-table`` contrasting expected and computed shapes for every
       input, intermediate and output value.

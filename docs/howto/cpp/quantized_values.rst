@@ -123,7 +123,7 @@ they do not calibrate weights or implement GPU kernels. Generic dequantization
 also recognizes this schema.
 
 Native GPTQModel ParoQuant operators
------------------------------------
+------------------------------------
 
 ``ParoQuantWeights`` in ``onnx_core/runtime/quantization.h`` retains the exact
 AWQ-GEMM words together with learned ``pairs``, ``theta``, ``channel_scales`` and
@@ -182,7 +182,7 @@ These APIs provide weight serialization and reference reconstruction, not
 calibration, activation quantization or accelerated QQQ inference.
 
 Native GPTQModel bitsandbytes weights
-------------------------------------
+-------------------------------------
 
 ``BitsAndBytesWeights`` in ``onnx_core/runtime/quantization.h`` accepts the
 module-local ``weight_*`` buffers, including original packed JSON for NF4/FP4,
@@ -244,7 +244,7 @@ dependency or checkpoint-container loader is added. Unsupported formats,
 activation configurations and lossy parameter mappings are rejected.
 
 Complete MXFP6 E2M3 profile
--------------------------
+---------------------------
 
 ``QuantizationFormat::kMxfp6E2m3`` (``mxfp6_e2m3``) implements packed E2M3
 values with automatic E8M0 scales in complete groups of 32 columns.
@@ -267,7 +267,7 @@ reference, exact codes/packing, scale rounding, reconstruction and validation.
 The versioned descriptor is ``onnx_light.mxfp6_e2m3_weights.v1``.
 
 Complete MXFP8 profile
----------------------
+----------------------
 
 ``QuantizationFormat::kMxfp8`` (``mxfp8``) implements native E4M3FN values
 with automatically selected E8M0 scales, not the existing ``kFp8E4m3``

@@ -1,5 +1,5 @@
 onnx_light.onnx_core.marlin
-==========================
+===========================
 
 .. automodule:: onnx_light.onnx_core.marlin
     :members:

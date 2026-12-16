@@ -273,7 +273,7 @@ precedence. Do not route specialized calls through the legacy
 ``detail::AsSessionKernel`` signature-key/cache adapter.
 
 Pull request breakdown
-+++++++++++++++++++++
+++++++++++++++++++++++
 
 Each PR preserves ordinary execution and keeps captured replay opt-in. The
 numbers below identify proposed increments, not existing GitHub PRs. Merge the

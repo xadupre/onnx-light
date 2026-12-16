@@ -18,7 +18,7 @@ Common load/save patterns
 -------------------------
 
 Standalone tensor files (``.pb``)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ONNX backend datasets store individual inputs and expected outputs as
 ``TensorProto`` messages, commonly named ``input_0.pb`` and ``output_0.pb``.

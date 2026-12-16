@@ -1,7 +1,7 @@
 .. _l-cpp-contiguous-kv-decode-example:
 
 Contiguous KV decode on CPU
-==========================
+===========================
 
 This example builds an immutable Attention model whose graph declares K/V
 feedback, then runs twenty single-token decode steps. Zero Q/K tensors make

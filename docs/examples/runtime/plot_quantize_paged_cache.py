@@ -2,7 +2,7 @@
 .. _l-example-quantize-paged-cache:
 
 Quantizes and dequantizes selected pages of a KV cache
-=====================================================
+======================================================
 
 This example executes ``ai.rt::QuantizePagedCache`` twice in one graph:
 first to quantize one page, then to restore its dense floating-point storage.
@@ -58,7 +58,7 @@ second.value.CopyFrom(onh.from_array(values))
 
 # %%
 # Build the quantization/dequantization graph
-# ------------------------------------------
+# -------------------------------------------
 #
 # The *dtype* of each zero-point input selects the destination format:
 # INT4 for K, UINT4 for V, then FLOAT16 and BFLOAT16 for dense restoration.

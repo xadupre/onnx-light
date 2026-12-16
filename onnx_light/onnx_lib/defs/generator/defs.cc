@@ -11,7 +11,7 @@
 #include "onnx_proto/onnx_alias.h"
 
 namespace ONNX_LIGHT_NAMESPACE {
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Constant, 25,
     OpSchema()
         .SetDoc(kDoc_Constant_ver24)
@@ -35,72 +35,81 @@ ONNX_OPERATOR_SET_SCHEMA(
               "The values for the elements for the 1D, UTF-8 string, output tensor.",
               AttributeProto::STRINGS, false)
         .Output(0, "output", "Output tensor containing the same value of the provided tensor.", "T")
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
                         "Constrain input and output types to all tensor types.")
         .TypeAndShapeInferenceFunction(ConstantOpInference));
 
-ONNX_OPERATOR_SET_SCHEMA(ConstantOfShape, 25,
-                         OpSchema()
-                             .SetDoc(kDoc_ConstantOfShape_ver24)
-                             .Attr("value",
-                                   "(Optional) The value of the output elements."
-                                   "Should be a one-element tensor. If not specified, it defaults "
-                                   "to a tensor of value 0 and datatype float32",
-                                   AttributeProto::TENSOR, OPTIONAL_VALUE)
-                             .Input(0, "input",
-                                    "1D tensor. The shape of the expected output tensor. If empty "
-                                    "tensor is given, the output would be a scalar."
-                                    " All values must be >= 0.",
-                                    "T1")
-                             .Output(0, "output",
-                                     "Output tensor of shape specified by 'input'."
-                                     "If attribute 'value' is specified, the value and datatype of "
-                                     "the output tensor is taken from 'value'."
-                                     "If attribute 'value' is not specified, the value in the "
-                                     "output defaults to 0, and the datatype "
-                                     "defaults to float32.",
-                                     "T2")
-                             .TypeConstraint("T1", {"tensor(int64)"}, "Constrain input types.")
-                             .TypeConstraint("T2",
-                                             {"tensor(float16)",
-                                              "tensor(float)",
-                                              "tensor(double)",
-                                              "tensor(int8)",
-                                              "tensor(int16)",
-                                              "tensor(int32)",
-                                              "tensor(int64)",
-                                              "tensor(uint8)",
-                                              "tensor(uint16)",
-                                              "tensor(uint32)",
-                                              "tensor(uint64)",
-                                              "tensor(uint4)",
-                                              "tensor(int4)",
-                                              "tensor(bool)",
-                                              "tensor(bfloat16)",
-                                              "tensor(float8e4m3fn)",
-                                              "tensor(float8e4m3fnuz)",
-                                              "tensor(float8e5m2)",
-                                              "tensor(float8e5m2fnuz)",
-                                              "tensor(float4e2m1)",
-                                              "tensor(float8e8m0)",
-                                              "tensor(uint2)",
-                                              "tensor(int2)"},
-                                             "Constrain output types to be numerics or boolean.")
-                             .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
-                               if (ctx.getAttribute("value") != nullptr) {
-                                 propagateElemTypeFromDtypeToOutput(ctx, ctx.getAttribute("value"),
-                                                                    0);
-                               } else {
-                                 propagateElemTypeFromDtypeToOutput(ctx, TensorProto::FLOAT, 0);
-                               }
+static std::vector<std::string> ConstantOfShapeTypes(bool ir14) {
+  std::vector<std::string> types = {"tensor(float16)",
+                                    "tensor(float)",
+                                    "tensor(double)",
+                                    "tensor(int8)",
+                                    "tensor(int16)",
+                                    "tensor(int32)",
+                                    "tensor(int64)",
+                                    "tensor(uint8)",
+                                    "tensor(uint16)",
+                                    "tensor(uint32)",
+                                    "tensor(uint64)",
+                                    "tensor(uint4)",
+                                    "tensor(int4)",
+                                    "tensor(bool)",
+                                    "tensor(bfloat16)",
+                                    "tensor(float8e4m3fn)",
+                                    "tensor(float8e4m3fnuz)",
+                                    "tensor(float8e5m2)",
+                                    "tensor(float8e5m2fnuz)",
+                                    "tensor(float4e2m1)",
+                                    "tensor(float8e8m0)",
+                                    "tensor(uint2)",
+                                    "tensor(int2)"};
+  if (ir14) {
+    types.emplace_back("tensor(float6e2m3)");
+    types.emplace_back("tensor(float6e3m2)");
+  }
+  return types;
+}
 
-                               bool found = false;
-                               TensorShapeProto output_shape = getShapeInput(ctx, 0, true, found);
-                               if (found) {
-                                 *ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape() =
-                                     output_shape;
-                               }
-                             }));
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
+    ConstantOfShape, 25,
+    OpSchema()
+        .SetDoc(kDoc_ConstantOfShape_ver24)
+        .Attr("value",
+              "(Optional) The value of the output elements."
+              "Should be a one-element tensor. If not specified, it defaults "
+              "to a tensor of value 0 and datatype float32",
+              AttributeProto::TENSOR, OPTIONAL_VALUE)
+        .Input(0, "input",
+               "1D tensor. The shape of the expected output tensor. If empty "
+               "tensor is given, the output would be a scalar."
+               " All values must be >= 0.",
+               "T1")
+        .Output(0, "output",
+                "Output tensor of shape specified by 'input'."
+                "If attribute 'value' is specified, the value and datatype of "
+                "the output tensor is taken from 'value'."
+                "If attribute 'value' is not specified, the value in the "
+                "output defaults to 0, and the datatype "
+                "defaults to float32.",
+                "T2")
+        .TypeConstraint("T1", {"tensor(int64)"}, "Constrain input types.")
+        .TypeConstraint("T2", ConstantOfShapeTypes(ir14),
+                        "Constrain output types to be numerics or boolean.")
+        .TypeAndShapeInferenceFunction([](InferenceContext &ctx) {
+          if (ctx.getAttribute("value") != nullptr) {
+            propagateElemTypeFromDtypeToOutput(ctx, ctx.getAttribute("value"), 0);
+          } else {
+            propagateElemTypeFromDtypeToOutput(ctx, TensorProto::FLOAT, 0);
+          }
+
+          bool found = false;
+          TensorShapeProto output_shape = getShapeInput(ctx, 0, true, found);
+          if (found) {
+            *ctx.getOutputType(0)->mutable_tensor_type()->mutable_shape() = output_shape;
+          }
+        }));
 
 ONNX_OPERATOR_SET_SCHEMA(
     EyeLike, 22,

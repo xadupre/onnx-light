@@ -1550,6 +1550,18 @@ const std::vector<std::string> &OpSchema::all_optional_types_ir13() {
   return all_optional_types;
 }
 
+const std::vector<std::string> &OpSchema::all_optional_types_ir14() {
+  static const auto types = [] {
+    auto result = all_optional_types_ir13();
+    result.emplace_back("optional(tensor(float6e2m3))");
+    result.emplace_back("optional(tensor(float6e3m2))");
+    result.emplace_back("optional(seq(tensor(float6e2m3)))");
+    result.emplace_back("optional(seq(tensor(float6e3m2)))");
+    return result;
+  }();
+  return types;
+}
+
 void OpSchema::Finalize() {
 #define ENFORCE(x)                                                                                 \
   do {                                                                                             \

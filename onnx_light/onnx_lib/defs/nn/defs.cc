@@ -1637,7 +1637,7 @@ ONNX_OPERATOR_SET_SCHEMA(Shrink, 9,
         )ONNX",
                                  18));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Flatten, 25,
     OpSchema()
         .SetDoc(kDoc_Flatten_ver24)
@@ -1649,8 +1649,11 @@ ONNX_OPERATOR_SET_SCHEMA(
                 "of the output and remaining input dimensions flattened into the inner "
                 "dimension of the output.",
                 "T", OpSchema::Single, true, 1, OpSchema::Differentiable)
-        .TypeConstraint("T", OpSchema::all_tensor_types_ir13(),
-                        "Constrain input and output to all tensor types up to IRv13.")
+        .TypeConstraint("T",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
+                        ir14 ? "Constrain input and output to all tensor types up to IRv14."
+                             : "Constrain input and output to all tensor types up to IRv13.")
         .Attr("axis",
               "Indicate up to which input dimensions "
               "(exclusive) should be flattened to the outer dimension of the output. "

@@ -457,6 +457,8 @@ std::vector<TensorType> AllNumericTypes();
 std::vector<TensorType> AllNumericTypesIr4();
 /// Returns all scalar tensor types (no sequence types).
 std::vector<TensorType> AllTensorTypes();
+/// Returns all tensor types supported by IR version 14.
+std::vector<TensorType> AllTensorTypesIr14();
 /// Returns all sequence-of-tensor types.
 std::vector<TensorType> AllTensorSequenceTypes();
 /// Returns all optional tensor and optional sequence tensor types.

@@ -14,9 +14,9 @@ using namespace ONNX_LIGHT_NAMESPACE;
 
 namespace Test {
 
-constexpr size_t kExpectedIfSchemaCount = 3;
-constexpr size_t kExpectedLoopSchemaCount = 3;
-constexpr size_t kExpectedScanSchemaCount = 3;
+constexpr size_t kExpectedIfSchemaCount = 4;
+constexpr size_t kExpectedLoopSchemaCount = 4;
+constexpr size_t kExpectedScanSchemaCount = 4;
 
 TEST(OnnxOpControlflowRegistrationTest, PreservesVariadicOutputBoundsWithAndWithoutDocs) {
   for (const bool init_doc : {false, true}) {

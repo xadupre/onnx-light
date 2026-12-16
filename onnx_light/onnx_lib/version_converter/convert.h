@@ -1391,6 +1391,16 @@ private:
       }
       return node;
     });
+
+    /******** 29 <-> 30 ********/
+    const std::vector<TensorProto_DataType> fp6_types = {TensorProto::FLOAT6E2M3,
+                                                         TensorProto::FLOAT6E3M2};
+    for (const char *op :
+         {"BitCast", "CastLike", "Constant", "ConstantOfShape", "Flatten", "Identity", "If", "Loop",
+          "Pad", "Reshape", "Scan", "Shape", "Size", "Squeeze", "Transpose", "Unsqueeze"}) {
+      registerAdapter(std::make_unique<CompatibleAdapter>(op, OpSetID(29), OpSetID(30)));
+      registerAdapter(std::make_unique<TypeRestriction>(op, OpSetID(30), OpSetID(29), fp6_types));
+    }
   }
 };
 

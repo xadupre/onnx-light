@@ -362,6 +362,9 @@ the shape. If an axis is selected with shape entry not equal to one, an error is
 }
 
 std::string MakeSqueezeTypeConstraintDescription(int since_version) {
+  if (since_version >= 30) {
+    return "Constrain input and output types to all tensor types up to IRv14.";
+  }
   if (since_version >= 25) {
     return "Constrain input and output types to all tensor types up to IRv13.";
   }
@@ -411,6 +414,9 @@ The order of values in `axes` does not matter and can come in any order.
 }
 
 std::string MakeUnsqueezeTypeConstraintDescription(int since_version) {
+  if (since_version >= 30) {
+    return "Constrain input and output types to all tensor types up to IRv14.";
+  }
   if (since_version >= 25) {
     return "Constrain input and output types to all tensor types up to IRv13.";
   }
@@ -1106,6 +1112,9 @@ std::string MakePadTypeConstraintDescription(int since_version) {
   }
   if (since_version == 24) {
     return "Constrain input and output types to all tensor types up to IRv12.";
+  }
+  if (since_version >= 30) {
+    return "Constrain input and output types to all tensor types up to IRv14.";
   }
   return "Constrain input and output types to all tensor types up to IRv13.";
 }

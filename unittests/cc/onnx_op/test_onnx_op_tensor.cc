@@ -188,7 +188,7 @@ TEST(OnnxOpTensorRegistrationTest, ReturnsCastSchemasWithoutShapeInference) {
   const std::vector<core::schema::LightOpSchema> cast_schemas =
       onnx_op::tensor::GetAllOnnxOpTensorSchemasWithHistory("Cast");
 
-  EXPECT_EQ(schemas.size(), 148u);
+  EXPECT_EQ(schemas.size(), 158u);
 
   const core::schema::LightOpSchema *const cast_v1 = FindByVersion(cast_schemas, 1);
   const core::schema::LightOpSchema *const cast_v6 = FindByVersion(cast_schemas, 6);
@@ -669,7 +669,7 @@ TEST(OnnxOpTensorRegistrationTest, ReturnsShapeSchemasWithHistory) {
   const std::vector<core::schema::LightOpSchema> shape_schemas =
       onnx_op::tensor::GetAllOnnxOpTensorSchemasWithHistory("Shape");
 
-  ASSERT_EQ(shape_schemas.size(), 8u);
+  ASSERT_EQ(shape_schemas.size(), 9u);
   for (const core::schema::LightOpSchema &s : shape_schemas) {
     EXPECT_EQ(s.name(), "Shape");
     EXPECT_EQ(s.domain(), "ai.onnx");

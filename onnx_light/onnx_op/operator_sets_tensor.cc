@@ -410,12 +410,12 @@ LightOpSchema MakeCastSchema(int since_version, std::vector<TensorType> types) {
       std::move(attrs));
 }
 
-LightOpSchema MakeBitCastSchema() {
-  // BitCast (opset 26): unary reinterpret-cast with a required ``to``
-  // attribute. Inputs and outputs share the same type set
-  // (all_non_string_tensor_types_ir13); the bit-width check happens at
-  // shape inference / runtime, not in the schema metadata.
-  const std::vector<TensorType> types = BitCastTypesVer26();
+LightOpSchema MakeBitCastSchema(int since_version) {
+  // The bit-width check happens at shape inference / runtime, not in the schema metadata.
+  auto types = BitCastTypesVer26();
+  if (since_version >= 30) {
+    types.insert(types.end(), {TensorType::kFloat6e2m3, TensorType::kFloat6e3m2});
+  }
   std::vector<AttributeParam> attributes;
   attributes.push_back({"to",
                         "The data type to which the input tensor is bitwise reinterpreted. "
@@ -423,7 +423,7 @@ LightOpSchema MakeBitCastSchema() {
                         "The target type must have the same bit-width as the input type.",
                         AttributeType::INT, /*required=*/true});
   return LightOpSchema(
-      "BitCast", kOnnxDomain, 26, MakeBitCastDoc(),
+      "BitCast", kOnnxDomain, since_version, MakeBitCastDoc(),
       {
           {"input", "Input tensor to be bitcast.", "T1"},
       },
@@ -1938,7 +1938,8 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
       {"Pack", [] { return std::vector<LightOpSchema>{MakePackingSchema(false)}; }},
       {"Unpack", [] { return std::vector<LightOpSchema>{MakePackingSchema(true)}; }},
       {"AffineGrid", [] { return std::vector<LightOpSchema>{MakeAffineGridSchema(20)}; }},
-      {"BitCast", [] { return std::vector<LightOpSchema>{MakeBitCastSchema()}; }},
+      {"BitCast",
+       [] { return std::vector<LightOpSchema>{MakeBitCastSchema(30), MakeBitCastSchema(26)}; }},
       {"Cast",
        [] {
          return std::vector<LightOpSchema>{
@@ -1955,6 +1956,7 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
              MakeCastLikeSchema(15, CastTypesVer13()),     MakeCastLikeSchema(19, CastTypesVer19()),
              MakeCastLikeSchema(21, CastLikeTypesVer21()), MakeCastLikeSchema(23, CastTypesVer23()),
              MakeCastLikeSchema(24, CastTypesVer24()),     MakeCastLikeSchema(25, CastTypesVer25()),
+             MakeCastLikeSchema(30, CastTypesVer28()),
          };
        }},
       {"Compress",
@@ -2001,6 +2003,7 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
       {"Reshape",
        [] {
          return std::vector<LightOpSchema>{
+             MakeReshapeSchema(30, AllTensorTypesIr14()),
              MakeReshapeSchema(25, TransposeTypesVer25()),
              MakeReshapeSchema(13, ConcatTypesVer13()),
              MakeReshapeSchema(5, AllTensorTypes()),
@@ -2009,24 +2012,26 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
       {"Shape",
        [] {
          return std::vector<LightOpSchema>{
-             MakeShapeSchema(25, TransposeTypesVer25()), MakeShapeSchema(24, TransposeTypesVer24()),
-             MakeShapeSchema(23, TransposeTypesVer23()), MakeShapeSchema(21, TransposeTypesVer21()),
-             MakeShapeSchema(19, ShapeTypesVer19()),     MakeShapeSchema(15, ConcatTypesVer13()),
-             MakeShapeSchema(13, ConcatTypesVer13()),    MakeShapeSchema(1, AllTensorTypes()),
+             MakeShapeSchema(30, AllTensorTypesIr14()),  MakeShapeSchema(25, TransposeTypesVer25()),
+             MakeShapeSchema(24, TransposeTypesVer24()), MakeShapeSchema(23, TransposeTypesVer23()),
+             MakeShapeSchema(21, TransposeTypesVer21()), MakeShapeSchema(19, ShapeTypesVer19()),
+             MakeShapeSchema(15, ConcatTypesVer13()),    MakeShapeSchema(13, ConcatTypesVer13()),
+             MakeShapeSchema(1, AllTensorTypes()),
          };
        }},
       {"Size",
        [] {
          return std::vector<LightOpSchema>{
-             MakeSizeSchema(25, TransposeTypesVer25()), MakeSizeSchema(24, TransposeTypesVer24()),
-             MakeSizeSchema(23, TransposeTypesVer23()), MakeSizeSchema(21, TransposeTypesVer21()),
-             MakeSizeSchema(19, ShapeTypesVer19()),     MakeSizeSchema(13, ConcatTypesVer13()),
-             MakeSizeSchema(1, AllTensorTypes()),
+             MakeSizeSchema(30, AllTensorTypesIr14()),  MakeSizeSchema(25, TransposeTypesVer25()),
+             MakeSizeSchema(24, TransposeTypesVer24()), MakeSizeSchema(23, TransposeTypesVer23()),
+             MakeSizeSchema(21, TransposeTypesVer21()), MakeSizeSchema(19, ShapeTypesVer19()),
+             MakeSizeSchema(13, ConcatTypesVer13()),    MakeSizeSchema(1, AllTensorTypes()),
          };
        }},
       {"Identity",
        [] {
          return std::vector<LightOpSchema>{
+             MakeIdentitySchema(30, AppendSequenceAndOptionalTypes(AllTensorTypesIr14())),
              MakeIdentitySchema(25, IdentityTypesVer25()),
              MakeIdentitySchema(24, IdentityTypesVer24()),
              MakeIdentitySchema(23, IdentityTypesVer23()),
@@ -2049,11 +2054,12 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
       {"Pad",
        [] {
          return std::vector<LightOpSchema>{
-             MakePadSchema(25, TransposeTypesVer25()), MakePadSchema(24, TransposeTypesVer24()),
-             MakePadSchema(23, TransposeTypesVer23()), MakePadSchema(21, TransposeTypesVer21()),
-             MakePadSchema(19, ConcatTypesVer13()),    MakePadSchema(18, ConcatTypesVer13()),
-             MakePadSchema(13, ConcatTypesVer13()),    MakePadSchema(11, AllNumericTypes()),
-             MakePadSchema(2, FloatTypes()),           MakePadSchema(1, FloatTypes()),
+             MakePadSchema(30, AllTensorTypesIr14()),  MakePadSchema(25, TransposeTypesVer25()),
+             MakePadSchema(24, TransposeTypesVer24()), MakePadSchema(23, TransposeTypesVer23()),
+             MakePadSchema(21, TransposeTypesVer21()), MakePadSchema(19, ConcatTypesVer13()),
+             MakePadSchema(18, ConcatTypesVer13()),    MakePadSchema(13, ConcatTypesVer13()),
+             MakePadSchema(11, AllNumericTypes()),     MakePadSchema(2, FloatTypes()),
+             MakePadSchema(1, FloatTypes()),
          };
        }},
       {"Split",
@@ -2134,6 +2140,7 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
       {"Squeeze",
        [] {
          return std::vector<LightOpSchema>{
+             MakeSqueezeSchema(30, AllTensorTypesIr14()),
              MakeSqueezeSchema(25, TransposeTypesVer25()),
              MakeSqueezeSchema(24, TransposeTypesVer24()),
              MakeSqueezeSchema(23, TransposeTypesVer23()),
@@ -2184,6 +2191,7 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
       {"Transpose",
        [] {
          return std::vector<LightOpSchema>{
+             MakeTransposeSchema(30, AllTensorTypesIr14()),
              MakeTransposeSchema(25, TransposeTypesVer25()),
              MakeTransposeSchema(24, TransposeTypesVer24()),
              MakeTransposeSchema(23, TransposeTypesVer23()),
@@ -2214,6 +2222,7 @@ std::vector<LightOpSchema> GetAllOnnxOpTensorSchemasWithHistory(const std::strin
       {"Unsqueeze",
        [] {
          return std::vector<LightOpSchema>{
+             MakeUnsqueezeSchema(30, AllTensorTypesIr14()),
              MakeUnsqueezeSchema(25, TransposeTypesVer25()),
              MakeUnsqueezeSchema(24, TransposeTypesVer24()),
              MakeUnsqueezeSchema(23, TransposeTypesVer23()),

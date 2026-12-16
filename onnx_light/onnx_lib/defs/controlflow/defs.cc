@@ -13,16 +13,17 @@
 namespace ONNX_LIGHT_NAMESPACE {
 using SupportType = OpSchema::SupportType;
 
-static std::vector<std::string> control_flow_types_ir13() {
-  auto t = OpSchema::all_tensor_types_ir13();
-  auto s = OpSchema::all_tensor_sequence_types_ir13();
-  auto o = OpSchema::all_optional_types_ir13();
+static std::vector<std::string> control_flow_types(bool ir14) {
+  auto t = ir14 ? OpSchema::all_tensor_types_ir14() : OpSchema::all_tensor_types_ir13();
+  const auto &s = ir14 ? OpSchema::all_tensor_sequence_types_ir14()
+                       : OpSchema::all_tensor_sequence_types_ir13();
+  const auto &o = ir14 ? OpSchema::all_optional_types_ir14() : OpSchema::all_optional_types_ir13();
   t.insert(t.end(), s.begin(), s.end());
   t.insert(t.end(), o.begin(), o.end());
   return t;
 }
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     If, 25,
     OpSchema()
         .SetDoc(kDoc_If_ver25)
@@ -55,13 +56,14 @@ ONNX_OPERATOR_SET_SCHEMA(
               " be live-out to the enclosing scope. The number of outputs must match"
               " the number of outputs in the then_branch.",
               AttributeProto::GRAPH)
-        .TypeConstraint("V", control_flow_types_ir13(),
+        .TypeConstraint("V", control_flow_types(ir14),
                         "All Tensor, Sequence(Tensor), Optional(Tensor), and "
-                        "Optional(Sequence(Tensor)) types up to IRv13.")
+                        "Optional(Sequence(Tensor)) types up to " +
+                            std::string(ir14 ? "IRv14." : "IRv13."))
         .TypeConstraint("B", {"tensor(bool)"}, "Only bool")
         .TypeAndShapeInferenceFunction(IfInferenceFunction));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Loop, 25,
     OpSchema()
         .SetDoc(kDoc_Loop_ver23)
@@ -88,14 +90,15 @@ ONNX_OPERATOR_SET_SCHEMA(
               " if the dimensions or data type of these scan_outputs change across loop"
               " iterations.",
               AttributeProto::GRAPH)
-        .TypeConstraint("V", control_flow_types_ir13(),
+        .TypeConstraint("V", control_flow_types(ir14),
                         "All Tensor, Sequence(Tensor), Optional(Tensor), and "
-                        "Optional(Sequence(Tensor)) types up to IRv13.")
+                        "Optional(Sequence(Tensor)) types up to " +
+                            std::string(ir14 ? "IRv14." : "IRv13."))
         .TypeConstraint("I", {"tensor(int64)"}, "tensor of int64, which should be a scalar.")
         .TypeConstraint("B", {"tensor(bool)"}, "tensor of bool, which should be a scalar.")
         .TypeAndShapeInferenceFunction(LoopInferenceFunction));
 
-ONNX_OPERATOR_SET_SCHEMA(
+ONNX_OPERATOR_SET_SCHEMA_WITH_IR14(
     Scan, 25,
     OpSchema()
         .SetDoc(kDoc_scan_24)
@@ -143,7 +146,10 @@ ONNX_OPERATOR_SET_SCHEMA(
               "Negative value for an axis means counting dimensions from the back. Accepted "
               "range is [-r, r-1].",
               AttributeProto::INTS, false)
-        .TypeConstraint("V", OpSchema::all_tensor_types_ir13(), "All Tensor types up to IRv13.")
+        .TypeConstraint("V",
+                        ir14 ? OpSchema::all_tensor_types_ir14()
+                             : OpSchema::all_tensor_types_ir13(),
+                        ir14 ? "All Tensor types up to IRv14." : "All Tensor types up to IRv13.")
         .TypeAndShapeInferenceFunction(
             ScanInferenceFunction)); // Shares same shape inference as opset 11
 

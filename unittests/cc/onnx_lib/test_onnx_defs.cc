@@ -541,6 +541,55 @@ TEST(onnx_defs, Schema_DomainToVersionRange_OnnxDomain) {
   EXPECT_EQ(ranges.LastReleaseVersionMap().at(ONNX_DOMAIN), 29);
 }
 
+TEST(onnx_defs, Opset30WidensNonComputeTypeConstraintsOnlyForFp6) {
+  for (const auto &[op, widened] :
+       std::initializer_list<std::pair<std::string_view, std::string_view>>{
+           {"BitCast", "T1 T2"},
+           {"CastLike", "T1 T2"},
+           {"Constant", "T"},
+           {"ConstantOfShape", "T2"},
+           {"Flatten", "T"},
+           {"Identity", "V"},
+           {"If", "V"},
+           {"Loop", "V"},
+           {"Pad", "T"},
+           {"Reshape", "T"},
+           {"Scan", "V"},
+           {"Shape", "T"},
+           {"Size", "T"},
+           {"Squeeze", "T"},
+           {"Transpose", "T"},
+           {"Unsqueeze", "T"}}) {
+    SCOPED_TRACE(op);
+    const auto *old_schema = OpSchemaRegistry::Schema(std::string(op), 29);
+    const auto *new_schema = OpSchemaRegistry::Schema(std::string(op), 30);
+    ASSERT_NE(old_schema, nullptr);
+    ASSERT_NE(new_schema, nullptr);
+    EXPECT_EQ(old_schema->SinceVersion(), op == "BitCast" ? 26 : 25);
+    EXPECT_EQ(new_schema->SinceVersion(), 30);
+    EXPECT_EQ(old_schema->typeConstraintMap().size(), new_schema->typeConstraintMap().size());
+
+    for (const auto &[param, constraint] : old_schema->typeConstraintMap()) {
+      SCOPED_TRACE(param);
+      auto expected = constraint.first;
+      if (widened == param || (widened == "T1 T2" && (param == "T1" || param == "T2"))) {
+        for (const std::string tensor : {"tensor(float6e2m3)", "tensor(float6e3m2)"}) {
+          EXPECT_TRUE(expected.insert(Utils::DataTypeUtils::ToType(tensor)).second);
+          if (op == "If" || op == "Loop") {
+            const auto sequence = "seq(" + tensor + ")";
+            for (const auto &type :
+                 {sequence, "optional(" + tensor + ")", "optional(" + sequence + ")"}) {
+              EXPECT_TRUE(expected.insert(Utils::DataTypeUtils::ToType(type)).second);
+            }
+          }
+        }
+      }
+      ASSERT_TRUE(new_schema->typeConstraintMap().contains(param));
+      EXPECT_EQ(new_schema->typeConstraintMap().at(param).first, expected);
+    }
+  }
+}
+
 TEST(onnx_defs, Schema_PreviewFlexAttentionDefinition) {
   const OpSchema schema =
       GetOpSchema<ONNX_PREVIEW_OPERATOR_SET_SCHEMA_CLASS_NAME(1, FlexAttention)>();

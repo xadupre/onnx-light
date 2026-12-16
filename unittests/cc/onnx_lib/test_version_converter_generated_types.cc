@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include "onnx_lib/checker.h"
 #include "onnx_lib/version_converter/convert.h"
 
 #include <gtest/gtest.h>
@@ -17,6 +18,65 @@ void AddTensorValue(ValueInfoProto *value, const std::string &name, TensorProto:
   auto *tensor_type = value->mutable_type()->mutable_tensor_type();
   tensor_type->set_elem_type(type);
   tensor_type->mutable_shape()->add_dim()->set_dim_value(1);
+}
+
+ModelProto MakeOpset30ShapeModel(int64_t opset, TensorProto::DataType type) {
+  ModelProto model;
+  model.set_ir_version(14);
+  model.add_opset_import()->set_version(opset);
+  auto *graph = model.mutable_graph();
+  graph->set_name("shape_conversion");
+  AddTensorValue(graph->add_input(), "X", type);
+  AddTensorValue(graph->add_output(), "Y", TensorProto::INT64);
+  auto *node = graph->add_node();
+  node->set_op_type("Shape");
+  node->add_input("X");
+  node->add_output("Y");
+  return model;
+}
+
+ModelProto MakeOpset30OptionalIfModel(TensorProto::DataType type) {
+  ModelProto model;
+  model.set_ir_version(14);
+  model.add_opset_import()->set_version(30);
+  auto *graph = model.mutable_graph();
+  graph->set_name("optional_if_conversion");
+  auto *condition = graph->add_input();
+  condition->set_name("cond");
+  auto *cond_type = condition->mutable_type()->mutable_tensor_type();
+  cond_type->set_elem_type(TensorProto::BOOL);
+  cond_type->mutable_shape();
+
+  TypeProto sequence;
+  auto *element = sequence.mutable_sequence_type()->mutable_elem_type()->mutable_tensor_type();
+  element->set_elem_type(type);
+  element->mutable_shape()->add_dim()->set_dim_value(1);
+  auto add_output = [&](GraphProto *target, const char *name) {
+    auto *output = target->add_output();
+    output->set_name(name);
+    *output->mutable_type()->mutable_optional_type()->mutable_elem_type() = sequence;
+  };
+  add_output(graph, "Y");
+  auto *node = graph->add_node();
+  node->set_op_type("If");
+  node->add_input("cond");
+  node->add_output("Y");
+  for (const char *name : {"then_branch", "else_branch"}) {
+    auto *attr = node->add_attribute();
+    attr->set_name(name);
+    attr->set_type(AttributeProto::GRAPH);
+    auto *branch = attr->mutable_g();
+    branch->set_name(name);
+    add_output(branch, "empty");
+    auto *optional = branch->add_node();
+    optional->set_op_type("Optional");
+    optional->add_output("empty");
+    auto *element_type = optional->add_attribute();
+    element_type->set_name("type");
+    element_type->set_type(AttributeProto::TYPE_PROTO);
+    *element_type->mutable_tp() = sequence;
+  }
+  return model;
 }
 
 ModelProto MakeConstantConsumerModel(int64_t opset, const std::string &consumer) {
@@ -168,6 +228,29 @@ ModelProto MakeGroupNormalizationModel(bool annotate_inputs) {
   groups->set_type(AttributeProto::INT);
   groups->set_i(1);
   return model;
+}
+
+TEST(onnx_version_converter, Opset30NonComputeConversionsRestrictFp6) {
+  const ModelProto upgraded =
+      version_conversion::ConvertVersion(MakeOpset30ShapeModel(29, TensorProto::FLOAT), 30);
+  EXPECT_EQ(upgraded.opset_import(0).version(), 30);
+  const ModelProto downgraded = version_conversion::ConvertVersion(upgraded, 29);
+  EXPECT_EQ(downgraded.opset_import(0).version(), 29);
+  EXPECT_EQ(downgraded.graph().node(0).op_type(), "Shape");
+
+  EXPECT_EQ(version_conversion::ConvertVersion(MakeOpset30OptionalIfModel(TensorProto::FLOAT), 29)
+                .opset_import(0)
+                .version(),
+            29);
+  for (const auto type : {TensorProto::FLOAT6E2M3, TensorProto::FLOAT6E3M2}) {
+    SCOPED_TRACE(type);
+    const ModelProto shape_model = MakeOpset30ShapeModel(30, type);
+    const ModelProto if_model = MakeOpset30OptionalIfModel(type);
+    ASSERT_NO_THROW(checker::check_model(shape_model, /*full_check=*/true));
+    ASSERT_NO_THROW(checker::check_model(if_model, /*full_check=*/true));
+    EXPECT_THROW(version_conversion::ConvertVersion(shape_model, 29), std::runtime_error);
+    EXPECT_THROW(version_conversion::ConvertVersion(if_model, 29), std::runtime_error);
+  }
 }
 
 TEST(onnx_version_converter, InfersConstantOutputTypeForAdaptersAndConsumers) {

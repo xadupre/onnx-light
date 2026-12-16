@@ -12,7 +12,31 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_op::controlflow {
 
 namespace {
 
+std::vector<TensorType> ControlFlowTypesIr14() {
+  const auto tensors = AllTensorTypesIr14();
+  auto types = tensors;
+  for (const auto type : tensors) {
+    types.push_back(onnx_proto::SeqTypeOf(type));
+  }
+  // Optional sequences retain the IRv4 subset and add only the two FP6 types.
+  for (const auto type : ConcatTypesVer13()) {
+    types.push_back(onnx_proto::OptSeqTypeOf(type));
+  }
+  for (const auto type : tensors) {
+    types.push_back(onnx_proto::OptTypeOf(type));
+  }
+  types.insert(types.end(), {TensorType::kOptSeqFloat6e2m3, TensorType::kOptSeqFloat6e3m2});
+  return types;
+}
+
+constexpr const char *kControlFlowTypesIr14Description =
+    "All Tensor, Sequence(Tensor), Optional(Tensor), and Optional(Sequence(Tensor)) types up to "
+    "IRv14.";
+
 std::vector<TensorType> IfTypes(int since_version) {
+  if (since_version == 30) {
+    return ControlFlowTypesIr14();
+  }
   if (since_version == 13) {
     std::vector<TensorType> types = AllTensorTypes();
     const std::vector<TensorType> seq_types = AllTensorSequenceTypes();
@@ -26,6 +50,9 @@ std::vector<TensorType> IfTypes(int since_version) {
 }
 
 std::string IfTypeConstraintDescription(int since_version) {
+  if (since_version == 30) {
+    return kControlFlowTypesIr14Description;
+  }
   return since_version == 13 ? "All Tensor and Sequence types" : "All Tensor types";
 }
 
@@ -56,6 +83,9 @@ LightOpSchema MakeIfSchema(int since_version) {
 }
 
 std::vector<TensorType> LoopTypes(int since_version) {
+  if (since_version == 30) {
+    return ControlFlowTypesIr14();
+  }
   if (since_version >= 13) {
     std::vector<TensorType> types = AllTensorTypes();
     const std::vector<TensorType> seq_types = AllTensorSequenceTypes();
@@ -69,6 +99,9 @@ std::vector<TensorType> LoopTypes(int since_version) {
 }
 
 std::string LoopTypeConstraintDescription(int since_version) {
+  if (since_version == 30) {
+    return kControlFlowTypesIr14Description;
+  }
   return since_version >= 13 ? "All Tensor and Sequence types" : "All Tensor types";
 }
 
@@ -122,7 +155,11 @@ LightOpSchema MakeScanSchema(int since_version) {
   if (since_version == 8) {
     type_constraints.push_back({"I", {TensorType::kInt64}, "Int64 tensor"});
   }
-  type_constraints.push_back({"V", AllTensorTypes(), "All Tensor types"});
+  if (since_version == 30) {
+    type_constraints.push_back({"V", AllTensorTypesIr14(), "All Tensor types up to IRv14."});
+  } else {
+    type_constraints.push_back({"V", AllTensorTypes(), "All Tensor types"});
+  }
 
   std::vector<AttributeParam> attributes;
   attributes.push_back(AttributeParam{"body", MakeScanBodyAttributeDescription(),
@@ -171,6 +208,7 @@ std::vector<LightOpSchema> GetAllOnnxOpControlflowSchemasWithHistory(const std::
       {"If",
        [] {
          return std::vector<LightOpSchema>{
+             MakeIfSchema(30),
              MakeIfSchema(13),
              MakeIfSchema(11),
              MakeIfSchema(1),
@@ -179,6 +217,7 @@ std::vector<LightOpSchema> GetAllOnnxOpControlflowSchemasWithHistory(const std::
       {"Loop",
        [] {
          return std::vector<LightOpSchema>{
+             MakeLoopSchema(30),
              MakeLoopSchema(13),
              MakeLoopSchema(11),
              MakeLoopSchema(1),
@@ -187,6 +226,7 @@ std::vector<LightOpSchema> GetAllOnnxOpControlflowSchemasWithHistory(const std::
       {"Scan",
        [] {
          return std::vector<LightOpSchema>{
+             MakeScanSchema(30),
              MakeScanSchema(11),
              MakeScanSchema(9),
              MakeScanSchema(8),

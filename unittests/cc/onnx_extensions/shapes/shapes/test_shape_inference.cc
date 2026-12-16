@@ -195,6 +195,37 @@ TEST(OnnxOptimShapeInference, SupportsUtilsStringLookupForNodeOutput) {
             core::symbolic::SymTensor(nullptr, core::symbolic::TensorType::kFloat, shape));
 }
 
+TEST(OnnxOptimShapeInference, DFTDynamicLengthDoesNotReuseInputAxis) {
+  using namespace core::symbolic;
+  // The input symbol can match the spelling used for a generated DFT axis.
+  const SymDim signal_length("DFT_Y_axis");
+  for (const bool dynamic_length : {false, true}) {
+    SCOPED_TRACE(dynamic_length);
+    core::shapes::ShapesContext ctx;
+    ctx.SetOpsetVersion("", 20);
+    ctx.Set("X",
+            SymTensor(nullptr, TensorType::kFloat, {SymDim("batch"), signal_length, SymDim(1)}));
+    NodeProto node = MakeNode("DFT", {"X"}, {"Y"});
+    if (dynamic_length) {
+      ctx.Set("length", SymTensor(nullptr, TensorType::kInt64, {}));
+      node.add_input("length");
+    }
+
+    ctx.ComputeShapeNode(node);
+
+    const auto &shape = ctx.Get("Y").Shape();
+    ASSERT_EQ(shape.Rank(), 3);
+    EXPECT_EQ(shape[0], SymDim("batch"));
+    EXPECT_FALSE(shape[1].IsInt());
+    if (dynamic_length) {
+      EXPECT_NE(shape[1], signal_length);
+    } else {
+      EXPECT_EQ(shape[1], signal_length);
+    }
+    EXPECT_EQ(shape[2], SymDim(2));
+  }
+}
+
 TEST(OnnxOptimShapeInference, InfersPartialSTFTShapeWithDynamicSignalLength) {
   NodeProto node = MakeNode("STFT", {"signal", "frame_step", "window"}, {"output"});
   core::shapes::ShapesContext ctx;

@@ -29,6 +29,12 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime::detail {
 /// Builds a borrowed model-local lookup for the lifetime of its owning session.
 FunctionMap ModelFunctions(const ModelProto &model);
 
+/// Looks up a function in model scope first, then in context scope.
+const FunctionProto *FindModelLocalFunction(const NodeProto &node, const std::string &domain,
+                                            const std::string &op_type,
+                                            const FunctionMap *model_functions,
+                                            const FunctionMap &context_functions);
+
 /// Returns a function body with referenced attributes resolved for one call site.
 FunctionProto BindFunctionAttributes(const FunctionProto &function, const NodeProto &call);
 
@@ -51,13 +57,12 @@ bool HasRegisteredNodeKernel(const NodeProto &node, symbolic::Device device,
  * An unsupported ``(domain, op_type)`` is rejected here (at resolution time)
  * with the same diagnostic previously emitted at run time.
  */
-std::unique_ptr<KernelBase>
-ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::string &domain,
-                         const std::string &op_type, const KernelContext &kernel_context,
-                         const OpsetImports *opset_imports = nullptr,
-                         std::shared_ptr<ValueStore> value_store = nullptr,
-                         const std::unordered_set<std::string> &immutable_inputs = {},
-                         const FunctionMap *model_functions = nullptr);
+std::unique_ptr<KernelBase> ResolveNodeKernelDefault(
+    const NodeProto &node, RuntimeContext &rt, const std::string &domain,
+    const std::string &op_type, const KernelContext &kernel_context,
+    const OpsetImports *opset_imports = nullptr, std::shared_ptr<ValueStore> value_store = nullptr,
+    const std::unordered_set<std::string> &immutable_inputs = {},
+    const FunctionMap *model_functions = nullptr, bool allow_function_calls = true);
 
 /**
  * Emits the ReferenceEvaluator verbose progress line for one node dispatch. The

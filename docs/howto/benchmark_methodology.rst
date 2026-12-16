@@ -47,7 +47,7 @@ gates. Publish the runtime versions, thread counts, CPU topology, and build
 configuration when results are intended for comparison across machines.
 
 Explicit generation-only TinyLLM benchmark
------------------------------------------
+------------------------------------------
 
 ``benchmarks/bench_generation_only.py`` is a separately named benchmark. It does
 not change the existing benchmarks or the upstream ``TinyLLM`` and

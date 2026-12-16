@@ -30,7 +30,9 @@ constexpr const char *EMPTY_MAX =
 constexpr const char *EMPTY_MINUS_INF =
     "minus infinity (if supported by the datatype) or undefined otherwise";
 
-// Function bodies shared between the current schemas in defs.cc and the older ones in old.cc.
+/** Function body shared between the current schema in defs.cc and the older one in old.cc.
+ * @hideinitializer
+ */
 static constexpr const char *reduce_log_sum_func_body = R"ONNX(
   {
     reduced_sum = ReduceSum<keepdims: int = @keepdims, noop_with_empty_axes: int = @noop_with_empty_axes>(data, axes)
@@ -38,6 +40,9 @@ static constexpr const char *reduce_log_sum_func_body = R"ONNX(
   }
   )ONNX";
 
+/** Function body shared between the current schema in defs.cc and the older one in old.cc.
+ * @hideinitializer
+ */
 static constexpr const char *reduce_log_sum_exp_func_body = R"ONNX(
   {
     data_double = Cast<to = 11>(data)

@@ -67,6 +67,7 @@
 #include "onnx_lib/version_converter/adapters/split_13_12.h"
 #include "onnx_lib/version_converter/adapters/split_17_18.h"
 #include "onnx_lib/version_converter/adapters/sum_8_7.h"
+#include "onnx_lib/version_converter/adapters/topk_10_9.h"
 #include "onnx_lib/version_converter/adapters/topk_9_10.h"
 #include "onnx_lib/version_converter/adapters/transformers.h"
 #include "onnx_lib/version_converter/adapters/type_restriction.h"
@@ -307,6 +308,7 @@ public:
     /******** 10 -> 9 ********/
     registerAdapter("AveragePool", 10, 9, RemoveAttribute(kceil_mode, 0));
     registerAdapter(std::make_unique<CompatibleAdapter>("Dropout", OpSetID(10), OpSetID(9)));
+    registerAdapter(std::make_unique<TopK_10_9>());
 
     /******** 10 -> 11 ********/
     registerAdapter(std::make_unique<CompatibleAdapter>("ArgMax", OpSetID(10), OpSetID(11)));

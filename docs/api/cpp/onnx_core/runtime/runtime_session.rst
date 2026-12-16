@@ -135,6 +135,80 @@ sharing a mutable owner require a non-const session/context.
 The store does not itself schedule asynchronous loading, track generations,
 or evict prepared values. Ordinary preparation calls are synchronous.
 
+Custom node execution
+---------------------
+
+Set ``RuntimeSessionOptions::execution_executor`` to select a scheduler for
+one session. This is separate from selecting an ``execution_planner``, which
+chooses the static plan order, and from registering kernels. Other sessions
+continue to replay their plans sequentially. Both paths use the same
+session-owned kernel instances, prepared once and reused on later runs.
+
+.. code-block:: cpp
+
+   RuntimeSessionOptions options;
+   options.execution_executor = [](const ExecutionPlan &plan, RuntimeDispatch &dispatch) {
+     for (size_t i = 0; i < plan.num_nodes(); ++i)
+       dispatch.Dispatch(i);
+   };
+   RuntimeSession scheduled(model, options);
+   RuntimeSession sequential(model);
+
+The synchronous example follows plan order. A scheduler can choose any
+undispatched node for which ``CanDispatch(index)`` is true, meaning that all
+its producers have submitted work and published their output handles. This
+does not imply that producer work has finished. The runtime rejects
+early, duplicate, out-of-range, or missing dispatches. Calls into the
+dispatcher and prepared kernels are inline on the calling thread. A kernel
+must publish outputs before returning; asynchronous work may access its
+payload buffers but must not access the session, context, or kernel object.
+
+``Dispatch(index)`` waits on pending producers on the host and requires a
+synchronous kernel. To overlap work, pass a ``RuntimeDispatch::Submit``
+callback to ``Dispatch``. It calls the prepared kernel inline exactly once
+and returns a ``RuntimeCompletion`` fence for everything it submitted (or
+null if already complete). A submitter that throws must first drain its own
+partially submitted work. The runtime drains every returned fence before
+returning, including on failure, and rethrows the first observed exception
+rather than replacing it with a cleanup error.
+
+On a device arena that does not admit host tensors, the submitter receives
+the unsynchronized producer fences. For example, a CUDA extension can choose
+the stream its kernel will use, enqueue ``cudaStreamWaitEvent`` for each
+producer event, invoke the kernel, and record a new event on that stream.
+The returned fence waits on that event and reports completion errors. Only
+use device waits if the kernel does not need to read pending payloads on the
+host; otherwise wait on the fences before invoking it. Core has no CUDA
+dependency. Other contexts wait on producers before calling the submitter.
+Host output allocator verification can copy bytes, so it runs after the
+producer completes and before any consumer reads the result. Events emitted
+while submitting a node record tensor metadata but do not sample its
+potentially unfinished payload.
+
+The runtime owns allocation and value bookkeeping. It pins scratch allocated
+through ``MakeTemporaryTensor`` during a submission until that node's fence
+has completed, without turning workspace tensors into views: ordinary copies
+still duplicate their payload. An explicit ``BorrowView()`` of a submitted
+workspace retains its storage independently of the fence and allocator
+verification, so a published view stays valid for its consumers. Other scratch
+used asynchronously must be owned by the backend until completion. Named
+intermediates stay live until all work drains and borrowed graph outputs are
+materialized, when enabled. The plan's release actions are then replayed on
+success. This conservative policy can require more memory than sequential
+replay. The default host arena for custom execution grows on demand, unlike
+the fixed-slot sequential arena.
+Submitted host workspaces use the growable arena even if the caller supplies an
+execution allocator; any caller-supplied allocator must still have room for
+the longer-lived values assigned to it.
+
+Custom execution supports flat dataflow graphs, including a directly supplied
+flat function body. It rejects control flow, graph-valued attributes,
+model-local function calls, planned in-place reuse, persistent append bindings,
+and preparations that still depend on execution. These cases do not
+silently fall back: leave the executor unset to use sequential execution.
+Kernels scheduled by a custom executor must not overwrite live input storage
+or mutate anything outside their declared outputs and node-local workspaces.
+
 Owning external-weight loading
 ------------------------------
 

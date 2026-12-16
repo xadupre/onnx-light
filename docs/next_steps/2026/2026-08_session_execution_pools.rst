@@ -390,7 +390,7 @@ The integration must prove:
 * standalone kernels retain their documented behavior.
 
 Tuning and cache identity
-++++++++++++++++++++++++
++++++++++++++++++++++++++
 
 Calibration executes on the same executor as inference. A request whose
 execution descriptor differs from the active executor fails before allocating
@@ -406,7 +406,7 @@ remains the owner of schema validation, calibration, and persistence. This
 roadmap replaces only the hidden global executor assumptions beneath it.
 
 Python API and inspection
-++++++++++++++++++++++++
++++++++++++++++++++++++++
 
 ``ReferenceEvaluator`` should accept the same typed policy as
 ``RuntimeSessionOptions`` and expose its immutable resolution:

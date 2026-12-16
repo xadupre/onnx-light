@@ -140,8 +140,14 @@ NodeKernelFn MakeLiteralConstantFactory(NodeKernelFn factory) {
 }
 
 bool SupportsLiteralConstant(const NodeKernelFn &factory) {
-  const auto *registered = factory.target<RegisteredKernelFactory>();
-  return registered != nullptr && registered->supports_literal_constant;
+  for (const NodeKernelFn *current = &factory;;) {
+    const auto *registered = current->target<RegisteredKernelFactory>();
+    if (registered == nullptr)
+      return false;
+    if (registered->supports_literal_constant)
+      return true;
+    current = &registered->registration.factory;
+  }
 }
 
 bool RegisterKernelFn(const std::string &domain, const std::string &op_type,

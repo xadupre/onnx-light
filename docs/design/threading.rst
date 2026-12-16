@@ -1,7 +1,7 @@
 .. _l-design-threading:
 
 Threading implementation and ownership
-=====================================
+======================================
 
 The root-level ``onnx_threads/`` project is an independent C++20 library.
 The dependency direction is:

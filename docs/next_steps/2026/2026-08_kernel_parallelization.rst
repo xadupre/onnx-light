@@ -214,7 +214,7 @@ unclassified.
     value instead of requiring a hand-picked one.
 
 Benchmark corpus and machine reports
-+++++++++++++++++++++++++++++++++++
+++++++++++++++++++++++++++++++++++++
 
 ``onnx_light.tools.kernel_baseline`` runs a deliberately small and
 representative benchmark corpus rather than an exhaustive one: one
@@ -243,6 +243,11 @@ the host CPU descriptor in its own JSON payload so that an x86-64 and an
 ARM64 report can be compared using the same schema and benchmark cases
 without merging them into a single file. An x86-64 baseline is published;
 an ARM64 report is pending access to hardware.
+
+.. toctree::
+    :maxdepth: 1
+
+    kernel_parallelization_reports/README
 
 First migration batch
 ++++++++++++++++++++++

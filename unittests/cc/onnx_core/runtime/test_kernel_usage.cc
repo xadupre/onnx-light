@@ -107,7 +107,8 @@ TEST(RuntimeSessionConstants, ResumesPreparationWhenTuningInputArrives) {
     ASSERT_EQ(session.pending_preparations().size(), 1u);
     EXPECT_EQ(prepared, 0);
 
-    rt.Set("weight", Tensor::FromInt64("weight", {}, {-1}));
+    ASSERT_TRUE(rt.Has("weight"));
+    rt.Put("weight", Tensor::FromInt64("weight", {}, {-1}));
     rt.Set("input", Tensor::FromFloat("input", {}, {1}));
     if (incremental) {
       const std::string changed[] = {"input"};
@@ -172,6 +173,44 @@ TEST(RuntimeSessionConstants, PreservesCustomConstantDispatch) {
   session.Run(rt);
   EXPECT_EQ(rt.Get("value").AsInt64()[0], 9);
   EXPECT_EQ(session.used_kernels(), (std::vector<std::string>{"ai.onnx:Constant"}));
+}
+
+TEST(RuntimeSessionConstants, PreservesConstantFunctionFallback) {
+  for (const bool model_scope : {false, true}) {
+    SCOPED_TRACE(model_scope);
+    RuntimeContext rt;
+    if (core::runtime::FindKernelFn("ai.onnx:Constant", rt.device()))
+      GTEST_SKIP() << "The function fallback requires an unregistered Constant kernel.";
+    ModelProto model;
+    model.add_opset("", 18);
+    model.add_opset("test.constants", 1);
+    auto &graph = *model.add_graph();
+    graph.add_output()->set_name("value");
+    auto &call = graph.add_node("Constant", {}, {"value"});
+    AddAttribute<int64_t>(call, "value_int", 7);
+
+    FunctionProto context_function;
+    auto &function = model_scope ? *model.add_functions() : context_function;
+    function.set_name("Constant");
+    function.add_attribute("value_int");
+    function.add_output("result");
+    auto *node = function.add_node();
+    node->set_domain("test.constants");
+    node->set_op_type("FunctionResult");
+    node->add_output("result");
+    if (!model_scope)
+      rt.functions().emplace("ai.onnx:Constant:", &context_function);
+    rt.RegisterCustomKernel("test.constants", "FunctionResult",
+                            [](const NodeProto &node, RuntimeContext &ctx) {
+                              ctx.Put(node.output(0), Tensor::FromInt64(node.output(0), {}, {9}));
+                            });
+
+    RuntimeSession session(model);
+    session.Prepare(rt);
+    EXPECT_FALSE(rt.Has("value"));
+    session.Run(rt);
+    EXPECT_EQ(rt.Get("value").AsInt64()[0], 9);
+  }
 }
 
 TEST(RuntimeSessionConstants, RetainsRawStorageWithoutCopyingOwnedBytes) {

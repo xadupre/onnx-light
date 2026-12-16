@@ -111,6 +111,29 @@ TEST(KernelRegistration, ConstantOverrideIsNotFolded) {
   EXPECT_EQ(rt.Get("Y").AsInt64()[0], 7);
 }
 
+TEST(KernelRegistration, RuntimeExecutorSubmitsBuiltinConstant) {
+  onnx_kernels::RegisterKernelFunctions();
+  GraphProto graph;
+  graph.add_output()->set_name("Y");
+  auto &literal = graph.add_node("Constant", {}, {"Y"});
+  AddAttribute<int64_t>(literal, "value_int", 7);
+  RuntimeContext rt;
+  size_t submissions = 0;
+  RuntimeSession session(graph,
+                         {.execution_executor = [&](const auto &, RuntimeDispatch &dispatch) {
+                           dispatch.Dispatch(0, [&](auto, const auto &kernel) {
+                             ++submissions;
+                             kernel();
+                             return nullptr;
+                           });
+                         }});
+  session.Prepare(rt);
+  EXPECT_FALSE(rt.Has("Y"));
+  session.Run(rt);
+  EXPECT_EQ(submissions, 1u);
+  EXPECT_EQ(rt.Get("Y").AsInt64()[0], 7);
+}
+
 TEST(KernelRegistration, CollectionAndFactoryConstructionArePure) {
   ASSERT_TRUE(RegisterKernelFn("registration_test", "Pure", Device::kCPU, Implementation(61, 7)));
   const auto kernels = KernelDispatchTable();

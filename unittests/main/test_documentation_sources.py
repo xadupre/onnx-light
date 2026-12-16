@@ -1,6 +1,10 @@
 import importlib.util
+import os
 import re
 import runpy
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from io import StringIO
@@ -79,6 +83,64 @@ class TestDocumentationSources(unittest.TestCase):
                 [name.text for name in ElementTree.parse(index_path).findall("./compound/name")],
             )
 
+    @unittest.skipUnless(
+        shutil.which("doxygen") and importlib.util.find_spec("breathe"),
+        "Doxygen and Breathe are required",
+    )
+    def test_cpp_declarations_render_without_warnings(self):
+        docs = self.ROOT / "docs"
+        config = runpy.run_path(str(docs / "conf.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(
+                ["doxygen", str(docs / "Doxyfile")],
+                cwd=docs,
+                env={**os.environ, "DOXYGEN_OUTPUT_DIR": directory},
+                check=True,
+            )
+            config["_qualify_doxygen_file_names"](root / "xml")
+            source = root / "source"
+            source.mkdir()
+            for page in (
+                "onnx_defs/reduction_utils",
+                "onnx_proto/onnx",
+                "onnx_proto/stream_class",
+            ):
+                shutil.copyfile(
+                    docs / "api/cpp" / f"{page}.rst", source / Path(f"{page}.rst").name
+                )
+            (source / "index.rst").write_text(
+                "C++ API\n=======\n\n.. toctree::\n\n"
+                "   reduction_utils\n   onnx\n   stream_class\n",
+                encoding="utf-8",
+            )
+            (source / "conf.py").write_text(
+                'extensions = ["breathe"]\n'
+                f'breathe_projects = {{"onnx-light": {str(root / "xml")!r}}}\n'
+                f'suppress_warnings = {config["suppress_warnings"]!r}\n',
+                encoding="utf-8",
+            )
+            html = root / "html"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "sphinx",
+                    "-q",
+                    "-W",
+                    "-b",
+                    "html",
+                    str(source),
+                    str(html),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            onnx = (html / "onnx.html").read_text(encoding="utf-8")
+            self.assertRegex(onnx, r'id="_CPPv4[^"]*9TypeProto8has_typeE')
+            self.assertRegex(onnx, r'id="_CPPv4[^"]*10ModelProto10ModelProtoERK')
+
     def test_workflow_badges_link_to_matching_runs(self):
         readme = (self.ROOT / "README.md").read_text(encoding="utf-8")
         index = (self.ROOT / "docs/index.rst").read_text(encoding="utf-8")
@@ -127,6 +189,27 @@ class TestDocumentationSources(unittest.TestCase):
                         path = path.with_suffix(".rst")
                     self.assertTrue(path.is_file(), path)
 
+    def test_section_toctree_entries(self):
+        docs = self.ROOT / "docs"
+        for parent, pages in (
+            ("api/cpp/onnx/version_converter/adapters/index.rst", ("optional_ops.rst",)),
+            ("design/index.rst", ("link/index.rst",)),
+            ("design/link/index.rst", ("library_split.rst", "cplusplus_linking.rst")),
+            ("design/patterns/index.rst", ("../../md/pattern_optimization_comparison.md",)),
+            (
+                "next_steps/2026/2026-08_kernel_parallelization.rst",
+                ("kernel_parallelization_reports/README.md",),
+            ),
+        ):
+            source = docs / parent
+            text = source.read_text(encoding="utf-8")
+            toctrees = re.findall(r"(?m)^\.\. toctree::\n((?:[ \t]+[^\n]*(?:\n|$)|\n)*)", text)
+            entries = {line.strip() for tree in toctrees for line in tree.splitlines()}
+            for page in pages:
+                with self.subTest(parent=parent, page=page):
+                    self.assertTrue((source.parent / page).is_file())
+                    self.assertIn(page.rsplit(".", 1)[0], entries)
+
     def test_thread_pool_references_use_local_api(self):
         source = self.ROOT / "docs/misc/technical/thread_pools.rst"
         text = source.read_text(encoding="utf-8")
@@ -169,7 +252,7 @@ class TestDocumentationSources(unittest.TestCase):
                     self.assertTrue(path.is_relative_to(self.ROOT))
                     self.assertTrue(path.exists(), path)
 
-    def test_api_heading_underlines(self):
+    def test_heading_underlines(self):
         for source, title, adornment in [
             (
                 "docs/api/python/onnx_core/graph_builder.rst",
@@ -177,12 +260,30 @@ class TestDocumentationSources(unittest.TestCase):
                 "-",
             ),
             ("docs/api/python/tools/kernel_reports.rst", "onnx_light.tools.kernel_reports", "="),
+            ("docs/api/python/onnx_core/bitblas.rst", "onnx_light.onnx_core.bitblas", "="),
+            ("docs/design/threading.rst", "Threading implementation and ownership", "="),
+            (
+                "docs/howto/benchmark_methodology.rst",
+                "Explicit generation-only TinyLLM benchmark",
+                "-",
+            ),
+            (
+                "docs/examples/runtime/plot_quantization_profiles.py",
+                "Uses every quantization format from Python",
+                "=",
+            ),
+            (
+                "docs/examples/patterns/plot_pattern_replay.py",
+                "# ApplyRewriting without matching patterns",
+                "+",
+            ),
         ]:
-            with self.subTest(source=source):
+            with self.subTest(source=source, title=title):
                 lines = (self.ROOT / source).read_text(encoding="utf-8").splitlines()
-                underline = lines[lines.index(title) + 1]
+                prefix = "# " if title.startswith("# ") else ""
+                underline = lines[lines.index(title) + 1].removeprefix(prefix)
                 self.assertEqual(set(underline), {adornment})
-                self.assertGreaterEqual(len(underline), len(title))
+                self.assertGreaterEqual(len(underline), len(title.removeprefix(prefix)))
 
     @unittest.skipUnless(importlib.util.find_spec("docutils"), "docutils is not installed")
     def test_pattern_progress_table(self):

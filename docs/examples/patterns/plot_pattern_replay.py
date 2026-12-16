@@ -70,7 +70,7 @@ for rewrite in rewrites.rewrites:
 
 #####################################
 # ApplyRewriting without matching patterns
-# ++++++++++++++++++++++++++++++++
+# ++++++++++++++++++++++++++++++++++++++++
 #
 # :func:`~onnx_light.onnx_core.optimization.apply_rewritings` applies the captured
 # records to a fresh copy of the source model. The reconstructed graph is
@@ -87,7 +87,7 @@ print(pretty_onnx(replayed_graph))
 
 # %%
 # Export a materialized model or bundle its rewritings
-# ---------------------------------------------------
+# ----------------------------------------------------
 #
 # The existing ``to_onnx`` method can optimize an independent copy. With
 # ``OptimizationMode.kOptimize`` it exports the optimized model without plans.
@@ -119,7 +119,7 @@ assert any(
 
 # %%
 # Save, relocate weights, reload, and select a plan
-# ------------------------------------------------
+# -------------------------------------------------
 #
 # Both files use the existing external-data writer. Loading explicitly brings
 # external weights into memory so replay can prepare its constant transpose.

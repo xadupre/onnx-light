@@ -30,6 +30,7 @@ adapters
     mean_variance_normalization_29_28
     nd_indices_29_28
     no_previous_version
+    optional_ops
     pad_10_11
     pad_18_17
     pad_19_18
@@ -54,6 +55,7 @@ adapters
     split_13_12
     split_17_18
     sum_8_7
+    topk_10_9
     topk_9_10
     transformers
     type_restriction

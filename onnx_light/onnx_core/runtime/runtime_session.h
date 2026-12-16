@@ -16,6 +16,7 @@
 
 #include <deque>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -53,6 +54,43 @@ namespace runtime {
 class PersistentValueState;
 
 class ValueStore;
+
+/// Backend-owned fence for work submitted by one node.
+class RuntimeCompletion {
+public:
+  virtual ~RuntimeCompletion() = default;
+  /// May be called repeatedly. Returns only once the work can no longer access
+  /// its buffers, even on failure.
+  /// Returns the original exception on failure, or an empty pointer on success.
+  virtual std::exception_ptr Wait() noexcept = 0;
+};
+
+/// Invocation-scoped access to prepared nodes, on the calling thread only.
+class RuntimeDispatch {
+public:
+  /// Runs the supplied kernel exactly once, inline on the calling thread.
+  /// Before calling it, waits for the supplied producer fences or installs equivalent
+  /// device-side waits for a kernel that only accesses pending data on that device.
+  /// The fences and kernel callback are borrowed only during submission.
+  /// Returns a fence covering all submitted work, or null if already complete.
+  /// If submission throws, it must first drain any work it submitted.
+  using Submit = std::function<std::unique_ptr<RuntimeCompletion>(
+      std::span<RuntimeCompletion *const>, const std::function<void()> &)>;
+
+  /// Returns whether an undispatched node has all its producers submitted.
+  /// Their bytes may still be in flight.
+  virtual bool CanDispatch(size_t index) const noexcept = 0;
+  /// Dispatches a node by plan index. Without a submitter, waits for producers on
+  /// the host and runs a synchronous kernel. Never retains the submitter.
+  virtual void Dispatch(size_t index, const Submit &submit = {}) = 0;
+
+protected:
+  ~RuntimeDispatch() = default;
+};
+
+/// Schedules every plan node exactly once. Does not retain the plan, dispatch
+/// interface, or submission callbacks beyond the call.
+using RuntimeExecutor = std::function<void(const ExecutionPlan &, RuntimeDispatch &)>;
 
 /**
  * Construction-time settings for :cpp:class:`RuntimeSession`.
@@ -98,6 +136,8 @@ struct RuntimeSessionOptions {
   /// Empty uses serialized order. Control-flow bodies and called functions use the default
   /// order in their own sessions. Custom plans are owned by the session, not the context cache.
   ExecutionPlanner execution_planner = {};
+  /// Schedules prepared nodes at run time. Empty uses sequential plan replay.
+  RuntimeExecutor execution_executor = {};
 };
 
 /** Reports the one-time kernel tuning work performed by a runtime session. */
@@ -584,6 +624,7 @@ private:
   /// (and unused) when a plan is passed in through the plan-taking constructor.
   ExecutionPlan default_plan_;
   const ExecutionPlan &plan_;
+  RuntimeExecutor execution_executor_;
   /// Imports declared directly by a model or function. Subgraphs and functions
   /// without imports borrow their enclosing session's immutable map instead.
   std::optional<OpsetImports> owned_opset_imports_;

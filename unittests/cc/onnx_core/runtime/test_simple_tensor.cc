@@ -1227,6 +1227,60 @@ constexpr DeviceValueStore kDeviceValueStores[] = {
 
 } // namespace
 
+TEST(RuntimeExecutor, ForwardsDeviceFencesWithoutWaitingOnTheHost) {
+  using namespace core::runtime;
+  class Fence final : public RuntimeCompletion {
+  public:
+    explicit Fence(bool &waited) : waited_(waited) {}
+    std::exception_ptr Wait() noexcept override {
+      waited_ = true;
+      return {};
+    }
+
+  private:
+    bool &waited_;
+  };
+
+  const auto arena = std::make_shared<TestDeviceArena>();
+  RuntimeContext rt(
+      RuntimeContextOptions{.device = core::symbolic::Device::kGPU0, .device_arena = arena});
+  GraphProto graph;
+  graph.add_output()->set_name("y");
+  graph.add_node("DeviceProbe", {}, {"x"}, "test.runtime_executor");
+  graph.add_node("DeviceProbe", {"x"}, {"y"}, "test.runtime_executor");
+  rt.RegisterCustomKernel(
+      "test.runtime_executor", "DeviceProbe", [](const NodeProto &node, RuntimeContext &ctx) {
+        ctx.Put(node.output(0), ctx.MakeOutputTensor(0, DataType::FLOAT, {1}, sizeof(float)));
+      });
+
+  bool producer_waited = false;
+  bool consumer_waited = false;
+  RuntimeSession session(graph,
+                         {.execution_executor = [&](const auto &, RuntimeDispatch &dispatch) {
+                           RuntimeCompletion *producer_fence = nullptr;
+                           dispatch.Dispatch(0, [&](auto dependencies, const auto &kernel) {
+                             EXPECT_TRUE(dependencies.empty());
+                             kernel();
+                             auto fence = std::make_unique<Fence>(producer_waited);
+                             producer_fence = fence.get();
+                             return fence;
+                           });
+                           dispatch.Dispatch(1, [&](auto dependencies, const auto &kernel) {
+                             EXPECT_EQ(dependencies.size(), 1u);
+                             if (!dependencies.empty()) {
+                               EXPECT_EQ(dependencies.front(), producer_fence);
+                             }
+                             EXPECT_FALSE(producer_waited);
+                             kernel();
+                             return std::make_unique<Fence>(consumer_waited);
+                           });
+                         }});
+  session.Run(rt);
+  EXPECT_TRUE(producer_waited);
+  EXPECT_TRUE(consumer_waited);
+  EXPECT_TRUE(rt.Get("y").is_device_resident());
+}
+
 TEST(SimpleTensorDevice, OwnsCopiesAndRetainsViewsWithoutHostAccess) {
   auto arena = std::make_shared<TestDeviceArena>();
   std::shared_ptr<core::runtime::DeviceStorage> storage = arena->Allocate(8);

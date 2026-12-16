@@ -162,13 +162,19 @@ int64_t ResolveNodeIndex(RuntimeEventKind kind, int64_t current_node_index) noex
 }
 
 RuntimeEvent MakeAddOrReplaceEvent(RuntimeEventAction action, RuntimeEventKind kind,
-                                   const std::string &name, const Tensor &tensor) {
+                                   const std::string &name, const Tensor &tensor,
+                                   bool capture_values) {
   RuntimeEvent ev;
   ev.action = action;
   ev.kind = kind;
   ev.name = name;
   ev.device = tensor.is_device_resident() ? symbolic::GPUIndex(tensor.device()) : -1;
   const int64_t count = tensor.element_count();
+  if (!capture_values) {
+    ev.data_type = tensor.data_type;
+    ev.shape = tensor.shape;
+    return ev;
+  }
   const int32_t capacity = static_cast<int32_t>(kRuntimeEventValueLimit);
   const int32_t truncated_count = static_cast<int32_t>(std::min<int64_t>(count, capacity));
   // Always populate the fixed-size value buffer with the first
@@ -352,6 +358,10 @@ void RuntimeContext::SetValueStore(std::shared_ptr<ValueStore> value_store) {
 }
 
 void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan) {
+  BindExecutionPlan(plan, false);
+}
+
+void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_execution) {
   RegisterValueNames(plan.value_names());
   if (device_arena_)
     return;
@@ -360,18 +370,41 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan) {
     io_arena_owner_ = IOArena::Create(capacity);
     io_allocator_ = io_arena_owner_.get();
   }
-  if (allocator_ != nullptr && execution_arena_owner_ == nullptr) {
+  const bool external_allocator = allocator_ != nullptr &&
+                                  allocator_ != execution_arena_owner_.get() &&
+                                  allocator_ != scheduled_arena_owner_.get();
+  if (custom_execution && scheduled_arena_owner_ == nullptr)
+    scheduled_arena_owner_ = IOArena::Create(external_allocator ? 0 : capacity);
+  if (external_allocator)
     return;
-  }
-  if (execution_arena_owner_ != nullptr) {
-    if (capacity <= execution_arena_owner_->capacity())
+  if (custom_execution) {
+    allocator_ = scheduled_arena_owner_.get();
+  } else {
+    if (execution_arena_owner_ == nullptr || capacity > execution_arena_owner_->capacity()) {
+      auto arena = std::make_shared<ExecutionArena>(capacity);
+      if (execution_arena_owner_ != nullptr)
+        retired_execution_arena_owners_.push_back(std::move(execution_arena_owner_));
+      execution_arena_owner_ = std::move(arena);
+    }
+    if (allocator_ == execution_arena_owner_.get())
       return;
-    retired_execution_arena_owners_.push_back(std::move(execution_arena_owner_));
+    allocator_ = execution_arena_owner_.get();
   }
-  execution_arena_owner_ = std::make_shared<ExecutionArena>(capacity);
-  allocator_ = execution_arena_owner_.get();
   active_allocator_ = allocator_;
   kernel_ctx_.allocator = allocator_;
+}
+
+Tensor RuntimeContext::MakeSubmittedWorkspace(int32_t data_type, const Shape &shape,
+                                              size_t n_bytes) {
+  if (device_arena_) {
+    Tensor tensor = MakeDeviceTensor(data_type, shape, n_bytes);
+    async_workspaces_->push_back(tensor.device_storage());
+    return tensor;
+  }
+  Tensor tensor = ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(
+      data_type, shape, n_bytes, scheduled_arena_owner_.get());
+  async_workspaces_->push_back(tensor.PinIOAllocation(*scheduled_arena_owner_));
+  return tensor;
 }
 
 Tensor RuntimeContext::MakeDeviceTensor(int32_t dtype, const Shape &shape, size_t bytes) const {
@@ -497,10 +530,11 @@ void RuntimeContext::Set(const std::string &name, Tensor tensor, RuntimeEventKin
     Put(ResolveValueSlot(name), std::move(tensor), kind);
     return;
   }
-  if (!retains_output(name))
+  if (async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
-    RecordEvent(MakeAddOrReplaceEvent(RuntimeEventAction::kAdd, kind, name, tensor));
+    RecordEvent(MakeAddOrReplaceEvent(RuntimeEventAction::kAdd, kind, name, tensor,
+                                      async_workspaces_ == nullptr));
   }
   tensors_[name] = std::move(tensor);
   tensor_map_may_be_modified_ = true;
@@ -513,12 +547,12 @@ void RuntimeContext::Put(const std::string &value_name, Tensor tensor, RuntimeEv
     Put(ResolveValueSlot(name), std::move(tensor), kind);
     return;
   }
-  if (!retains_output(name))
+  if (async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =
         HasValue(name) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
-    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor));
+    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor, async_workspaces_ == nullptr));
   }
   values_.erase(name);
   sequences_.erase(name);
@@ -531,12 +565,12 @@ void RuntimeContext::Put(const std::string &value_name, Tensor tensor, RuntimeEv
 void RuntimeContext::Put(uint32_t slot, Tensor tensor, RuntimeEventKind kind) {
   ValidateTensorDevice(tensor);
   const std::string &name = ValueName(slot);
-  if (!retains_output(name))
+  if (async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =
         HasValue(name) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
-    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor));
+    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor, async_workspaces_ == nullptr));
   }
   values_.erase(name);
   sequences_.erase(name);
@@ -771,6 +805,7 @@ RuntimeContext RuntimeContext::MakeSubgraphContext(const std::string &attr_name)
                        kernel_usage_, events_);
   child.execution_arena_owner_ = execution_arena_owner_;
   child.retired_execution_arena_owners_ = retired_execution_arena_owners_;
+  child.scheduled_arena_owner_ = scheduled_arena_owner_;
   child.io_arena_owner_ = io_arena_owner_;
   child.current_input_slots_ = current_input_slots_;
   child.current_output_slots_ = current_output_slots_;
@@ -846,6 +881,7 @@ RuntimeContext RuntimeContext::MakeFunctionContext() const {
                        kernel_usage_, events_);
   child.execution_arena_owner_ = execution_arena_owner_;
   child.retired_execution_arena_owners_ = retired_execution_arena_owners_;
+  child.scheduled_arena_owner_ = scheduled_arena_owner_;
   child.io_arena_owner_ = io_arena_owner_;
   child.current_input_slots_ = current_input_slots_;
   child.current_output_slots_ = current_output_slots_;

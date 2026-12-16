@@ -152,7 +152,7 @@ Each candidate definition is normalized once per extraction and indexed by a
 fingerprint; matching still compares bodies exactly, including hash collisions.
 
 Explaining interfaces
---------------------
+---------------------
 
 In extraction mode, both ``partition layer`` and ``partition mincut`` print their
 selection policy and report two totals per call, one for all inputs and one for

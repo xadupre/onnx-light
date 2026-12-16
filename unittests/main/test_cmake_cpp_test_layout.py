@@ -159,7 +159,7 @@ class TestCMakeCppTestLayout(ExtTestCase):
                     f"-DGTest_DIR={package}",
                     f"-Dprotobuf_DIR={directory}",
                     f"-DONNX_DIR={directory}",
-                    f"-DCMAKE_MODULE_PATH={directory}",
+                    f"-DCMAKE_MODULE_PATH={directory.as_posix()}",
                     "-DONNX_LIGHT_BUILD_PYTHON=OFF",
                     "-DONNX_LIGHT_BUILD_KERNELS=OFF",
                     "-DONNX_LIGHT_BUILD_TESTS=ON",

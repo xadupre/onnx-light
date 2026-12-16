@@ -6,6 +6,7 @@
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_session.h"
+#include "onnx_proto/onnx_helper.h"
 
 #include <gtest/gtest.h>
 
@@ -21,6 +22,136 @@ using core::runtime::KernelContext;
 using core::runtime::RuntimeContext;
 using core::runtime::RuntimeSession;
 using core::runtime::Tensor;
+
+namespace {
+
+class PreparedConstantConsumer : public KernelBase {
+public:
+  PreparedConstantConsumer(const NodeProto &node, const KernelContext &ctx, int64_t &prepared)
+      : KernelBase(ctx), prepared_(prepared) {
+    set_node(node);
+  }
+
+  bool HasPreparations(const std::unordered_set<std::string> &immutable) const override {
+    return immutable.contains(node_->input(0));
+  }
+
+  void DeclarePreparations(const std::unordered_set<std::string> &,
+                           std::vector<core::runtime::KernelPreparation> &preparations) override {
+    auto &preparation = preparations.emplace_back();
+    preparation.info.source_inputs = {node_->input(0)};
+    preparation.estimate_memory = [](const RuntimeContext &) {
+      return core::runtime::KernelPreparationMemory{};
+    };
+    preparation.execute = [this](RuntimeContext &rt) {
+      prepared_ = rt.Get(node_->input(0)).AsInt64()[0];
+    };
+  }
+
+  void Run(RuntimeContext &rt) override {
+    rt.Put(node_->output(0), Tensor::FromInt64(node_->output(0), {}, {prepared_}));
+  }
+
+private:
+  int64_t &prepared_;
+};
+
+} // namespace
+
+TEST(RuntimeSessionConstants, SuppliesImmutableSourcesDuringPreparation) {
+  GraphProto graph;
+  graph.add_output()->set_name("value");
+  auto &constant = graph.add_node("Constant", {}, {"weight"});
+  AddAttribute<int64_t>(constant, "value_int", 7);
+  graph.add_node("Consumer", {"weight"}, {"value"}, "test.constants");
+
+  int64_t prepared = 0;
+  RuntimeContext rt;
+  ASSERT_TRUE(
+      rt.RegisterKernelFn("test.constants", "Consumer", rt.device(),
+                          [&](const NodeProto &node, RuntimeContext &, const KernelContext &ctx) {
+                            return std::make_unique<PreparedConstantConsumer>(node, ctx, prepared);
+                          }));
+  RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+  rt.set_release_intermediates(true);
+  session.Prepare(rt);
+  EXPECT_EQ(prepared, 7);
+  EXPECT_FALSE(rt.Has("value"));
+  session.Run(rt);
+  EXPECT_EQ(rt.Get("value").AsInt64()[0], 7);
+  EXPECT_FALSE(rt.Has("weight"));
+}
+
+TEST(RuntimeSessionConstants, PreparesAndReseedsLiteralsWithoutDispatch) {
+  ModelProto model;
+  model.add_opset("", 18);
+  auto &graph = *model.add_graph();
+  graph.add_output()->set_name("value");
+  graph.add_output()->set_name("scalar");
+  auto *value = graph.add_node("Constant", {}, {"value"}, "ai.onnx").add_attribute();
+  value->set_name("value");
+  value->set_type(AttributeProto::TENSOR);
+  *value->mutable_t() = MakeInitializer<float>("payload", {2}, {1, 2});
+  auto &scalar = graph.add_node("Constant", {}, {"scalar"});
+  AddAttribute<int64_t>(scalar, "value_int", 7);
+
+  RuntimeSession session(model);
+  RuntimeContext first(core::runtime::RuntimeContextOptions{.events_enabled = true});
+  session.Prepare(first);
+  ASSERT_TRUE(first.Has("value"));
+  ASSERT_TRUE(first.Has("scalar"));
+  EXPECT_EQ(first.Get("value").shape, (core::runtime::Shape{2}));
+  EXPECT_EQ(first.Get("value").AsFloat()[1], 2.0f);
+  EXPECT_EQ(first.Get("scalar").AsInt64()[0], 7);
+  EXPECT_TRUE(session.used_kernels().empty());
+  EXPECT_EQ(first.events().size(), 2u);
+  for (const auto &event : first.events())
+    EXPECT_EQ(event.kind, core::runtime::RuntimeEventKind::kInitializer);
+  EXPECT_EQ(model.graph().node_size(), 2);
+  EXPECT_EQ(model.graph().initializer_size(), 0);
+
+  RuntimeContext second;
+  second.Set("scalar", Tensor::FromInt64("scalar", {}, {-1}));
+  session.Run(second);
+  EXPECT_EQ(second.Get("scalar").AsInt64()[0], 7);
+  EXPECT_FALSE(second.Get("value").is_borrowed());
+}
+
+TEST(RuntimeSessionConstants, PreservesCustomConstantDispatch) {
+  GraphProto graph;
+  graph.add_output()->set_name("value");
+  auto &constant = graph.add_node("Constant", {}, {"value"});
+  AddAttribute<int64_t>(constant, "value_int", 7);
+
+  RuntimeContext rt;
+  rt.RegisterCustomKernel("", "Constant", [](const NodeProto &node, RuntimeContext &ctx) {
+    ctx.Set(node.output(0), Tensor::FromInt64(node.output(0), {}, {9}));
+  });
+  RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+  session.Prepare(rt);
+  EXPECT_FALSE(rt.Has("value"));
+  session.Run(rt);
+  EXPECT_EQ(rt.Get("value").AsInt64()[0], 9);
+  EXPECT_EQ(session.used_kernels(), (std::vector<std::string>{"ai.onnx:Constant"}));
+}
+
+TEST(RuntimeSessionConstants, RejectsMalformedTensorPayload) {
+  GraphProto graph;
+  graph.add_output()->set_name("value");
+  auto &constant = graph.add_node("Constant", {}, {"value"});
+  auto *attribute = constant.add_attribute();
+  attribute->set_name("value");
+  attribute->set_type(AttributeProto::TENSOR);
+  auto *tensor = attribute->mutable_t();
+  tensor->set_data_type(TensorProto::FLOAT);
+  tensor->add_dims(2);
+  tensor->add_float_data(1.0f);
+
+  RuntimeContext rt;
+  RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+  EXPECT_THROW(session.Prepare(rt), std::invalid_argument);
+  EXPECT_FALSE(rt.Has("value"));
+}
 
 TEST(KernelUsage, DisabledByDefaultAndIndependentContexts) {
   RuntimeContext first;

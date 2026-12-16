@@ -15,33 +15,50 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {
 
-std::optional<TensorProto> ConstantTensor(const NodeProto &node) {
+const AttributeProto *ConstantValueAttribute(const NodeProto &node) {
   if (node.op_type() != "Constant" || NormaliseDomain(node.domain()) != kDefaultOnnxDomain ||
       node.input_size() != 0 || node.output_size() != 1 || node.output(0).empty() ||
       node.attribute_size() != 1)
-    return std::nullopt;
+    return nullptr;
   const AttributeProto &attribute = node.attribute(0);
   if (!attribute.ref_attr_name().empty())
-    return std::nullopt;
+    return nullptr;
   const auto &name = attribute.ref_name();
   const auto type = attribute.type();
-  if (name == "value" && type == AttributeProto::TENSOR && attribute.has_t())
+  if ((name == "value" && type == AttributeProto::TENSOR && attribute.has_t()) ||
+      (name == "value_int" && type == AttributeProto::INT) ||
+      (name == "value_ints" && type == AttributeProto::INTS) ||
+      (name == "value_float" && type == AttributeProto::FLOAT) ||
+      (name == "value_floats" && type == AttributeProto::FLOATS) ||
+      (name == "value_string" && type == AttributeProto::STRING) ||
+      (name == "value_strings" && type == AttributeProto::STRINGS))
+    return &attribute;
+  return nullptr;
+}
+
+std::optional<TensorProto> ConstantTensor(const NodeProto &node) {
+  const AttributeProto *value = ConstantValueAttribute(node);
+  if (value == nullptr)
+    return std::nullopt;
+  const AttributeProto &attribute = *value;
+  const auto type = attribute.type();
+  if (type == AttributeProto::TENSOR)
     return utils::CopyWithSharedTensorStorage(attribute.t());
-  if (name == "value_int" && type == AttributeProto::INT)
+  if (type == AttributeProto::INT)
     return MakeInitializer<int64_t>("", {}, {attribute.ref_i()});
-  if (name == "value_ints" && type == AttributeProto::INTS) {
+  if (type == AttributeProto::INTS) {
     std::vector<int64_t> values(attribute.ref_ints().begin(), attribute.ref_ints().end());
     return MakeInitializer<int64_t>("", {static_cast<int64_t>(values.size())}, values);
   }
-  if (name == "value_float" && type == AttributeProto::FLOAT)
+  if (type == AttributeProto::FLOAT)
     return MakeInitializer<float>("", {}, {attribute.ref_f()});
-  if (name == "value_floats" && type == AttributeProto::FLOATS) {
+  if (type == AttributeProto::FLOATS) {
     std::vector<float> values(attribute.ref_floats().begin(), attribute.ref_floats().end());
     return MakeInitializer<float>("", {static_cast<int64_t>(values.size())}, values);
   }
-  if (name == "value_string" && type == AttributeProto::STRING)
+  if (type == AttributeProto::STRING)
     return MakeInitializer<std::string>("", {}, {std::string(attribute.ref_s())});
-  if (name == "value_strings" && type == AttributeProto::STRINGS) {
+  if (type == AttributeProto::STRINGS) {
     std::vector<std::string> values;
     values.reserve(attribute.ref_strings().size());
     for (const auto &value : attribute.ref_strings())

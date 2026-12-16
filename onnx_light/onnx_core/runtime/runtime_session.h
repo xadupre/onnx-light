@@ -267,7 +267,8 @@ public:
 
   /// Resolves and tunes kernels and declares work without seeding or reading payloads.
   void DeclarePreparations(RuntimeContext &rt);
-  /// Seeds available initializers and completes ready work without running inference.
+  /// Seeds available initializers, including eligible literal Constant nodes, and completes
+  /// ready work without running inference.
   void Prepare(RuntimeContext &rt);
   /// Drains ready work within a peak-byte budget without seeding initializer payloads.
   /// Calls on this session and sessions sharing its store must be serialized.
@@ -502,13 +503,14 @@ private:
     size_t preparation_begin = 0;
     size_t preparation_end = 0;
     bool tuning_deferred = false;
+    bool constant_initializer = false;
   };
 
   /// Resolves and builds the kernel instance for every node the plan executes,
   /// resolving against ``rt``, and records the external inputs those nodes
   /// read in :cpp:member:`required_inputs_`.
-  void InitializeKernels(RuntimeContext &rt,
-                         const std::unordered_set<std::string> &preparable_inputs);
+  void InitializeKernels(RuntimeContext &rt, std::unordered_set<std::string> preparable_inputs);
+  std::unordered_set<std::string> SeedConstants(RuntimeContext &rt);
   void CheckKernelDevice(symbolic::Device device) const;
   void ExecutePreparationsImpl(RuntimeContext &rt, size_t memory_limit,
                                const std::unordered_set<std::string> &available_outputs);
@@ -585,6 +587,12 @@ private:
   std::shared_ptr<ValueStore> value_store_;
   std::unique_ptr<PersistentValueState> persistent_state_;
   std::vector<PreparedKernel> kernels_;
+  struct ConstantInitializer {
+    const NodeProto *node;
+    const AttributeProto *value;
+    std::optional<Tensor> tensor;
+  };
+  std::vector<ConstantInitializer> constant_initializers_;
   std::vector<KernelPreparation> preparations_;
   std::vector<size_t> preparation_node_indices_;
   std::vector<bool> preparation_complete_;

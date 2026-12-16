@@ -436,6 +436,16 @@ target_include_directories(lib_onnx_core PUBLIC
 set_property(TARGET lib_onnx_core PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_compile_features(lib_onnx_core PUBLIC cxx_std_20)
 target_link_libraries(lib_onnx_core PUBLIC lib_onnx_proto)
+onnx_light_target_precompile_headers(lib_onnx_core PRIVATE
+    <algorithm>
+    <filesystem>
+    <functional>
+    <memory>
+    <string>
+    <unordered_map>
+    <unordered_set>
+    <vector>
+)
 
 # Builds onnx_manipulations library.
 # This library bundles the lightweight ModelProto/GraphProto manipulation

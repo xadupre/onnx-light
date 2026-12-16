@@ -127,6 +127,27 @@ class TestDocumentationSources(unittest.TestCase):
                         path = path.with_suffix(".rst")
                     self.assertTrue(path.is_file(), path)
 
+    def test_section_toctree_entries(self):
+        docs = self.ROOT / "docs"
+        for parent, pages in (
+            ("api/cpp/onnx/version_converter/adapters/index.rst", ("optional_ops.rst",)),
+            ("design/index.rst", ("link/index.rst",)),
+            ("design/link/index.rst", ("library_split.rst", "cplusplus_linking.rst")),
+            ("design/patterns/index.rst", ("../../md/pattern_optimization_comparison.md",)),
+            (
+                "next_steps/2026/2026-08_kernel_parallelization.rst",
+                ("kernel_parallelization_reports/README.md",),
+            ),
+        ):
+            source = docs / parent
+            text = source.read_text(encoding="utf-8")
+            toctrees = re.findall(r"(?m)^\.\. toctree::\n((?:[ \t]+[^\n]*(?:\n|$)|\n)*)", text)
+            entries = {line.strip() for tree in toctrees for line in tree.splitlines()}
+            for page in pages:
+                with self.subTest(parent=parent, page=page):
+                    self.assertTrue((source.parent / page).is_file())
+                    self.assertIn(page.rsplit(".", 1)[0], entries)
+
     def test_thread_pool_references_use_local_api(self):
         source = self.ROOT / "docs/misc/technical/thread_pools.rst"
         text = source.read_text(encoding="utf-8")

@@ -30,6 +30,7 @@ adapters
     mean_variance_normalization_29_28
     nd_indices_29_28
     no_previous_version
+    optional_ops
     pad_10_11
     pad_18_17
     pad_19_18

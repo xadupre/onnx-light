@@ -148,8 +148,9 @@ be removed.
 
 `setup.py build_ext` configures CMake with `-DCMAKE_BUILD_TYPE=Release` by
 default (unless `CMAKE_ARGS` already sets `CMAKE_BUILD_TYPE`).
-``--cpp-tests`` can be used to build the C++ unit tests and run them with
-``ctest``.
+By default, it builds the Python extensions and their native libraries,
+without rebuilding C++ test executables from the same CMake tree.
+``--cpp-tests`` builds the C++ unit tests and runs them with ``ctest``.
 
 To speed up compilation with multiple threads, pass `--parallel` (or `-j`) with
 the number of jobs:

@@ -1,5 +1,5 @@
 if(NOT TARGET GTest::gtest_main)
-  find_package(GTest QUIET)
+  find_package(GTest QUIET GLOBAL)
   if(NOT GTest_FOUND)
     include(FetchContent)
     FetchContent_Declare(

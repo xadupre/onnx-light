@@ -405,9 +405,6 @@ if(WIN32 AND NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
 endif()
 if(ONNX_LIGHT_BUILD_TESTS)
   enable_testing()
-  if(NOT TARGET GTest::gtest_main)
-    find_package(GTest QUIET)
-  endif()
 endif()
 add_subdirectory(onnx_proto)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light" PREFIX "Files" FILES ${ONNX_LIGHT_HEADERS})
@@ -860,10 +857,13 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   # every .so and refuses to repair if a referenced library (e.g.
   # ``liblib_onnx_proto.so`` referenced by ``liblib_onnx_kernels.so``) cannot
   # be located via the consuming library's own rpath.
-  set(_onnxpy_rpath_targets _onnxpyprotoop _onnxpyprotolib _onnxpycore _onnxpypatterns)
+  set(_onnxpy_modules _onnxpyprotoop _onnxpyprotolib _onnxpycore _onnxpypatterns)
   if(ONNX_LIGHT_BUILD_KERNELS)
-    list(APPEND _onnxpy_rpath_targets _onnxpykernels _onnxpybackend _onnxpygradient)
+    list(APPEND _onnxpy_modules _onnxpykernels _onnxpybackend _onnxpygradient)
   endif()
+  add_custom_target(onnx_light_python)
+  add_dependencies(onnx_light_python ${_onnxpy_modules})
+  set(_onnxpy_rpath_targets ${_onnxpy_modules})
   if(_lib_onnx_proto_type STREQUAL "SHARED")
     list(APPEND _onnxpy_rpath_targets lib_onnx_proto lib_onnx_threads)
   endif()
@@ -933,7 +933,7 @@ if(ONNX_LIGHT_BUILD_TESTS)
 
   enable_testing()
 
-  # GoogleTest is discovered in this scope or built by the proto subproject.
+  # The proto and threads test projects provide the GoogleTest targets.
   include(GoogleTest)
 
   # gtest
@@ -1020,17 +1020,18 @@ if(ONNX_LIGHT_BUILD_TESTS)
 endif()
 
 # Each benchmark is an individual project placed in the "Benchmarks" VS solution folder.
-# Created when ONNX_LIGHT_BUILD_TESTS=ON (for browsing / profiling) or
-# ONNX_LIGHT_BUILD_BENCHMARKS=ON (to build and run them).
+# Test builds expose benchmark targets for browsing or explicit builds.
 if(ONNX_LIGHT_BUILD_TESTS OR ONNX_LIGHT_BUILD_BENCHMARKS)
-  # Try to locate the upstream onnx (protobuf-based) C++ library so that
-  # benchmarks (e.g. bench_load_file) can profile both onnx and onnx_light
-  # in the same run. Optional: skipped silently when not available.
-  find_package(protobuf CONFIG QUIET)
-  if(NOT TARGET protobuf::libprotobuf)
-    find_package(Protobuf QUIET)
+  set(_benchmark_exclude_from_all EXCLUDE_FROM_ALL)
+  if(ONNX_LIGHT_BUILD_BENCHMARKS OR ONNX_LIGHT_BENCH_WITH_UPSTREAM_ONNX)
+    set(_benchmark_exclude_from_all "")
+    # Only look for optional comparison dependencies in benchmark builds.
+    find_package(protobuf CONFIG QUIET)
+    if(NOT TARGET protobuf::libprotobuf)
+      find_package(Protobuf QUIET)
+    endif()
+    find_package(ONNX QUIET)
   endif()
-  find_package(ONNX QUIET)
 
   # When ONNX_LIGHT_BENCH_WITH_UPSTREAM_ONNX=ON and find_package(ONNX) did not
   # already create the `onnx` target (which is the common case, because the
@@ -1062,7 +1063,7 @@ if(ONNX_LIGHT_BUILD_TESTS OR ONNX_LIGHT_BUILD_BENCHMARKS)
       continue()
     endif()
 
-    add_executable(${benchmark_target} "${benchmark_source}")
+    add_executable(${benchmark_target} ${_benchmark_exclude_from_all} "${benchmark_source}")
     target_include_directories(${benchmark_target} PRIVATE
         "${ROOT_INCLUDE_PATH}"
         "${ONNX_PROTO_PATH}"
@@ -1192,11 +1193,8 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   # alongside so the $ORIGIN rpath above resolves them without
   # LD_LIBRARY_PATH and the compiled code is shared across all extensions
   # instead of being duplicated inside each .so.
-  install(TARGETS _onnxpyprotoop _onnxpyprotolib _onnxpycore _onnxpypatterns
+  install(TARGETS ${_onnxpy_modules}
       LIBRARY DESTINATION onnx_light/onnx_py)
-  if(ONNX_LIGHT_BUILD_KERNELS)
-    install(TARGETS _onnxpykernels _onnxpybackend _onnxpygradient LIBRARY DESTINATION onnx_light/onnx_py)
-  endif()
   if(_lib_onnx_proto_type STREQUAL "SHARED")
     install(TARGETS lib_onnx_proto lib_onnx_threads
         LIBRARY DESTINATION onnx_light/onnx_py

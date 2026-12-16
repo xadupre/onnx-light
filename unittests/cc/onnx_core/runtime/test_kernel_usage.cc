@@ -278,6 +278,37 @@ TEST(RuntimeSessionConstants, RetainsOwnedRawStorageWithCleanupToken) {
   EXPECT_TRUE(cleaned);
 }
 
+TEST(RuntimeSessionConstants, DetachesInitializerOutputsWithCleanupToken) {
+  using core::runtime::RuntimeValue;
+  bool cleaned = false;
+  RuntimeContext rt;
+  rt.RegisterCustomKernel("test.constants", "Wrap", [](const NodeProto &node, RuntimeContext &ctx) {
+    RuntimeValue value;
+    value.fields.emplace("field", RuntimeValue(ctx.Get(node.input(0)).BorrowView()));
+    ctx.PutValue(node.output(0), std::move(value));
+  });
+  {
+    GraphProto graph;
+    graph.add_output()->set_name("value");
+    graph.add_output()->set_name("wrapped");
+    graph.add_node("Wrap", {"value"}, {"wrapped"}, "test.constants");
+    auto *tensor = graph.add_initializer();
+    tensor->set_name("value");
+    tensor->set_data_type(TensorProto::FLOAT);
+    const float payload = 3.0f;
+    tensor->set_raw_data(reinterpret_cast<const uint8_t *>(&payload), sizeof(payload));
+    tensor->attach_raw_data_deleter([&cleaned] { cleaned = true; });
+
+    RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+    session.Run(rt);
+    EXPECT_FALSE(rt.Get("value").is_borrowed());
+    EXPECT_FALSE(rt.values().at("wrapped").fields.at("field").tensor.is_borrowed());
+  }
+  ASSERT_TRUE(cleaned);
+  EXPECT_FLOAT_EQ(rt.Get("value").AsFloat()[0], 3.0f);
+  EXPECT_FLOAT_EQ(rt.values().at("wrapped").fields.at("field").tensor.AsFloat()[0], 3.0f);
+}
+
 TEST(RuntimeSessionConstants, RejectsMalformedTensorPayload) {
   GraphProto graph;
   graph.add_output()->set_name("value");

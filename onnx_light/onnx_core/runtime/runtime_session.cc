@@ -1663,6 +1663,14 @@ void RuntimeSession::Run(RuntimeContext &rt) {
 }
 
 void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
+  const auto materialize_tensor = [&](Tensor &tensor) {
+    // An initializer view may carry a cleanup token that does not own its bytes.
+    if (tensor.data_type == DataType::STRING || tensor.is_initializer_view() ||
+        (tensor.is_borrowed() && tensor.borrowed_owner().use_count() == 0))
+      tensor = tensor.ToOwned();
+    if (tensor.data_type != DataType::STRING && rt.OwnsIOAllocation(tensor))
+      tensor = std::move(tensor).RetainStorage();
+  };
   for (const std::string &name : output_names_) {
     if (rt.retains_output(name))
       continue;
@@ -1677,11 +1685,7 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
         EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                             "RuntimeSession: maximum structured output depth exceeded.");
         if (item.kind == RuntimeValue::Kind::kTensor) {
-          if (item.tensor.data_type == DataType::STRING ||
-              (item.tensor.is_borrowed() && item.tensor.borrowed_owner().use_count() == 0))
-            item.tensor = item.tensor.ToOwned();
-          if (item.tensor.data_type != DataType::STRING && rt.OwnsIOAllocation(item.tensor))
-            item.tensor = std::move(item.tensor).RetainStorage();
+          materialize_tensor(item.tensor);
         } else if (item.kind == RuntimeValue::Kind::kEncoded)
           item = item.DeepCopy();
         else if (item.kind == RuntimeValue::Kind::kStruct)
@@ -1696,17 +1700,8 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
       };
       detach(detach, value->second, 0);
     }
-    if (!rt.Has(name)) {
-      continue;
-    }
-    Tensor &output = rt.Get(name);
-    if (output.data_type == DataType::STRING ||
-        (output.is_borrowed() && output.borrowed_owner().use_count() == 0)) {
-      output = output.ToOwned();
-    }
-    if (output.data_type != DataType::STRING && rt.OwnsIOAllocation(output)) {
-      output = std::move(output).RetainStorage();
-    }
+    if (rt.Has(name))
+      materialize_tensor(rt.Get(name));
   }
 }
 

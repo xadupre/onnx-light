@@ -2284,6 +2284,17 @@ void AddOnnxPyBuilder(nb::module_ &m) {
           "Returns a live read-only view of the local functions in declaration order. Retained "
           "function builders remain valid if their definitions are removed from the collection.")
       .def(
+          "local_function_keys",
+          [](const GraphBuilder &self) {
+            std::vector<std::tuple<std::string, std::string, std::string>> keys;
+            keys.reserve(self.LocalFunctions().size());
+            for (const auto &function : self.LocalFunctions())
+              keys.emplace_back(function->domain(), function->name(), function->overload());
+            return keys;
+          },
+          "Returns the (domain, name, overload) keys of local_functions in declaration order "
+          "without exporting any functions.")
+      .def(
           "make_external_initializer",
           [](GraphBuilder &self, const std::string &name, int dtype,
              const std::vector<int64_t> &dims, const std::string &location, int64_t offset,
@@ -2471,6 +2482,22 @@ void AddOnnxPyBuilder(nb::module_ &m) {
                &GraphBuilder::HasLocalFunction, nb::const_),
            nb::arg("name"), nb::arg("domain"), nb::arg("overload") = "",
            "Returns True when the exact function identity is visible from this builder.")
+      .def(
+          "get_local_function",
+          [](const GraphBuilder &self, const std::string &name, const std::string &domain,
+             const std::string &overload) -> std::shared_ptr<GraphBuilder> {
+            for (const auto &function : self.LocalFunctions()) {
+              if (function->name() == name && function->domain() == domain &&
+                  function->overload() == overload)
+                return function;
+            }
+            auto key = nb::make_tuple(domain, name, overload);
+            PyErr_SetObject(PyExc_KeyError, nb::make_tuple(key).ptr());
+            nb::raise_python_error();
+          },
+          nb::arg("name"), nb::arg("domain"), nb::arg("overload") = "", nb::keep_alive<0, 1>(),
+          "Returns the native child builder matching the exact identity in local_functions. "
+          "Raises KeyError if no entry matches.")
       .def(
           "make_subgraph",
           [](GraphBuilder &self, const std::string &name) -> GraphBuilder & {

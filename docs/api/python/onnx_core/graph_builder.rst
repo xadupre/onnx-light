@@ -41,6 +41,15 @@ proto type, use the ``ProtoKind`` enum instead of a string::
 applies to models, and ``domain`` applies to functions. String selectors such as
 ``"model"``, ``"graph"`` and ``"function"`` are no longer accepted.
 
+``builder.local_functions`` is a live sequence of child builders.
+``builder.local_function_keys()`` lists their ``(domain, name, overload)``
+identities in declaration order without exporting any function bodies. To
+retrieve just one child builder, use
+``builder.get_local_function(name, domain, overload="")``. This matches an
+exact identity in the sequence, raises ``KeyError`` for a missing entry, and
+does not export the containing model. If you need a ``FunctionProto``,
+call ``function.to_function(domain=function.domain)`` on the returned builder.
+
 The keyword-only ``optimize`` option selects an optimization/export workflow::
 
     from onnx_light.onnx_core.graph_builder import OptimizationMode

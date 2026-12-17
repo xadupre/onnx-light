@@ -6,6 +6,11 @@
   </a>
 </p>
 
+`onnx-light` is a C++ implementation of ONNX with Python bindings and no
+dependency on the Protocol Buffers library. It reads and writes standard ONNX
+models and provides model checking, symbolic shape inference, graph
+optimization, and a reference runtime.
+
 [![core](https://github.com/xadupre/onnx-light/actions/workflows/ci_core.yml/badge.svg)](https://github.com/xadupre/onnx-light/actions/workflows/ci_core.yml)
 [![build-reduced](https://github.com/xadupre/onnx-light/actions/workflows/build_reduced_wheel.yml/badge.svg)](https://github.com/xadupre/onnx-light/actions/workflows/build_reduced_wheel.yml)
 [![Build Release Wheels](https://github.com/xadupre/onnx-light/actions/workflows/build_release_wheel.yml/badge.svg)](https://github.com/xadupre/onnx-light/actions/workflows/build_release_wheel.yml)
@@ -26,7 +31,9 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
-[Documentation](https://sdpython.github.io/doc/onnx-light/dev/index.html)
+[Documentation](https://sdpython.github.io/doc/onnx-light/dev/index.html) ·
+[Releases](https://github.com/xadupre/onnx-light/releases) ·
+[Changelog](CHANGELOGS.md)
 
 See also the [ONNX roadmap](https://github.com/onnx/onnx/blob/main/ROADMAP.md)
 for the upstream project's direction and priorities.
@@ -35,16 +42,17 @@ for the upstream project's direction and priorities.
 > [onnx/onnx#7208](https://github.com/onnx/onnx/pull/7208), which is the
 > initial code base from which this project diverged.
 
-## onnx without protobuf
+## Model loading and saving
 
-- **ONNX Files larger than 2 GB** (protobuf is limited to 2Gb)
+- **ONNX files larger than 2 GB** – the built-in parser and serializer are
+  not subject to the Protocol Buffers library's 2 GB message size limit.
 - **Parallel loading and saving**: significantly faster compared to the single-threaded path
 - **Zero-copy parsing** – creates the ModelProto without any tensor copy
 - **Aligned external tensor offsets** – external tensor data can be written
   with explicit offset alignment
 - **No serialize/parse round-trip for C++ tools** – the Python `ModelProto`
   *is* the C++ `ModelProto`
-- Supports protobuf (onnx) and flatbuffers (onnxruntime) format.
+- Supports ONNX (Protocol Buffers wire format) and ONNX Runtime (FlatBuffers) models.
 
 ## Modular C++ libraries
 
@@ -56,20 +64,21 @@ can link only what it needs:
   (AES-256-CBC, ChaCha20-Poly1305, or AES-256-GCM).
 - `onnx_light::lib_onnx_core` – implements *all* the generic
   functionalities (runtime value types and execution engine, the
-  `LightOpSchema` data structures, the symbolic expression engine and the
-  kernel / shape-inference dispatch tables) but ships **no** concrete
+  `LightOpSchema` data structures, `GraphBuilder`, the symbolic expression
+  engine, and the kernel / shape-inference dispatch tables) but ships **no** concrete
   operators. The dispatch tables start empty and are filled by the
   extension libraries below.
+- `onnx_light::lib_onnx_manipulations` – graph and model manipulation utilities.
 - `onnx_light::lib_onnx_op` – lightweight `LightOpSchema` registrations for
   ONNX operator domains, with no shape inference.
 - `onnx_light::lib_onnx_lib` – full ONNX-compatible schemas (with history),
   checker, inliner, shape inference and version converter.
-- `onnx_light::lib_onnx_shape` – shape-inference dispatch table, expression
-  engine and graph optimization helpers.
+- `onnx_light::lib_onnx_shape` – shape-inference and peak-memory registrations.
+- `onnx_light::lib_onnx_patterns` – standard graph rewrite patterns.
 - `onnx_light::lib_onnx_kernels` – C++ kernels used to generate the backend
   test outputs and to evaluate models with the reference runtime.
-- `onnx_light::lib_onnx_backend_test` – C++ backend test infrastructure and
-  reference operator kernels.
+- `onnx_light::lib_onnx_backend_test` – C++ backend test infrastructure and cases.
+- `onnx_light::lib_onnx_gradient` – ONNX graph differentiation.
 
 `onnx_core` only implements the mechanisms: the actual operator schemas,
 kernels, shape-inference and peak-memory functions are **registered** into
@@ -110,9 +119,10 @@ independent from each other while sharing the same core engine.
 A [CycloneDX 1.7](https://cyclonedx.org/) Software Bill of Materials is shipped
 at the root of the repository as [`sbom.cdx.json`](sbom.cdx.json) and is also
 included in the source distribution. It lists the third-party components
-bundled into the built artifacts (currently only `nanobind`, used to expose the
-C++ extension to Python). The file is validated against the CycloneDX 1.7
-schema by the [`SBOM`](.github/workflows/cq_sbom.yml) GitHub Actions workflow.
+bundled into the built artifacts, including `nanobind` for the Python bindings
+and GGML IQ codebooks for quantized tensor decoding. The file is validated
+against the CycloneDX 1.7 schema by the [`SBOM`](.github/workflows/cq_sbom.yml)
+GitHub Actions workflow.
 
 ## Vulnerability Exploitability eXchange (VEX)
 
@@ -126,13 +136,19 @@ statements against the OpenVEX schema.
 
 ## Getting started
 
-Install the package in editable mode:
+The Python package requires Python 3.12 or later. Download a wheel for your
+platform from [GitHub Releases](https://github.com/xadupre/onnx-light/releases),
+or build from a source checkout. Source builds require CMake 4.0 or later
+and a C++20 compiler.
+
+For development, install the package in editable mode:
 
 ```bash
 pip install -e .[dev] -v
 ```
 
-or
+Or build the extensions directly into the checkout without an editable install
+(requires setuptools, NumPy, and nanobind to be available):
 
 ```bash
 python setup.py build_ext --inplace
@@ -159,8 +175,9 @@ the number of jobs:
 python setup.py build_ext --inplace --parallel 8
 ```
 
-By default, `python setup.py build_ext` now auto-enables parallel builds
-(`--parallel <cpu_count>`) unless `CMAKE_BUILD_PARALLEL_LEVEL` is already set.
+Without `--parallel`, `python setup.py build_ext` uses
+`CMAKE_BUILD_PARALLEL_LEVEL` if set to a positive integer, or the CPU count
+otherwise.
 
 Alternatively, when installing with pip, you can control parallel builds using
 the ``CMAKE_BUILD_PARALLEL_LEVEL`` environment variable:
@@ -178,7 +195,10 @@ python -c "import onnx_light; print(onnx_light.__version__)"
 The release version is defined in `onnx_proto/cmake/onnx_light_version.h`.
 Python package metadata and CMake package versions derive from this file.
 
-Build and run the C++ unit tests from the editable build:
+After installing the package, run `onnx-light --help` to see the CLI commands,
+or run `onnx-light show model.onnx` to inspect a model.
+
+Build and run the C++ unit tests from a source checkout:
 
 With `pip install`:
 
@@ -194,9 +214,8 @@ With `setup.py`, `--cpp-tests` builds the C++ unit tests and runs them with
 python setup.py build_ext --inplace --build-temp build --cpp-tests
 ```
 
-The Python package is built and installed inplace *before* the C++ unit tests
-are built and run, so the editable install is always available even if a C++
-test fails to build or run.
+The Python extensions are built in place *before* the C++ unit tests are
+built and run.
 
 On multi-config generators such as Visual Studio, add the matching
 configuration to `ctest`: use `-C Debug` when the build was configured with
@@ -216,22 +235,26 @@ print(model.ir_version)
 
 ### Installing the C++ library
 
-Build and install the static library and headers to a local prefix
+Build and install the static libraries and headers to a local prefix
 (Python extension not required):
 
 ```bash
-cmake -S . -B build-install
+cmake -S . -B build-install \
   -DCMAKE_BUILD_TYPE=Release \
   -DONNX_LIGHT_BUILD_PYTHON=OFF \
-  -DCMAKE_INSTALL_PREFIX=/usr/local
-cmake --build  build-install
+  -DCMAKE_INSTALL_PREFIX="$PWD/install"
+cmake --build build-install
 cmake --install build-install
 ```
 
 This installs:
-- `liblib_onnx_proto.a`, `liblib_onnx_op.a`, and `liblib_onnx_lib.a` (the static libraries) into `<prefix>/lib`
-- All public C++ headers into `<prefix>/include/onnx_light`
-- CMake package config files into `<prefix>/lib/cmake/onnx_light`
+- Static libraries under `<prefix>/lib` (or the platform's configured library directory)
+- Public C++ headers under `<prefix>/include`
+- CMake package config files under `<prefix>/lib/cmake`
+
+Add `-DONNX_LIGHT_BUILD_KERNELS=OFF` to omit the runtime kernels, backend
+tests, and gradient libraries while retaining the proto, schema, shape, and
+optimization libraries.
 
 ### Using `find_package(onnx_light)` in your project
 

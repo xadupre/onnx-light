@@ -625,6 +625,115 @@ class TestOnnxLightHelper(ExtTestCase):
         dupe.value = "Other"
         self.assertRaises(checker.ValidationError, checker.check_model, model_def)
 
+    def test_model_lineage(self) -> None:
+        model = oh.make_model(oh.make_graph([], "test", [], []))
+        oh.set_model_props(model, {"Title": "test model"})
+        self.assertEqual(oh.get_model_lineage(model), [])
+
+        oh.append_model_lineage(model, "example-exporter", "1", "export")
+        self.assertEqual((model.producer_name, model.producer_version), ("example-exporter", "1"))
+        digest = "ab" * 32
+        oh.append_model_lineage(
+            model,
+            "example-optimizer",
+            "2",
+            "optimize",
+            details={"passes": ["fold"]},
+            timestamp="2026-01-01T00:00:00Z",
+            input_sha256=digest,
+            set_producer=False,
+        )
+        self.assertEqual((model.producer_name, model.producer_version), ("example-exporter", "1"))
+        self.assertEqual(
+            oh.get_model_lineage(model),
+            [
+                {"tool": "example-exporter", "version": "1", "action": "export"},
+                {
+                    "tool": "example-optimizer",
+                    "version": "2",
+                    "action": "optimize",
+                    "details": {"passes": ["fold"]},
+                    "timestamp": "2026-01-01T00:00:00Z",
+                    "input_sha256": digest,
+                },
+            ],
+        )
+        self.assertEqual([p.key for p in model.metadata_props], ["Title", "onnx.lineage"])
+        self.assertEqual(model.metadata_props[0].value, "test model")
+        checker.check_model(model)
+
+    def test_model_lineage_preserves_existing_json(self) -> None:
+        for earlier, prefix in [
+            ("[ ]\n", "[ "),
+            (
+                '[ {"tool":"t","version":"1","action":"export","unknown":9007199254740993.0} ]\n',
+                '[ {"tool":"t","version":"1","action":"export","unknown":9007199254740993.0} ,',
+            ),
+        ]:
+            with self.subTest(earlier=earlier):
+                model = oh.make_model(oh.make_graph([], "test", [], []))
+                oh.set_model_props(model, {"onnx.lineage": earlier})
+                oh.append_model_lineage(model, "u", "2", "optimize")
+                self.assertEqual(
+                    model.metadata_props[0].value,
+                    prefix + '{"tool":"u","version":"2","action":"optimize"}]\n',
+                )
+                self.assertEqual((model.producer_name, model.producer_version), ("u", "2"))
+
+    def test_model_lineage_malformed_metadata_is_informational(self) -> None:
+        for value in (
+            "not JSON",
+            "{}",
+            "[1]",
+            '[{"tool":"t","version":"1"}]',
+            '[{"tool":"t","version":"1","action":"export","extra":NaN}]',
+            "[" * 10_000 + "]" * 10_000,
+        ):
+            with self.subTest(value=value[:80]):
+                model = oh.make_model(oh.make_graph([], "test", [], []))
+                oh.set_model_props(model, {"onnx.lineage": value})
+                before = model.SerializeToString()
+                checker.check_model(model)
+                with self.assertRaises(ValueError):
+                    oh.get_model_lineage(model)
+                with self.assertRaises(ValueError):
+                    oh.append_model_lineage(model, "u", "2", "optimize")
+                self.assertEqual(model.SerializeToString(), before)
+
+    def test_model_lineage_rejects_duplicate_keys(self) -> None:
+        model = oh.make_model(oh.make_graph([], "test", [], []))
+        oh.set_model_props(model, {"onnx.lineage": "[]"})
+        model.metadata_props.append(model.metadata_props[0])
+        before = model.SerializeToString()
+        with self.assertRaisesRegex(ValueError, "occurs more than once"):
+            oh.get_model_lineage(model)
+        with self.assertRaisesRegex(ValueError, "occurs more than once"):
+            oh.append_model_lineage(model, "u", "2", "optimize")
+        self.assertEqual(model.SerializeToString(), before)
+
+    def test_model_lineage_invalid_append_does_not_mutate_model(self) -> None:
+        model = oh.make_model(oh.make_graph([], "test", [], []))
+        oh.append_model_lineage(model, "example-exporter", "1", "export")
+        before = model.SerializeToString()
+        defaults = {"tool": "u", "version": "2", "action": "optimize"}
+        cases: list[tuple[type[Exception], dict[str, Any]]] = [
+            (ValueError, {"tool": ""}),
+            (ValueError, {"version": "\ud800"}),
+            (ValueError, {"action": 1}),
+            (ValueError, {"timestamp": 1}),
+            (ValueError, {"input_sha256": "AB" * 32}),
+            (ValueError, {"input_sha256": "ab" * 31}),
+            (ValueError, {"details": []}),
+            (ValueError, {"details": {"value": float("inf")}}),
+            (TypeError, {"details": {"nested": {1: "value"}}}),
+            (TypeError, {"details": {"value": object()}}),
+        ]
+        for error, overrides in cases:
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(error):
+                    oh.append_model_lineage(model, **(defaults | overrides))
+                self.assertEqual(model.SerializeToString(), before)
+
     def test_make_optional(self) -> None:
         values = [1.1, 2.2, 3.3, 4.4, 5.5]
         values_tensor = oh.make_tensor(

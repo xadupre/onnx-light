@@ -24,6 +24,37 @@ skip_test = has_setuptool()
 
 
 class TestSetupBuildExt(ExtTestCase):
+    def test_build_ext_targets_python_unless_cpp_tests_requested(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            for cpp_tests in (False, True):
+                with self.subTest(cpp_tests=cpp_tests):
+                    command = [
+                        sys.executable,
+                        "-S",  # The fallback build command supports --dry-run.
+                        "setup.py",
+                        "build_ext",
+                        "--build-temp",
+                        temporary,
+                        "--dry-run",
+                    ]
+                    if cpp_tests:
+                        command.append("--cpp-tests")
+                    result = subprocess.run(
+                        command, cwd=root, check=False, capture_output=True, text=True
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    lines = result.stdout.splitlines()
+                    build_index = self._line_index(
+                        lines, lambda line: line.startswith("cmake --build "), "cmake --build"
+                    )
+                    if cpp_tests:
+                        self.assertNotIn("--target", lines[build_index])
+                        self.assertTrue(any(line.startswith("ctest ") for line in lines))
+                    else:
+                        self.assertIn("--target onnx_light_python", lines[build_index])
+                        self.assertFalse(any(line.startswith("ctest ") for line in lines))
+
     def test_setup_build_ext_inplace_rejects_editable_install(self):
         """Verifies that an existing editable hook blocks an inplace build."""
         root = Path(__file__).resolve().parents[2]

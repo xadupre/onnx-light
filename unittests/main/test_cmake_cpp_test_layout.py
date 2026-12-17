@@ -129,6 +129,50 @@ class TestCMakeCppTestLayout(ExtTestCase):
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_cpp_test_build_excludes_benchmarks_and_their_dependencies(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            package = self._write_gtest_package(directory)
+            for config in ("protobufConfig.cmake", "ONNXConfig.cmake", "FindProtobuf.cmake"):
+                (directory / config).write_text(
+                    'message(FATAL_ERROR "Test build searched for a benchmark dependency")\n',
+                    encoding="utf-8",
+                )
+            (directory / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 4.0)\n"
+                "project(TestOnlyBuild LANGUAGES CXX)\n"
+                f'add_subdirectory("{root.as_posix()}" onnx-light)\n'
+                "get_target_property(excluded bench_load_file EXCLUDE_FROM_ALL)\n"
+                "if(NOT excluded)\n"
+                '  message(FATAL_ERROR "Test build includes the benchmark by default")\n'
+                "endif()\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    "cmake",
+                    "-S",
+                    str(directory),
+                    "-B",
+                    str(directory / "build"),
+                    f"-DGTest_DIR={package}",
+                    f"-Dprotobuf_DIR={directory}",
+                    f"-DONNX_DIR={directory}",
+                    f"-DCMAKE_MODULE_PATH={directory.as_posix()}",
+                    "-DONNX_LIGHT_BUILD_PYTHON=OFF",
+                    "-DONNX_LIGHT_BUILD_KERNELS=OFF",
+                    "-DONNX_LIGHT_BUILD_TESTS=ON",
+                    "-DONNX_LIGHT_BUILD_BENCHMARKS=OFF",
+                    "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_helper_test_belongs_to_standalone_proto_project(self):
         root = Path(__file__).resolve().parents[2]
         content = (root / "CMakeLists.txt").read_text(encoding="utf-8")

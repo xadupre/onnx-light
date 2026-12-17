@@ -136,6 +136,16 @@ def _default_parallel_jobs():
     return os.cpu_count() or 1
 
 
+def _cmake_build_ext_command(build_temp, parallel, *, build_all):
+    """Returns the CMake build command for an extension build."""
+    command = ["cmake", "--build", str(build_temp), "--config", "Release"]
+    if not build_all:
+        command += ["--target", "onnx_light_python"]
+    if parallel is not None:
+        command += ["--parallel", str(parallel)]
+    return command
+
+
 def _detect_upstream_onnx_prefix():
     """Returns the install prefix of the pip-installed upstream onnx package, if any.
 
@@ -314,9 +324,9 @@ except ModuleNotFoundError:
                     ],
                     dry_run,
                 )
-                build_cmd = ["cmake", "--build", str(build_temp_path), "--config", "Release"]
-                if parallel is not None:
-                    build_cmd += ["--parallel", str(parallel)]
+                build_cmd = _cmake_build_ext_command(
+                    build_temp_path, parallel, build_all=cpp_tests or with_upstream_onnx
+                )
                 install_cmd = [
                     "cmake",
                     "--install",
@@ -450,9 +460,9 @@ class BuildExt(Command):
                 *cmake_args,
             ]
         )
-        build_cmd = ["cmake", "--build", str(build_temp), "--config", "Release"]
-        if self.parallel is not None:
-            build_cmd += ["--parallel", str(self.parallel)]
+        build_cmd = _cmake_build_ext_command(
+            build_temp, self.parallel, build_all=self.cpp_tests or self.with_upstream_onnx
+        )
         install_cmd = [
             "cmake",
             "--install",

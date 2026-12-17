@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Opset 30 admits `FLOAT6E2M3` and `FLOAT6E3M2` in 16 non-compute operator schemas, including sequence and optional types in `If` and `Loop`. The version converter rejects downgrades to opset 29 when one of these operators uses FP6 ([#6162](https://github.com/xadupre/onnx-light/issues/6162)).
 
+### Documentation & CI
+
+- Updated the README with current Python and C++ build requirements, documented the exported C++ libraries and reduced build option, and fixed the CMake install example ([#6196](https://github.com/xadupre/onnx-light/pull/6196)).
+
 ## [0.2.14] – Unreleased
 
 ### New Features

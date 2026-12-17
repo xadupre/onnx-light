@@ -3,11 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from onnx_light.ext_test_case import ExtTestCase
 
-
-class TestCMakePch(ExtTestCase):
-    def test_extension_pch_policy(self):
+class TestCMakePch(unittest.TestCase):
+    def test_private_pch_policy(self):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -17,15 +15,18 @@ class TestCMakePch(ExtTestCase):
                 "set(CMAKE_CXX_COMPILER_LAUNCHER ${TEST_LAUNCHER})\n"
                 "set(CMAKE_C_COMPILER_LAUNCHER ${TEST_C_LAUNCHER})\n"
                 f'add_subdirectory("{root.as_posix()}" onnx_light)\n'
-                "foreach(target IN ITEMS lib_onnx_shape lib_onnx_patterns)\n"
-                "  if(target STREQUAL lib_onnx_shape)\n"
-                '    set(header "onnx_core/shapes/shapes_context.h")\n'
+                f'set(source "{root.as_posix()}/onnx_light")\n'
+                "foreach(target IN ITEMS lib_onnx_core lib_onnx_shape lib_onnx_patterns)\n"
+                "  if(target STREQUAL lib_onnx_core)\n"
+                '    set(expected "<algorithm>;<filesystem>;<functional>;<memory>;'
+                '<string>;<unordered_map>;<unordered_set>;<vector>")\n'
+                "  elseif(target STREQUAL lib_onnx_shape)\n"
+                '    set(expected "${source}/onnx_core/shapes/shapes_context.h")\n'
                 "  else()\n"
-                '    set(header "onnx_core/builder/graph_graph.h")\n'
+                '    set(expected "${source}/onnx_core/builder/graph_graph.h")\n'
                 "  endif()\n"
                 "  get_target_property(pch ${target} PRECOMPILE_HEADERS)\n"
                 "  if(EXPECT_PCH)\n"
-                f'    set(expected "{root.as_posix()}/onnx_light/${{header}}")\n'
                 "    if(NOT pch STREQUAL expected)\n"
                 '      message(FATAL_ERROR "${target}: ${pch} != ${expected}")\n'
                 "    endif()\n"

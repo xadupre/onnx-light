@@ -3141,9 +3141,11 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
   const std::array<const char *, 4> checked_node_keys = {
       core::compute::kNodeTagMetadataKey, core::compute::kInPlaceReuseMetadataKey,
       core::compute::kReleaseAfterMetadataKey, core::compute::kReleaseAfterShapeTagMetadataKey};
-  const auto checked_subset = [&](const MetadataMap &full) {
+  const auto checked_subset = [&](const MetadataMap &full, bool reuse_only) {
     MetadataMap subset;
     for (const char *key : checked_node_keys) {
+      if (reuse_only && key != core::compute::kInPlaceReuseMetadataKey)
+        continue;
       auto it = full.find(key);
       if (it != full.end()) {
         subset.emplace(*it);
@@ -3154,6 +3156,8 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
 
   bool found = false;
   bool verified_expected = false;
+  bool verified_whisper = false;
+  bool verified_fused_whisper = false;
   for (TestCase &tc : cases) {
     TestCaseUnloadGuard unload_guard(tc);
     if (tc.name.find("_big_") == std::string::npos) {
@@ -3180,14 +3184,15 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
     const bool paged_qwen =
         tc.name == "test_cc_shape_inference_big_qwen3_4_layers_like_persistent_paged";
     const bool qwen_reuse = fused_qwen || persistent_qwen || paged_qwen;
+    const bool whisper = tc.name == "test_cc_shape_inference_big_whisper_4_layers_like";
+    const bool fused_whisper = tc.name == "test_cc_shape_inference_big_whisper_4_layers_like_fused";
+    const bool reuse_only = qwen_reuse || whisper || fused_whisper;
     bool has_expected = false;
     std::vector<MetadataMap> expected_node_meta;
     size_t expected_inplace_count = 0;
     for (const auto &node : expected_graph.ref_node()) {
-      MetadataMap subset = checked_subset(MetadataOf(node));
-      if (qwen_reuse) {
-        const auto it = subset.find(core::compute::kInPlaceReuseMetadataKey);
-        subset = it == subset.end() ? MetadataMap{} : MetadataMap{*it};
+      MetadataMap subset = checked_subset(MetadataOf(node), reuse_only);
+      if (reuse_only) {
         expected_inplace_count += !subset.empty();
       }
       if (!subset.empty()) {
@@ -3198,6 +3203,11 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
     if (qwen_reuse) {
       EXPECT_EQ(expected_inplace_count, paged_qwen ? 106u : 115u);
       EXPECT_EQ(expected_node_meta.size(), paged_qwen ? 170u : 193u);
+    }
+    if (whisper || fused_whisper) {
+      ASSERT_EQ(expected_inplace_count, fused_whisper ? 123u : 257u);
+      verified_whisper |= whisper;
+      verified_fused_whisper |= fused_whisper;
     }
     // A case may embed only per-value tags (onnx_light.value_tag) without any
     // in-place-reuse node metadata; treat those as golden too.
@@ -3270,11 +3280,7 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
     const auto &result_nodes = graph->ref_node();
     ASSERT_EQ(result_nodes.size(), expected_node_meta.size());
     for (size_t i = 0; i < result_nodes.size(); ++i) {
-      MetadataMap computed = checked_subset(MetadataOf(result_nodes[i]));
-      if (qwen_reuse) {
-        const auto it = computed.find(core::compute::kInPlaceReuseMetadataKey);
-        computed = it == computed.end() ? MetadataMap{} : MetadataMap{*it};
-      }
+      MetadataMap computed = checked_subset(MetadataOf(result_nodes[i]), reuse_only);
       EXPECT_EQ(computed, expected_node_meta[i])
           << "in-place-reuse metadata mismatch on node " << i << " in case " << tc.name;
     }
@@ -3282,6 +3288,8 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
   EXPECT_TRUE(found) << "no big-model backend cases were collected";
   EXPECT_TRUE(verified_expected)
       << "no big-model backend case carried expected in-place-reuse metadata";
+  EXPECT_TRUE(verified_whisper) << "unfused Whisper fixture not checked";
+  EXPECT_TRUE(verified_fused_whisper) << "fused Whisper fixture not checked";
 }
 
 TEST(BackendTestCaseShapeInference, Qwen3PersistentKeepsOutputShape) {

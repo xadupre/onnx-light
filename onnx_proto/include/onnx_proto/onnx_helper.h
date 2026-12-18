@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <filesystem>
 #include <initializer_list>
 #include <ranges>
 #include <string>
@@ -159,26 +158,7 @@ inline constexpr uint32_t FixedBitWidth(TensorProto::DataType data_type) {
  *
  * Returns: True when the location is safe to resolve against a base directory.
  */
-inline bool IsSafeExternalDataLocation(std::string_view location) {
-  if (location.empty()) {
-    return false;
-  }
-  const std::filesystem::path path{std::string(location)};
-  for (const auto &part : path) {
-    if (part == std::filesystem::path(".."))
-      return false;
-  }
-  const std::filesystem::path normalized = path.lexically_normal();
-  if (normalized.empty() || normalized.has_root_path()) {
-    return false;
-  }
-  size_t components = 0;
-  for (const auto &part : normalized) {
-    if (part != std::filesystem::path(".") && ++components > 2)
-      return false;
-  }
-  return !normalized.filename().empty() && normalized != std::filesystem::path(".");
-}
+ONNX_LIGHT_PROTO_API bool IsSafeExternalDataLocation(std::string_view location);
 
 // Canonical name of the default ONNX domain. The empty string used by
 // ``NodeProto::domain()`` for the default ONNX domain is normalised to

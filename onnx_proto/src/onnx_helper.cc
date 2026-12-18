@@ -35,6 +35,27 @@
 namespace ONNX_LIGHT_NAMESPACE {
 ExternalDataLocationExistsError::~ExternalDataLocationExistsError() = default;
 
+bool IsSafeExternalDataLocation(std::string_view location) {
+  if (location.empty()) {
+    return false;
+  }
+  const std::filesystem::path path{std::string(location)};
+  for (const auto &part : path) {
+    if (part == std::filesystem::path(".."))
+      return false;
+  }
+  const std::filesystem::path normalized = path.lexically_normal();
+  if (normalized.empty() || normalized.has_root_path()) {
+    return false;
+  }
+  size_t components = 0;
+  for (const auto &part : normalized) {
+    if (part != std::filesystem::path(".") && ++components > 2)
+      return false;
+  }
+  return !normalized.filename().empty() && normalized != std::filesystem::path(".");
+}
+
 IteratorTensorProto::IteratorTensorProto(ModelProto *model) : tp_(nullptr) {
   for (const auto &type : model->struct_types())
     utils::detail::ValidateDeferredSubmessageExport(&type, StructTypeProto::proto_id);

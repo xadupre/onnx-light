@@ -1154,8 +1154,8 @@ TEST(onnx_external_ressource, WriteLocationsCompareCaseAliasesAcrossFullPaths) {
 TEST(onnx_external_ressource, LocationsAllowAtMostOneSubdirectory) {
   for (const char *location : {"weights.bin", ".weights/weights.bin", "./data/./weights.bin"})
     EXPECT_TRUE(IsSafeExternalDataLocation(location)) << location;
-  for (const char *location :
-       {"", ".", "/weights.bin", "../weights.bin", "data/../weights.bin", "a/b/weights.bin"})
+  for (const char *location : {"", ".", "./.", "/weights.bin", "../weights.bin",
+                               "data/../weights.bin", "a/b/weights.bin", "data/", "data/."})
     EXPECT_FALSE(IsSafeExternalDataLocation(location)) << location;
 }
 

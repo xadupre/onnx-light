@@ -7,6 +7,7 @@
 #include "onnx_core/runtime/kernels/value_store.h"
 #include "onnx_core/runtime/quantization.h"
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/stream.h"
 
 #include <algorithm>
 #include <charconv>

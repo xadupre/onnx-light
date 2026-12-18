@@ -1,7 +1,7 @@
 #pragma once
 
+#include "binary_stream.h"
 #include "onnx_io_policy.h"
-#include "stream.h"
 #include <cstdint>
 #include <functional>
 #include <optional>

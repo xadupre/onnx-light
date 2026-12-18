@@ -212,6 +212,7 @@ This is useful for:
 Usage example (C++)::
 
     #include "onnx_helper.h"
+    #include "stream.h"
 
     // Load a model normally.
     ModelProto model;

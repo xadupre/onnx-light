@@ -9,6 +9,7 @@
 #include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/stream.h"
 
 #include <gtest/gtest.h>
 

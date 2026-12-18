@@ -16,6 +16,7 @@
 #include "onnx_op/operator_sets.h"
 #include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/onnx_verify.h"
+#include "onnx_proto/stream.h"
 
 #include <algorithm>
 #include <chrono>

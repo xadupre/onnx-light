@@ -2,6 +2,7 @@
 #include "blake3/blake3_hash.h"
 #include "external_data_internal.h"
 #include "onnx_helper.h"
+#include "stream.h"
 #include "stream_class.hpp"
 #include <algorithm>
 #include <charconv>

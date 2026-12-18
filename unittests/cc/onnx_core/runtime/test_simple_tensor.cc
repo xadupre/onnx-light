@@ -10,6 +10,7 @@
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_proto/onnx.h"
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/stream.h"
 
 #include <gtest/gtest.h>
 

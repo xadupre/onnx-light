@@ -1,0 +1,742 @@
+// Copyright (c) ONNX Project Contributors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#include "test_run_nodes_helpers.h"
+
+#include "onnx_core/backend_test/test_case.h"
+#include "onnx_core/runtime/memory/device_arena.h"
+#include "onnx_proto/onnx_helper.h"
+
+#include <cstring>
+#include <gtest/gtest.h>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace ONNX_LIGHT_NAMESPACE;
+using core::backend_test::DefaultOpset;
+using core::runtime::DataType;
+using core::runtime::ExecutionPlan;
+using core::runtime::KernelContext;
+using core::runtime::RuntimeContext;
+using core::runtime::RuntimeSession;
+using core::runtime::RuntimeSessionOptions;
+using core::runtime::Tensor;
+
+namespace Test {
+
+using run_nodes_test::AddOpsetImport;
+using run_nodes_test::MakeNode;
+
+TEST(RuntimeSession, DeviceAgnosticKernelsShareGpuStorage) {
+  using core::symbolic::Device;
+  class SyntheticStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return data_; }
+    size_t size_bytes() const noexcept override { return sizeof(data_); }
+
+  private:
+    mutable float data_[6]{};
+  };
+  class NoAllocationArena : public core::runtime::DeviceArena {
+  public:
+    NoAllocationArena() : DeviceArena(Device::kGPU8191) {}
+
+  protected:
+    std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t) override {
+      throw std::logic_error("The view and shape kernels must not allocate device storage.");
+    }
+  };
+
+  ModelProto model;
+  model.add_opset("", 26);
+  GraphProto &graph = *model.add_graph();
+  for (const char *name : {"x", "axes", "index", "expand_shape"})
+    graph.add_input()->set_name(name);
+  for (const char *name : {"y", "dims", "size"})
+    graph.add_output()->set_name(name);
+  graph.add_node("Identity", {"x"}, {"id"});
+  graph.add_node("Squeeze", {"id", "axes"}, {"squeezed"});
+  graph.add_node("Unsqueeze", {"squeezed", "axes"}, {"unsqueezed"});
+  graph.add_node("Flatten", {"unsqueezed"}, {"flat"});
+  graph.add_node("Shape", {"x"}, {"dims"});
+  graph.add_node("Size", {"flat"}, {"size"});
+  graph.add_node("Identity", {"dims"}, {"target"});
+  graph.add_node("Reshape", {"flat", "target"}, {"reshaped"});
+  graph.add_node("Expand", {"reshaped", "expand_shape"}, {"expanded"});
+  AddAttribute(graph.add_node("Transpose", {"expanded"}, {"transposed"}), "perm",
+               std::vector<int64_t>{1, 0, 2});
+  AddAttribute(graph.add_node("Cast", {"transposed"}, {"cast"}), "to",
+               static_cast<int64_t>(DataType::FLOAT));
+  graph.add_node("Dropout", {"cast"}, {"dropped", ""});
+  AddAttribute(graph.add_node("BitCast", {"dropped"}, {"bits"}), "to",
+               static_cast<int64_t>(DataType::INT32));
+  graph.add_node("SequenceConstruct", {"bits"}, {"seq"});
+  graph.add_node("SequenceInsert", {"seq", "bits"}, {"inserted"});
+  graph.add_node("SequenceErase", {"inserted", "index"}, {"erased"});
+  auto *body_attr = graph.add_node("SequenceMap", {"erased"}, {"mapped"}).add_attribute();
+  body_attr->set_name("body");
+  body_attr->set_type(AttributeProto::GRAPH);
+  GraphProto &body = *body_attr->mutable_g();
+  body.add_input()->set_name("body_x");
+  body.add_output()->set_name("body_y");
+  body.add_node("Identity", {"body_x"}, {"body_y"});
+  graph.add_node("SequenceAt", {"mapped", "index"}, {"element"});
+  graph.add_node("Optional", {"element"}, {"optional"});
+  graph.add_node("OptionalGetElement", {"optional"}, {"y"});
+
+  const auto storage = std::make_shared<SyntheticStorage>();
+  for (bool use_arena : {false, true}) {
+    SCOPED_TRACE(use_arena);
+    RuntimeContext rt(
+        KernelContext(DefaultOpset(26)),
+        core::runtime::RuntimeContextOptions{
+            .device = storage->device(),
+            .device_arena = use_arena ? std::make_shared<NoAllocationArena>() : nullptr,
+            .allow_host_tensors = use_arena,
+        });
+    rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {1, 2, 3}, storage));
+    rt.Set("axes", Tensor::FromInt64("axes", {1}, {0}));
+    rt.Set("index", Tensor::FromInt64("index", {}, {0}));
+    rt.Set("expand_shape", Tensor::FromInt64("expand_shape", {3}, {1, 2, 3}));
+    RuntimeSession session(model);
+    session.Run(rt);
+
+    const Tensor &output = rt.Get("y");
+    EXPECT_EQ(output.device_storage(), storage);
+    EXPECT_EQ(output.device_data(), storage->data());
+    EXPECT_EQ(output.device(), storage->device());
+    EXPECT_EQ(output.data_type, DataType::INT32);
+    EXPECT_EQ(output.shape, (core::runtime::Shape{2, 1, 3}));
+    const Tensor &dims = rt.Get("dims");
+    EXPECT_EQ(dims.device(), Device::kCPU);
+    ASSERT_EQ(dims.element_count(), 3);
+    EXPECT_EQ(std::vector<int64_t>(dims.AsInt64(), dims.AsInt64() + 3),
+              (std::vector<int64_t>{1, 2, 3}));
+    EXPECT_EQ(rt.Get("size").device(), Device::kCPU);
+    EXPECT_EQ(rt.Get("size").AsInt64()[0], 6);
+  }
+}
+
+TEST(RuntimeSession, DevicesDoNotReuseCpuKernelInstances) {
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Add", {"x", "x"}, {"y"});
+  const KernelContext kernel_ctx(DefaultOpset(18));
+  RuntimeContext cpu(kernel_ctx);
+  cpu.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  RuntimeSession session(cpu.GetExecutionPlan(graph));
+  ASSERT_NO_THROW(session.Run(cpu));
+
+  RuntimeContext gpu(kernel_ctx,
+                     core::runtime::RuntimeContextOptions{.device = core::symbolic::Device::kGPU0});
+  gpu.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  EXPECT_THROW(session.Run(gpu), std::invalid_argument);
+  EXPECT_FALSE(gpu.HasValue("y"));
+}
+
+TEST(RuntimeSession, DeviceAgnosticKernelsRejectGpuElementAccess) {
+  using core::symbolic::Device;
+  class SyntheticStorage : public core::runtime::DeviceStorage {
+  public:
+    Device device() const noexcept override { return Device::kGPU8191; }
+    void *data() const noexcept override { return data_; }
+    size_t size_bytes() const noexcept override { return sizeof(data_); }
+
+  private:
+    mutable int64_t data_[2]{};
+  };
+
+  NodeProto cast = MakeNode("Cast", {"x"}, {"y"});
+  AddAttribute(cast, "to", static_cast<int64_t>(DataType::INT32));
+  for (const auto &node :
+       {cast, MakeNode("Expand", {"x", "shape"}, {"y"}), MakeNode("Transpose", {"x"}, {"y"}),
+        MakeNode("Dropout", {"x", "", "training"}, {"y"}),
+        MakeNode("Reshape", {"x", "device_shape"}, {"y"})}) {
+    SCOPED_TRACE(node.op_type().value());
+    ModelProto model;
+    model.add_opset("", 26);
+    GraphProto &graph = *model.add_graph();
+    for (const auto &name : node.input())
+      if (!name.empty())
+        graph.add_input()->set_name(name);
+    graph.add_output()->set_name("y");
+    graph.ref_node().push_back(node);
+    const auto storage = std::make_shared<SyntheticStorage>();
+    RuntimeContext rt(KernelContext(DefaultOpset(26)),
+                      core::runtime::RuntimeContextOptions{.device = storage->device()});
+    rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {2, 2}, storage));
+    rt.Set("device_shape",
+           Tensor::FromDeviceStorage("device_shape", DataType::INT64, {2}, storage));
+    rt.Set("shape", Tensor::FromInt64("shape", {3}, {3, 2, 2}));
+    rt.Set("training", Tensor::FromBool("training", {}, {1}));
+    RuntimeSession session(model);
+    try {
+      session.Run(rt);
+      FAIL() << "expected an error before accessing device elements";
+    } catch (const std::invalid_argument &e) {
+      EXPECT_NE(std::string(e.what()).find("GPU8191"), std::string::npos) << e.what();
+      EXPECT_EQ(std::string(e.what()).find("unsupported op_type"), std::string::npos) << e.what();
+    }
+    EXPECT_FALSE(rt.HasValue("y"));
+  }
+}
+
+// A node whose output is allocated from an allocator other than the session's
+// unique allocator is migrated back to the session allocator by
+// RuntimeSession::Run's default output allocator check.
+TEST(RunNodes, RuntimeSessionMigratesOutputFromForeignAllocator) {
+  core::runtime::SimpleRawBufferAllocator session_alloc(8);
+  core::runtime::SimpleRawBufferAllocator foreign_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &session_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &session_alloc));
+
+  // Custom kernel produces its output from ``foreign_alloc`` rather than the
+  // session's allocator.
+  rt.RegisterCustomKernel(
+      "my.domain", "Foreign", [&foreign_alloc](const NodeProto &node, RuntimeContext &ctx) {
+        const Tensor &in = ctx.Get(node.input(0));
+        std::vector<float> out(static_cast<size_t>(in.element_count()));
+        const float *src = in.AsFloat();
+        for (size_t i = 0; i < out.size(); ++i) {
+          out[i] = src[i] * 3.0f;
+        }
+        ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, &foreign_alloc));
+      });
+
+  std::vector<NodeProto> nodes;
+  nodes.push_back(MakeNode("Foreign", {"x"}, {"y"}, "my.domain"));
+  utils::RepeatedProtoField<NodeProto> node_field(nodes);
+  core::runtime::ExecutionPlan plan(node_field, {});
+  core::runtime::RuntimeSession session(plan);
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("y"));
+  const Tensor &y = rt.Get("y");
+  ASSERT_EQ(y.element_count(), 3);
+  EXPECT_EQ(y.allocation_owner(), &session_alloc);
+  const float *yp = y.AsFloat();
+  EXPECT_FLOAT_EQ(yp[0], 3.0f);
+  EXPECT_FLOAT_EQ(yp[1], 6.0f);
+  EXPECT_FLOAT_EQ(yp[2], 9.0f);
+}
+
+// The same graph runs successfully when the session is built with
+// ``allow_external_output_allocators`` enabled, letting a kernel return an
+// output allocated outside the session's common allocator.
+TEST(RunNodes, RuntimeSessionAllowsOutputFromForeignAllocatorWhenOptionSet) {
+  core::runtime::SimpleRawBufferAllocator session_alloc(8);
+  core::runtime::SimpleRawBufferAllocator foreign_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &session_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &session_alloc));
+
+  rt.RegisterCustomKernel(
+      "my.domain", "Foreign", [&foreign_alloc](const NodeProto &node, RuntimeContext &ctx) {
+        const Tensor &in = ctx.Get(node.input(0));
+        std::vector<float> out(static_cast<size_t>(in.element_count()));
+        const float *src = in.AsFloat();
+        for (size_t i = 0; i < out.size(); ++i) {
+          out[i] = src[i] * 2.0f;
+        }
+        ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, &foreign_alloc));
+      });
+
+  std::vector<NodeProto> nodes;
+  nodes.push_back(MakeNode("Foreign", {"x"}, {"y"}, "my.domain"));
+  utils::RepeatedProtoField<NodeProto> node_field(nodes);
+  core::runtime::ExecutionPlan plan(node_field, {});
+  core::runtime::RuntimeSession session(
+      plan, core::runtime::RuntimeSessionOptions{.allow_external_output_allocators = true});
+  EXPECT_TRUE(session.allow_external_output_allocators());
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("y"));
+  const Tensor &y = rt.Get("y");
+  ASSERT_EQ(y.element_count(), 3);
+  EXPECT_EQ(y.allocation_owner(), &foreign_alloc);
+  const float *yp = y.AsFloat();
+  EXPECT_FLOAT_EQ(yp[0], 2.0f);
+  EXPECT_FLOAT_EQ(yp[1], 4.0f);
+  EXPECT_FLOAT_EQ(yp[2], 6.0f);
+}
+
+// A RuntimeContext built with a dedicated I/O allocator (in addition to its
+// execution allocator) routes the kernel invocation that produces a declared
+// graph output through the I/O allocator, while an intermediate value that
+// is not a declared output keeps allocating from the execution allocator.
+// This exercises step 5 of the buffer-reuse arena plan (see
+// docs/next_steps/2026/2026-08_buffer_reuse_arena.rst): "route declared graph
+// outputs directly to the I/O arena".
+TEST(RunNodes, RuntimeSessionRoutesDeclaredOutputsToIOAllocator) {
+  core::runtime::SimpleRawBufferAllocator execution_alloc(8);
+  core::runtime::SimpleRawBufferAllocator io_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
+                                                         .io_allocator = &io_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+
+  auto scale_by = [](float factor) {
+    return [factor](const NodeProto &node, RuntimeContext &ctx) {
+      const Tensor &in = ctx.Get(node.input(0));
+      std::vector<float> out(static_cast<size_t>(in.element_count()));
+      const float *src = in.AsFloat();
+      for (size_t i = 0; i < out.size(); ++i) {
+        out[i] = src[i] * factor;
+      }
+      ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, ctx.allocator()));
+    };
+  };
+  rt.RegisterCustomKernel("my.domain", "Double", scale_by(2.0f));
+  rt.RegisterCustomKernel("my.domain", "Increment", scale_by(1.0f));
+
+  ModelProto model;
+  model.set_ir_version(10);
+  AddOpsetImport(model, "my.domain", 1);
+  GraphProto *g = model.add_graph();
+  g->set_name("main");
+  // "z" is an intermediate, not a declared graph output.
+  NodeProto *n1 = g->add_node();
+  n1->set_op_type("Double");
+  n1->set_domain("my.domain");
+  n1->add_input("x");
+  n1->add_output("z");
+  // "y" is the graph's only declared output.
+  NodeProto *n2 = g->add_node();
+  n2->set_op_type("Increment");
+  n2->set_domain("my.domain");
+  n2->add_input("z");
+  n2->add_output("y");
+  g->add_output()->set_name("y");
+
+  RuntimeSession session(model);
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("z"));
+  ASSERT_TRUE(rt.Has("y"));
+  const Tensor &z = rt.Get("z");
+  const Tensor &y = rt.Get("y");
+  EXPECT_EQ(z.allocation_owner(), &execution_alloc);
+  EXPECT_EQ(y.allocation_owner(), &io_alloc);
+  const float *yp = y.AsFloat();
+  EXPECT_FLOAT_EQ(yp[0], 2.0f);
+  EXPECT_FLOAT_EQ(yp[1], 4.0f);
+  EXPECT_FLOAT_EQ(yp[2], 6.0f);
+}
+
+// A single node that produces BOTH a declared graph output and an intermediate
+// value routes each output slot to its own arena: the declared output stays in
+// the I/O allocator while the intermediate is kept in (migrated back to) the
+// execution allocator. This exercises the output-slot routing completion of
+// step 5 of the buffer-reuse arena plan: a mixed-output node must not pin its
+// intermediates in the I/O arena. Both output orders are covered — declared
+// first / intermediate second here, and the reverse in the next test.
+TEST(RunNodes, RuntimeSessionRoutesMixedOutputsPerSlotDeclaredFirst) {
+  core::runtime::SimpleRawBufferAllocator execution_alloc(8);
+  core::runtime::SimpleRawBufferAllocator io_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
+                                                         .io_allocator = &io_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+
+  // A single kernel produces two outputs from one node using the active
+  // allocator for both. The runtime resolves each slot's arena afterwards.
+  rt.RegisterCustomKernel("my.domain", "Fork", [](const NodeProto &node, RuntimeContext &ctx) {
+    const Tensor &in = ctx.Get(node.input(0));
+    const float *src = in.AsFloat();
+    std::vector<float> a(static_cast<size_t>(in.element_count()));
+    std::vector<float> b(static_cast<size_t>(in.element_count()));
+    for (size_t i = 0; i < a.size(); ++i) {
+      a[i] = src[i] * 2.0f;
+      b[i] = src[i] + 100.0f;
+    }
+    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, a, ctx.allocator()));
+    ctx.Put(node.output(1), Tensor::FromFloat(node.output(1), in.shape, b, ctx.allocator()));
+  });
+
+  ModelProto model;
+  model.set_ir_version(10);
+  AddOpsetImport(model, "my.domain", 1);
+  GraphProto *g = model.add_graph();
+  g->set_name("main");
+  NodeProto *n = g->add_node();
+  n->set_op_type("Fork");
+  n->set_domain("my.domain");
+  n->add_input("x");
+  n->add_output("y");   // declared graph output
+  n->add_output("aux"); // intermediate, not a declared output
+  g->add_output()->set_name("y");
+
+  RuntimeSession session(model);
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("y"));
+  ASSERT_TRUE(rt.Has("aux"));
+  EXPECT_EQ(rt.Get("y").allocation_owner(), &io_alloc);
+  EXPECT_EQ(rt.Get("aux").allocation_owner(), &execution_alloc);
+  const float *yp = rt.Get("y").AsFloat();
+  EXPECT_FLOAT_EQ(yp[0], 2.0f);
+  EXPECT_FLOAT_EQ(yp[1], 4.0f);
+  EXPECT_FLOAT_EQ(yp[2], 6.0f);
+  const float *ap = rt.Get("aux").AsFloat();
+  EXPECT_FLOAT_EQ(ap[0], 101.0f);
+  EXPECT_FLOAT_EQ(ap[1], 102.0f);
+  EXPECT_FLOAT_EQ(ap[2], 103.0f);
+}
+
+// Same as above but with the reverse slot order (intermediate first, declared
+// output second), confirming the routing is per-slot and independent of order.
+TEST(RunNodes, RuntimeSessionRoutesMixedOutputsPerSlotIntermediateFirst) {
+  core::runtime::SimpleRawBufferAllocator execution_alloc(8);
+  core::runtime::SimpleRawBufferAllocator io_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
+                                                         .io_allocator = &io_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+
+  rt.RegisterCustomKernel("my.domain", "Fork", [](const NodeProto &node, RuntimeContext &ctx) {
+    const Tensor &in = ctx.Get(node.input(0));
+    const float *src = in.AsFloat();
+    std::vector<float> a(static_cast<size_t>(in.element_count()));
+    std::vector<float> b(static_cast<size_t>(in.element_count()));
+    for (size_t i = 0; i < a.size(); ++i) {
+      a[i] = src[i] + 100.0f;
+      b[i] = src[i] * 2.0f;
+    }
+    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, a, ctx.allocator()));
+    ctx.Put(node.output(1), Tensor::FromFloat(node.output(1), in.shape, b, ctx.allocator()));
+  });
+
+  ModelProto model;
+  model.set_ir_version(10);
+  AddOpsetImport(model, "my.domain", 1);
+  GraphProto *g = model.add_graph();
+  g->set_name("main");
+  NodeProto *n = g->add_node();
+  n->set_op_type("Fork");
+  n->set_domain("my.domain");
+  n->add_input("x");
+  n->add_output("aux"); // intermediate, not a declared output
+  n->add_output("y");   // declared graph output
+  g->add_output()->set_name("y");
+
+  RuntimeSession session(model);
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("y"));
+  ASSERT_TRUE(rt.Has("aux"));
+  EXPECT_EQ(rt.Get("y").allocation_owner(), &io_alloc);
+  EXPECT_EQ(rt.Get("aux").allocation_owner(), &execution_alloc);
+  const float *yp = rt.Get("y").AsFloat();
+  EXPECT_FLOAT_EQ(yp[0], 2.0f);
+  EXPECT_FLOAT_EQ(yp[1], 4.0f);
+  EXPECT_FLOAT_EQ(yp[2], 6.0f);
+  const float *ap = rt.Get("aux").AsFloat();
+  EXPECT_FLOAT_EQ(ap[0], 101.0f);
+  EXPECT_FLOAT_EQ(ap[1], 102.0f);
+  EXPECT_FLOAT_EQ(ap[2], 103.0f);
+}
+
+// Without a caller-provided I/O allocator, the context creates a growable
+// output arena and returns a retained view that survives the session.
+TEST(RunNodes, RuntimeSessionCreatesOutputArenaWhenNoneIsProvided) {
+  core::runtime::SimpleRawBufferAllocator execution_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &execution_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+
+  rt.RegisterCustomKernel("my.domain", "Increment", [](const NodeProto &node, RuntimeContext &ctx) {
+    const Tensor &in = ctx.Get(node.input(0));
+    std::vector<float> out(static_cast<size_t>(in.element_count()));
+    const float *src = in.AsFloat();
+    for (size_t i = 0; i < out.size(); ++i) {
+      out[i] = src[i] + 1.0f;
+    }
+    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, ctx.allocator()));
+  });
+
+  ModelProto model;
+  model.set_ir_version(10);
+  AddOpsetImport(model, "my.domain", 1);
+  GraphProto *g = model.add_graph();
+  g->set_name("main");
+  NodeProto *n = g->add_node();
+  n->set_op_type("Increment");
+  n->set_domain("my.domain");
+  n->add_input("x");
+  n->add_output("y");
+  g->add_output()->set_name("y");
+
+  RuntimeSession session(model);
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("y"));
+  EXPECT_TRUE(rt.Get("y").is_borrowed());
+  EXPECT_TRUE(rt.Get("y").borrowed_owner());
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 2.0f);
+}
+
+// A slot-aware kernel allocates each of its outputs directly in that slot's
+// final arena via the RuntimeContext::MakeOutputTensor(slot, ...) API. For a
+// mixed-output node the declared graph output lands in the I/O arena and the
+// intermediate lands in the execution arena with no promotion copy, so
+// VerifyOutputAllocators never migrates either output. This exercises the
+// slot-aware output allocation API that completes the zero-copy path deferred
+// by the output-slot routing step (see
+// docs/next_steps/2026/2026-08_buffer_reuse_arena.rst, "Target output-slot
+// contract"). The I/O arena's peak proves the intermediate never touched it:
+// the migration path would have allocated the intermediate in the I/O arena
+// first, doubling the peak.
+TEST(RunNodes, RuntimeSessionSlotAwareKernelAllocatesEachOutputInFinalArena) {
+  core::runtime::SimpleRawBufferAllocator execution_alloc(8);
+  core::runtime::SimpleRawBufferAllocator io_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
+                                                         .io_allocator = &io_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+
+  // The kernel asks the runtime for storage per output slot instead of using
+  // the node-scoped active allocator, so the runtime resolves each slot's arena
+  // up front and the kernel writes directly into the final buffer.
+  rt.RegisterCustomKernel("my.domain", "Fork", [](const NodeProto &node, RuntimeContext &ctx) {
+    const Tensor &in = ctx.Get(node.input(0));
+    const float *src = in.AsFloat();
+    const size_t n = static_cast<size_t>(in.element_count());
+    Tensor y = ctx.MakeOutputTensor(0, static_cast<int32_t>(core::runtime::DataType::FLOAT),
+                                    in.shape, n * sizeof(float));
+    Tensor aux = ctx.MakeOutputTensor(1, static_cast<int32_t>(core::runtime::DataType::FLOAT),
+                                      in.shape, n * sizeof(float));
+    float *yp = reinterpret_cast<float *>(y.mutable_bytes());
+    float *ap = reinterpret_cast<float *>(aux.mutable_bytes());
+    for (size_t i = 0; i < n; ++i) {
+      yp[i] = src[i] * 2.0f;
+      ap[i] = src[i] + 100.0f;
+    }
+    y.name = node.output(0);
+    aux.name = node.output(1);
+    ctx.Put(node.output(0), std::move(y));
+    ctx.Put(node.output(1), std::move(aux));
+  });
+
+  ModelProto model;
+  model.set_ir_version(10);
+  AddOpsetImport(model, "my.domain", 1);
+  GraphProto *g = model.add_graph();
+  g->set_name("main");
+  NodeProto *n = g->add_node();
+  n->set_op_type("Fork");
+  n->set_domain("my.domain");
+  n->add_input("x");
+  n->add_output("y");   // declared graph output -> I/O arena
+  n->add_output("aux"); // intermediate -> execution arena
+  g->add_output()->set_name("y");
+
+  RuntimeSession session(model);
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("y"));
+  ASSERT_TRUE(rt.Has("aux"));
+  EXPECT_EQ(rt.Get("y").allocation_owner(), &io_alloc);
+  EXPECT_EQ(rt.Get("aux").allocation_owner(), &execution_alloc);
+  // The intermediate was never allocated in the I/O arena, so the I/O arena's
+  // peak reflects only the single declared output (3 floats). A migration would
+  // have transiently held both outputs in the I/O arena.
+  EXPECT_EQ(io_alloc.PeakAllocatedSize(), sizeof(float) * 3);
+  const float *yp = rt.Get("y").AsFloat();
+  EXPECT_FLOAT_EQ(yp[0], 2.0f);
+  EXPECT_FLOAT_EQ(yp[1], 4.0f);
+  EXPECT_FLOAT_EQ(yp[2], 6.0f);
+  const float *ap = rt.Get("aux").AsFloat();
+  EXPECT_FLOAT_EQ(ap[0], 101.0f);
+  EXPECT_FLOAT_EQ(ap[1], 102.0f);
+  EXPECT_FLOAT_EQ(ap[2], 103.0f);
+}
+
+// A slot-aware kernel that also needs a scratch/workspace buffer must keep the
+// workspace out of the I/O arena. During a declared-output node the runtime
+// routes the node's active allocator to the I/O arena, so a workspace taken
+// from the active allocator would be pinned in the I/O arena for the node's
+// duration. RuntimeContext::MakeTemporaryTensor always allocates from the
+// execution arena regardless of that routing, so the declared output lands in
+// the I/O arena while the workspace stays in the execution arena. This is the
+// "plus a kernel workspace" coverage required by the buffer-reuse arena plan
+// (see docs/next_steps/2026/2026-08_buffer_reuse_arena.rst, "Target output-slot
+// contract").
+TEST(RunNodes, RuntimeSessionSlotAwareKernelWorkspaceStaysInExecutionArena) {
+  core::runtime::SimpleRawBufferAllocator execution_alloc(8);
+  core::runtime::SimpleRawBufferAllocator io_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
+                                                         .io_allocator = &io_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+
+  const core::runtime::RawBufferAllocator *workspace_owner = nullptr;
+  const core::runtime::RawBufferAllocator *active_during_kernel = nullptr;
+  rt.RegisterCustomKernel("my.domain", "Scale", [&](const NodeProto &node, RuntimeContext &ctx) {
+    const Tensor &in = ctx.Get(node.input(0));
+    const float *src = in.AsFloat();
+    const size_t n = static_cast<size_t>(in.element_count());
+    active_during_kernel = ctx.allocator();
+
+    // A scratch buffer that never leaves the kernel: it must come from the
+    // execution arena even though this node produces a declared output and
+    // is therefore routed to the I/O allocator.
+    Tensor scratch = ctx.MakeTemporaryTensor(static_cast<int32_t>(core::runtime::DataType::FLOAT),
+                                             in.shape, n * sizeof(float));
+    workspace_owner = scratch.allocation_owner();
+    float *sp = reinterpret_cast<float *>(scratch.mutable_bytes());
+    for (size_t i = 0; i < n; ++i) {
+      sp[i] = src[i] + 1.0f;
+    }
+
+    // The declared graph output is materialised directly in the I/O arena.
+    Tensor y = ctx.MakeOutputTensor(0, static_cast<int32_t>(core::runtime::DataType::FLOAT),
+                                    in.shape, n * sizeof(float));
+    float *yp = reinterpret_cast<float *>(y.mutable_bytes());
+    for (size_t i = 0; i < n; ++i) {
+      yp[i] = sp[i] * 2.0f;
+    }
+    y.name = node.output(0);
+    ctx.Put(node.output(0), std::move(y));
+  });
+
+  ModelProto model;
+  model.set_ir_version(10);
+  AddOpsetImport(model, "my.domain", 1);
+  GraphProto *g = model.add_graph();
+  g->set_name("main");
+  NodeProto *n = g->add_node();
+  n->set_op_type("Scale");
+  n->set_domain("my.domain");
+  n->add_input("x");
+  n->add_output("y"); // declared graph output -> I/O arena
+  g->add_output()->set_name("y");
+
+  RuntimeSession session(model);
+  session.Run(rt);
+
+  // The node was routed to the I/O allocator (it produces a declared output),
+  // yet the workspace still came from the execution arena.
+  EXPECT_EQ(active_during_kernel, &io_alloc);
+  EXPECT_EQ(workspace_owner, &execution_alloc);
+
+  ASSERT_TRUE(rt.Has("y"));
+  EXPECT_EQ(rt.Get("y").allocation_owner(), &io_alloc);
+  // The I/O arena only ever held the single declared output (3 floats); the
+  // workspace never touched it.
+  EXPECT_EQ(io_alloc.PeakAllocatedSize(), sizeof(float) * 3);
+  const float *yp = rt.Get("y").AsFloat();
+  EXPECT_FLOAT_EQ(yp[0], 4.0f);
+  EXPECT_FLOAT_EQ(yp[1], 6.0f);
+  EXPECT_FLOAT_EQ(yp[2], 8.0f);
+}
+
+// Built-in kernels use the same slot-aware contract as custom kernels. TopK
+// exercises both halves: Values and Indices are distinct output slots, while
+// its sorting index buffer is temporary workspace. Declaring only Values as a
+// graph output must therefore leave the I/O arena holding exactly that tensor;
+// Indices and the workspace stay in the execution arena without migration.
+TEST(RunNodes, RuntimeSessionBuiltInTopKUsesSlotAwareOutputsAndExecutionWorkspace) {
+  core::runtime::SimpleRawBufferAllocator execution_alloc(8);
+  core::runtime::SimpleRawBufferAllocator io_alloc(8);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
+                                                         .io_allocator = &io_alloc});
+  rt.Set("x", Tensor::FromFloat("x", {4}, {4.0f, 1.0f, 3.0f, 2.0f}, &execution_alloc));
+  rt.Set("k", Tensor::FromInt64("k", {1}, {2}, &execution_alloc));
+
+  ModelProto model;
+  model.set_ir_version(10);
+  model.add_opset_import()->set_version(18);
+  GraphProto *g = model.add_graph();
+  g->set_name("main");
+  NodeProto *n = g->add_node();
+  n->set_op_type("TopK");
+  n->add_input("x");
+  n->add_input("k");
+  n->add_output("values");  // declared graph output -> I/O arena
+  n->add_output("indices"); // intermediate -> execution arena
+  g->add_output()->set_name("values");
+
+  RuntimeSession session(model);
+  session.Run(rt);
+
+  ASSERT_TRUE(rt.Has("values"));
+  ASSERT_TRUE(rt.Has("indices"));
+  EXPECT_EQ(rt.Get("values").allocation_owner(), &io_alloc);
+  EXPECT_EQ(rt.Get("indices").allocation_owner(), &execution_alloc);
+  EXPECT_EQ(io_alloc.PeakAllocatedSize(), 2 * sizeof(float));
+
+  const float *values = rt.Get("values").AsFloat();
+  EXPECT_FLOAT_EQ(values[0], 4.0f);
+  EXPECT_FLOAT_EQ(values[1], 3.0f);
+  const int64_t *indices = rt.Get("indices").AsInt64();
+  EXPECT_EQ(indices[0], 0);
+  EXPECT_EQ(indices[1], 2);
+}
+
+// A ``Constant`` whose value tensor stores ``raw_data`` yields a borrowed
+// runtime tensor viewing into the model proto's ``raw_data``. When that
+// borrowed tensor is a graph output, ``RuntimeSession`` (built from the model
+// so it knows the declared outputs) must detach it into an owned buffer before
+// ``Run`` returns, so the output survives the model being released.
+TEST(RunNodes, RuntimeSessionMaterializesBorrowedConstantOutput) {
+  ModelProto model;
+  model.set_ir_version(10);
+  OperatorSetIdProto *os = model.add_opset_import();
+  os->set_domain("");
+  os->set_version(18);
+  GraphProto *graph = model.add_graph();
+  graph->set_name("main");
+  graph->add_output()->set_name("Y");
+
+  NodeProto *node = graph->add_node();
+  node->set_op_type("Constant");
+  node->add_output("Y");
+  AttributeProto *attr = node->add_attribute();
+  attr->set_name("value");
+  attr->set_type(AttributeProto::AttributeType::TENSOR);
+  TensorProto *t = attr->add_t();
+  t->set_data_type(TensorProto::DataType::FLOAT);
+  t->add_dims(3);
+  // Store the value in ``raw_data`` (not the typed ``float_data`` field) so the
+  // Constant kernel borrows into the proto instead of owning the bytes.
+  const float values[3] = {1.0f, 2.0f, 3.0f};
+  std::vector<uint8_t> raw(sizeof(values));
+  std::memcpy(raw.data(), values, sizeof(values));
+  t->set_raw_data(utils::ByteSpan(raw));
+
+  // Driving the model's own plan directly (no declared outputs) may migrate
+  // the output into the context-owned execution arena.
+  {
+    RuntimeContext rt(KernelContext(DefaultOpset(18)));
+    const ExecutionPlan &plan = rt.GetExecutionPlan(model.ref_graph());
+    RuntimeSession session(plan);
+    session.Run(rt);
+    ASSERT_TRUE(rt.Has("Y"));
+    EXPECT_FLOAT_EQ(rt.Get("Y").AsFloat()[0], 1.0f);
+  }
+
+  // Building the session from the ModelProto records the graph outputs, so Run
+  // retains the output independently of the model and context lifetimes.
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  RuntimeSession session(model);
+  session.Run(rt);
+  ASSERT_TRUE(rt.Has("Y"));
+  const Tensor &y = rt.Get("Y");
+  EXPECT_TRUE(y.is_borrowed());
+  EXPECT_TRUE(y.borrowed_owner());
+  ASSERT_EQ(y.element_count(), 3);
+  const float *got = y.AsFloat();
+  EXPECT_FLOAT_EQ(got[0], 1.0f);
+  EXPECT_FLOAT_EQ(got[1], 2.0f);
+  EXPECT_FLOAT_EQ(got[2], 3.0f);
+}
+
+} // namespace Test

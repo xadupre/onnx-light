@@ -5,8 +5,8 @@
 
 These exercise the incremental builder API directly (naming, node creation,
 opset resolution, incremental shape inference, initializers, nested builders and
-finalisation). They mirror the C++ counterpart in
-``unittests/cc/onnx_core/builder/test_graph_builder.cc``.
+finalisation). They mirror the C++ tests in
+``unittests/cc/onnx_core/builder/test_graph_builder*.cc``.
 """
 
 from __future__ import annotations

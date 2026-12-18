@@ -1,4 +1,5 @@
 #include "onnx.h"
+#include "onnx_lib/common/assertions.h"
 #include "onnx_manipulations/parser.h"
 #include "onnx_manipulations/printer.h"
 #include <bit>
@@ -945,6 +946,92 @@ TEST(onnx_defs, Parser_TensorProto_RejectsSubByteLiteralsOutOfRange) {
     TensorProto tp;
     ExpectParseFailure(tp, input);
   }
+}
+
+TEST(onnx_defs, Printer_ComplexAndSubByteTensorRoundTrips) {
+  using namespace std::string_view_literals;
+  const struct {
+    std::string_view type;
+    std::string_view literals;
+    std::string_view raw;
+  } cases[] = {
+      {"complex64[2]", "{1.5,-2.25,-0.5,3.125}",
+       "\x00\x00\xc0\x3f\x00\x00\x10\xc0\x00\x00\x00\xbf\x00\x00\x48\x40"sv},
+      {"complex128[2]", "{1.5,-2.25,-0.5,3.125}",
+       "\x00\x00\x00\x00\x00\x00\xf8\x3f\x00\x00\x00\x00\x00\x00\x02\xc0"
+       "\x00\x00\x00\x00\x00\x00\xe0\xbf\x00\x00\x00\x00\x00\x00\x09\x40"sv},
+      {"int2[5]", "{-2,-1,0,1,-1}", "\x4e\x03"sv},
+      {"uint2[5]", "{3,0,1,2,3}", "\x93\x03"sv},
+      {"int4[3]", "{-8,7,-1}", "\x78\x0f"sv},
+      {"uint4[3]", "{15,1,14}", "\x1f\x0e"sv},
+      {"float4e2m1[3]", "{0,15,8}", "\xf0\x08"sv},
+      {"float6e2m3[5]", "{1,35,62,20,47}", "\xc1\xe8\x53\x2f"sv},
+      {"float6e3m2[5]", "{63,2,45,17,56}", "\xbf\xd0\x46\x38"sv},
+      {"int4", "{-2}", "\x0e"sv},
+      {"uint2[2,0]", "{}", ""sv},
+  };
+  for (const auto &[type, literals, raw] : cases) {
+    SCOPED_TRACE(type);
+    GraphProto graph;
+    ParseIt(graph,
+            MakeString("g () => (Y) <", type, " X = ", literals, "> { C = Constant <value = ", type,
+                       " ", literals, "> () Y = Add(X, C) }"));
+    ASSERT_EQ(graph.initializer_size(), 1);
+    ASSERT_EQ(graph.node_size(), 2);
+    ASSERT_EQ(graph.node(0).attribute_size(), 1);
+    ASSERT_TRUE(graph.node(0).attribute(0).has_t());
+    const auto expected = graph.SerializeAsString();
+    for (const bool use_raw : {false, true}) {
+      SCOPED_TRACE(use_raw);
+      if (use_raw) {
+        for (auto *tensor : {graph.mutable_initializer(0),
+                             graph.mutable_node(0)->mutable_attribute(0)->mutable_t()}) {
+          tensor->clear_float_data();
+          tensor->clear_double_data();
+          tensor->clear_int32_data();
+          tensor->set_raw_data(raw.data(), raw.size());
+        }
+      }
+      std::ostringstream text;
+      text << graph;
+      const auto printed = text.str();
+      const auto initializer = printed.find(literals);
+      ASSERT_NE(initializer, std::string::npos) << printed;
+      EXPECT_NE(printed.find(literals, initializer + literals.size()), std::string::npos)
+          << printed;
+      GraphProto parsed;
+      ParseIt(parsed, printed);
+      EXPECT_EQ(parsed.SerializeAsString(), expected) << printed;
+    }
+  }
+}
+
+TEST(onnx_defs, Printer_RejectsIncorrectPackedPayloadLengths) {
+  TensorProto tensor;
+  ParseIt(tensor, "int4[3] {-2,0}");
+  std::ostringstream text;
+  EXPECT_THROW(text << tensor, assert_error);
+
+  tensor.clear_int32_data();
+  tensor.set_raw_data("\x0e", 1);
+  EXPECT_THROW(text << tensor, assert_error);
+  tensor.set_raw_data("\x0e\x01\x00", 3);
+  EXPECT_THROW(text << tensor, assert_error);
+
+  ParseIt(tensor, "float6e2m3[2] {35,63}");
+  tensor.clear_int32_data();
+  tensor.set_raw_data("\xe3", 1);
+  EXPECT_THROW(text << tensor, assert_error);
+}
+
+TEST(onnx_defs, Printer_ExternalPackedTensorRoundTrips) {
+  TensorProto tensor;
+  ParseIt(tensor, R"(int4[3] X ["location": "weights.bin", "length": "2"])");
+  std::ostringstream text;
+  text << tensor;
+  TensorProto parsed;
+  ParseIt(parsed, text.str());
+  EXPECT_EQ(parsed.SerializeAsString(), tensor.SerializeAsString());
 }
 
 TEST(onnx_defs, Parser_TensorProto_Float) {

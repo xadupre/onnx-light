@@ -153,6 +153,8 @@ public:
   }
 
 private:
+  void printSubByteData(const TensorProto &tensor, int bits, bool is_signed = false);
+
   void printId(std::string_view str) {
     if (IsValidIdentifier(str))
       output_ << str;
@@ -325,6 +327,50 @@ void ProtoPrinter::print(const TypeProto &type) {
     print(type.opaque_type());
 }
 
+void ProtoPrinter::printSubByteData(const TensorProto &tensor, int bits, bool is_signed) {
+  const auto count = static_cast<uint64_t>(safe_dim_product(tensor.dims(), [&](const char *msg) {
+    ONNX_ASSERTM(false, msg, " for tensor: ", tensor.name())
+  }));
+  const bool raw = tensor.has_raw_data();
+  const auto &bytes = tensor.ref_raw_data();
+  const auto &entries = tensor.int32_data();
+  // FLOAT6 typed data stores one code per entry; all other layouts pack bits into bytes.
+  if (!raw && bits == 6) {
+    ONNX_ASSERTM(entries.size() == count, "Data size mismatch for FLOAT6 tensor: ", tensor.name());
+    printSet(" {", ",", "}", entries);
+    return;
+  }
+  // Groups of eight elements take exactly 'bits' bytes, without multiplying count by bits.
+  const uint64_t expected_bytes = count / 8 * bits + (count % 8 * bits + 7) / 8;
+  const auto size = raw ? bytes.size() : entries.size();
+  ONNX_ASSERTM(size == expected_bytes, "Data size mismatch for packed tensor: ", tensor.name(),
+               " (expected ", expected_bytes, " bytes, got ", size, ")");
+
+  output_ << " {";
+  size_t offset = 0;
+  unsigned buffer = 0;
+  int available = 0;
+  const int mask = (1 << bits) - 1;
+  for (uint64_t i = 0; i < count; ++i) {
+    if (available < bits) {
+      const auto byte = raw ? bytes[offset] : static_cast<uint8_t>(entries[offset]);
+      ++offset;
+      buffer |= static_cast<unsigned>(byte) << available;
+      available += 8;
+    }
+    int value = static_cast<int>(buffer & mask);
+    buffer >>= bits;
+    available -= bits;
+    if (is_signed && value >= (1 << (bits - 1))) {
+      value -= 1 << bits;
+    }
+    if (i != 0)
+      output_ << ",";
+    print(value);
+  }
+  output_ << "}";
+}
+
 void ProtoPrinter::print(const TensorProto &tensor, bool is_initializer) {
   output_ << PrimitiveTypeNameMap::ToString(tensor.data_type());
   if (tensor.dims_size() > 0)
@@ -337,10 +383,28 @@ void ProtoPrinter::print(const TensorProto &tensor, bool is_initializer) {
   if (is_initializer) {
     output_ << " = ";
   }
-  // TODO(ONNX): does not yet handle all types
   if (tensor.has_data_location() && tensor.data_location() == TensorProto::DataLocation::EXTERNAL) {
     print(tensor.external_data());
-  } else if (tensor.has_raw_data()) {
+    return;
+  }
+  switch (static_cast<TensorProto::DataType>(tensor.data_type())) {
+  case TensorProto::DataType::INT2:
+  case TensorProto::DataType::UINT2:
+    printSubByteData(tensor, 2, tensor.data_type() == TensorProto::INT2);
+    return;
+  case TensorProto::DataType::INT4:
+  case TensorProto::DataType::UINT4:
+  case TensorProto::DataType::FLOAT4E2M1:
+    printSubByteData(tensor, 4, tensor.data_type() == TensorProto::INT4);
+    return;
+  case TensorProto::DataType::FLOAT6E2M3:
+  case TensorProto::DataType::FLOAT6E3M2:
+    printSubByteData(tensor, 6);
+    return;
+  default:
+    break;
+  }
+  if (tensor.has_raw_data()) {
     switch (static_cast<TensorProto::DataType>(tensor.data_type())) {
     case TensorProto::DataType::INT8:
       printSet(" {", ",", "}", ParseRawIntData<int8_t, int32_t>(tensor));
@@ -380,6 +444,12 @@ void ProtoPrinter::print(const TensorProto &tensor, bool is_initializer) {
     case TensorProto::DataType::DOUBLE:
       printSet(" {", ",", "}", ParseRawData<double>(tensor, true));
       break;
+    case TensorProto::DataType::COMPLEX64:
+      printSet(" {", ",", "}", ParseRawData<float, 2>(tensor, true));
+      break;
+    case TensorProto::DataType::COMPLEX128:
+      printSet(" {", ",", "}", ParseRawData<double, 2>(tensor, true));
+      break;
     default:
       output_ << "...";
       break;
@@ -409,9 +479,11 @@ void ProtoPrinter::print(const TensorProto &tensor, bool is_initializer) {
       printSet(" {", ",", "}", tensor.uint64_data());
       break;
     case TensorProto::DataType::FLOAT:
+    case TensorProto::DataType::COMPLEX64:
       printSet(" {", ",", "}", tensor.float_data());
       break;
     case TensorProto::DataType::DOUBLE:
+    case TensorProto::DataType::COMPLEX128:
       printSet(" {", ",", "}", tensor.double_data());
       break;
     case TensorProto::DataType::STRING: {

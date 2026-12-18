@@ -4,6 +4,7 @@
 
 #include "onnx_extensions/kernels/tuning/portable_gemm_tuning.h"
 
+#include "onnx_core/runtime/tuning/kernel_tuning.h"
 #include "onnx_extensions/kernels/tuning/portable_parallel_tuning.h"
 
 #include <optional>

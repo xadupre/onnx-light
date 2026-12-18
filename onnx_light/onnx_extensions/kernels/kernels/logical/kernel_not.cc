@@ -7,6 +7,7 @@
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/kernels/parallel_for.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include "onnx_core/runtime/tuning/kernel_tuning.h"
 #include <array>
 #include <cstdint>
 #include <string>

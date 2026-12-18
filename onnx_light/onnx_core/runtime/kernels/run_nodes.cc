@@ -24,6 +24,7 @@
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_light_helpers.h"
+#include "onnx_light_logger.h"
 #include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {

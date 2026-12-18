@@ -8,16 +8,29 @@ from pathlib import Path
 class TestReleaseWheelWorkflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        root = Path(__file__).resolve().parents[2]
-        workflow = (root / ".github/workflows/build_release_wheel.yml").read_text(
-            encoding="utf-8"
-        )
-        cls.linux_job = workflow.split("\n  build_wheels_linux:", 1)[1].split(
-            "\n  build_wheels_windows:", 1
-        )[0]
+        cls.linux_job = cls._read_linux_job("build_release_wheel.yml")
         cls.cleanup = (
             cls.linux_job.split("CIBW_BEFORE_BUILD_LINUX:", 1)[1].splitlines()[0].strip()
         )
+
+    @staticmethod
+    def _read_linux_job(filename):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows" / filename).read_text(encoding="utf-8")
+        return workflow.split("\n  build_wheels_linux:", 1)[1].split(
+            "\n  build_wheels_windows:", 1
+        )[0]
+
+    def test_linux_wheel_builds_share_compiler_cache_across_python_versions(self):
+        for filename in ("build_release_wheel.yml", "build_weekly_wheels.yml"):
+            with self.subTest(workflow=filename):
+                job = self._read_linux_job(filename)
+                self.assertIn(
+                    "CIBW_BEFORE_ALL_LINUX: command -v ccache || dnf -y install ccache", job
+                )
+                self.assertIn("CMAKE_CXX_COMPILER_LAUNCHER=ccache", job)
+                self.assertIn(f"CIBW_BEFORE_BUILD_LINUX: {self.cleanup}", job)
+                self.assertIn("CMAKE_ARGS=-DONNX_HARDENING=ON", job)
 
     def test_linux_cleanup_targets_only_native_build_directory(self):
         self.assertEqual(self.cleanup, 'rm -rf "{project}/build"')

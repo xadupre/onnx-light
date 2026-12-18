@@ -61,6 +61,7 @@ remain in ``onnx_light`` and are unchanged.
     onnx_io_policy
     deferred_weight_policy
     stream_class
+    binary_stream
     stream
     simple_string
     simple_span

@@ -3,6 +3,11 @@
 stream.h
 ========
 
+Include ``stream.h`` explicitly to use path-based file streams, memory-mapped
+streams, or the standard-stream adapters. It also exposes the interfaces and
+basic streams from :doc:`binary_stream`. Including ``onnx.h`` alone no longer
+pulls in these additional stream types.
+
 External-data opening follows the ONNX descriptor-based approach: Linux
 ``openat2`` with ``RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`` when available,
 ``O_RESOLVE_BENEATH`` on supporting platforms, and pre-/post-open containment

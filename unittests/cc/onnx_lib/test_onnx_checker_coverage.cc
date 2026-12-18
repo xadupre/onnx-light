@@ -1365,6 +1365,33 @@ TEST(CHECKER_COVERAGE, OptionalTensorOK) {
   EXPECT_NO_THROW(checker::check_optional(o, MakeCtx()));
 }
 
+TEST(CHECKER_COVERAGE, OptionalMapOfTensors) {
+  const auto ctx = MakeCtx();
+  OptionalProto o;
+  o.set_elem_type(OptionalProto::MAP);
+  EXPECT_NO_THROW(checker::check_optional(o, ctx));
+
+  auto &map = *o.mutable_map_value();
+  map.set_key_type(TensorProto::INT64);
+  map.add_keys(1);
+  map.ref_values().set_elem_type(SequenceProto::TENSOR);
+  *map.ref_values().add_tensor_values() = MakeFloatScalar("v", 1.0f);
+  ASSERT_NO_THROW(checker::check_optional(o, ctx));
+
+  auto mixed_keys = o;
+  auto &mixed_map = *mixed_keys.mutable_map_value();
+  *mixed_map.add_string_keys() = utils::String("k");
+  *mixed_map.ref_values().add_tensor_values() = MakeFloatScalar("w", 2.0f);
+  EXPECT_THROW(checker::check_optional(mixed_keys, ctx), ValidationError);
+
+  auto invalid_key_type = o;
+  invalid_key_type.mutable_map_value()->set_key_type(TensorProto::FLOAT);
+  EXPECT_THROW(checker::check_optional(invalid_key_type, ctx), ValidationError);
+
+  map.ref_values().mutable_tensor_values(0)->set_data_type(TensorProto::UNDEFINED);
+  EXPECT_THROW(checker::check_optional(o, ctx), ValidationError);
+}
+
 TEST(CHECKER_COVERAGE, OptionalInvalidElemTypeRejected) {
   OptionalProto o;
   o.set_elem_type(static_cast<OptionalProto::DataType>(999));

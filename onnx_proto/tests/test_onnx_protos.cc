@@ -3,6 +3,7 @@
 #include "onnx_alias.h"
 #include "onnx_helper.h"
 #include "onnx_light_helpers.h"
+#include "stream.h"
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>

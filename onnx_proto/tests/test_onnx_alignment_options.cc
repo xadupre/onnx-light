@@ -1,4 +1,5 @@
 #include "onnx_helper.h"
+#include "stream.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

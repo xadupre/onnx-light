@@ -13,6 +13,7 @@
 #include "onnx_lib/common/platform_helpers.h"
 #include "onnx_lib/onnx-data.pb.h"
 #include "onnx_verify.h"
+#include "stream.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>

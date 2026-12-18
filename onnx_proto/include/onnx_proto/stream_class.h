@@ -1,9 +1,9 @@
 #pragma once
 
+#include "binary_stream.h"
 #include "serialize_options.h"
 #include "simple_span.h"
 #include "simple_string.h"
-#include "stream.h"
 #include "visibility.h"
 #include <functional>
 #include <map>

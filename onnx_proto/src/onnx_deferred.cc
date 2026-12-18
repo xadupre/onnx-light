@@ -2,6 +2,7 @@
 #include "onnx.h"
 #include "onnx_helper.h"
 #include "onnx_proto/deferred_weight_policy.h"
+#include "stream.h"
 #include <charconv>
 #include <filesystem>
 #include <limits>

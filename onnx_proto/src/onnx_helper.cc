@@ -5,6 +5,7 @@
 #include "onnx_helper.h"
 #include "external_data_internal.h"
 #include "onnx_io_policy.h"
+#include "stream.h"
 #include <array>
 #include <cerrno>
 #include <charconv>

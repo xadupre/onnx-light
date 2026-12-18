@@ -1,5 +1,6 @@
 #include "external_data_internal.h"
 #include "onnx_helper.h"
+#include "stream.h"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>

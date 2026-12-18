@@ -35,6 +35,9 @@ The equivalent native API uses a file-backed stream and ``ParseOptions``:
 
 .. code-block:: cpp
 
+    #include "onnx_proto/onnx.h"
+    #include "onnx_proto/stream.h"
+
     onnx_light::ModelProto model;
     onnx_light::ParseOptions options;
     options.defer_weights = true;

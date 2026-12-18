@@ -12,7 +12,6 @@
 
 #include "fields.h"
 #include "onnx_light_helpers.h"
-#include "stream.h"
 #include "stream_class.h"
 
 namespace ONNX_LIGHT_NAMESPACE {

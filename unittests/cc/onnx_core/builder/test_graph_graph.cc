@@ -12,6 +12,7 @@
 #include "onnx_op/operator_sets.h"
 #include "onnx_proto/deferred_weight_policy.h"
 #include "onnx_proto/onnx_verify.h"
+#include "onnx_proto/stream.h"
 
 #include <algorithm>
 #include <chrono>

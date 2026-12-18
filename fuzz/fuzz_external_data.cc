@@ -6,6 +6,7 @@
 #include "onnx_lib/checker.h"
 #include "onnx_proto/onnx.h"
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/stream.h"
 
 #include <algorithm>
 #include <array>

@@ -6,6 +6,7 @@
 #include "google_protobuf_compat.h"
 #include "onnx.h"
 #include "onnx_helper.h"
+#include "stream.h"
 #include "windows_junction.h"
 #include <cerrno>
 #include <filesystem>

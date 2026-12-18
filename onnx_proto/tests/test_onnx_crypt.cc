@@ -1,6 +1,7 @@
 #include "onnx.h"
 #include "onnx_crypt.h"
 #include "onnx_helper.h"
+#include "stream.h"
 #include <chrono>
 #include <cstring>
 #include <filesystem>

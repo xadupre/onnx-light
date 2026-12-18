@@ -9,7 +9,9 @@
 #include <unordered_map>
 #include <variant>
 
-namespace onnx_light::core::expressions {
+#include "onnx_light_helpers.h"
+
+namespace ONNX_LIGHT_NAMESPACE::core::expressions {
 
 /**
  * @brief A dimension value: either a concrete integer or a symbolic string.
@@ -27,4 +29,4 @@ using DimType = std::variant<int64_t, std::string>;
 /// Memoization cache mapping a symbolic expression string to its simplified form.
 using SimplifiedExpressionCache = std::unordered_map<std::string, DimType>;
 
-} // namespace onnx_light::core::expressions
+} // namespace ONNX_LIGHT_NAMESPACE::core::expressions

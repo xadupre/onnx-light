@@ -146,7 +146,7 @@ void AddOnnxPyExpressions(nb::module_ &m) {
   // Symbolic dimension-expression utilities (simplify, evaluate, rename).
   // -----------------------------------------------------------------------
   {
-    namespace expr = ::onnx_light::core::expressions;
+    namespace expr = ::ONNX_LIGHT_NAMESPACE::core::expressions;
 
     auto expressions_mod = m.def_submodule("expressions");
     expressions_mod.doc() =
@@ -451,7 +451,7 @@ void AddOnnxPyShapeInference(nb::module_ &m) {
   ::onnx_light::onnx_shapes::RegisterShapeFunctions();
 
   namespace onnx_compute = ::onnx_light::core::compute;
-  namespace expr = ::onnx_light::core::expressions;
+  namespace expr = ::ONNX_LIGHT_NAMESPACE::core::expressions;
   namespace onnx_shapes = ::onnx_light::core::shapes;
   using ::onnx_light::core::symbolic::DataTypeToTensorType;
   using ::onnx_light::core::symbolic::Device;

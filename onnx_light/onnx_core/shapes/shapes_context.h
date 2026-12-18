@@ -53,26 +53,26 @@ bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual
 // TensorType, ...) live in ``onnx_core::symbolic`` so both ``onnx_op`` and
 // ``onnx_shapes`` can share them. Bring them into ``onnx_shapes::shapes`` so
 // the whole shape-inference stack can keep referring to them unqualified.
-using ::onnx_light::core::symbolic::DataTypeToTensorType;
-using ::onnx_light::core::symbolic::Device;
-using ::onnx_light::core::symbolic::GPUIndex;
-using ::onnx_light::core::symbolic::IsGPU;
-using ::onnx_light::core::symbolic::IsIntegerTensorType;
-using ::onnx_light::core::symbolic::kMaxGPUIndex;
-using ::onnx_light::core::symbolic::kMaxOptimRank;
-using ::onnx_light::core::symbolic::kOptimValueAsShapeMaxElements;
-using ::onnx_light::core::symbolic::kValueInfoDeviceMetadataKey;
-using ::onnx_light::core::symbolic::kValueInfoMaxMetadataKey;
-using ::onnx_light::core::symbolic::kValueInfoMinMetadataKey;
-using ::onnx_light::core::symbolic::ShapeFromTensorProtoDims;
-using ::onnx_light::core::symbolic::SymCmpResult;
-using ::onnx_light::core::symbolic::SymDim;
-using ::onnx_light::core::symbolic::SymMap;
-using ::onnx_light::core::symbolic::SymSequence;
-using ::onnx_light::core::symbolic::SymShape;
-using ::onnx_light::core::symbolic::SymTensor;
-using ::onnx_light::core::symbolic::TensorType;
-using ::onnx_light::core::symbolic::TensorTypeToDataType;
+using symbolic::DataTypeToTensorType;
+using symbolic::Device;
+using symbolic::GPUIndex;
+using symbolic::IsGPU;
+using symbolic::IsIntegerTensorType;
+using symbolic::kMaxGPUIndex;
+using symbolic::kMaxOptimRank;
+using symbolic::kOptimValueAsShapeMaxElements;
+using symbolic::kValueInfoDeviceMetadataKey;
+using symbolic::kValueInfoMaxMetadataKey;
+using symbolic::kValueInfoMinMetadataKey;
+using symbolic::ShapeFromTensorProtoDims;
+using symbolic::SymCmpResult;
+using symbolic::SymDim;
+using symbolic::SymMap;
+using symbolic::SymSequence;
+using symbolic::SymShape;
+using symbolic::SymTensor;
+using symbolic::TensorType;
+using symbolic::TensorTypeToDataType;
 
 /// Sentinel value returned by :cpp:func:`ShapesContext::OpsetVersion`
 /// when no opset version has been recorded for the requested domain.

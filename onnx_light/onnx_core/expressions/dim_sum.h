@@ -24,7 +24,7 @@
 
 #include "onnx_core/expressions/expressions.h"
 
-namespace onnx_light::core::expressions {
+namespace ONNX_LIGHT_NAMESPACE::core::expressions {
 
 /// Returns ``value`` unchanged when it is already a concrete integer,
 /// otherwise the canonical simplified form of the symbolic expression it
@@ -59,4 +59,4 @@ private:
   std::map<std::string, int64_t> coefficients_;
 };
 
-} // namespace onnx_light::core::expressions
+} // namespace ONNX_LIGHT_NAMESPACE::core::expressions

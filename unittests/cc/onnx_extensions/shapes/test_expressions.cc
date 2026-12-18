@@ -18,7 +18,7 @@
 #include <variant>
 #include <vector>
 
-using namespace onnx_light::core::expressions;
+using namespace ONNX_LIGHT_NAMESPACE::core::expressions;
 
 // ─────────────────────────── helpers ─────────────────────────────────────
 
@@ -557,14 +557,14 @@ TEST(DimOperations, DimAddUsesCache) {
 }
 
 TEST(DimOperations, ChildShapesContextDoesNotCopyExpressionCache) {
-  onnx_light::core::shapes::ShapesContext first;
+  ONNX_LIGHT_NAMESPACE::core::shapes::ShapesContext first;
   first.set_current_node_index(7);
   first.set_current_subgraph(3, "outer");
   const DimType a{std::string{"a"}};
   const DimType b{std::string{"b"}};
   dim_mul(a, b, &first.ExpressionCache());
-  onnx_light::GraphProto graph;
-  onnx_light::core::shapes::ShapesContext second = first.MakeChildContext(graph);
+  ONNX_LIGHT_NAMESPACE::GraphProto graph;
+  ONNX_LIGHT_NAMESPACE::core::shapes::ShapesContext second = first.MakeChildContext(graph);
   EXPECT_NE(&first.ExpressionCache(), &second.ExpressionCache());
   EXPECT_TRUE(second.ExpressionCache().empty());
   EXPECT_EQ(second.current_node_index(), 7);
@@ -573,13 +573,14 @@ TEST(DimOperations, ChildShapesContextDoesNotCopyExpressionCache) {
 }
 
 TEST(DimOperations, ChildShapesContextRetainsCaptureNamedLikeSparseIndices) {
-  onnx_light::core::shapes::ShapesContext parent;
-  parent.Set("captured", onnx_light::core::symbolic::SymTensor(
-                             nullptr, onnx_light::core::symbolic::TensorType::kFloat, {}));
-  parent.Set("sparse", onnx_light::core::symbolic::SymTensor(
-                           nullptr, onnx_light::core::symbolic::TensorType::kFloat, {}));
+  ONNX_LIGHT_NAMESPACE::core::shapes::ShapesContext parent;
+  parent.Set("captured",
+             ONNX_LIGHT_NAMESPACE::core::symbolic::SymTensor(
+                 nullptr, ONNX_LIGHT_NAMESPACE::core::symbolic::TensorType::kFloat, {}));
+  parent.Set("sparse", ONNX_LIGHT_NAMESPACE::core::symbolic::SymTensor(
+                           nullptr, ONNX_LIGHT_NAMESPACE::core::symbolic::TensorType::kFloat, {}));
 
-  onnx_light::GraphProto graph;
+  ONNX_LIGHT_NAMESPACE::GraphProto graph;
   auto *initializer = graph.add_sparse_initializer();
   initializer->mutable_values()->set_name("sparse");
   initializer->mutable_indices()->set_name("captured");

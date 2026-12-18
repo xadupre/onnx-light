@@ -1,12 +1,13 @@
+import json
+import re
 import subprocess
 import tempfile
 import unittest
 
-from onnx_light.ext_test_case import ExtTestCase
 from pathlib import Path
 
 
-class TestCMakeCppTestLayout(ExtTestCase):
+class TestCMakeCppTestLayout(unittest.TestCase):
     @staticmethod
     def _write_gtest_package(directory):
         """Creates a scoped imported-target package for configure-only checks."""
@@ -45,6 +46,96 @@ class TestCMakeCppTestLayout(ExtTestCase):
                 check=False,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_release_optimization_is_test_only(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            package = self._write_gtest_package(directory)
+            build = directory / "build"
+            command = [
+                "cmake",
+                "-S",
+                str(root),
+                "-B",
+                str(build),
+                "-G",
+                "Ninja",
+                f"-DGTest_DIR={package}",
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+                "-DONNX_LIGHT_BUILD_PYTHON=OFF",
+                "-DONNX_LIGHT_BUILD_TESTS=ON",
+                "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+            ]
+
+            def optimization_flags(config, level=None):
+                result = subprocess.run(
+                    [
+                        *command,
+                        f"-DCMAKE_BUILD_TYPE={config}",
+                        *([f"-DONNX_LIGHT_TEST_OPTIMIZATION={level}"] if level else []),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                entries = json.loads(
+                    (build / "compile_commands.json").read_text(encoding="utf-8")
+                )
+                flags = {}
+                for entry in entries:
+                    target = re.search(
+                        r"[/\\]CMakeFiles[/\\]([^/\\]+)\.dir[/\\]", entry["output"]
+                    )
+                    if target:
+                        flags.setdefault(target[1], set()).add(
+                            tuple(
+                                re.findall(
+                                    r"(?<!\S)[-/]O(?:[0-3dsx]|b[0-3]|fast)(?!\S)",
+                                    entry["command"],
+                                )
+                            )
+                        )
+                return flags
+
+            test_targets = {
+                "test_onnx_light",
+                "test_kernel_registration",
+                "test_pattern_registry_core",
+                "test_onnx_proto",
+                "test_stream_class_print",
+                "test_onnx_dlpack",
+                "test_onnx_light_helpers",
+                "test_onnx_threads",
+            }
+            baseline = optimization_flags("Release")
+            self.assertLessEqual(
+                test_targets | {"lib_onnx_kernels", "lib_onnx_proto"}, baseline.keys()
+            )
+            msvc = any(
+                flag.startswith("/") for flags in baseline["lib_onnx_kernels"] for flag in flags
+            )
+            for level in ("1", "0"):
+                with self.subTest(level=level):
+                    if msvc:
+                        suffix = ("/O1",) if level == "1" else ("/Od", "/Ob0")
+                    else:
+                        suffix = (f"-O{level}",)
+                    actual = optimization_flags("Release", level)
+                    expected = {
+                        target: (
+                            {flags + suffix for flags in options}
+                            if target in test_targets
+                            else options
+                        )
+                        for target, options in baseline.items()
+                    }
+                    self.assertEqual(actual, expected)
+            self.assertEqual(
+                optimization_flags("Debug", "0"), optimization_flags("Debug", "DEFAULT")
+            )
 
     def test_windows_proto_runtime_outputs_share_a_directory(self):
         root = Path(__file__).resolve().parents[2]

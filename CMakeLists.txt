@@ -23,6 +23,9 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(ONNX_LIGHT_BUILD_TESTS "Build C++ unit tests." OFF)
+set(ONNX_LIGHT_TEST_OPTIMIZATION "DEFAULT" CACHE STRING
+    "Optimization for Release C++ unit tests only (DEFAULT, 1, or 0).")
+set_property(CACHE ONNX_LIGHT_TEST_OPTIMIZATION PROPERTY STRINGS DEFAULT 1 0)
 option(ONNX_LIGHT_BUILD_BENCHMARKS "Build C++ benchmarks." OFF)
 option(ONNX_LIGHT_BUILD_FUZZERS
     "Build libFuzzer-instrumented C++ fuzz harnesses (fuzz/fuzz_*.cc). Requires Clang and adds -fsanitize=fuzzer,address."
@@ -50,6 +53,32 @@ option(ONNX_HARDENING
 See cmake/Hardening.cmake and \
 https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Guide-for-C-and-C++.html"
     OFF)
+
+set(_onnx_light_test_opt_flags "")
+if(ONNX_LIGHT_BUILD_TESTS AND NOT ONNX_LIGHT_TEST_OPTIMIZATION STREQUAL "DEFAULT")
+  if(NOT ONNX_LIGHT_TEST_OPTIMIZATION MATCHES "^[01]$")
+    message(FATAL_ERROR "ONNX_LIGHT_TEST_OPTIMIZATION must be DEFAULT, 1, or 0.")
+  endif()
+  if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    if(ONNX_LIGHT_TEST_OPTIMIZATION STREQUAL "0")
+      # Override any explicit /Ob2 in the toolchain's Release flags as well.
+      set(_onnx_light_test_opt_flags /Od /Ob0)
+    else()
+      set(_onnx_light_test_opt_flags /O1)
+    endif()
+  elseif(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+    if(ONNX_HARDENING AND ONNX_LIGHT_TEST_OPTIMIZATION STREQUAL "0")
+      message(FATAL_ERROR "ONNX_LIGHT_TEST_OPTIMIZATION=0 is incompatible with ONNX_HARDENING (fortification needs optimization).")
+    endif()
+    set(_onnx_light_test_opt_flags "-O${ONNX_LIGHT_TEST_OPTIMIZATION}")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND ONNX_LIGHT_TEST_OPTIMIZATION STREQUAL "1")
+      # GCC can misdiagnose std::optional's disengaged storage at -O1.
+      list(APPEND _onnx_light_test_opt_flags -Wno-error=maybe-uninitialized)
+    endif()
+  else()
+    message(FATAL_ERROR "ONNX_LIGHT_TEST_OPTIMIZATION requires a GNU-style or MSVC-style compiler.")
+  endif()
+endif()
 
 # When ONNX_LIGHT_BUILD_KERNELS=OFF and ONNX_LIGHT_BUILD_TESTS=ON the test
 # executable is built in "reduced" mode: only the proto / schema / shape-
@@ -1016,6 +1045,17 @@ if(ONNX_LIGHT_BUILD_TESTS)
   )
   target_link_libraries(test_pattern_registry_core PRIVATE lib_onnx_core GTest::gtest_main)
   gtest_discover_tests(test_pattern_registry_core DISCOVERY_TIMEOUT 120 DISCOVERY_MODE PRE_TEST)
+
+  if(_onnx_light_test_opt_flags)
+    foreach(_test_target IN ITEMS test_onnx_light test_kernel_registration
+        test_pattern_registry_core test_onnx_proto test_stream_class_print
+        test_onnx_dlpack test_onnx_light_helpers test_onnx_threads)
+      if(TARGET ${_test_target})
+        target_compile_options(${_test_target} PRIVATE
+            "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:${_onnx_light_test_opt_flags}>")
+      endif()
+    endforeach()
+  endif()
 
   add_custom_target(onnx_cpp_tests SOURCES ${ONNX_CPP_ALL_TEST_SOURCES})
   source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/unittests/cc/onnx_lib" PREFIX "Source Files/cc/onnx_lib"

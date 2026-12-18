@@ -167,6 +167,30 @@ TEST(GeluPattern, OptimizesExactFormsAndCommutativeInputsInSupportedTypes) {
   }
 }
 
+TEST(GeluPattern, ExactUnknownShapeFromUnaryProducerDoesNotRewrite) {
+  core::builder::GraphBuilder builder("exact", SchemaLookup(), {{"", 20}});
+  ValueInfoProto input;
+  input.set_name("input");
+  input.mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  builder.MakeInput(input);
+  builder.MakeNode("Relu", {"input"}, {"x"});
+  ASSERT_TRUE(builder.Shapes().HasType("x"));
+  ASSERT_FALSE(builder.HasShape("x"));
+  AddFloatInitializer(builder, "scale", {}, {static_cast<float>(1.0 / std::sqrt(2.0))});
+  AddFloatInitializer(builder, "half", {}, {0.5f});
+  AddFloatInitializer(builder, "one", {}, {1.0f});
+  builder.MakeNode("Mul", {"x", "scale"}, {"scaled"});
+  builder.MakeNode("Erf", {"scaled"}, {"erf"});
+  builder.MakeNode("Mul", {"x", "half"}, {"halved"});
+  builder.MakeNode("Add", {"erf", "one"}, {"term"});
+  builder.MakeNode("Mul", {"halved", "term"}, {"y"});
+  builder.MakeOutput("y");
+
+  const auto before = builder.ToModel();
+  EXPECT_TRUE(OptimizeGelu(builder).rewrites().empty());
+  EXPECT_TRUE(builder.ToModel().Equals(before));
+}
+
 TEST(GeluPattern, ExactRejectsFinalHalfScalingWithoutMutation) {
   for (const auto type : {core::symbolic::TensorType::kFloat, core::symbolic::TensorType::kFloat16,
                           core::symbolic::TensorType::kDouble}) {
@@ -488,6 +512,25 @@ TEST(GeluPattern, FusesExactTanhDecomposition) {
   EXPECT_EQ(replacements[0].input()[0].value(), "x");
   EXPECT_EQ(replacements[0].output()[0].value(), "y");
   EXPECT_EQ(GetAttributeOr<std::string>(replacements[0], "approximate", ""), "tanh");
+}
+
+TEST(GeluPattern, TanhRejectsUnaryPolynomialProducerWithoutMutation) {
+  core::builder::GraphBuilder builder("tanh", SchemaLookup(), {{"", 20}});
+  builder.MakeInput("x", core::symbolic::TensorType::kDouble, Shape({2, 3}));
+  AddDoubleInitializer(builder, "sqrt_two_over_pi", 0.7978515625);
+  AddDoubleInitializer(builder, "one", 1.0);
+  AddDoubleInitializer(builder, "half", 0.5);
+  builder.MakeNode("Relu", {"x"}, {"polynomial"});
+  builder.MakeNode("Mul", {"polynomial", "sqrt_two_over_pi"}, {"scaled_polynomial"});
+  builder.MakeNode("Tanh", {"scaled_polynomial"}, {"tanh"});
+  builder.MakeNode("Add", {"tanh", "one"}, {"tanh_one"});
+  builder.MakeNode("Mul", {"x", "half"}, {"x_half"});
+  builder.MakeNode("Mul", {"x_half", "tanh_one"}, {"y"});
+  builder.MakeOutput("y");
+
+  const auto before = builder.ToModel();
+  EXPECT_TRUE(OptimizeGelu(builder).rewrites().empty());
+  EXPECT_TRUE(builder.ToModel().Equals(before));
 }
 
 TEST(GeluPattern, RejectsWrongTanhScale) {

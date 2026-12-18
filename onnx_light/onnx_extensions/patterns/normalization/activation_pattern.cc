@@ -256,12 +256,23 @@ core::builder::MatchResult GeluPattern::Match(core::builder::GraphGraph &graph,
     return NoMatch(candidate, "the final Mul inputs are not Mul(x, 0.5) and Add(tanh, 1)");
   }
   const NodeProto *tanh = graph.NodeBefore(tanh_one->input()[0].value());
-  const NodeProto *scaled = tanh == nullptr ? nullptr : graph.NodeBefore(tanh->input()[0].value());
-  const NodeProto *add = scaled == nullptr ? nullptr : graph.NodeBefore(scaled->input()[0].value());
-  const NodeProto *cubic = add == nullptr ? nullptr : graph.NodeBefore(add->input()[1].value());
-  const NodeProto *power = cubic == nullptr ? nullptr : graph.NodeBefore(cubic->input()[0].value());
-  if (!IsNode(tanh, "Tanh", 1) || !IsNode(scaled, "Mul", 2) || !IsNode(add, "Add", 2) ||
-      !IsNode(cubic, "Mul", 2) || !IsNode(power, "Pow", 2)) {
+  if (!IsNode(tanh, "Tanh", 1)) {
+    return NoMatch(candidate, "the tanh-based Gelu topology is incomplete");
+  }
+  const NodeProto *scaled = graph.NodeBefore(tanh->input()[0].value());
+  if (!IsNode(scaled, "Mul", 2)) {
+    return NoMatch(candidate, "the tanh-based Gelu topology is incomplete");
+  }
+  const NodeProto *add = graph.NodeBefore(scaled->input()[0].value());
+  if (!IsNode(add, "Add", 2)) {
+    return NoMatch(candidate, "the tanh-based Gelu topology is incomplete");
+  }
+  const NodeProto *cubic = graph.NodeBefore(add->input()[1].value());
+  if (!IsNode(cubic, "Mul", 2)) {
+    return NoMatch(candidate, "the tanh-based Gelu topology is incomplete");
+  }
+  const NodeProto *power = graph.NodeBefore(cubic->input()[0].value());
+  if (!IsNode(power, "Pow", 2)) {
     return NoMatch(candidate, "the tanh-based Gelu topology is incomplete");
   }
   const std::string &x = power->input()[0].value();

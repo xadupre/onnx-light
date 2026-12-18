@@ -53,6 +53,7 @@ BuiltCase BuildEncoder() {
   Declare(*graph.add_output(), "encoder_hidden_states", TensorProto::FLOAT, {1, -1, 2}, "frames");
   for (const auto *name : {"cross_key", "cross_value"})
     Declare(*graph.add_output(), name, TensorProto::FLOAT, {1, 1, -1, 2}, "frames");
+  Declare(*graph.add_value_info(), "encoder_transposed", TensorProto::FLOAT, {1, -1, 2}, "frames");
   *graph.add_initializer() = MakeInitializer<float>("encoder_weight", {2, 2}, {1, 0, 0, 1});
   *graph.add_initializer() = MakeInitializer<int64_t>("encoder_axis", {1}, {1});
   AddAttribute<std::vector<int64_t>>(Node(graph, "Transpose", {"features"}, {"encoder_transposed"}),
@@ -116,6 +117,8 @@ void RegisterGenerationCases(std::vector<TestCase> &registry) {
       if (cross) {
         for (const auto *cache : {"cross_key", "cross_value"})
           Declare(*graph.add_input(), cache, TensorProto::FLOAT, {1, 1, -1, 2}, "frames");
+        for (const auto *value : {"cross_attention", "combined_attention"})
+          Declare(*graph.add_value_info(), value, TensorProto::FLOAT, {1, 1, -1, 2});
         Node(graph, "Attention", {"QK", "cross_key", "cross_value"}, {"cross_attention"});
         Node(graph, "Add", {"Y", "cross_attention"}, {"combined_attention"});
       }

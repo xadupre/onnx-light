@@ -10,6 +10,7 @@
 #include "onnx_core/runtime/quantization.h"
 #include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_lib/common/scoped_resource.h"
+#include "onnx_proto/onnx_verify.h"
 #include <atomic>
 #include <cmath>
 #include <cstring>

@@ -12,6 +12,7 @@
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/onnx_verify.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
 

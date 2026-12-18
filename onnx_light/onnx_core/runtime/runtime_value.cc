@@ -4,6 +4,7 @@
 
 #include "onnx_core/runtime/runtime_value.h"
 #include "onnx_core/runtime/quantization.h"
+#include "onnx_proto/onnx_verify.h"
 
 #include <cstring>
 #include <string_view>

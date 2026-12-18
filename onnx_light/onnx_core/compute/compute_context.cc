@@ -26,6 +26,7 @@
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_core/shapes/shape_inference.h"
 #include "onnx_core/symbolic/symbolic_helper.h"
+#include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/simple_span.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {

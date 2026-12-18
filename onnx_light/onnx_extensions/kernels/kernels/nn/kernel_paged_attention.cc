@@ -5,6 +5,7 @@
 #include "onnx_core/runtime/kernels/cast_helper.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_extensions/kernels/kernels/nn/include_nn_kernels.h"
+#include "onnx_proto/onnx_verify.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

@@ -44,6 +44,8 @@
 
 #pragma once
 
+#include "onnx_core/expressions/dimension_types.h"
+
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -625,22 +627,6 @@ std::unordered_map<std::string, std::string> rename_dynamic_dimensions(
     const std::unordered_set<std::string> &original, const std::string &ban_prefix = "DYN");
 
 // ─────────────────── dimension operation types ────────────────────────
-
-/**
- * @brief A dimension value: either a concrete integer or a symbolic string.
- *
- * `int64_t` is used when the dimension is statically known; `std::string`
- * when it is symbolic (e.g. `"batch"` or `"seq_length+1"`).
- *
- * @code{.cpp}
- * DimType d1 = int64_t{64};       // concrete dimension
- * DimType d2 = std::string{"N"};  // symbolic dimension
- * @endcode
- */
-using DimType = std::variant<int64_t, std::string>;
-
-/// Memoization cache mapping a symbolic expression string to its simplified form.
-using SimplifiedExpressionCache = std::unordered_map<std::string, DimType>;
 
 /**
  * @brief Sentinel `DimType` value representing a positive-infinity upper bound.

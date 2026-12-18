@@ -30,6 +30,7 @@ a dependency from ``onnx_core`` back onto ``onnx_kernels``.
     :maxdepth: 1
 
     simple_tensor
+    raw_buffer
     device_arena
     simple_sequence
     simple_map

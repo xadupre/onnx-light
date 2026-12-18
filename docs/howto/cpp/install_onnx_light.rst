@@ -45,6 +45,25 @@ Configure with ``-DONNX_LIGHT_USE_PCH=OFF`` to disable PCHs. When ``ccache`` or
 ``sccache`` is configured as a compiler launcher, PCHs are disabled by default;
 ``-DONNX_LIGHT_USE_PCH=ON`` explicitly overrides that default.
 
+Disable optimization for local development
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+With GCC or Clang on Linux, reconfigure the existing build directory to
+disable C++ optimization while keeping the Release configuration and
+``-DNDEBUG``:
+
+.. code-block:: bash
+
+    cmake -S . -B build-install -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG"
+
+This only configures the build. The next build recompiles affected C++
+objects and precompiled headers. To restore the standard Linux Release flags
+for performance testing, reconfigure with
+``-DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"``.
+
+For Python extensions built with ``python setup.py``, see
+:ref:`l-python-build-without-optimizations`.
+
 Shape and pattern precompiled headers
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

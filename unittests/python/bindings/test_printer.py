@@ -140,11 +140,14 @@ class TestPrinter(ExtTestCase):
         with self.assertRaisesRegex(RuntimeError, "Data size mismatch"):
             self._print_initializer(initializer)
 
-    def test_subbyte_initializer_prints_placeholder(self):
+    def test_subbyte_initializer_roundtrip(self):
         initializer = oh.make_tensor(
             "weights", onnxl.TensorProto.INT4, [4], b"\x21\x43", raw=True
         )
-        self.assertIn("...", self._print_initializer(initializer))
+        text = self._print_initializer(initializer)
+        self.assertIn("{1,2,3,4}", text)
+        parsed = parser.parse_graph(text)
+        self.assertEqual(list(parsed.initializer[0].int32_data), [0x21, 0x43])
 
     def test_to_text_unsupported_type_raises(self):
         """Tests that to_text raises TypeError for unsupported types."""

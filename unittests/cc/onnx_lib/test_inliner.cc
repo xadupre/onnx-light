@@ -673,6 +673,22 @@ TEST(FunctionInliner, SelectiveInlining) {
   ASSERT_EQ(bar_node.ref_op_type(), "Add");
 }
 
+TEST(FunctionBuilder, AddMultipleAttributes) {
+  FunctionProto function;
+  const std::vector<int64_t> kernel_shape{2, 3};
+  FunctionBuilder(function).Add("Y = MaxPool(X)", "ceil_mode", 1, "kernel_shape", kernel_shape);
+
+  ASSERT_EQ(function.ref_node().size(), 1U);
+  const auto &attributes = function.ref_node()[0].ref_attribute();
+  ASSERT_EQ(attributes.size(), 2U);
+  EXPECT_EQ(attributes[0].ref_name(), "ceil_mode");
+  EXPECT_EQ(attributes[0].ref_i(), 1);
+  EXPECT_EQ(attributes[1].ref_name(), "kernel_shape");
+  const auto &dims = attributes[1].ref_ints();
+  ASSERT_EQ(dims.size(), kernel_shape.size());
+  EXPECT_TRUE(std::equal(dims.begin(), dims.end(), kernel_shape.begin()));
+}
+
 TEST(FunctionBuilder, AddInlinedCallBasic) {
   auto graph = ParseGraph(R"ONNX(
   test_graph (float x) => (float y) <float const_val = {2.0}> {

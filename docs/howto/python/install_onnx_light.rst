@@ -21,6 +21,16 @@ Install for local development
 
     pip install -e .[dev] -v
 
+To build the extensions from a source checkout without installing the Python
+package into ``site-packages``, run:
+
+.. code-block:: bash
+
+    python setup.py build_ext --inplace --build-temp build/temp
+
+This command compiles and links the extensions and places them in the source
+tree.
+
 Speed up the build
 ^^^^^^^^^^^^^^^^^^
 
@@ -28,6 +38,29 @@ Speed up the build
 .. code-block:: bash
 
     CMAKE_BUILD_PARALLEL_LEVEL=8 pip install -e .[dev]
+
+For an in-place build, use ``python setup.py build_ext --inplace --parallel 8``.
+
+.. _l-python-build-without-optimizations:
+
+Disable C++ optimization for local development
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+With GCC or Clang on Linux, pass CMake options to ``setup.py`` through
+``CMAKE_ARGS``. To shorten local compile times, keep the Release configuration
+and ``-DNDEBUG``, but replace ``-O3`` with ``-O0``:
+
+.. code-block:: bash
+
+    CMAKE_ARGS='-DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG"' \
+        python setup.py build_ext --inplace --build-temp build/temp
+
+CMake saves the flags in the build directory's cache. Unsetting ``CMAKE_ARGS``
+does not restore the previous flags. To switch back to the standard Linux
+Release flags for performance testing, rerun with
+``CMAKE_ARGS='-DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG"'`` and the same
+``--build-temp``. Switching flags causes affected C++ objects and precompiled
+headers to be rebuilt.
 
 Verify the install
 ^^^^^^^^^^^^^^^^^^

@@ -7,23 +7,19 @@
 #include "onnx_core/compute/execution_plan.h"
 #include "onnx_core/compute/raw_buffer_allocator.h"
 #include "onnx_core/runtime/kernels/kernel_context.h"
-#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/runtime/memory/simple_map.h"
 #include "onnx_core/runtime/memory/simple_sequence.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
 #include "onnx_core/runtime/persistent_value.h"
 #include "onnx_core/runtime/runtime_value.h"
-#include "onnx_core/runtime/tuning/runtime_parameters.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_light_helpers.h"
 #include "onnx_proto/onnx.h"
 
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +37,7 @@
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 class ValueStore;
+class DeviceArena;
 
 // Forward declaration: a RuntimeContext only carries a non-owning view on the
 // CPU executor leased by the session (see onnx_core/runtime/tuning/cpu_executor.h).
@@ -476,10 +473,7 @@ struct RuntimeContextOptions {
 class RuntimeContext {
 private:
   struct KernelUsageState;
-  struct EventState {
-    std::mutex mutex;
-    RuntimeEventLog log;
-  };
+  struct EventState;
   RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions options,
                  std::shared_ptr<KernelUsageState> kernel_usage,
                  std::shared_ptr<EventState> events);
@@ -504,9 +498,7 @@ public:
   static constexpr size_t kKernelUsageLimit = 1024;
 
   /// Returns whether kernel usage recording is enabled (disabled by default).
-  bool kernel_usage_enabled() const noexcept {
-    return kernel_usage_->enabled.load(std::memory_order_relaxed);
-  }
+  bool kernel_usage_enabled() const noexcept;
 
   /// Enables or disables kernel usage recording without clearing existing names.
   /// The flag and log are shared with child contexts and copies of this context,
@@ -548,10 +540,7 @@ public:
   /// :cpp:var:`RuntimeEvent::subgraph_attr_name`. ``-1`` for the top-level
   /// graph. Use :cpp:func:`set_current_subgraph` to update both the index
   /// and the attribute name atomically.
-  void set_current_subgraph(int64_t node_index, const std::string &attr_name) {
-    current_subgraph_node_index_ = node_index;
-    current_subgraph_attr_name_ = attr_name;
-  }
+  void set_current_subgraph(int64_t node_index, const std::string &attr_name);
   int64_t current_subgraph_node_index() const noexcept { return current_subgraph_node_index_; }
   const std::string &current_subgraph_attr_name() const noexcept {
     return current_subgraph_attr_name_;
@@ -585,9 +574,7 @@ public:
   const RuntimeValueMap &values() const noexcept { return values_; }
 
   /** Borrows a model's validated catalogue; the declarations must outlive this context. */
-  void set_struct_type_catalogue(const StructTypeCatalogue &catalogue) {
-    struct_type_catalogue_ = catalogue;
-  }
+  void set_struct_type_catalogue(const StructTypeCatalogue &catalogue);
   const StructTypeCatalogue &struct_type_catalogue() const noexcept {
     return struct_type_catalogue_;
   }
@@ -863,13 +850,10 @@ public:
   /// Default-domain aliases are normalised to ``"ai.onnx"``; removes the entry for
   /// this context's device.
   /// Returns ``true`` when an entry was removed, ``false`` otherwise.
-  bool UnregisterCustomKernel(const std::string &domain, const std::string &op_type) {
-    const std::string d = NormaliseDomain(domain);
-    return custom_kernels_.erase(d + ":" + op_type + symbolic::DeviceKeySuffix(device_)) > 0;
-  }
+  bool UnregisterCustomKernel(const std::string &domain, const std::string &op_type);
 
   /// Removes every registered custom kernel.
-  void ClearCustomKernels() { custom_kernels_.clear(); }
+  void ClearCustomKernels();
 
   /// Returns ``true`` if a tensor named ``name`` is currently held.
   bool Has(const std::string &name) const { return tensors_.find(name) != tensors_.end(); }
@@ -975,8 +959,8 @@ public:
   /// Returns the log shared by this context, its children and copies.
   /// Runtime recording serializes appends; direct access requires no concurrent recording,
   /// clearing or modification through another context.
-  const RuntimeEventLog &events() const noexcept { return events_->log; }
-  RuntimeEventLog &events() noexcept { return events_->log; }
+  const RuntimeEventLog &events() const noexcept;
+  RuntimeEventLog &events() noexcept;
 
   /// Empties the shared event log without changing any context's tensor map.
   void ClearEvents() noexcept;
@@ -1114,21 +1098,8 @@ public:
    *
    * @throws std::out_of_range if ``name`` is not in the sequence map.
    */
-  const Sequence &GetSequence(const std::string &name) const {
-    auto it = sequences_.find(name);
-    if (it == sequences_.end()) {
-      throw std::out_of_range("RuntimeContext::GetSequence: no sequence named '" + name + "'.");
-    }
-    return it->second;
-  }
-
-  Sequence &GetSequence(const std::string &name) {
-    auto it = sequences_.find(name);
-    if (it == sequences_.end()) {
-      throw std::out_of_range("RuntimeContext::GetSequence: no sequence named '" + name + "'.");
-    }
-    return it->second;
-  }
+  const Sequence &GetSequence(const std::string &name) const;
+  Sequence &GetSequence(const std::string &name);
 
   /// In/out map store shared across every node in a chain. Only
   /// map-typed graph edges are stored here; tensor-typed edges
@@ -1151,13 +1122,7 @@ public:
    *
    * @throws std::out_of_range if ``name`` is not in the map store.
    */
-  const Map &GetMap(const std::string &name) const {
-    auto it = maps_.find(name);
-    if (it == maps_.end()) {
-      throw std::out_of_range("RuntimeContext::GetMap: no map named '" + name + "'.");
-    }
-    return it->second;
-  }
+  const Map &GetMap(const std::string &name) const;
 
   /// In/out shape store shared across every node in a chain. Only
   /// shape-typed graph edges are stored here; tensor-typed edges live in
@@ -1170,10 +1135,7 @@ public:
 
   /// Inserts or overwrites the shape under ``name``, replacing any previous category.
   /// Only removal of an ordinary tensor is logged.
-  void PutShape(std::string name, Shape shape) {
-    Remove(name);
-    shapes_[name] = std::move(shape);
-  }
+  void PutShape(std::string name, Shape shape);
 
   /// Removes the shape stored under ``name`` if present. Returns ``true`` if
   /// an entry was erased, ``false`` otherwise.
@@ -1184,13 +1146,7 @@ public:
    *
    * @throws std::out_of_range if ``name`` is not in the shape store.
    */
-  const Shape &GetShape(const std::string &name) const {
-    auto it = shapes_.find(name);
-    if (it == shapes_.end()) {
-      throw std::out_of_range("RuntimeContext::GetShape: no shape named '" + name + "'.");
-    }
-    return it->second;
-  }
+  const Shape &GetShape(const std::string &name) const;
 
 private:
   void BindExecutionPlan(const ExecutionPlan &plan, bool custom_execution);
@@ -1220,12 +1176,6 @@ private:
   // Created only for feedback execution; child contexts do not inherit permissions.
   std::shared_ptr<std::vector<PersistentTensorBinding>> persistent_tensors_;
 
-  struct KernelUsageState {
-    std::atomic<bool> enabled{false};
-    std::mutex mutex;
-    std::vector<std::string> names;
-  };
-
   /// Fills ``ev.allocated_bytes`` / ``ev.peak_bytes`` from the currently
   /// attached allocator (:cpp:func:`RawBufferAllocator::TotalAllocatedSize`
   /// and :cpp:func:`RawBufferAllocator::PeakAllocatedSize`). Leaves both at
@@ -1254,8 +1204,8 @@ private:
   KernelContext kernel_ctx_;
   FunctionMap functions_;
   CustomKernelMap custom_kernels_;
-  std::shared_ptr<KernelUsageState> kernel_usage_ = std::make_shared<KernelUsageState>();
-  std::shared_ptr<EventState> events_ = std::make_shared<EventState>();
+  std::shared_ptr<KernelUsageState> kernel_usage_;
+  std::shared_ptr<EventState> events_;
   SequenceMap sequences_;
   OnnxMapMap maps_;
   ShapeMap shapes_;

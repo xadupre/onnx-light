@@ -17,7 +17,7 @@
 #include <optional>
 #include <stdexcept>
 
-namespace onnx_light::core::expressions {
+namespace ONNX_LIGHT_NAMESPACE::core::expressions {
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Tokenizer
@@ -2439,4 +2439,4 @@ dim_ranges_from_expressions(const std::vector<std::pair<std::string, std::string
   return filtered;
 }
 
-} // namespace onnx_light::core::expressions
+} // namespace ONNX_LIGHT_NAMESPACE::core::expressions

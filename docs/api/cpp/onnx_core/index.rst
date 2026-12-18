@@ -10,6 +10,7 @@ libraries depending on the other.
     :maxdepth: 1
 
     expressions
+    dimension_types
     dim_sum
     graph_manipulations
     graph_partition

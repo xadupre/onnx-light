@@ -38,6 +38,9 @@ Alternatively, when installing with pip, control parallel builds using the
 
     CMAKE_BUILD_PARALLEL_LEVEL=8 pip install -e .[dev]
 
+To disable C++ optimization for local builds with GCC or Clang, see
+:ref:`l-python-build-without-optimizations`.
+
 Run a quick check:
 
 .. code-block:: bash

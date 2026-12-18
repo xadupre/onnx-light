@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "onnx_core/expressions/expressions.h"
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_proto/onnx_helper.h"
@@ -67,6 +68,17 @@ void ShapesContext::CopyInferredDimensionNamesFrom(const ShapesContext &source) 
   };
   copy(dimension_names_->inferred);
   copy(dimension_names_->child_topk);
+}
+
+void ShapesContext::ReindexSubgraphContexts(const std::vector<int> &new_indices) {
+  decltype(subgraph_contexts_) updated;
+  for (auto &[key, context] : subgraph_contexts_) {
+    const int index = new_indices.at(static_cast<std::size_t>(key.first));
+    if (index >= 0) {
+      updated.emplace(SubgraphContextKey(index, key.second), std::move(context));
+    }
+  }
+  subgraph_contexts_ = std::move(updated);
 }
 
 void ShapesContext::ShareSubgraphContextFrom(const ShapesContext &source,

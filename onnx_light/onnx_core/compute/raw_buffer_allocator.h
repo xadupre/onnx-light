@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "onnx_core/runtime/memory/simple_tensor.h"
+#include "onnx_core/runtime/memory/raw_buffer.h"
 
 #include <cstddef>
 #include <deque>

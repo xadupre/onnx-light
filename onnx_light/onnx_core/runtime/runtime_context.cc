@@ -6,18 +6,32 @@
 
 #include "onnx_core/runtime/kernels/kernel_dispatch_table.h"
 #include "onnx_core/runtime/kernels/value_store.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/runtime/tuning/cpu_executor.h"
 #include "onnx_proto/onnx_helper.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <iterator>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
+
+struct RuntimeContext::KernelUsageState {
+  std::atomic<bool> enabled{false};
+  std::mutex mutex;
+  std::vector<std::string> names;
+};
+
+struct RuntimeContext::EventState {
+  std::mutex mutex;
+  RuntimeEventLog log;
+};
 
 namespace {
 
@@ -357,6 +371,15 @@ void RuntimeContext::SetValueStore(std::shared_ptr<ValueStore> value_store) {
   value_store_ = std::move(value_store);
 }
 
+void RuntimeContext::set_current_subgraph(int64_t node_index, const std::string &attr_name) {
+  current_subgraph_node_index_ = node_index;
+  current_subgraph_attr_name_ = attr_name;
+}
+
+void RuntimeContext::set_struct_type_catalogue(const StructTypeCatalogue &catalogue) {
+  struct_type_catalogue_ = catalogue;
+}
+
 void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan) {
   BindExecutionPlan(plan, false);
 }
@@ -469,6 +492,10 @@ void RuntimeContext::ValidateStoredValueDevices(const std::string &name) const {
     ValidateMapDevices(it->second);
 }
 
+bool RuntimeContext::kernel_usage_enabled() const noexcept {
+  return kernel_usage_->enabled.load(std::memory_order_relaxed);
+}
+
 void RuntimeContext::set_kernel_usage_enabled(bool enabled) {
   const std::lock_guard<std::mutex> lock(kernel_usage_->mutex);
   kernel_usage_->enabled.store(enabled, std::memory_order_relaxed);
@@ -494,6 +521,10 @@ void RuntimeContext::ClearKernelUsage() {
   const std::lock_guard<std::mutex> lock(kernel_usage_->mutex);
   kernel_usage_->names.clear();
 }
+
+const RuntimeEventLog &RuntimeContext::events() const noexcept { return events_->log; }
+
+RuntimeEventLog &RuntimeContext::events() noexcept { return events_->log; }
 
 void RuntimeContext::ClearEvents() noexcept {
   std::lock_guard<std::mutex> lock(events_->mutex);
@@ -598,11 +629,48 @@ void RuntimeContext::PutSequence(const std::string &name, Sequence sequence) {
   sequences_[name] = std::move(sequence);
 }
 
+const Sequence &RuntimeContext::GetSequence(const std::string &name) const {
+  auto it = sequences_.find(name);
+  if (it == sequences_.end()) {
+    throw std::out_of_range("RuntimeContext::GetSequence: no sequence named '" + name + "'.");
+  }
+  return it->second;
+}
+
+Sequence &RuntimeContext::GetSequence(const std::string &name) {
+  auto it = sequences_.find(name);
+  if (it == sequences_.end()) {
+    throw std::out_of_range("RuntimeContext::GetSequence: no sequence named '" + name + "'.");
+  }
+  return it->second;
+}
+
 void RuntimeContext::PutMap(std::string name, Map map) {
   ValidateMapDevices(map);
   map.name = name;
   Remove(name);
   maps_[name] = std::move(map);
+}
+
+const Map &RuntimeContext::GetMap(const std::string &name) const {
+  auto it = maps_.find(name);
+  if (it == maps_.end()) {
+    throw std::out_of_range("RuntimeContext::GetMap: no map named '" + name + "'.");
+  }
+  return it->second;
+}
+
+void RuntimeContext::PutShape(std::string name, Shape shape) {
+  Remove(name);
+  shapes_[name] = std::move(shape);
+}
+
+const Shape &RuntimeContext::GetShape(const std::string &name) const {
+  auto it = shapes_.find(name);
+  if (it == shapes_.end()) {
+    throw std::out_of_range("RuntimeContext::GetShape: no shape named '" + name + "'.");
+  }
+  return it->second;
 }
 
 bool RuntimeContext::Remove(const std::string &value_name) {
@@ -788,6 +856,13 @@ void RuntimeContext::RegisterCustomKernel(const std::string &domain, const std::
                                           ContextualCustomKernelFn fn) {
   RegisterKernelFn(domain, op_type, device_, MakeCustomKernelFactory(std::move(fn)));
 }
+
+bool RuntimeContext::UnregisterCustomKernel(const std::string &domain, const std::string &op_type) {
+  const std::string d = NormaliseDomain(domain);
+  return custom_kernels_.erase(d + ":" + op_type + symbolic::DeviceKeySuffix(device_)) > 0;
+}
+
+void RuntimeContext::ClearCustomKernels() { custom_kernels_.clear(); }
 
 RuntimeContext RuntimeContext::MakeSubgraphContext(const std::string &attr_name) const {
   RuntimeContext child(kernel_ctx_,

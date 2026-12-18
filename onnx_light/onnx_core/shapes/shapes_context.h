@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-#include "onnx_core/expressions/expressions.h"
+#include "onnx_core/expressions/dimension_types.h"
 #include "onnx_core/symbolic/sym_map.h"
 #include "onnx_core/symbolic/sym_sequence.h"
 #include "onnx_core/symbolic/sym_tensor.h"
@@ -53,26 +53,26 @@ bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual
 // TensorType, ...) live in ``onnx_core::symbolic`` so both ``onnx_op`` and
 // ``onnx_shapes`` can share them. Bring them into ``onnx_shapes::shapes`` so
 // the whole shape-inference stack can keep referring to them unqualified.
-using ::onnx_light::core::symbolic::DataTypeToTensorType;
-using ::onnx_light::core::symbolic::Device;
-using ::onnx_light::core::symbolic::GPUIndex;
-using ::onnx_light::core::symbolic::IsGPU;
-using ::onnx_light::core::symbolic::IsIntegerTensorType;
-using ::onnx_light::core::symbolic::kMaxGPUIndex;
-using ::onnx_light::core::symbolic::kMaxOptimRank;
-using ::onnx_light::core::symbolic::kOptimValueAsShapeMaxElements;
-using ::onnx_light::core::symbolic::kValueInfoDeviceMetadataKey;
-using ::onnx_light::core::symbolic::kValueInfoMaxMetadataKey;
-using ::onnx_light::core::symbolic::kValueInfoMinMetadataKey;
-using ::onnx_light::core::symbolic::ShapeFromTensorProtoDims;
-using ::onnx_light::core::symbolic::SymCmpResult;
-using ::onnx_light::core::symbolic::SymDim;
-using ::onnx_light::core::symbolic::SymMap;
-using ::onnx_light::core::symbolic::SymSequence;
-using ::onnx_light::core::symbolic::SymShape;
-using ::onnx_light::core::symbolic::SymTensor;
-using ::onnx_light::core::symbolic::TensorType;
-using ::onnx_light::core::symbolic::TensorTypeToDataType;
+using symbolic::DataTypeToTensorType;
+using symbolic::Device;
+using symbolic::GPUIndex;
+using symbolic::IsGPU;
+using symbolic::IsIntegerTensorType;
+using symbolic::kMaxGPUIndex;
+using symbolic::kMaxOptimRank;
+using symbolic::kOptimValueAsShapeMaxElements;
+using symbolic::kValueInfoDeviceMetadataKey;
+using symbolic::kValueInfoMaxMetadataKey;
+using symbolic::kValueInfoMinMetadataKey;
+using symbolic::ShapeFromTensorProtoDims;
+using symbolic::SymCmpResult;
+using symbolic::SymDim;
+using symbolic::SymMap;
+using symbolic::SymSequence;
+using symbolic::SymShape;
+using symbolic::SymTensor;
+using symbolic::TensorType;
+using symbolic::TensorTypeToDataType;
 
 /// Sentinel value returned by :cpp:func:`ShapesContext::OpsetVersion`
 /// when no opset version has been recorded for the requested domain.
@@ -569,16 +569,7 @@ public:
   void ClearSubgraphContexts() noexcept { subgraph_contexts_.clear(); }
 
   /// Reindexes retained node contexts without copying inferred subgraph state.
-  void ReindexSubgraphContexts(const std::vector<int> &new_indices) {
-    decltype(subgraph_contexts_) updated;
-    for (auto &[key, context] : subgraph_contexts_) {
-      const int index = new_indices.at(static_cast<std::size_t>(key.first));
-      if (index >= 0) {
-        updated.emplace(SubgraphContextKey(index, key.second), std::move(context));
-      }
-    }
-    subgraph_contexts_ = std::move(updated);
-  }
+  void ReindexSubgraphContexts(const std::vector<int> &new_indices);
 
   // ── Opset versions ──────────────────────────────────────────────────
 

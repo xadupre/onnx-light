@@ -882,6 +882,7 @@ class ReferenceEvaluator:
         seed: int | None = None,
         *,
         embedding: ReferenceEvaluator | None = None,
+        encoder: ReferenceEvaluator | None = None,
         position_axes: int = 0,
         prefill_only_inputs: list[str] | None = None,
         top_k: int = 0,
@@ -930,6 +931,10 @@ class ReferenceEvaluator:
         listed input requires an explicit nonscalar tensor feed and cannot be a
         token, mask or position input. Other feeds remain fixed.
 
+        With ``encoder``, the encoder model runs once on its declared feeds
+        before prefill. Outputs named by this model's inputs are borrowed as
+        fixed feeds for every step. Other encoder outputs are dropped.
+
         Returns:
             numpy.ndarray: INT64 token IDs containing the prompt and generated tokens.
         """
@@ -947,17 +952,20 @@ class ReferenceEvaluator:
         options.seed = seed
         options.position_axes = position_axes
         options.prefill_only_inputs = [] if prefill_only_inputs is None else prefill_only_inputs
-        if embedding is None:
+        for stage, evaluator in (("embedding", embedding), ("encoder", encoder)):
+            if evaluator is None:
+                continue
+            if not isinstance(evaluator, ReferenceEvaluator) or evaluator._model is None:
+                raise TypeError(f"{stage.capitalize()} must be a ModelProto ReferenceEvaluator.")
+            if evaluator._session_options.consume_initializers:
+                raise ValueError(
+                    f"generate requires consume_initializers=False for the {stage} evaluator."
+                )
+        if embedding is None and encoder is None:
             result = _runtime.generate(
                 self._model, self._ctx, feed_inputs, options, self._session_options
             )
         else:
-            if not isinstance(embedding, ReferenceEvaluator) or embedding._model is None:
-                raise TypeError("Embedding must be a ModelProto ReferenceEvaluator.")
-            if embedding._session_options.consume_initializers:
-                raise ValueError(
-                    "generate requires consume_initializers=False for the embedding evaluator."
-                )
             result = _runtime.generate_pipeline(
                 self._model,
                 self._ctx,
@@ -965,7 +973,8 @@ class ReferenceEvaluator:
                 feed_inputs,
                 options,
                 self._session_options,
-                embedding._model,
+                None if embedding is None else embedding._model,
+                None if encoder is None else encoder._model,
             )
         return _cpp_tensor_to_numpy(result)
 

@@ -93,6 +93,7 @@ class TestTextFormat(ExtTestCase):
         pipeline = onnxl.PipelineProto(
             name="text-generation",
             prefill=_rich_model(),
+            encoder=_rich_model(),
             max_new_tokens=64,
             temperature=0.75,
             top_k=20,
@@ -108,8 +109,10 @@ class TestTextFormat(ExtTestCase):
         text = serialize_to_textproto(pipeline)
         self.assertIn('name: "text-generation"', text)
         self.assertIn("prefill {", text)
+        self.assertIn("encoder {", text)
         self.assertIn("max_new_tokens: 64", text)
         parsed = parse_from_textproto(text, onnxl.PipelineProto())
+        self.assertTrue(parsed.HasField("encoder"))
         self.assertTrue(parsed.HasField("eos_token_ids"))
         self.assertEqual(list(parsed.eos_token_ids), [0, 2, 2])
         restored = onnxl.PipelineProto()

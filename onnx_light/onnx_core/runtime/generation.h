@@ -167,6 +167,9 @@ ONNX_LIGHT_CORE_API Tensor Generate(const ModelProto &model, RuntimeContext &con
  * payloads or losing reserved capacity; ordinary append/growth allocation rules still apply.
  * Fixed feeds are routed independently, including
  * decode-only inputs. Embedding outputs must connect compatibly to both language models.
+ * The optional encoder runs once, before prefill, on its declared feeds (not generated
+ * token IDs, masks or positions). Only outputs matching language-model inputs are routed,
+ * as borrowed fixed feeds. Their dtype, rank and batch must be compatible with the request.
  *
  * Both language-model contracts are validated before execution, even when zero
  * tokens are requested. Tensor dtypes and declared ranks must agree. Missing
@@ -221,15 +224,17 @@ ONNX_LIGHT_CORE_API Tensor Generate(const LoadedRuntimePipeline &pipeline, Runti
                                     const RuntimeValueMap &feeds, const GenerationOptions &options);
 
 /**
- * Generates tokens from borrowed prefill and optional embedding models.
+ * Generates tokens from borrowed prefill and optional embedding and encoder models.
  *
  * This overload avoids copying model-owned weights when callers already retain
- * the individual models. Both models must outlive the synchronous call.
+ * the individual models. All models must outlive the synchronous call.
+ * The encoder runs once before prefill. Its connected outputs are borrowed as fixed feeds.
  */
 ONNX_LIGHT_CORE_API Tensor Generate(const ModelProto &prefill, const ModelProto *embedding,
                                     RuntimeContext &context, const RuntimeValueMap &feeds,
                                     const GenerationOptions &options = {},
-                                    RuntimeSessionOptions session_options = {});
+                                    RuntimeSessionOptions session_options = {},
+                                    const ModelProto *encoder = nullptr);
 
 /**
  * Retains one generation request across calls, including sessions, persistent caches,
@@ -263,7 +268,7 @@ public:
   GenerationState(const ModelProto &model, RuntimeContext &context, const RuntimeValueMap &feeds,
                   const GenerationOptions &options = {}, RuntimeSessionOptions session_options = {},
                   const ModelProto *embedding = nullptr);
-  /** Captures a pipeline request with explicit generation settings. */
+  /** Captures a pipeline request, retaining encoder outputs across Reset(). */
   GenerationState(const PipelineProto &pipeline, RuntimeContext &context,
                   const RuntimeValueMap &feeds, const GenerationOptions &options,
                   RuntimeSessionOptions session_options = {});

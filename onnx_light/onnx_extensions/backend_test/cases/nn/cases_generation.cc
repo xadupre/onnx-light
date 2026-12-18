@@ -33,14 +33,60 @@ NodeProto &Node(GraphProto &graph, const std::string &op, const std::vector<std:
   return node;
 }
 
+constexpr const char *kEncoderCase = "test_cc_generation_encoder_decoder_encoder";
+constexpr const char *kDecoderCase = "test_cc_generation_encoder_decoder";
+
+Tensor CrossCache(const std::string &name, int64_t frames) {
+  return Tensor::FromFloat(name, {1, 1, frames, 2},
+                           frames == 1 ? std::vector<float>{0, 4}
+                                       : std::vector<float>{2, 0, 4, 0, 6, 0});
+}
+
+BuiltCase BuildEncoder() {
+  BuiltCase result;
+  auto &model = result.model;
+  model.set_ir_version(10);
+  model.add_opset_import()->set_version(23);
+  auto &graph = *model.mutable_graph();
+  graph.set_name(kEncoderCase);
+  Declare(*graph.add_input(), "features", TensorProto::FLOAT, {1, 2, -1}, "frames");
+  Declare(*graph.add_output(), "encoder_hidden_states", TensorProto::FLOAT, {1, -1, 2}, "frames");
+  for (const auto *name : {"cross_key", "cross_value"})
+    Declare(*graph.add_output(), name, TensorProto::FLOAT, {1, 1, -1, 2}, "frames");
+  *graph.add_initializer() = MakeInitializer<float>("encoder_weight", {2, 2}, {1, 0, 0, 1});
+  *graph.add_initializer() = MakeInitializer<int64_t>("encoder_axis", {1}, {1});
+  AddAttribute<std::vector<int64_t>>(Node(graph, "Transpose", {"features"}, {"encoder_transposed"}),
+                                     "perm", {0, 2, 1});
+  Node(graph, "MatMul", {"encoder_transposed", "encoder_weight"}, {"encoder_hidden_states"});
+  Node(graph, "Unsqueeze", {"encoder_hidden_states", "encoder_axis"}, {"cross_key"});
+  Node(graph, "Identity", {"cross_key"}, {"cross_value"});
+  for (int64_t frames : {1, 3}) {
+    DataSet data;
+    data.inputs.push_back(Tensor::FromFloat("features", {1, 2, frames},
+                                            frames == 1 ? std::vector<float>{0, 4}
+                                                        : std::vector<float>{2, 4, 6, 0, 0, 0}));
+    data.outputs.push_back(Tensor::FromFloat("encoder_hidden_states", {1, frames, 2},
+                                             frames == 1 ? std::vector<float>{0, 4}
+                                                         : std::vector<float>{2, 0, 4, 0, 6, 0}));
+    for (const auto *name : {"cross_key", "cross_value"})
+      data.outputs.push_back(CrossCache(name, frames));
+    result.data_sets.push_back(std::move(data));
+  }
+  return result;
+}
+
 } // namespace
 
 void RegisterGenerationCases(std::vector<TestCase> &registry) {
-  for (bool persistent : {false, true}) {
-    const std::string name = persistent ? "test_cc_generation_attention_persistent"
-                                        : "test_cc_generation_attention_plain";
+  TestCase encoder(kEncoderCase, kEncoderCase, TestCaseKind::MODEL);
+  encoder.build = [](bool) { return BuildEncoder(); };
+  registry.push_back(std::move(encoder));
+  for (const std::string name : {"test_cc_generation_attention_plain",
+                                 "test_cc_generation_attention_persistent", kDecoderCase}) {
+    const bool cross = name == kDecoderCase;
+    const bool persistent = name != "test_cc_generation_attention_plain";
     TestCase test(name, name, TestCaseKind::MODEL);
-    test.build = [persistent, name](bool) {
+    test.build = [persistent, cross, name](bool) {
       BuiltCase result;
       auto &model = result.model;
       model.set_ir_version(10);
@@ -67,7 +113,13 @@ void RegisterGenerationCases(std::vector<TestCase> &registry) {
                persistent ? std::vector<std::string>{"Y", "present_key", "present_value"}
                           : std::vector<std::string>{"Y"});
       AddAttribute<int64_t>(attention, "is_causal", 1);
-      Node(graph, "Squeeze", {"Y", "axis"}, {"logits"});
+      if (cross) {
+        for (const auto *cache : {"cross_key", "cross_value"})
+          Declare(*graph.add_input(), cache, TensorProto::FLOAT, {1, 1, -1, 2}, "frames");
+        Node(graph, "Attention", {"QK", "cross_key", "cross_value"}, {"cross_attention"});
+        Node(graph, "Add", {"Y", "cross_attention"}, {"combined_attention"});
+      }
+      Node(graph, "Squeeze", {cross ? "combined_attention" : "Y", "axis"}, {"logits"});
       DataSet data;
       data.inputs.push_back(Tensor::FromInt64("input_ids", {1, 2}, {0, 1}));
       // Zero queries and keys give uniform causal attention over the embeddings.
@@ -89,7 +141,30 @@ void RegisterGenerationCases(std::vector<TestCase> &registry) {
                                                        : std::vector<float>{2, 0, 0, 4}));
         }
       }
-      result.data_sets.push_back(std::move(data));
+      if (cross) {
+        for (int64_t frames : {1, 3}) {
+          DataSet prefill = data;
+          for (const auto *cache : {"cross_key", "cross_value"})
+            prefill.inputs.push_back(CrossCache(cache, frames));
+          // Cross attention has zero queries, so it adds the mean frame to every token.
+          const float x = frames == 1 ? 0.f : 4.f, y = frames == 1 ? 4.f : 0.f;
+          prefill.outputs[0] = Tensor::FromFloat("logits", {1, 2, 2}, {2 + x, y, 1 + x, 2 + y});
+          result.data_sets.push_back(std::move(prefill));
+
+          DataSet decode;
+          decode.inputs.push_back(Tensor::FromInt64("input_ids", {1, 1}, {0}));
+          decode.inputs.push_back(Tensor::FromFloat("past_key", {1, 1, 1, 2}, {0, 0}));
+          decode.inputs.push_back(Tensor::FromFloat("past_value", {1, 1, 1, 2}, {0, 4}));
+          for (const auto *cache : {"cross_key", "cross_value"})
+            decode.inputs.push_back(CrossCache(cache, frames));
+          decode.outputs.push_back(Tensor::FromFloat("logits", {1, 1, 2}, {1 + x, 2 + y}));
+          decode.outputs.push_back(Tensor::FromFloat("present_key", {1, 1, 2, 2}, {0, 0, 0, 0}));
+          decode.outputs.push_back(Tensor::FromFloat("present_value", {1, 1, 2, 2}, {0, 4, 2, 0}));
+          result.data_sets.push_back(std::move(decode));
+        }
+      } else {
+        result.data_sets.push_back(std::move(data));
+      }
       return result;
     };
     registry.push_back(std::move(test));

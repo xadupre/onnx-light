@@ -2157,6 +2157,8 @@ void VerifyPipeline(const PipelineProto &pipeline) {
   VerifyModel(pipeline.prefill());
   if (pipeline.has_embedding())
     VerifyModel(pipeline.embedding());
+  if (pipeline.has_encoder())
+    VerifyModel(pipeline.encoder());
   if (pipeline.has_decode())
     VerifyModel(pipeline.decode());
 

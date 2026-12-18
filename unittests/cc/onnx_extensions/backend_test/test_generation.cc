@@ -10,6 +10,7 @@
 #include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_lib/common/scoped_resource.h"
+#include "onnx_proto/onnx_helper.h"
 
 #include <chrono>
 #include <cmath>
@@ -812,6 +813,105 @@ TEST(GenerationPreparation, NativeAttentionPrefillAndDecodeParity) {
     EXPECT_EQ(Tokens(Generate(model, context, feeds, options)), expected);
     for (size_t index = 1; index < graph.output().size(); ++index)
       EXPECT_EQ(graph.output(index).SerializeAsString(), cache_outputs[index - 1]);
+  }
+}
+
+TEST(Generation, EncoderDecoderWithDynamicFrames) {
+  onnx_kernels::RegisterKernelFunctions();
+  auto encoders =
+      core::backend_test::CollectTestCasesByName("^test_cc_generation_encoder_decoder_encoder$");
+  auto decoders =
+      core::backend_test::CollectTestCasesByName("^test_cc_generation_encoder_decoder$");
+  ASSERT_EQ(encoders.size(), 1u);
+  ASSERT_EQ(decoders.size(), 1u);
+  const auto &encoder = encoders[0].model();
+  const auto &decoder = decoders[0].model();
+  PipelineProto source = MakePipeline(decoder, &decoder, nullptr, &encoder);
+  PipelineProto pipeline;
+  ASSERT_TRUE(pipeline.ParseFromString(source.SerializeAsString()));
+  ASSERT_TRUE(pipeline.has_encoder());
+  EXPECT_EQ(pipeline.encoder().SerializeAsString(), encoder.SerializeAsString());
+  GenerationOptions options;
+  options.max_new_tokens = 3;
+  RuntimeSessionOptions settings;
+  settings.check_shapes = true;
+  RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
+
+  const auto make_feeds = [](const auto &data) {
+    RuntimeValueMap feeds;
+    for (const auto &input : data.inputs)
+      feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+    return feeds;
+  };
+  const auto check_tensor = [](const Tensor &actual, const Tensor &expected) {
+    SCOPED_TRACE(expected.name);
+    ASSERT_EQ(actual.shape, expected.shape);
+    ASSERT_EQ(actual.data_type, expected.data_type);
+    for (int64_t i = 0; i < expected.element_count(); ++i)
+      EXPECT_NEAR(actual.AsFloat()[i], expected.AsFloat()[i], 1e-6);
+  };
+  for (const auto &data : decoders[0].data_sets()) {
+    auto feeds = make_feeds(data);
+    RuntimeValueMap initial;
+    initial.insert(feeds.extract("past_key"));
+    initial.insert(feeds.extract("past_value"));
+    RuntimeSession session(decoder, std::move(initial), settings);
+    const auto outputs = session.Run(context, feeds);
+    for (const auto &expected : data.outputs)
+      check_tensor(outputs.at(expected.name).tensor, expected);
+    context.ResetInvocation();
+  }
+
+  RuntimeSession encoder_session(encoder, settings);
+  for (const auto &data : encoders[0].data_sets()) {
+    auto feeds = make_feeds(data);
+    const auto &features = feeds.at("features").tensor;
+    SCOPED_TRACE(features.shape[2]);
+    context.Put("features", features.BorrowView(), RuntimeEventKind::kInput);
+    encoder_session.Run(context);
+    for (const auto &expected : data.outputs)
+      check_tensor(context.Get(expected.name), expected);
+    feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64("input_ids", {1, 2}, {0, 1})));
+    for (const auto *name : {"past_key", "past_value"})
+      feeds.emplace(name, RuntimeValue(Tensor::FromFloat(name, {1, 1, 0, 2}, {})));
+    auto explicit_feeds = feeds;
+    explicit_feeds.erase("features");
+    for (const auto *name : {"cross_key", "cross_value"})
+      explicit_feeds.emplace(name, RuntimeValue(context.Get(name).ToOwned()));
+    const auto expected = Tokens(Generate(decoder, context, explicit_feeds, options, settings));
+    const int64_t next = features.shape[2] == 1 ? 1 : 0;
+    EXPECT_EQ(expected, (std::vector<int64_t>{0, 1, next, next, next}));
+    EXPECT_EQ(Tokens(Generate(decoder, nullptr, context, feeds, options, settings, &encoder)),
+              expected);
+    EXPECT_EQ(Tokens(Generate(pipeline, context, feeds, options, settings)), expected);
+    context.ClearEvents();
+    GenerationState state(pipeline, context, feeds, options, settings);
+    state.Prepare();
+    state.Generate(1);
+    EXPECT_EQ(Tokens(state.Generate(2)), expected);
+    state.Reset();
+    state.Prepare();
+    EXPECT_EQ(Tokens(state.Generate(3)), expected);
+    EXPECT_EQ(std::count_if(context.events().begin(), context.events().end(),
+                            [](const auto &event) { return event.op_type == "Transpose"; }),
+              1);
+  }
+
+  auto feeds = make_feeds(encoders[0].data_sets().front());
+  feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64("input_ids", {1, 1}, {0})));
+  options.max_new_tokens = 0;
+  for (const auto issue : {"dtype", "rank", "private name"}) {
+    SCOPED_TRACE(issue);
+    auto invalid = pipeline;
+    auto &graph = *invalid.mutable_encoder()->mutable_graph();
+    auto *type = graph.mutable_output(1)->mutable_type()->mutable_tensor_type();
+    if (std::string_view(issue) == "dtype")
+      type->set_elem_type(TensorProto::INT64);
+    else if (std::string_view(issue) == "rank")
+      type->mutable_shape()->add_dim()->set_dim_value(1);
+    else
+      graph.mutable_initializer(0)->set_name("embedding");
+    EXPECT_THROW(Generate(invalid, context, feeds, options, settings), std::invalid_argument);
   }
 }
 

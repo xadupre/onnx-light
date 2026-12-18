@@ -1842,6 +1842,7 @@ END_PROTO()
 //   optional string position_ids_name = 20;
 //   repeated StringStringEntryProto metadata_props = 21;
 //   repeated int64 eos_token_ids = 22;
+//   optional ModelProto encoder = 23;
 // }
 BEGIN_PROTO(PipelineProto,
             "Bundles LLM models whose transferred values use identical output and input names.")
@@ -1872,6 +1873,7 @@ FIELD_REPEATED_PROTO(StringStringEntryProto, metadata_props, 21,
                      "Named metadata values; keys must be distinct.")
 FIELD_REPEATED(int64_t, eos_token_ids, 22,
                "Tokens that terminate generation; an empty list disables EOS stopping.")
+FIELD_OPTIONAL(ModelProto, encoder, 23, "Optional model producing fixed decoder inputs once.")
 /** Rejects pipelines retaining deferred model sources before destination I/O. */
 void ValidateDeferredExport() const;
 END_PROTO()

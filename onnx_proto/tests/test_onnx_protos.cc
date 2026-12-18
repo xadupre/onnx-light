@@ -4059,6 +4059,7 @@ TEST(onnx_proto, PipelineProto_Serialization) {
   pipeline.set_pipeline_version(3);
   pipeline.mutable_prefill()->set_producer_name("prefill");
   pipeline.mutable_decode()->set_producer_name("decode");
+  pipeline.mutable_encoder()->set_producer_name("encoder");
   pipeline.set_max_new_tokens(64);
   pipeline.set_temperature(0.75f);
   pipeline.set_top_k(20);
@@ -4083,6 +4084,7 @@ TEST(onnx_proto, PipelineProto_Serialization) {
   EXPECT_EQ(restored.ref_name(), "text-generation");
   EXPECT_EQ(restored.ref_prefill().ref_producer_name(), "prefill");
   EXPECT_EQ(restored.ref_decode().ref_producer_name(), "decode");
+  EXPECT_EQ(restored.ref_encoder().ref_producer_name(), "encoder");
   EXPECT_EQ(restored.ref_max_new_tokens(), 64);
   EXPECT_FLOAT_EQ(restored.ref_temperature(), 0.75f);
   EXPECT_EQ(restored.ref_input_ids_name(), "input_ids");
@@ -4092,6 +4094,9 @@ TEST(onnx_proto, PipelineProto_Serialization) {
   PipelineProto copied = utils::CopyWithSharedTensorStorage(pipeline);
   EXPECT_TRUE(pipeline.Equals(copied));
   EXPECT_EQ(copied.eos_token_ids().values(), restored.eos_token_ids().values());
+  copied.mutable_encoder()->set_producer_name("different encoder");
+  EXPECT_FALSE(pipeline.Equals(copied));
+  *copied.mutable_encoder() = pipeline.encoder();
   copied.add_eos_token_ids(3);
   EXPECT_FALSE(pipeline.Equals(copied));
 }

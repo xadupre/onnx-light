@@ -514,6 +514,25 @@ TEST(GeluPattern, FusesExactTanhDecomposition) {
   EXPECT_EQ(GetAttributeOr<std::string>(replacements[0], "approximate", ""), "tanh");
 }
 
+TEST(GeluPattern, TanhRejectsUnaryPolynomialProducerWithoutMutation) {
+  core::builder::GraphBuilder builder("tanh", SchemaLookup(), {{"", 20}});
+  builder.MakeInput("x", core::symbolic::TensorType::kDouble, Shape({2, 3}));
+  AddDoubleInitializer(builder, "sqrt_two_over_pi", 0.7978515625);
+  AddDoubleInitializer(builder, "one", 1.0);
+  AddDoubleInitializer(builder, "half", 0.5);
+  builder.MakeNode("Relu", {"x"}, {"polynomial"});
+  builder.MakeNode("Mul", {"polynomial", "sqrt_two_over_pi"}, {"scaled_polynomial"});
+  builder.MakeNode("Tanh", {"scaled_polynomial"}, {"tanh"});
+  builder.MakeNode("Add", {"tanh", "one"}, {"tanh_one"});
+  builder.MakeNode("Mul", {"x", "half"}, {"x_half"});
+  builder.MakeNode("Mul", {"x_half", "tanh_one"}, {"y"});
+  builder.MakeOutput("y");
+
+  const auto before = builder.ToModel();
+  EXPECT_TRUE(OptimizeGelu(builder).rewrites().empty());
+  EXPECT_TRUE(builder.ToModel().Equals(before));
+}
+
 TEST(GeluPattern, RejectsWrongTanhScale) {
   core::builder::GraphBuilder builder("g", SchemaLookup());
   builder.SetOpsetVersion("", 20);

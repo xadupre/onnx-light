@@ -1548,8 +1548,13 @@ GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContext &context,
       RuntimeValueMap encoded;
       for (const auto &[name, value] : encoder_feeds)
         encoded.emplace(name, value.BorrowView());
-      RuntimeSession encoder_session(*pipeline.encoder, session_options);
-      RunGraph(*pipeline.encoder, context, encoded, encoder_session, &encoder_connections);
+      std::optional<RuntimeSession> local_encoder_session;
+      RuntimeSession *encoder_session = pipeline.encoder_session.get();
+      if (!encoder_session) {
+        local_encoder_session.emplace(*pipeline.encoder, session_options);
+        encoder_session = &*local_encoder_session;
+      }
+      RunGraph(*pipeline.encoder, context, encoded, *encoder_session, &encoder_connections);
       context.ResetInvocation();
       RuntimeValueMap connected;
       for (const auto &name : encoder_connections) {

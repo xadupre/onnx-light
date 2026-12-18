@@ -1,4 +1,5 @@
 #include "onnx_light_helpers.h"
+#include "onnx_light_logger.h"
 #include <algorithm>
 #include <cstdlib>
 #include <float.h>

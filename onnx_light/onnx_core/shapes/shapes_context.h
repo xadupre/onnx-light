@@ -19,7 +19,6 @@
 #include "onnx_core/symbolic/sym_sequence.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_proto/onnx.h"
-#include "onnx_proto/onnx_verify.h"
 #include "onnx_proto/simple_string.h"
 
 /**
@@ -36,6 +35,10 @@
  * corresponding to a node's inputs and insert new entries for the
  * node's outputs.
  */
+
+namespace ONNX_LIGHT_NAMESPACE {
+struct EncodedValueLayout;
+}
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
 
@@ -361,6 +364,7 @@ public:
     return encoded_values_.at(name);
   }
   /// Returns the validated physical layout, borrowing only this context's owned values.
+  /// Include `onnx_proto/onnx_verify.h` for the layout definition.
   EncodedValueLayout GetEncodedLayout(const std::string &name) const;
   /// Copies a value, including its structured type and physical encoding.
   void CopyValueFrom(const std::string &name, const ShapesContext &source,

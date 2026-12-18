@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "onnx_core/shapes/shapes_context.h"
+#include "onnx_proto/onnx_verify.h"
 
 using namespace ONNX_LIGHT_NAMESPACE;
 

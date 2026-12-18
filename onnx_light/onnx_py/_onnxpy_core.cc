@@ -15,6 +15,7 @@
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_extensions/shapes/dispatch_table.h"
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/onnx_verify.h"
 #include <algorithm>
 #include <nanobind/operators.h>
 #include <nanobind/stl/function.h>

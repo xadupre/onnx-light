@@ -26,6 +26,7 @@
 #include "onnx_light_helpers.h"
 #include "onnx_light_logger.h"
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/onnx_verify.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 

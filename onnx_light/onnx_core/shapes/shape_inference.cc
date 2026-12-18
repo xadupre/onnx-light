@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "onnx_proto/onnx_helper.h"
+#include "onnx_proto/onnx_verify.h"
 
 #include "onnx_core/expressions/expressions.h"
 #include "onnx_core/graph/graph_manipulations.h"

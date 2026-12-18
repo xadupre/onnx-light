@@ -6,6 +6,7 @@
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/quantization.h"
 #include "onnx_lib/common/scoped_resource.h"
+#include "onnx_proto/onnx_verify.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 namespace {

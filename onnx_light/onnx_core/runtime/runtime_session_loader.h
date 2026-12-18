@@ -122,7 +122,7 @@ public:
   RuntimeSession &prefill_session() noexcept { return *prefill_session_; }
   const RuntimeSession &prefill_session() const noexcept { return *prefill_session_; }
   RuntimeSession *encoder_session() noexcept { return encoder_session_.get(); }
-  const RuntimeSession *encoder_session() const noexcept { return encoder_session_.get(); }
+  RuntimeSession *encoder_session() const noexcept { return encoder_session_.get(); }
   RuntimeSession *embedding_session() noexcept { return embedding_session_.get(); }
   const RuntimeSession *embedding_session() const noexcept { return embedding_session_.get(); }
   RuntimeSession *decode_session() noexcept { return decode_session_.get(); }

@@ -831,11 +831,26 @@ TEST(Generation, EncoderDecoderWithDynamicFrames) {
   ASSERT_TRUE(pipeline.ParseFromString(source.SerializeAsString()));
   ASSERT_TRUE(pipeline.has_encoder());
   EXPECT_EQ(pipeline.encoder().SerializeAsString(), encoder.SerializeAsString());
+  const std::string path =
+      "generation-encoder-" +
+      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".onnx";
+  ScopeExit cleanup([&]() noexcept {
+    std::error_code error;
+    std::filesystem::remove(path, error);
+  });
+  {
+    std::ofstream output(path, std::ios::binary);
+    ASSERT_TRUE(output.good());
+    const auto bytes = pipeline.SerializeAsString();
+    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    ASSERT_TRUE(output.good());
+  }
   GenerationOptions options;
   options.max_new_tokens = 3;
   RuntimeSessionOptions settings;
   settings.check_shapes = true;
   RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
+  LoadedRuntimePipeline loaded(path, context, settings);
 
   const auto make_feeds = [](const auto &data) {
     RuntimeValueMap feeds;
@@ -884,6 +899,10 @@ TEST(Generation, EncoderDecoderWithDynamicFrames) {
     EXPECT_EQ(Tokens(Generate(decoder, nullptr, context, feeds, options, settings, &encoder)),
               expected);
     EXPECT_EQ(Tokens(Generate(pipeline, context, feeds, options, settings)), expected);
+    EXPECT_EQ(Tokens(Generate(loaded, context, feeds, options)), expected);
+    GenerationState loaded_state(loaded, context, feeds, options);
+    loaded_state.Prepare();
+    EXPECT_EQ(Tokens(loaded_state.Generate(3)), expected);
     context.ClearEvents();
     GenerationState state(pipeline, context, feeds, options, settings);
     state.Prepare();

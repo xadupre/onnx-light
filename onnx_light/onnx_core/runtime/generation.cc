@@ -509,7 +509,17 @@ struct GenerationPipelineView {
   const ModelProto *embedding = nullptr;
   const ModelProto *decode = nullptr;
   const ModelProto *encoder = nullptr;
+  RuntimeSession *encoder_session = nullptr;
 };
+
+GenerationPipelineView MakeGenerationPipelineView(const PipelineProto &pipeline,
+                                                  RuntimeSession *encoder_session = nullptr) {
+  return {.prefill = pipeline.has_prefill() ? &pipeline.prefill() : nullptr,
+          .embedding = pipeline.has_embedding() ? &pipeline.embedding() : nullptr,
+          .decode = pipeline.has_decode() ? &pipeline.decode() : nullptr,
+          .encoder = pipeline.has_encoder() ? &pipeline.encoder() : nullptr,
+          .encoder_session = encoder_session};
+}
 
 const ValueInfoProto &GenerationValue(const utils::RepeatedProtoField<ValueInfoProto> &values,
                                       const std::string &name) {
@@ -814,16 +824,6 @@ Tensor WithPipelineExecutor(const LoadedRuntimePipeline &pipeline, RuntimeContex
   if (session_options.cpu_execution_counters)
     context.cpu_executor()->EnableCounters();
   return request();
-}
-
-Tensor GenerateLoadedPipeline(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
-                              const RuntimeValueMap &feeds, const GenerationOptions *options) {
-  return WithPipelineExecutor(pipeline, context, [&]() {
-    return options == nullptr
-               ? Generate(pipeline.pipeline(), context, feeds, pipeline.session_options())
-               : Generate(pipeline.pipeline(), context, feeds, *options,
-                          pipeline.session_options());
-  });
 }
 
 } // namespace
@@ -1136,11 +1136,7 @@ Tensor Generate(const PipelineProto &pipeline, RuntimeContext &context,
                 const RuntimeValueMap &feeds, const GenerationOptions &options,
                 RuntimeSessionOptions session_options) {
   EXT_ENFORCE_INVALID(pipeline.has_prefill(), "Generate: prefill model is required.");
-  const GenerationPipelineView view{
-      .prefill = &pipeline.prefill(),
-      .embedding = pipeline.has_embedding() ? &pipeline.embedding() : nullptr,
-      .decode = pipeline.has_decode() ? &pipeline.decode() : nullptr,
-      .encoder = pipeline.has_encoder() ? &pipeline.encoder() : nullptr};
+  const GenerationPipelineView view = MakeGenerationPipelineView(pipeline);
   return GeneratePipeline(view, context, feeds, options, std::move(session_options));
 }
 
@@ -1150,6 +1146,19 @@ Tensor Generate(const ModelProto &prefill, const ModelProto *embedding, RuntimeC
   return GeneratePipeline(
       GenerationPipelineView{.prefill = &prefill, .embedding = embedding, .encoder = encoder},
       context, feeds, options, std::move(session_options));
+}
+
+static Tensor GenerateLoadedPipeline(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
+                                     const RuntimeValueMap &feeds,
+                                     const GenerationOptions *options) {
+  return WithPipelineExecutor(pipeline, context, [&]() {
+    const GenerationPipelineView view =
+        MakeGenerationPipelineView(pipeline.pipeline(), pipeline.encoder_session());
+    return options == nullptr
+               ? GeneratePipeline(view, context, feeds, PipelineOptions(pipeline.pipeline()),
+                                  pipeline.session_options())
+               : GeneratePipeline(view, context, feeds, *options, pipeline.session_options());
+  });
 }
 
 Tensor Generate(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
@@ -1549,7 +1558,7 @@ GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContext &context,
       for (const auto &[name, value] : encoder_feeds)
         encoded.emplace(name, value.BorrowView());
       std::optional<RuntimeSession> local_encoder_session;
-      RuntimeSession *encoder_session = pipeline.encoder_session.get();
+      RuntimeSession *encoder_session = pipeline.encoder_session;
       if (!encoder_session) {
         local_encoder_session.emplace(*pipeline.encoder, session_options);
         encoder_session = &*local_encoder_session;
@@ -1973,6 +1982,7 @@ GenerationState::GenerationState(const LoadedRuntimePipeline &pipeline, RuntimeC
                                  const RuntimeValueMap &feeds, const GenerationOptions &options)
     : GenerationState(pipeline.pipeline(), context, feeds, options, pipeline.session_options()) {
   impl_->loaded = &pipeline;
+  impl_->pipeline.encoder_session = pipeline.encoder_session();
 }
 
 void GenerationState::Prepare() {

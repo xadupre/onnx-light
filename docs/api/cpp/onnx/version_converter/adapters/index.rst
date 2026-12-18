@@ -4,9 +4,9 @@ adapters
 .. toctree::
     :maxdepth: 1
 
-    Attention_24_23
-    Attention_25_24
     adapter
+    attention_24_23
+    attention_25_24
     axes_attribute_to_input
     axes_input_to_attribute
     axis_attribute_to_input

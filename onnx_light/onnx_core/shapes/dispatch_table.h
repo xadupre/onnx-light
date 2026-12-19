@@ -6,12 +6,12 @@
 
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "onnx_core/shapes/peak_memory.h"
 #include "onnx_core/shapes/shapes_context.h"
 #include "onnx_proto/onnx.h"
 
@@ -93,35 +93,6 @@ bool ShapeInputsAvailable(const ShapesContext &shapes, const NodeProto &node);
 
 /** Returns whether model-local, context-local or global shape inference is available. */
 bool HasShapeInference(const ShapesContext &shapes, const NodeProto &node);
-
-/**
- * Describes additional peak memory in bytes, excluding declared inputs and outputs.
- * ``worst_case`` is always present, as a nonnegative integer or a nonempty
- * symbolic expression. An unresolved symbol requires a caller-supplied bound
- * before memory admission; it never means zero bytes.
- *
- * ``average_case`` is absent when no justified expectation is available.
- * Deterministic workspace requirements have equal worst and average cases.
- */
-struct PeakMemoryEstimate {
-  symbolic::SymDim worst_case{"peak_memory_unknown"};
-  std::optional<symbolic::SymDim> average_case;
-
-  PeakMemoryEstimate() = default;
-  /// Constructs a concrete upper bound without assuming an average.
-  PeakMemoryEstimate(int64_t bytes) : worst_case(bytes) {}
-  PeakMemoryEstimate(symbolic::SymDim maximum, std::optional<symbolic::SymDim> average)
-      : worst_case(std::move(maximum)), average_case(std::move(average)) {}
-  static PeakMemoryEstimate Exact(symbolic::SymDim bytes) { return {bytes, bytes}; }
-  bool operator==(const PeakMemoryEstimate &) const = default;
-};
-
-/// Returns an unresolved operator-wide bound, covering every invocation and device.
-PeakMemoryEstimate UnknownPeakMemory(const std::string &domain, const std::string &op_type);
-
-/** Node-aware peak-memory estimator, with access to attributes and optional input names. */
-using ComputePeakMemoryNodeFn =
-    std::function<PeakMemoryEstimate(Device, const NodeProto &, const std::vector<SymShape> &)>;
 
 /**
  * Returns the ``(normalised_domain, op_type) -> ComputePeakMemoryNodeFn``

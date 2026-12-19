@@ -10,3 +10,6 @@ checks.
 
 .. doxygenfile:: onnx_core/shapes/dispatch_table.h
    :project: onnx-light
+
+.. doxygenfile:: onnx_core/shapes/peak_memory.h
+   :project: onnx-light

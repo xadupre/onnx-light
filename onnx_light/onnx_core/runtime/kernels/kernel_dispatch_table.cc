@@ -4,6 +4,8 @@
 
 #include "onnx_core/runtime/kernels/kernel_dispatch_table.h"
 
+#include "onnx_core/shapes/dispatch_table.h"
+
 #include <string>
 #include <unordered_map>
 #include <utility>

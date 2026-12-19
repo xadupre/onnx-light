@@ -188,8 +188,186 @@ class TestDimRanges(ExtTestCase):
                     for values in (graph_values, function_values):
                         value = next(value for value in values if value.name == name)
                         self.assertEqual(value.type.tensor_type.shape.dim[0].dim_param, "N")
-                    if not intermediate:
                         self.assertEqual(value.type.tensor_type.elem_type, TensorProto.DOUBLE)
+
+    def test_refresh_ranged_shape_axes(self):
+        from onnx_light.onnx_core.graph_builder import GraphBuilder
+
+        node = oh.make_node("Identity", ["X"], ["Y"])
+        output = _float_info("Y", ["N", 3])
+        graph = oh.make_graph([node], "g", [_float_info("X", ["M", 3])], [output])
+        function = oh.make_function(
+            "custom",
+            "Copy",
+            ["X"],
+            ["Y"],
+            [node],
+            [oh.make_opsetid("", 18)],
+            value_info=[_float_info("X", ["M", 3]), output],
+        )
+        oh.set_dim_range(graph, "N", max=64)
+        oh.set_dim_range(function, "N", max=64)
+        model = oh.make_model(
+            graph,
+            functions=[function],
+            opset_imports=[oh.make_opsetid("", 18), oh.make_opsetid("custom", 1)],
+        )
+        builder = GraphBuilder(model)
+        annotation = oh.make_tensor_value_info("X", TensorProto.DOUBLE, ["M", 4])
+        builder.update_input(annotation)
+        builder.get_local_function("Copy", "custom").update_input(annotation)
+        model = builder.to_onnx()
+        check_model(model)
+        function_output = next(
+            value for value in model.functions[0].value_info if value.name == "Y"
+        )
+        for value in (model.graph.output[0], function_output):
+            tensor = value.type.tensor_type
+            self.assertEqual(tensor.elem_type, TensorProto.DOUBLE)
+            self.assertEqual(tensor.shape.dim[0].dim_param, "N")
+            self.assertEqual(tensor.shape.dim[1].dim_value, 4)
+        with self.assertRaisesRegex(ValueError, "rank change"):
+            builder.update_input(oh.make_tensor_value_info("X", TensorProto.FLOAT, ["M"]))
+
+    def test_prune_preserves_ranged_annotation(self):
+        from onnx_light.onnx_core.graph_builder import GraphBuilder
+
+        graph = oh.make_graph(
+            [
+                oh.make_node("Identity", ["X"], ["T"]),
+                oh.make_node("ReduceSum", ["X"], ["Y"], keepdims=0),
+            ],
+            "g",
+            [_float_info("X", ["M"])],
+            [_float_info("Y", [])],
+            value_info=[_float_info("T", ["N"])],
+        )
+        oh.set_dim_range(graph, "N", max=64)
+        builder = GraphBuilder(_model(graph))
+        self.assertEqual(builder.remove_unused_nodes(), 1)
+        model = builder.to_onnx()
+        check_model(model)
+        self.assertEqual(oh.get_dim_ranges(model.graph)["N"], (0, 64, None))
+
+    def test_shape_writeback_preserves_ranged_dimensions(self):
+        from onnx_light.onnx_core.shape_inference import infer_shapes_model
+
+        intermediate = _float_info("T", ["N", 3])
+        for key, value in (("max", "5"), ("custom", "kept")):
+            entry = StringStringEntryProto()
+            entry.key = key
+            entry.value = value
+            intermediate.metadata_props.append(entry)
+        graph = oh.make_graph(
+            [oh.make_node("Identity", ["X"], ["T"]), oh.make_node("Identity", ["T"], ["Y"])],
+            "g",
+            [oh.make_tensor_value_info("X", TensorProto.DOUBLE, ["M", 4])],
+            [_float_info("Y", ["P", 3])],
+            value_info=[intermediate],
+        )
+        oh.set_dim_range(graph, "N", max=64)
+        oh.set_dim_range(graph, "P", max=32)
+        model = _model(graph)
+        infer_shapes_model(model)
+        check_model(model)
+        for value, name in ((model.graph.value_info[0], "N"), (model.graph.output[0], "P")):
+            tensor = value.type.tensor_type
+            self.assertEqual(tensor.elem_type, TensorProto.DOUBLE)
+            self.assertEqual(tensor.shape.dim[0].dim_param, name)
+            self.assertEqual(tensor.shape.dim[1].dim_value, 4)
+        metadata = {entry.key: entry.value for entry in model.graph.value_info[0].metadata_props}
+        self.assertNotIn("max", metadata)
+        self.assertEqual(metadata["custom"], "kept")
+
+        sequence = oh.make_graph(
+            [oh.make_node("Identity", ["X"], ["Y"])],
+            "sequence",
+            [oh.make_tensor_sequence_value_info("X", TensorProto.DOUBLE, ["M", 4])],
+            [oh.make_tensor_sequence_value_info("Y", TensorProto.FLOAT, ["N", 3])],
+        )
+        oh.set_dim_range(sequence, "N", max=64)
+        model = _model(sequence)
+        infer_shapes_model(model)
+        tensor = model.graph.output[0].type.sequence_type.elem_type.tensor_type
+        self.assertEqual(tensor.elem_type, TensorProto.DOUBLE)
+        self.assertEqual(tensor.shape.dim[0].dim_param, "N")
+        self.assertEqual(tensor.shape.dim[1].dim_value, 4)
+
+        incompatible = oh.make_graph(
+            [oh.make_node("Identity", ["X"], ["Y"])],
+            "incompatible",
+            [_float_info("X", ["M"])],
+            [oh.make_tensor_sequence_value_info("Y", TensorProto.FLOAT, ["N"])],
+        )
+        oh.set_dim_range(incompatible, "N", max=64)
+        with self.assertRaisesRegex(ValueError, "value type change"):
+            infer_shapes_model(_model(incompatible))
+
+    def test_nested_shape_inference_range_scopes(self):
+        from onnx_light.onnx_core.shape_inference import infer_shapes_model
+
+        def make_model(op_type, bound):
+            if op_type == "Loop":
+                body = oh.make_graph(
+                    [
+                        oh.make_node("Identity", ["cond_in"], ["cond_out"]),
+                        oh.make_node("Identity", ["state"], ["state_out"]),
+                    ],
+                    "body",
+                    [
+                        oh.make_tensor_value_info("iteration", TensorProto.INT64, []),
+                        oh.make_tensor_value_info("cond_in", TensorProto.BOOL, []),
+                        _float_info("state", ["N"]),
+                    ],
+                    [
+                        oh.make_tensor_value_info("cond_out", TensorProto.BOOL, []),
+                        _float_info("state_out", ["N"]),
+                    ],
+                )
+                inputs = [
+                    oh.make_tensor_value_info("trip", TensorProto.INT64, []),
+                    oh.make_tensor_value_info("cond", TensorProto.BOOL, []),
+                    _float_info("X", ["N"]),
+                ]
+                node_inputs, node_outputs = ["trip", "cond", "X"], ["Y"]
+                outputs = [_float_info("Y", ["N"])]
+                kwargs = {}
+            elif op_type == "Scan":
+                body = oh.make_graph(
+                    [
+                        oh.make_node("Identity", ["state"], ["state_out"]),
+                        oh.make_node("Identity", ["element"], ["element_out"]),
+                    ],
+                    "body",
+                    [_float_info("state", ["N"]), _float_info("element", ["N"])],
+                    [_float_info("state_out", ["N"]), _float_info("element_out", ["N"])],
+                )
+                inputs = [_float_info("X", ["N"]), _float_info("S", [2, "N"])]
+                node_inputs, node_outputs = ["X", "S"], ["Y", "Z"]
+                outputs = [_float_info("Y", ["N"]), _float_info("Z", [2, "N"])]
+                kwargs = {"num_scan_inputs": 1}
+            else:
+                body = oh.make_graph(
+                    [oh.make_node("Identity", ["element"], ["element_out"])],
+                    "body",
+                    [_float_info("element", ["N"])],
+                    [_float_info("element_out", ["N"])],
+                )
+                inputs = [oh.make_tensor_sequence_value_info("X", TensorProto.FLOAT, ["N"])]
+                node_inputs, node_outputs = ["X"], ["Y"]
+                outputs = [oh.make_tensor_sequence_value_info("Y", TensorProto.FLOAT, ["N"])]
+                kwargs = {}
+            oh.set_dim_range(body, "N", max=bound)
+            node = oh.make_node(op_type, node_inputs, node_outputs, body=body, **kwargs)
+            graph = oh.make_graph([node], "g", inputs, outputs)
+            oh.set_dim_range(graph, "N", max=8)
+            return _model(graph)
+
+        for op_type in ("Loop", "Scan", "SequenceMap"):
+            with self.subTest(op_type=op_type):
+                infer_shapes_model(make_model(op_type, 4))
+                with self.assertRaisesRegex(ValueError, "widens"):
+                    infer_shapes_model(make_model(op_type, 9))
 
     def test_lora_zero_rank_and_hint_overflow(self):
         graph = oh.make_graph(

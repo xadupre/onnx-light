@@ -13,6 +13,11 @@ tuples. These helpers also accept ``FunctionProto`` with its own dimension
 names, declared in the function's ``value_info``. Nested graphs inherit
 enclosing bounds and may narrow them.
 
+Shape inference preserves range-bearing dimension annotations while updating
+other dimensions and element types. If inference changes the rank of an
+annotated tensor, it raises an error rather than assigning a range to the
+wrong axis.
+
 Hard bounds are checked at runtime even when general shape checking is
 disabled. Advisory maxima never change valid shapes or results. The CPU
 runtime can use them to warm reusable buffers when enough shape information

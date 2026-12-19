@@ -38,6 +38,10 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
 
+/// Preserves range-bearing tensor dimensions while retaining inferred types and other dimensions.
+void PreserveRangeDimensions(TypeProto &inferred, const TypeProto &declared,
+                             const DimRanges &ranges);
+
 /**
  * Returns whether complete tensor annotations can seed an unknown custom operator's outputs.
  * Does not mutate the context or check input/output availability.

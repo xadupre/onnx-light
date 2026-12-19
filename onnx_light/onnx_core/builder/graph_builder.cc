@@ -20,6 +20,7 @@
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/shapes/dispatch_table.h"
+#include "onnx_core/shapes/shape_inference.h"
 #include "onnx_proto/onnx_alias.h"
 #include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/onnx_tree_ensemble.h"
@@ -1482,12 +1483,9 @@ void GraphBuilder::RefreshInferredOutputTypes(
   for (auto &output : outputs_) {
     const std::string name = output.name().value();
     const auto update_type = [&](const TypeProto &inferred) {
-      if (UsesDimRange(output.type(), Shapes().DeclaredDimRanges())) {
-        output.mutable_type()->mutable_tensor_type()->set_elem_type(
-            inferred.tensor_type().elem_type());
-      } else {
-        *output.mutable_type() = inferred;
-      }
+      TypeProto updated = inferred;
+      core::shapes::PreserveRangeDimensions(updated, output.type(), Shapes().DeclaredDimRanges());
+      *output.mutable_type() = std::move(updated);
     };
     if (changed_values.contains(name) && output.has_type() && output.type().has_tensor_type() &&
         Shapes().Has(name)) {
@@ -2205,20 +2203,21 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
       refined = RefineTensorDtype(inferred, refined_dtype);
       tensor_refined = true;
     }
-    auto *tensor = output.mutable_type()->mutable_tensor_type();
-    tensor->set_elem_type(dtype);
-    if (!UsesDimRange(value_info.type(), Shapes().DeclaredDimRanges())) {
-      tensor->clear_shape();
-      auto *shape = tensor->mutable_shape();
-      for (const auto &dimension : inferred.Shape().Dims()) {
-        auto *dim = shape->add_dim();
-        if (dimension.IsInt()) {
-          dim->set_dim_value(dimension.AsInt());
-        } else {
-          dim->set_dim_param(dimension.AsExpr());
-        }
+    TypeProto updated = output.type();
+    auto *updated_tensor = updated.mutable_tensor_type();
+    updated_tensor->set_elem_type(dtype);
+    updated_tensor->clear_shape();
+    auto *shape = updated_tensor->mutable_shape();
+    for (const auto &dimension : inferred.Shape().Dims()) {
+      auto *dim = shape->add_dim();
+      if (dimension.IsInt()) {
+        dim->set_dim_value(dimension.AsInt());
+      } else {
+        dim->set_dim_param(dimension.AsExpr());
       }
     }
+    core::shapes::PreserveRangeDimensions(updated, value_info.type(), Shapes().DeclaredDimRanges());
+    *output.mutable_type() = std::move(updated);
   } else if (has_type && value_info.type().has_tensor_type() && Shapes().HasType(name) &&
              Shapes().GetType(name).has_tensor_type()) {
     const auto inferred_dtype = Shapes().GetType(name).tensor_type().elem_type();
@@ -3323,7 +3322,8 @@ void GraphBuilder::PruneValueInfos() {
     }
   }
   for (auto it = value_infos_.begin(); it != value_infos_.end();) {
-    if (existing.find(it->name().value()) == existing.end()) {
+    if (existing.find(it->name().value()) == existing.end() &&
+        !(it->has_type() && UsesDimRange(it->type(), Shapes().DeclaredDimRanges()))) {
       it = value_infos_.erase(it);
     } else {
       ++it;
@@ -5362,8 +5362,12 @@ template <typename Proto> void GraphBuilder::Finalize(Proto &graph) {
         declared.emplace(value.name().value(), &value.type());
     for (auto &value : graph.ref_value_info()) {
       const auto found = declared.find(value.name().value());
-      if (found != declared.end())
-        value.ref_type() = *found->second;
+      if (found != declared.end()) {
+        if (value.has_type())
+          core::shapes::PreserveRangeDimensions(value.ref_type(), *found->second, ranges);
+        else
+          value.ref_type() = *found->second;
+      }
     }
   }
   std::unordered_set<std::string> live_values;

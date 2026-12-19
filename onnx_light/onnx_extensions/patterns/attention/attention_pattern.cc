@@ -1388,8 +1388,9 @@ bool IsGqaCast(const NodeProto *node, TensorProto::DataType to) {
 
 bool MatchFiniteGqaMask(core::builder::GraphGraph &graph, const std::string &mask,
                         const std::string &scores, TensorType type, bool &broadcast_query) {
-  if (!graph.HasType(mask) || graph.GetType(mask) != type || !graph.HasShape(mask) ||
-      !HasRank(graph, scores, 4)) {
+  // Attention adds the bias in float32, without the original float16 Add's rounding.
+  if (type == TensorType::kFloat16 || !graph.HasType(mask) || graph.GetType(mask) != type ||
+      !graph.HasShape(mask) || !HasRank(graph, scores, 4)) {
     return false;
   }
   const SymShape &mask_shape = graph.GetShape(mask).Shape();
@@ -1411,16 +1412,13 @@ bool MatchFiniteGqaMask(core::builder::GraphGraph &graph, const std::string &mas
     broadcast_query |= axis == 2;
   }
   // Attention zeroes completely masked rows; the original Softmax does not.
-  // Keep the exporter's finite additive bias as-is, including its optional Cast.
+  // Keep the exporter's finite additive bias as-is.
   const NodeProto *where = graph.NodeBefore(mask);
-  if (type == TensorType::kFloat16 && IsGqaCast(where, TensorProto::DataType::FLOAT16)) {
-    where = graph.NodeBefore(where->input()[0].value());
-  }
   double allowed = 0, blocked = 0;
   return IsNode(where, "Where", 3, 1) && where->overload().empty() &&
          ReadConstantScalar(graph, where->input()[1].value(), allowed) && allowed == 0 &&
          ReadConstantScalar(graph, where->input()[2].value(), blocked) && std::isfinite(blocked) &&
-         blocked < 0 && (type != TensorType::kFloat16 || blocked >= -65504);
+         blocked < 0;
 }
 
 std::optional<TiledGqa> MatchTiledGqa(core::builder::GraphGraph &graph, const NodeProto &output) {

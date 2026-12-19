@@ -1219,34 +1219,32 @@ core::builder::GraphBuilder MakeTiledGqaBuilder(bool fp16, bool symbolic, int op
 } // namespace
 
 TEST(AttentionGQAPattern, FusesTiledBlockBuilderAttention) {
-  for (const bool fp16 : {false, true}) {
-    for (const bool symbolic : {false, true}) {
-      SCOPED_TRACE(::testing::Message() << "fp16=" << fp16 << ", symbolic=" << symbolic);
-      auto builder = MakeTiledGqaBuilder(fp16, symbolic, symbolic ? 28 : 23);
-      const auto present_shape = builder.GetShape("present_key").Shape();
-      OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(builder);
-      const auto &nodes = builder.Nodes();
-      const auto index = FindNode(builder, "Attention");
-      ASSERT_LT(index, nodes.size());
-      const auto &attention = nodes[index];
-      EXPECT_EQ(GetAttributeOr<int64_t>(attention, "q_num_heads", 0), 12);
-      EXPECT_EQ(GetAttributeOr<int64_t>(attention, "kv_num_heads", 0), 2);
-      EXPECT_EQ(GetAttributeOr<int64_t>(attention, "softmax_precision", 0), fp16 ? 1 : 0);
-      EXPECT_FLOAT_EQ(GetAttributeOr<float>(attention, "scale", 0), 0.0625F);
-      ASSERT_EQ(attention.input_size(), 6);
-      EXPECT_EQ(attention.input()[3].value(), fp16 ? "mask" : "mask32");
-      EXPECT_EQ(attention.input()[4].value(), "past_key");
-      EXPECT_EQ(attention.input()[5].value(), "past_value");
-      ASSERT_EQ(attention.output_size(), 3);
-      EXPECT_EQ(attention.output()[1].value(), "present_key");
-      EXPECT_EQ(attention.output()[2].value(), "present_value");
-      EXPECT_EQ(builder.GetShape("present_key").Shape(), present_shape);
-      EXPECT_EQ(builder.GetShape("present_value").Shape(), present_shape);
-      EXPECT_EQ(nodes[nodes.size() - 1].output()[0].value(), "Y");
-      EXPECT_EQ(FindNode(builder, "Expand") != nodes.size(), symbolic);
-      for (const char *op : {"Tile", "Softmax", "MatMul"}) {
-        EXPECT_EQ(FindNode(builder, op), nodes.size());
-      }
+  for (const bool symbolic : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "symbolic=" << symbolic);
+    auto builder = MakeTiledGqaBuilder(false, symbolic, symbolic ? 28 : 23);
+    const auto present_shape = builder.GetShape("present_key").Shape();
+    OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(builder);
+    const auto &nodes = builder.Nodes();
+    const auto index = FindNode(builder, "Attention");
+    ASSERT_LT(index, nodes.size());
+    const auto &attention = nodes[index];
+    EXPECT_EQ(GetAttributeOr<int64_t>(attention, "q_num_heads", 0), 12);
+    EXPECT_EQ(GetAttributeOr<int64_t>(attention, "kv_num_heads", 0), 2);
+    EXPECT_EQ(GetAttributeOr<int64_t>(attention, "softmax_precision", 0), 0);
+    EXPECT_FLOAT_EQ(GetAttributeOr<float>(attention, "scale", 0), 0.0625F);
+    ASSERT_EQ(attention.input_size(), 6);
+    EXPECT_EQ(attention.input()[3].value(), "mask32");
+    EXPECT_EQ(attention.input()[4].value(), "past_key");
+    EXPECT_EQ(attention.input()[5].value(), "past_value");
+    ASSERT_EQ(attention.output_size(), 3);
+    EXPECT_EQ(attention.output()[1].value(), "present_key");
+    EXPECT_EQ(attention.output()[2].value(), "present_value");
+    EXPECT_EQ(builder.GetShape("present_key").Shape(), present_shape);
+    EXPECT_EQ(builder.GetShape("present_value").Shape(), present_shape);
+    EXPECT_EQ(nodes[nodes.size() - 1].output()[0].value(), "Y");
+    EXPECT_EQ(FindNode(builder, "Expand") != nodes.size(), symbolic);
+    for (const char *op : {"Tile", "Softmax", "MatMul"}) {
+      EXPECT_EQ(FindNode(builder, op), nodes.size());
     }
   }
 }
@@ -1254,10 +1252,14 @@ TEST(AttentionGQAPattern, FusesTiledBlockBuilderAttention) {
 TEST(AttentionGQAPattern, RejectsUnsafeTiledBlockBuilderAttention) {
   auto old = MakeTiledGqaBuilder(false, false, 22);
   OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(old, false);
+  for (const bool symbolic : {false, true}) {
+    auto fp16 = MakeTiledGqaBuilder(true, symbolic);
+    OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(fp16, false);
+  }
   for (const auto variant : {TiledGqaVariant::WrongRepeatAxis, TiledGqaVariant::InfiniteMask,
                              TiledGqaVariant::SharedScores, TiledGqaVariant::WrongSoftmaxAxis}) {
     SCOPED_TRACE(static_cast<int>(variant));
-    auto builder = MakeTiledGqaBuilder(true, false, 28, variant);
+    auto builder = MakeTiledGqaBuilder(false, false, 28, variant);
     OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(builder, false);
   }
 }

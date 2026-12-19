@@ -1465,11 +1465,11 @@ public:
  * ONNX form copies the ``scale`` and ``is_causal`` attributes, while the local
  * ``scale_sqrt`` input is squared into the Attention ``scale`` attribute.
  *
- * The block-builder form uses a finite additive mask and scales QK after MatMul.
- * The optional float32 Softmax casts become ``softmax_precision``; the mask is
- * passed through unchanged. Q, K, and V are packed to rank three so the head
- * counts can be specified explicitly, while the present caches and Y retain
- * their original rank-four layout. Scaling is mathematically equivalent but
+ * The block-builder form uses a float32 finite additive mask and scales QK after
+ * MatMul. Float16 is rejected because its Add rounds before Softmax, unlike
+ * Attention's float32 bias addition. Q, K, and V are packed to rank three so
+ * the head counts can be specified explicitly, while the present caches and Y
+ * retain their original rank-four layout. Scaling is mathematically equivalent but
  * need not round identically to a separate MatMul and Mul.
  *
  * @code
@@ -1480,8 +1480,7 @@ public:
  *                          └───────────────┬───────────────┘
  *                                          ↓ repeated K/V
  *   Q, scale, mask → ┌──────────────────────────────────────────┐
- *                    │ QKᵀ → Mul → Add → [Cast] → Softmax      │
- *                    │                 → [Cast] → MatMul with V │
+ *                    │ QKᵀ → Mul → Add → Softmax → MatMul(V)    │
  *                    └──────────────────────┬───────────────────┘
  *                                           ↓ Y
  * After:

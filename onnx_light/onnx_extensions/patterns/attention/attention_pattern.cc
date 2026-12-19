@@ -1401,6 +1401,9 @@ bool MatchFiniteGqaMask(core::builder::GraphGraph &graph, const std::string &mas
   broadcast_query = false;
   for (std::size_t i = 0; i < mask_shape.Rank(); ++i) {
     const std::size_t axis = scores_shape.Rank() - mask_shape.Rank() + i;
+    if (axis == 3 && mask_shape[i] == SymDim(1) && scores_shape[axis] != SymDim(1)) {
+      return false;
+    }
     if (mask_shape[i] == SymDim(1) || mask_shape[i] == scores_shape[axis]) {
       continue;
     }

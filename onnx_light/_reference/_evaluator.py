@@ -416,15 +416,8 @@ class ReferenceEvaluator:
         optimize: Literal[True] | ModelOptimizationOptions | None = None,
         rewriting: str | None = None,
     ) -> None:
-        if optimize is not None and optimize is not True:
-            from ..onnx_core import optimization
-
-            if not isinstance(optimize, optimization.ModelOptimizationOptions):
-                raise TypeError("optimize must be None, True, or ModelOptimizationOptions.")
         if not isinstance(consume_initializers, bool):
             raise TypeError("consume_initializers must be a bool.")
-        if rewriting is not None and not isinstance(rewriting, str):
-            raise TypeError("rewriting must be a string or None.")
         proto = self._load_proto(proto)
         if consume_initializers and not isinstance(proto, ModelProto):
             raise TypeError("Initializer consumption requires a ModelProto.")
@@ -432,22 +425,10 @@ class ReferenceEvaluator:
             raise TypeError(f"verbose must be an integer, not {type(verbose).__name__}.")
         if verbose < 0:
             raise ValueError(f"verbose must be non-negative, got {verbose}.")
-        self._rewriting_names = (
-            tuple(sorted(proto.rewritings)) if isinstance(proto, ModelProto) else ()
+        proto, rewriting_names = _runtime.ReferenceEvaluatorRunner.prepare_model(
+            proto, rewriting, optimize
         )
-        if rewriting is not None:
-            if not isinstance(proto, ModelProto):
-                raise TypeError("Rewriting selection requires a ModelProto.")
-            from ..onnx_py import _onnxpypatterns  # type: ignore[attr-defined]
-
-            proto = _onnxpypatterns.apply_named_model_rewriting(proto, rewriting)
-        if optimize is not None:
-            if not isinstance(proto, ModelProto):
-                raise TypeError("Optimization requires a ModelProto.")
-            from ..onnx_core.optimization import ModelOptimizationOptions, optimize_model
-
-            options = ModelOptimizationOptions() if optimize is True else optimize
-            proto = optimize_model(proto, options)
+        self._rewriting_names = tuple(rewriting_names)
         self._model: ModelProto | None = None
         self._graph: GraphProto | None = None
         self._function: FunctionProto | None = None

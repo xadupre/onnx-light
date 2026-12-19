@@ -34,6 +34,7 @@ from onnx_light.onnx_core.optimization import (
     ConstantFoldingOptions,
     ModelOptimizationOptions,
     PatternOptimization,
+    diff_models,
 )
 
 # The reference runtime is only available in the full build; skip this module on
@@ -103,6 +104,26 @@ class TestReferenceEvaluator(ExtTestCase):
             np.testing.assert_array_equal(
                 optimized.run(None, {"x": x})[0], baseline.run(None, {"x": x})[0]
             )
+        self.assertEqual(model.SerializeToString(), original)
+
+    def test_optimizes_selected_rewriting(self):
+        model = parser.parse_model(_ABS_MODEL_SRC)
+        variant = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>'
+            "agraph (float[3] x) => (float[3] y)"
+            "{ casted = Cast <to=1> (x) y = Neg(casted) }"
+        )
+        model.add_rewriting("alternate", diff_models(model, variant))
+        original = model.SerializeToString()
+        selected = ReferenceEvaluator(model, rewriting="alternate")
+        self.assertEqual([node.op_type for node in selected._graph.node], ["Cast", "Neg"])
+        for options in (True, ModelOptimizationOptions(patterns=[CastPattern()])):
+            with self.subTest(options=options):
+                evaluator = ReferenceEvaluator(model, rewriting="alternate", optimize=options)
+                self.assertEqual(evaluator.rewriting_names, ("alternate",))
+                self.assertEqual([node.op_type for node in evaluator._graph.node], ["Neg"])
+                x = np.array([-2, 0, 3], dtype=np.float32)
+                np.testing.assert_array_equal(evaluator.run(None, {"x": x})[0], -x)
         self.assertEqual(model.SerializeToString(), original)
 
     def test_optimize_accepts_serialized_model_and_path(self):

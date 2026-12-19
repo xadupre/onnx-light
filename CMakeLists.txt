@@ -840,8 +840,7 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   target_link_libraries(_onnxpypatterns PRIVATE lib_onnx_patterns lib_onnx_op)
 
   # _onnxpykernels: kernel helpers (deterministic pseudo-random helpers backing
-  # ``onnx_backend_test``). Links lib_onnx_kernels only and does not depend on
-  # the backend-test case registries.
+  # ``onnx_backend_test``). Also links the native evaluator's model optimizer.
   #
   # _onnxpykernels and _onnxpybackend are only built when the kernel runtime is
   # available (ONNX_LIGHT_BUILD_KERNELS=ON). In the reduced build they are
@@ -863,7 +862,7 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   endif()
   target_include_directories(_onnxpykernels PRIVATE
       "${ROOT_INCLUDE_PATH}" "${ONNX_PROTO_PATH}" "${NumPy_INCLUDE_DIR}")
-  target_link_libraries(_onnxpykernels PRIVATE lib_onnx_kernels)
+  target_link_libraries(_onnxpykernels PRIVATE lib_onnx_kernels lib_onnx_patterns lib_onnx_op)
   if(MSVC AND ONNX_LIGHT_PYTHON_STABLE_ABI)
     target_link_options(_onnxpykernels PRIVATE
         "/NODEFAULTLIB:python${Python_VERSION_MAJOR}${Python_VERSION_MINOR}.lib")

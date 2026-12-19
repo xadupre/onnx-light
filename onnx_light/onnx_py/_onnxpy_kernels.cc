@@ -8,6 +8,7 @@
 #include "_onnxpy_node_list.h"
 #include "_onnxpy_numpy_api.h"
 #include "onnx_core/backend_test/test_case.h"
+#include "onnx_core/builder/graph_graph.h"
 #include "onnx_core/compute/execute_action.h"
 #include "onnx_core/compute/execution_plan.h"
 #include "onnx_core/compute/raw_buffer_allocator.h"
@@ -26,6 +27,8 @@
 #include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_core/runtime/tuning/kernel_tuning_cache.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
+#include "onnx_extensions/patterns/dispatch_table.h"
+#include "onnx_op/operator_sets.h"
 
 #include <algorithm>
 #include <array>
@@ -913,6 +916,47 @@ nb::object TensorToNumpy(Tensor &tensor, RuntimeContext &rt, nb::handle source =
 
 class ReferenceEvaluatorRunner {
 public:
+  static std::pair<nb::object, std::vector<std::string>>
+  PrepareModel(nb::object proto, nb::handle rewriting, nb::handle optimize) {
+    using core::builder::ModelOptimizationOptions;
+    const bool default_optimization = optimize.is(nb::bool_(true));
+    if (!optimize.is_none() && !default_optimization &&
+        !nb::isinstance<ModelOptimizationOptions>(optimize))
+      throw nb::type_error("optimize must be None, True, or ModelOptimizationOptions.");
+    if (!rewriting.is_none() && !nb::isinstance<nb::str>(rewriting))
+      throw nb::type_error("rewriting must be a string or None.");
+    if (!nb::isinstance<ModelProto>(proto)) {
+      if (!rewriting.is_none())
+        throw nb::type_error("Rewriting selection requires a ModelProto.");
+      if (!optimize.is_none())
+        throw nb::type_error("Optimization requires a ModelProto.");
+      return {std::move(proto), {}};
+    }
+
+    const auto &source = nb::cast<const ModelProto &>(proto);
+    std::vector<std::string> names;
+    names.reserve(source.rewritings().size());
+    for (const auto &entry : source.rewritings())
+      names.push_back(entry.first);
+    const auto lookup = [](const std::string &op_type) {
+      return onnx_op::GetAllOnnxOpSchemasWithHistory(op_type, false);
+    };
+    std::optional<ModelProto> prepared;
+    if (!rewriting.is_none())
+      prepared =
+          core::builder::ApplyNamedModelRewriting(source, nb::cast<std::string>(rewriting), lookup);
+    if (!optimize.is_none()) {
+      onnx_patterns::RegisterPatterns();
+      const ModelOptimizationOptions defaults;
+      const auto &options =
+          default_optimization ? defaults : nb::cast<const ModelOptimizationOptions &>(optimize);
+      prepared = core::builder::OptimizeModel(prepared ? *prepared : source, options, lookup);
+    }
+    if (prepared)
+      proto = nb::cast(std::move(*prepared));
+    return {std::move(proto), std::move(names)};
+  }
+
   ReferenceEvaluatorRunner(ModelProto &model, std::vector<std::string> input_names,
                            std::unordered_set<std::string> map_inputs,
                            std::unordered_set<std::string> sequence_inputs,
@@ -2574,6 +2618,9 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       rt_mod, "ReferenceEvaluatorRunner",
       "Native hot path used by ReferenceEvaluator.run to adapt Python values, execute a "
       "cached RuntimeSession, and expose its outputs in one Python-to-C++ call.")
+      .def_static("prepare_model", &ReferenceEvaluatorRunner::PrepareModel, nb::arg("proto"),
+                  nb::arg("rewriting").none(), nb::arg("optimize").none(),
+                  "Selects and optimizes the execution model and returns its source variant names.")
       .def(
           "__init__",
           [](ReferenceEvaluatorRunner *self, ModelProto &model,

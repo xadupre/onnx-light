@@ -1194,6 +1194,13 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/onnx_proto/cmake/onnx_light_version.h"
       DESTINATION onnx_light RENAME "_version.h")
   if(SKBUILD)
+    set(_wheel_sbom "${CMAKE_CURRENT_BINARY_DIR}/sbom.cdx.json")
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/wheel_sbom.py"
+                "${SKBUILD_PROJECT_VERSION_FULL}" "${_wheel_sbom}"
+        COMMAND_ERROR_IS_FATAL ANY)
+    install(FILES "${_wheel_sbom}" DESTINATION "${SKBUILD_METADATA_DIR}/sboms")
+
     # These headers previously shipped as files inside the Python source package.
     install(DIRECTORY "${ONNX_PROTO_PATH}/"
         DESTINATION onnx_light/onnx_proto

@@ -1,0 +1,9 @@
+name: Check wheel SBOMs
+description: Validate the CycloneDX SBOMs in wheelhouse against the wheel metadata.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python -m pip install -q check-jsonschema
+    - shell: bash
+      run: python .github/scripts/check_wheel_sbom.py wheelhouse

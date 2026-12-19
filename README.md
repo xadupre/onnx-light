@@ -124,6 +124,11 @@ and GGML IQ codebooks for quantized tensor decoding. The file is validated
 against the CycloneDX 1.7 schema by the [`SBOM`](.github/workflows/cq_sbom.yml)
 GitHub Actions workflow.
 
+Full and reduced Python wheels embed this inventory under `.dist-info/sboms/`.
+The embedded SBOM identifies the distribution by its package name and full
+version from the wheel metadata; the reduced wheel's build tag is not part of
+that version. Wheel build workflows validate the embedded SBOM before upload.
+
 ## Vulnerability Exploitability eXchange (VEX)
 
 The [`.vex/`](.vex/) directory contains [OpenVEX](https://openvex.dev/)

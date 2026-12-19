@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include "onnx_proto/onnx.h"
-
+#include "onnx_core/runtime/kernels/kernel_context.h"
 #include "onnx_core/shapes/dispatch_table.h"
+#include "onnx_proto/onnx.h"
 
 #include <gtest/gtest.h>
 
@@ -17,6 +17,27 @@
 using namespace ONNX_LIGHT_NAMESPACE;
 
 namespace Test {
+
+TEST(CoreShapesPeakMemory, KernelDistinguishesMissingAndUnresolvedEstimators) {
+  using core::runtime::KernelBase;
+  using core::runtime::KernelContext;
+  using core::shapes::PeakMemoryEstimate;
+  using core::symbolic::Device;
+  using core::symbolic::SymDim;
+
+  NodeProto node;
+  node.set_op_type("UnresolvedKernelPeakMemory");
+  KernelBase kernel{KernelContext{}};
+  kernel.set_node(node);
+  EXPECT_EQ(kernel.ComputePeakMemory(Device::kCPU, {}), PeakMemoryEstimate::Exact(SymDim{}));
+
+  const auto unknown = core::shapes::UnknownPeakMemory(node.domain(), node.op_type());
+  kernel.set_peak_memory(
+      [unknown](Device, const NodeProto &, const std::vector<core::symbolic::SymShape> &) {
+        return unknown;
+      });
+  EXPECT_EQ(kernel.ComputePeakMemory(Device::kCPU, {}), unknown);
+}
 
 TEST(CoreShapesPeakMemory, DefaultsToZeroWhenUnregistered) {
   const core::shapes::Device device = core::shapes::Device::kCPU;

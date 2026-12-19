@@ -11,8 +11,7 @@
 // file, and pulling it in here would create a circular ``#include`` that
 // silently truncates whichever of the two happens to be entered first
 // (relying on include order for correctness).
-#include "onnx_core/compute/raw_buffer_allocator.h"
-#include "onnx_core/shapes/dispatch_table.h"
+#include "onnx_core/shapes/peak_memory.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -31,7 +30,7 @@ class FunctionProto;
 
 namespace core::runtime {
 
-using ::onnx_light::core::runtime::RawBufferAllocator;
+class RawBufferAllocator;
 
 // Forward declaration: ``KernelBase::Run`` takes ``RuntimeContext &`` by
 // reference, so a forward declaration is sufficient and avoids a circular

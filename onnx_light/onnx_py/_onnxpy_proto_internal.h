@@ -487,8 +487,11 @@ template <typename cls> void pyadd_proto_serialization(nb::class_<cls, Message> 
             }
             if (nb::isinstance<ParseOptions &>(options)) {
               ParseOptions &coptions = nb::cast<ParseOptions &>(options);
+              const bool pipeline_external =
+                  std::is_same_v<cls, PipelineProto> && stream->ExternalWeights();
               const bool parallel_protobuf = coptions.format == SerializeFormat::kOnnx &&
-                                             coptions.is_parallel() && !coptions.defer_weights;
+                                             coptions.is_parallel() && !coptions.defer_weights &&
+                                             !pipeline_external;
               if (parallel_protobuf) {
                 stream->StartThreadPool(coptions.num_threads);
               }

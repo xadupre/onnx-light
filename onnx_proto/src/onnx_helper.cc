@@ -1490,6 +1490,39 @@ void ParseModelProtoFromStream(ModelProto &model, utils::BinaryStream &stream,
   }
 }
 
+void ParsePipelineProtoFromStream(PipelineProto &pipeline, utils::BinaryStream &stream,
+                                  ParseOptions &options, bool clear_external_data) {
+  EXT_ENFORCE(options.format == SerializeFormat::kOnnx,
+              "PipelineProto parsing only supports SerializeFormat::kOnnx.");
+  const bool external_weights = stream.ExternalWeights();
+  if (external_weights) {
+    // A repeated stage field can replace its tensors before the pipeline parse ends.
+    auto stage_options = options;
+    stage_options.num_threads = 1;
+    pipeline.ParseFromStream(stream, stage_options);
+  } else {
+    pipeline.ParseFromStream(stream, options);
+  }
+  const bool clear = external_weights && clear_external_data;
+  if (!clear && !options._touch_raw_data_pages)
+    return;
+  uint64_t pages_touched = 0;
+  for (auto *stage : {pipeline.has_encoder() ? pipeline.mutable_encoder() : nullptr,
+                      pipeline.has_embedding() ? pipeline.mutable_embedding() : nullptr,
+                      pipeline.has_prefill() ? pipeline.mutable_prefill() : nullptr,
+                      pipeline.has_decode() ? pipeline.mutable_decode() : nullptr}) {
+    if (stage == nullptr)
+      continue;
+    if (options._touch_raw_data_pages)
+      (void)TouchesAllModelRawDataPages(*stage,
+                                        options.io_trace != nullptr ? &pages_touched : nullptr);
+    if (clear)
+      ClearExternalData(*stage);
+  }
+  if (options._touch_raw_data_pages && options.io_trace != nullptr)
+    options.io_trace->page_faults = pages_touched;
+}
+
 // Extracts the integer values of ``tensor_proto`` into ``out``. Reads
 // from the type-specific repeated field when available, otherwise
 // falls back to ``raw_data`` (little-endian, as required by the ONNX

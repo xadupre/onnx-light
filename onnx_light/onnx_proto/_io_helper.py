@@ -327,6 +327,9 @@ def load(
 
     Paths ending in ``.pipe-onnx`` or ``.pipeline`` are loaded as PipelineProto.
     Other paths and bytes inputs are loaded as ModelProto.
+    With ``load_external_data=True``, a binary pipeline resolves external weights
+    for every stage relative to the pipeline file. External reads are synchronous
+    for pipelines, and each loaded stage can be passed directly to ``ReferenceEvaluator``.
 
     When *f* is a file path, the file is memory-mapped (``mmap`` on POSIX,
     ``CreateFileMapping`` on Windows) and parsed directly out of the mapped

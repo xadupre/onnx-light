@@ -194,8 +194,8 @@ void AddOnnxPyPatternCore(nb::module_ &m) {
           "optimize",
           [](GraphGraph &graph, int max_iter, bool report,
              const core::builder::ConstantFoldingOptions &folding_options, bool remove_unused,
-             nb::object callback, bool parallel, bool canonicalize,
-             bool move_shape_and_size_nodes) -> nb::object {
+             nb::object callback, bool parallel, bool canonicalize, bool move_shape_and_size_nodes,
+             const std::vector<std::string> &keep_names) -> nb::object {
             GraphGraph::OptimizationCallback on_match;
             if (!callback.is_none()) {
               if (!PyCallable_Check(callback.ptr()))
@@ -209,19 +209,20 @@ void AddOnnxPyPatternCore(nb::module_ &m) {
             if (!report) {
               return nb::cast(graph.Optimize(max_iter, nullptr, folding_options, remove_unused,
                                              on_match, parallel, canonicalize,
-                                             move_shape_and_size_nodes));
+                                             move_shape_and_size_nodes, keep_names));
             }
             OptimizationReport statistics;
             RewritingProto rewrites =
                 graph.Optimize(max_iter, &statistics, folding_options, remove_unused, on_match,
-                               parallel, canonicalize, move_shape_and_size_nodes);
+                               parallel, canonicalize, move_shape_and_size_nodes, keep_names);
             return nb::make_tuple(std::move(rewrites), std::move(statistics));
           },
           nb::arg("max_iter") = -1, nb::kw_only(), nb::arg("report") = false,
           nb::arg("folding_options") = core::builder::ConstantFoldingOptions{},
           nb::arg("remove_unused") = true, nb::arg("callback") = nb::none(),
           nb::arg("parallel") = false, nb::arg("canonicalize") = false,
-          nb::arg("move_shape_and_size_nodes") = true)
+          nb::arg("move_shape_and_size_nodes") = true,
+          nb::arg("keep_names") = std::vector<std::string>{})
       .def(
           "node_before",
           [](const GraphGraph &graph, nb::handle name) {

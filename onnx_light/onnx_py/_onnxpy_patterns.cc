@@ -123,8 +123,8 @@ NB_MODULE(_onnxpypatterns, m) {
           "__init__",
           [](ModelOptimizationOptions *self, nb::object patterns, int max_iter,
              const core::builder::ConstantFoldingOptions &folding_options, bool remove_unused,
-             nb::object callback, bool parallel, bool canonicalize,
-             bool move_shape_and_size_nodes) {
+             nb::object callback, bool parallel, bool canonicalize, bool move_shape_and_size_nodes,
+             std::vector<std::string> keep_names) {
             ModelOptimizationOptions options;
             options.patterns = ParseModelPatterns(patterns);
             options.max_iter = max_iter;
@@ -134,13 +134,15 @@ NB_MODULE(_onnxpypatterns, m) {
             options.parallel = parallel;
             options.canonicalize = canonicalize;
             options.move_shape_and_size_nodes = move_shape_and_size_nodes;
+            options.keep_names = std::move(keep_names);
             new (self) ModelOptimizationOptions(std::move(options));
           },
           nb::kw_only(), nb::arg("patterns").none() = nb::none(), nb::arg("max_iter") = -1,
           nb::arg("folding_options") = core::builder::ConstantFoldingOptions{},
           nb::arg("remove_unused") = true, nb::arg("callback").none() = nb::none(),
           nb::arg("parallel") = false, nb::arg("canonicalize") = false,
-          nb::arg("move_shape_and_size_nodes") = true)
+          nb::arg("move_shape_and_size_nodes") = true,
+          nb::arg("keep_names") = std::vector<std::string>{})
       .def_prop_rw(
           "patterns", [](const ModelOptimizationOptions &self) { return self.patterns; },
           [](ModelOptimizationOptions &self, nb::handle value) {
@@ -161,7 +163,9 @@ NB_MODULE(_onnxpypatterns, m) {
           nb::for_setter(nb::arg("value").none()))
       .def_rw("parallel", &ModelOptimizationOptions::parallel)
       .def_rw("canonicalize", &ModelOptimizationOptions::canonicalize)
-      .def_rw("move_shape_and_size_nodes", &ModelOptimizationOptions::move_shape_and_size_nodes);
+      .def_rw("move_shape_and_size_nodes", &ModelOptimizationOptions::move_shape_and_size_nodes)
+      .def_rw("keep_names", &ModelOptimizationOptions::keep_names,
+              "Preserves named values and their producers in the main graph.");
 
   m.def(
       "optimize_model",

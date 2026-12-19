@@ -118,6 +118,8 @@ public:
    * that match without blocking other patterns. It does not intercept cleanup.
    * The callback must not mutate the graph, patterns, or match, and must not
    * retain references to the graph or matched nodes beyond the call.
+   * ``keep_names`` protects values in this graph's scope, without adding graph
+   * outputs. Their producers are not replaced by patterns or folded away.
    *
    * Returns:
    *   Self-contained edits, global structural hashes and final simultaneous moves,
@@ -128,7 +130,8 @@ public:
                           const ConstantFoldingOptions &folding_options = {},
                           bool remove_unused = true, const OptimizationCallback &callback = {},
                           bool parallel = false, bool canonicalize = false,
-                          bool move_shape_and_size_nodes = true);
+                          bool move_shape_and_size_nodes = true,
+                          const std::vector<std::string> &keep_names = {});
 
   /// Returns the patterns owned by this graph optimizer.
   const std::vector<std::shared_ptr<PatternOptimization>> &Patterns() const noexcept {
@@ -241,11 +244,13 @@ public:
 private:
   using OriginalFunctions = std::unordered_map<std::string, const FunctionProto *>;
 
-  std::size_t CanonicalizeImpl(bool &reference_changed, bool move_shape_and_size_nodes = true);
+  std::size_t CanonicalizeImpl(bool &reference_changed, bool move_shape_and_size_nodes = true,
+                               const std::unordered_set<std::string> &keep_names = {});
   void Rebuild();
   void RebuildSuccessors();
   std::size_t Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &rewrites, bool remove_unused,
-                      detail::RewritingUndoState &undo);
+                      detail::RewritingUndoState &undo,
+                      const std::unordered_set<std::string> &keep_names);
 
   // Returns the concrete dims of the constant ``name`` (empty vector for a
   // scalar) into ``dims``, or ``false`` when the shape cannot be determined.
@@ -268,7 +273,8 @@ private:
                               RewritingProto &collection, detail::RewritingUndoState &undo,
                               const OptimizationCallback &callback, bool parallel,
                               const std::unordered_set<std::string> &function_only_callers,
-                              bool outermost_invocation);
+                              bool outermost_invocation,
+                              const std::unordered_set<std::string> &keep_names = {});
 
   GraphBuilder &builder_;
   std::vector<std::shared_ptr<PatternOptimization>> patterns_;
@@ -313,6 +319,8 @@ struct ModelOptimizationOptions {
   bool canonicalize = false;
   /// Hoists eligible Shape and Size nodes.
   bool move_shape_and_size_nodes = true;
+  /// Preserves the named values and their producers in the main graph.
+  std::vector<std::string> keep_names;
 };
 
 /**

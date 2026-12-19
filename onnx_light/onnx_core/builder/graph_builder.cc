@@ -3181,7 +3181,8 @@ std::size_t GraphBuilder::RemoveUnusedNodes() {
 }
 
 std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
-                                                std::vector<std::size_t> *removed_nodes) {
+                                                std::vector<std::size_t> *removed_nodes,
+                                                const std::unordered_set<std::string> &keep_names) {
   if (removed_nodes != nullptr)
     removed_nodes->clear();
   // Prune nested builders first: a leaner subgraph or local function may stop
@@ -3209,7 +3210,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
     }
   }
 
-  // Recursively mark every node reachable backwards from the graph outputs.
+  // Recursively mark every node reachable backwards from the graph outputs or kept values.
   std::vector<bool> live(num_nodes, false);
   std::function<void(std::size_t)> mark_node = [&](std::size_t index) {
     if (live[index]) {
@@ -3227,6 +3228,12 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
   };
   for (const ValueInfoProto &output : outputs_) {
     auto it = producer.find(output.name().value());
+    if (it != producer.end()) {
+      mark_node(it->second);
+    }
+  }
+  for (const auto &name : keep_names) {
+    auto it = producer.find(name);
     if (it != producer.end()) {
       mark_node(it->second);
     }
@@ -3252,7 +3259,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
     }
   }
   nodes_ = std::move(kept);
-  std::unordered_set<std::string> used;
+  auto used = keep_names;
   for (const ValueInfoProto &input : inputs_) {
     used.insert(input.name().value());
   }
@@ -3357,8 +3364,10 @@ std::size_t GraphBuilder::RemoveIdentityNodes() {
   return removed;
 }
 
-std::size_t GraphBuilder::RemoveIdentityNodesImpl(
-    bool recursive, std::unordered_map<std::string, std::string> *applied_renames) {
+std::size_t
+GraphBuilder::RemoveIdentityNodesImpl(bool recursive,
+                                      std::unordered_map<std::string, std::string> *applied_renames,
+                                      const std::unordered_set<std::string> &keep_names) {
   // Prune nested builders first so a collapsed identity inside a subgraph or
   // local function is handled in its own scope.
   std::size_t removed = 0;
@@ -3378,7 +3387,7 @@ std::size_t GraphBuilder::RemoveIdentityNodesImpl(
 
   // Declared graph outputs must keep their own name, so an Identity that
   // produces one is never dropped.
-  std::unordered_set<std::string> output_names;
+  auto output_names = keep_names;
   for (const ValueInfoProto &output : outputs_) {
     output_names.insert(output.name().value());
   }
@@ -3471,7 +3480,8 @@ bool SameNodeComputation(const NodeProto &left, const NodeProto &right) {
 } // namespace
 
 std::size_t GraphBuilder::RemoveDuplicateNodesImpl(
-    bool recursive, std::unordered_map<std::string, std::string> *applied_renames) {
+    bool recursive, std::unordered_map<std::string, std::string> *applied_renames,
+    const std::unordered_set<std::string> &keep_names) {
   // Prune nested builders first so each scope collapses its own duplicates.
   std::size_t removed = 0;
   if (recursive) {
@@ -3491,7 +3501,7 @@ std::size_t GraphBuilder::RemoveDuplicateNodesImpl(
   // A node whose output is a declared graph output is never dropped, because
   // the graph must keep producing a value under that name (it can still act as
   // the survivor for a later duplicate).
-  std::unordered_set<std::string> output_names;
+  auto output_names = keep_names;
   for (const ValueInfoProto &output : outputs_) {
     output_names.insert(output.name().value());
   }
@@ -4520,10 +4530,11 @@ std::size_t GraphBuilder::RemoveDuplicateInitializers() {
 std::size_t GraphBuilder::DeduplicateInitializers(
     const InitializerContentIndex &inherited, bool recursive,
     std::unordered_map<std::string, std::string> *applied_renames,
-    const std::vector<const EncodedValueProto *> &encoded_inherited) {
+    const std::vector<const EncodedValueProto *> &encoded_inherited,
+    const std::unordered_set<std::string> &keep_names) {
   // Declared graph outputs must keep their own name; they are never dropped as
   // duplicates (but can still act as the survivor for a later duplicate).
-  std::unordered_set<std::string> output_names;
+  auto output_names = keep_names;
   for (const ValueInfoProto &output : outputs_) {
     output_names.insert(output.name().value());
   }
@@ -4576,7 +4587,7 @@ std::size_t GraphBuilder::DeduplicateInitializers(
   }
   initializers_ = std::move(kept);
   auto encoded_index = encoded_inherited;
-  removed += DeduplicateEncodedInitializers(encoded_index, rename);
+  removed += DeduplicateEncodedInitializers(encoded_index, rename, keep_names);
 
   RewriteInitializerReferences(rename);
   if (applied_renames != nullptr) {
@@ -4598,9 +4609,10 @@ std::size_t GraphBuilder::DeduplicateInitializers(
 
 std::size_t
 GraphBuilder::DeduplicateEncodedInitializers(std::vector<const EncodedValueProto *> &index,
-                                             std::unordered_map<std::string, std::string> &rename) {
+                                             std::unordered_map<std::string, std::string> &rename,
+                                             const std::unordered_set<std::string> &keep_names) {
   std::unordered_set<std::string> input_names;
-  std::unordered_set<std::string> output_names;
+  auto output_names = keep_names;
   for (const auto &input : inputs_) {
     input_names.insert(input.name().value());
   }

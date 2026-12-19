@@ -3,12 +3,159 @@
 Detailed Differences between ``onnx`` and ``onnx_light``
 ========================================================
 
-This section explains the internal design of *onnx-light* and how it differs from
-the reference :epkg:`onnx` package.
-Both packages share the same on-disk format (binary protobuf-encoded ``.onnx``
-files) and expose very similar Python APIs, so ``onnx_light`` can act as a
-near-drop-in replacement for common model loading and inspection tasks.
-The key differences lie in how the serialization layer is implemented.
+This page compares *onnx-light* with the specification and tools in the
+upstream :epkg:`onnx` project, not with ONNX Runtime. Both packages read and
+write standard binary ``.onnx`` models and expose similar Python APIs for
+common model loading and inspection tasks. They differ in serialization,
+graph analysis and transformation, and execution.
+
+Shared design and implementation differences
+--------------------------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 17 28 30 25
+
+   * - Feature
+     - ONNX
+     - onnx-light
+     - Design boundary
+   * - Model representation
+     - Defines the `ONNX IR <https://github.com/onnx/onnx/blob/main/docs/IR.md>`_:
+       graphs, tensors, local functions, operator domains, and opsets.
+     - Reads and writes standard ``.onnx`` models using the same binary encoding.
+     - The same model contract applies to standard operators.
+   * - Model loading and saving
+     - Uses the Protocol Buffers library and supports storing weights in external files.
+     - Uses a native C++ parser and serializer with parallel I/O and optional
+       zero-copy parsing. Supports standard external data.
+     - The format is shared, but the implementations differ. A single ``.onnx``
+       message larger than 2 GB may not be readable by a Protobuf-based consumer.
+   * - Operator schemas and compatibility tools
+     - Maintains versioned operator schemas and provides a checker, inliner,
+       and opset converter.
+     - Provides compatible tools in ``onnx_lib`` and lightweight schemas in
+       ``onnx_op``. Shape functions and kernels are registered separately.
+     - Recognizing an operator schema does not imply that an execution kernel
+       is available.
+   * - Shape inference
+     - Upstream `shape inference <https://github.com/onnx/onnx/blob/main/docs/ShapeInference.md#limitations>`_
+       propagates constants and simple symbols. Concatenating axes of length
+       ``5`` and ``N`` can produce a new unknown dimension ``M``.
+     - The :ref:`symbolic shape engine <l-design-shape-inference>` can retain
+       ``N+5``, simplify expressions, and track dimension constraints.
+     - ONNX does not assign arithmetic semantics to ``dim_param`` names.
+   * - Execution
+     - The `ReferenceEvaluator <https://github.com/onnx/onnx/blob/main/onnx/reference/reference_evaluator.py>`_
+       evaluates nodes in Python with NumPy. The specification does not
+       prescribe an execution plan or allocation strategy.
+     - A :ref:`RuntimeSession <l-design-runtime>` prepares a reusable execution
+       plan and dispatches C++ kernels.
+     - The operator behavior is shared; the execution machinery is not.
+   * - Graph rewriting
+     - Provides inlining and opset conversion. The general-purpose
+       `onnx/optimizer <https://github.com/onnx/optimizer>`_ is a separate project.
+     - Integrates a :ref:`C++ pattern optimizer <l-design-optimization>` with
+       the graph builder.
+     - Both can transform a model without changing its intended behavior;
+       the tools and supported transformations differ.
+   * - Backend tests
+     - Uses Python cases to supply models, inputs, and expected outputs for
+       testing backends.
+     - Provides a C++ test catalog whose expected outputs are computed by
+       the C++ kernels.
+     - The same kind of conformance test uses different tooling.
+   * - Differentiation
+     - Defines training-related IR fields and the experimental
+       `Gradient operator <https://github.com/onnx/onnx/blob/main/onnx/defs/training/defs.cc>`_.
+     - Builds backward graphs with
+       :ref:`reverse-mode automatic differentiation <l-design-gradient>`.
+     - Defining an operator's contract and generating an explicit backward
+       graph are different capabilities.
+
+Features not provided by upstream ONNX
+--------------------------------------
+
+The comparison is with the ``onnx/onnx`` repository, not the whole ONNX
+ecosystem. Some features operate on standard ONNX models; others require
+a consumer that understands onnx-light extensions or a separate format.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 47 33
+
+   * - Feature
+     - What onnx-light adds
+     - Portability
+   * - Large-model tooling
+     - :ref:`Realigns external weights in a streaming pass <l-howto-align-external-data-streaming>`
+       without loading them all into memory, and
+       :ref:`saves model variants that share existing external weights <l-howto-save-model-with-shared-external-data>`
+       without copying the reused tensors.
+     - The graph and ``external_data`` references remain standard ONNX.
+       The referenced files must remain accessible.
+   * - Incremental graph construction
+     - :ref:`GraphBuilder <l-design-graph-builder>` constructs or edits a graph,
+       validates nodes, and infers their types and shapes as they are added.
+       The optimizer uses the same analysis.
+     - The exported graph can remain standard. Other tools need not interpret
+       onnx-light's symbolic expressions or analysis metadata.
+   * - Static memory analysis
+     - :ref:`ComputeContext <l-example-plot-compute-context-memory>` estimates
+       per-node allocations, tracks value lifetimes, and identifies possible
+       in-place reuse. Estimates can remain symbolic for dynamic shapes.
+     - The estimates are neither measurements of process memory nor requirements
+       for another runtime.
+   * - Replayable optimization
+     - The :ref:`pattern optimizer <l-design-optimization>` records graph edits
+       so it can replay them on the original model without matching again.
+     - The edit log is specific to onnx-light. A rewritten model that uses only
+       standard ONNX features remains portable.
+   * - Layer extraction and graph partitioning
+     - :ref:`partition layer and partition mincut <l-cli-partition>` extract
+       repeated regions or group nodes based on estimated boundary transfers.
+       Both can annotate nodes instead of extracting local functions.
+     - Extraction uses ONNX local functions. Node annotations do not require
+       another runtime to place or execute the groups in a particular way.
+   * - Native execution, profiling, and kernel tuning
+     - Reuses execution plans and separates temporary buffers from outputs.
+       The runtime records
+       :ref:`execution events <l-example-plot-runtime-events>` and can
+       :ref:`calibrate selected CPU kernels <l-design-kernel-tuning>` for the
+       processor and thread count.
+     - These are runtime choices. Tuning profiles are not part of the ONNX model.
+   * - Backward graph generation
+     - The :ref:`gradient engine <l-design-gradient>` builds backward
+       computations for selected inputs and outputs, for paths covered by
+       registered differentiation rules.
+     - The generated graph can use standard ONNX operators.
+   * - Persistent state and token generation
+     - :ref:`PersistentValueState <l-howto-persistent-feedback-python>` feeds
+       selected outputs into the next call without copying tensor payloads.
+       :ref:`PipelineProto <l-example-pipeline-proto>` bundles models and
+       generation settings; ``LoadedRuntimePipeline`` prepares them for reuse.
+     - ``persistent_bindings`` and ``PipelineProto`` are not upstream ONNX IR
+       features. With standard graphs, the caller can feed state back explicitly.
+   * - Paged KV cache and per-page quantization
+     - :ref:`ai.rt::PagedAttention <l-howto-persistent-feedback-python>` uses a
+       structured paged KV cache. :ref:`ai.rt::QuantizePagedCache <l-example-quantize-paged-cache>`
+       converts selected pages without converting the whole cache.
+     - The ``ai.rt`` operators and the structured cache require a compatible consumer.
+   * - Encoded quantized weights
+     - :ref:`Quantization codecs and adapters <l-quantized-values-python>` store
+       and decode compact formats, including selected GPTQ layouts and
+       :ref:`native GGML blocks <l-gguf-blocks>`.
+     - These encodings are distinct from standard ONNX quantization types and
+       operators. Importing GGML blocks is not the same as loading a ``.gguf`` model.
+   * - ONNX Runtime FlatBuffers files
+     - The :ref:`FlatBuffers reader and writer <l-design-ort-flatbuffer-format>`
+       import and export supported variants of the ``.ort`` format.
+     - ``.ort`` is not ``.onnx``. Compatibility depends on the format version
+       and the consumer.
+   * - Encrypted model files
+     - :ref:`Encrypted save and load <l-api-onnx-onnx-proto-onnx-crypt>` supports
+       ``.onnxc`` files, including authenticated encryption.
+     - ``.onnxc`` is an onnx-light container, not a standard ``.onnx`` file.
 
 No protobuf dependency
 -----------------------
@@ -31,9 +178,8 @@ dependency on protobuf at compile time or at runtime**.
   ``onnx_proto::lib_onnx_proto`` directly; ``onnx_light::lib_onnx_lib`` is only
   needed when features tied to operator notions are required (checker, schema
   lookup, shape inference, version conversion, ...).
-* The wire format produced by ``onnx_light`` is 100 % compatible with the
-  official ONNX binary format, so models can be freely exchanged between the
-  two libraries.
+* For models that use standard ONNX fields and operators, ``onnx_light``
+  uses the same binary wire format as the official package.
 
 ----
 
@@ -541,9 +687,9 @@ the most common operations:
      - 2 GB (protobuf)
      - unlimited
 
-Some helper utilities present in ``onnx`` (shape inference, model checker,
-etc.) are not yet implemented in ``onnx_light``, which focuses on fast,
-dependency-free loading and saving.
+The full ``onnx_lib`` component also includes the schema-aware checker,
+shape inference, inliner, and version converter. Applications that only need
+serialization can link the standalone proto library instead.
 
 ----
 
@@ -593,7 +739,7 @@ Summary
      - ONNX binary protobuf (identical)
    * - Encrypted save / load
      - No
-     - Yes (AES-256-CBC, requires OpenSSL)
+     - Yes (``.onnxc``, with authenticated formats available)
    * - Python ↔ C++ tool calls (checker, inliner, shape inference, ...)
      - Serialize + parse round-trip per call
      - Direct call (Python object is the C++ object)

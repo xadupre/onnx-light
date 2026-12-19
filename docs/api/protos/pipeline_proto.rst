@@ -67,6 +67,9 @@ smaller than 1024 bytes remain inline. Use ``--prefix`` to select a plain
 filename prefix and ``--no-metadata`` to omit stage and generation
 metadata (persistent bindings are always recorded). Existing output files may
 be overwritten. The exported models do not implement the generation loop.
+External tensor payloads must be loaded into memory before export; stale external
+references are removed from the exported copies. TIMESTAMP and DURATION tensor
+types, like struct types and extended initializers, are rejected.
 
 See :ref:`l-example-pipeline-proto` for a self-contained example covering
 construction, validation, binary serialization, and deterministic generation

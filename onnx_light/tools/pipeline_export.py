@@ -18,10 +18,12 @@ onnx-light extensions are handled as follows:
   as JSON in the ``onnx_light.persistent_bindings`` metadata entry;
 * ``ModelProto.rewritings`` is removed: these replay plans do not change the
   canonical model;
-* extended initializers, struct types and ``ai.rt`` operators that are not
-  model-local functions cannot be represented in standard ONNX. The export
-  raises :class:`PipelineExportError` and lists every occurrence instead of
-  silently dropping them.
+* extended initializers, struct types, TIMESTAMP and DURATION tensor types,
+  and ``ai.rt`` operators that are not model-local functions cannot be
+  represented in standard ONNX. The export raises :class:`PipelineExportError`
+  and lists every occurrence instead of silently dropping them;
+* external tensors must have materialized ``raw_data``. Their old external
+  references are removed from the copies before exporting.
 
 .. runpython::
     :showcode:
@@ -45,7 +47,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..onnx import AttributeProto, GraphProto, ModelProto, PipelineProto, TypeProto
+from ..onnx import AttributeProto, GraphProto, ModelProto, PipelineProto, TensorProto, TypeProto
 from ..onnx import save as save_model
 
 #: Pipeline stages in execution order.
@@ -84,12 +86,64 @@ def _check_type(type_proto: TypeProto, where: str, issues: list[str]) -> None:
     kind = type_proto.WhichOneof("value")
     if kind == "struct_type":
         issues.append(f"{where} uses a struct type (onnx-light extension).")
+    elif kind in ("tensor_type", "sparse_tensor_type"):
+        tensor_type = getattr(type_proto, kind)
+        if tensor_type.HasField("elem_type"):
+            _check_element_type(tensor_type.elem_type, where, issues)
     elif kind == "sequence_type" and type_proto.sequence_type.HasField("elem_type"):
         _check_type(type_proto.sequence_type.elem_type, where, issues)
     elif kind == "optional_type" and type_proto.optional_type.HasField("elem_type"):
         _check_type(type_proto.optional_type.elem_type, where, issues)
     elif kind == "map_type" and type_proto.map_type.HasField("value_type"):
         _check_type(type_proto.map_type.value_type, where, issues)
+
+
+def _check_element_type(data_type: int, where: str, issues: list[str]) -> None:
+    if data_type in (TensorProto.TIMESTAMP, TensorProto.DURATION):
+        issues.append(f"{where} uses tensor element type {data_type} (onnx-light extension).")
+
+
+def _check_tensor(tensor: TensorProto, where: str, issues: list[str]) -> None:
+    _check_element_type(tensor.data_type, where, issues)
+    if tensor.data_location == TensorProto.EXTERNAL or len(tensor.external_data):
+        if not tensor.HasField("raw_data"):
+            issues.append(f"{where} references external data without a materialized payload.")
+        else:
+            tensor.external_data.clear()
+            tensor.data_location = TensorProto.DEFAULT
+
+
+def _check_sparse_tensor(tensor, where: str, issues: list[str]) -> None:
+    _check_tensor(tensor.values, f"{where}/values", issues)
+    _check_tensor(tensor.indices, f"{where}/indices", issues)
+
+
+def _check_attribute(attribute, local_functions: set, where: str, issues: list[str]) -> bool:
+    if attribute.type == AttributeProto.GRAPH:
+        return _check_graph(attribute.g, local_functions, where, issues)
+    if attribute.type == AttributeProto.GRAPHS:
+        uses_runtime_domain = False
+        for position, graph in enumerate(attribute.graphs):
+            uses_runtime_domain |= _check_graph(
+                graph, local_functions, f"{where}[{position}]", issues
+            )
+        return uses_runtime_domain
+    if attribute.type == AttributeProto.TYPE_PROTO:
+        _check_type(attribute.tp, where, issues)
+    elif attribute.type == AttributeProto.TYPE_PROTOS:
+        for position, type_proto in enumerate(attribute.type_protos):
+            _check_type(type_proto, f"{where}[{position}]", issues)
+    elif attribute.type == AttributeProto.TENSOR:
+        _check_tensor(attribute.t, where, issues)
+    elif attribute.type == AttributeProto.TENSORS:
+        for position, tensor in enumerate(attribute.tensors):
+            _check_tensor(tensor, f"{where}[{position}]", issues)
+    elif attribute.type == AttributeProto.SPARSE_TENSOR:
+        _check_sparse_tensor(attribute.sparse_tensor, where, issues)
+    elif attribute.type == AttributeProto.SPARSE_TENSORS:
+        for position, tensor in enumerate(attribute.sparse_tensors):
+            _check_sparse_tensor(tensor, f"{where}[{position}]", issues)
+    return False
 
 
 def _check_nodes(nodes, local_functions: set, where: str, issues: list[str]) -> bool:
@@ -106,20 +160,9 @@ def _check_nodes(nodes, local_functions: set, where: str, issues: list[str]) -> 
                 )
         for attribute in node.attribute:
             attr_where = f"{node_where}/{attribute.name}"
-            if attribute.type == AttributeProto.GRAPH:
-                uses_runtime_domain |= _check_graph(
-                    attribute.g, local_functions, attr_where, issues
-                )
-            elif attribute.type == AttributeProto.GRAPHS:
-                for position, graph in enumerate(attribute.graphs):
-                    uses_runtime_domain |= _check_graph(
-                        graph, local_functions, f"{attr_where}[{position}]", issues
-                    )
-            elif attribute.type == AttributeProto.TYPE_PROTO:
-                _check_type(attribute.tp, attr_where, issues)
-            elif attribute.type == AttributeProto.TYPE_PROTOS:
-                for position, type_proto in enumerate(attribute.type_protos):
-                    _check_type(type_proto, f"{attr_where}[{position}]", issues)
+            uses_runtime_domain |= _check_attribute(
+                attribute, local_functions, attr_where, issues
+            )
     return uses_runtime_domain
 
 
@@ -136,6 +179,10 @@ def _check_graph(graph: GraphProto, local_functions: set, where: str, issues: li
         for value in getattr(graph, field):
             if value.HasField("type"):
                 _check_type(value.type, f"{where}/{field} {value.name!r}", issues)
+    for tensor in graph.initializer:
+        _check_tensor(tensor, f"{where}/initializer {tensor.name!r}", issues)
+    for tensor in graph.sparse_initializer:
+        _check_sparse_tensor(tensor, f"{where}/sparse_initializer {tensor.values.name!r}", issues)
     return _check_nodes(graph.node, local_functions, where, issues)
 
 
@@ -183,6 +230,10 @@ def _export_stage(
         for value in function.value_info:
             if value.HasField("type"):
                 _check_type(value.type, f"{where}/value_info {value.name!r}", issues)
+        for attribute in function.attribute_proto:
+            uses_runtime_domain |= _check_attribute(
+                attribute, local_functions, f"{where}/default {attribute.name!r}", issues
+            )
         uses_runtime_domain |= _check_nodes(function.node, local_functions, where, issues)
 
     graph = model.graph
@@ -231,7 +282,8 @@ def pipeline_to_onnx_models(
         generation settings in each model's ``metadata_props``. Persistent
         bindings are always recorded because removing them loses information.
     :raises PipelineExportError: if a stage uses an onnx-light extension
-        which cannot be represented in standard ONNX.
+        which cannot be represented in standard ONNX, or references external
+        tensor data without a materialized payload.
 
     Returns:
         An ordered dictionary ``{stage: model}`` following

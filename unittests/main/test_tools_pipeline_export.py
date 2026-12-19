@@ -99,6 +99,160 @@ class TestPipelineExport(ExtTestCase):
         with self.assertRaises(ValueError):
             pipeline_to_onnx_models(onnx.PipelineProto())
 
+    def test_external_metadata_is_normalized_per_stage(self):
+        InferenceSession = import_or_skip("onnxruntime", "InferenceSession")
+        pipeline = _make_pipeline()
+        pipeline.prefill.CopyFrom(pipeline.embedding)
+        for index, stage in enumerate(("embedding", "prefill")):
+            tensor = getattr(pipeline, stage).graph.initializer[0]
+            tensor.CopyFrom(
+                onh.from_array(numpy.full((300, 3), index + 1, dtype=numpy.float32), name="table")
+            )
+            tensor.data_location = onnx.TensorProto.EXTERNAL
+            tensor.external_data.add(key="location", value="weights.bin")
+        original = pipeline.SerializeToString()
+        with tempfile.TemporaryDirectory() as directory:
+            for external in (False, True):
+                paths = save_pipeline_as_onnx(
+                    pipeline, directory, prefix=f"test{external}", save_as_external_data=external
+                )
+                for index, (stage, path) in enumerate(paths.items()):
+                    tensor = onnx.load(path, load_external_data=False).graph.initializer[0]
+                    if external:
+                        self.assertEqual(
+                            {entry.key: entry.value for entry in tensor.external_data}[
+                                "location"
+                            ],
+                            f"test{external}.{stage}.onnx.data",
+                        )
+                    else:
+                        self.assertEqual(len(tensor.external_data), 0)
+                        self.assertNotEqual(tensor.data_location, onnx.TensorProto.EXTERNAL)
+                    session = InferenceSession(path, providers=["CPUExecutionProvider"])
+                    (result,) = session.run(
+                        None, {"input_ids": numpy.array([[0]], dtype=numpy.int64)}
+                    )
+                    self.assertEqualArray(
+                        result, numpy.full((1, 1, 3), index + 1, dtype=numpy.float32)
+                    )
+        self.assertEqual(pipeline.SerializeToString(), original)
+
+    def test_rejects_unmaterialized_external_tensors(self):
+        pipeline = _make_pipeline()
+        pipeline.embedding.graph.initializer[0].CopyFrom(
+            onnx.TensorProto(
+                name="table",
+                data_type=onnx.TensorProto.FLOAT,
+                dims=[3, 3],
+                data_location=onnx.TensorProto.EXTERNAL,
+            )
+        )
+        tensor = pipeline.embedding.graph.initializer[0]
+        tensor.external_data.add(key="location", value="../weights.bin")
+        with tempfile.TemporaryDirectory() as directory:
+            for external in (False, True):
+                with (
+                    self.subTest(external=external),
+                    self.assertRaisesRegex(PipelineExportError, "without a materialized payload"),
+                ):
+                    save_pipeline_as_onnx(pipeline, directory, save_as_external_data=external)
+                self.assertEqual(os.listdir(directory), [])
+
+    def test_rejects_extension_tensor_types(self):
+        pipeline = _make_pipeline()
+        graph = pipeline.prefill.graph
+        graph.input[0].type.tensor_type.elem_type = onnx.TensorProto.TIMESTAMP
+        graph.output[0].type = onnx.TypeProto(
+            sparse_tensor_type=onnx.TypeProto.SparseTensor(elem_type=onnx.TensorProto.DURATION)
+        )
+        graph.initializer.add(name="extended", data_type=onnx.TensorProto.DURATION)
+        graph.sparse_initializer.add().values.data_type = onnx.TensorProto.TIMESTAMP
+        node = graph.node[0]
+        node.attribute.add(name="tensor", type=onnx.AttributeProto.TENSOR).t.data_type = (
+            onnx.TensorProto.TIMESTAMP
+        )
+        node.attribute.add(
+            name="sparse", type=onnx.AttributeProto.SPARSE_TENSORS
+        ).sparse_tensors.add().values.data_type = onnx.TensorProto.DURATION
+        with self.assertRaises(PipelineExportError) as context:
+            pipeline_to_onnx_models(pipeline)
+        issues = "\n".join(context.exception.issues)
+        for expected in (
+            "input 'inputs_embeds'",
+            "output 'logits'",
+            "initializer 'extended'",
+            "sparse_initializer",
+            "/tensor",
+            "/sparse[0]",
+        ):
+            self.assertIn(expected, issues)
+
+    def test_tensor_type_without_element_type(self):
+        pipeline = _make_pipeline()
+        pipeline.prefill.graph.value_info.add(
+            name="unknown", type=onnx.TypeProto(tensor_type=onnx.TypeProto.Tensor())
+        )
+        self.assertIn("prefill", pipeline_to_onnx_models(pipeline))
+
+    def test_function_defaults_are_validated(self):
+        pipeline = _make_pipeline()
+        function = pipeline.prefill.functions.add(name="local", domain="example")
+        graph_attr = function.attribute_proto.add(name="graph", type=onnx.AttributeProto.GRAPH)
+        graph_attr.g.node.add(op_type="Custom", domain="ai.rt")
+        graph_attr.g.extended_initializer.add(encoded_value=onnx.EncodedValueProto(name="nested"))
+        type_attr = function.attribute_proto.add(name="type", type=onnx.AttributeProto.TYPE_PROTO)
+        type_attr.tp.struct_type.CopyFrom(onnx.StructTypeProto())
+        tensor_attr = function.attribute_proto.add(name="tensor", type=onnx.AttributeProto.TENSOR)
+        tensor_attr.t.data_type = onnx.TensorProto.TIMESTAMP
+        with self.assertRaises(PipelineExportError) as context:
+            pipeline_to_onnx_models(pipeline)
+        issues = "\n".join(context.exception.issues)
+        for expected in (
+            "default 'graph'",
+            "ai.rt::Custom",
+            "extended initializers",
+            "struct type",
+            "default 'tensor'",
+        ):
+            self.assertIn(expected, issues)
+
+    def test_function_default_lists_are_validated(self):
+        pipeline = _make_pipeline()
+        function = pipeline.prefill.functions.add(name="local", domain="example")
+        graphs = function.attribute_proto.add(name="graphs", type=onnx.AttributeProto.GRAPHS)
+        graphs.graphs.add().node.add(op_type="First", domain="ai.rt")
+        graphs.graphs.add().node.add(op_type="Second", domain="ai.rt")
+        types = function.attribute_proto.add(name="types", type=onnx.AttributeProto.TYPE_PROTOS)
+        types.type_protos.add().sequence_type.elem_type.tensor_type.elem_type = (
+            onnx.TensorProto.DURATION
+        )
+        tensors = function.attribute_proto.add(name="tensors", type=onnx.AttributeProto.TENSORS)
+        tensor = tensors.tensors.add(name="missing")
+        tensor.data_location = onnx.TensorProto.EXTERNAL
+        tensor.external_data.add(key="location", value="missing.bin")
+        with self.assertRaises(PipelineExportError) as context:
+            pipeline_to_onnx_models(pipeline)
+        issues = "\n".join(context.exception.issues)
+        for expected in (
+            "ai.rt::First",
+            "ai.rt::Second",
+            "default 'types'[0]",
+            "default 'tensors'[0]",
+            "without a materialized payload",
+        ):
+            self.assertIn(expected, issues)
+
+    def test_function_default_preserves_runtime_import(self):
+        pipeline = _make_pipeline()
+        model = pipeline.prefill
+        model.opset_import.add(domain="ai.rt", version=1)
+        function = model.functions.add(name="local", domain="example")
+        graph_attr = function.attribute_proto.add(name="graph", type=onnx.AttributeProto.GRAPH)
+        graph_attr.g.node.add(op_type="Allowed", domain="ai.rt")
+        model.functions.add(name="Allowed", domain="ai.rt")
+        exported = pipeline_to_onnx_models(pipeline)["prefill"]
+        self.assertIn("ai.rt", [op.domain for op in exported.opset_import])
+
     def test_saved_models_run_with_onnxruntime(self):
         InferenceSession = import_or_skip("onnxruntime", "InferenceSession")
         pipeline = _make_pipeline()

@@ -16,6 +16,9 @@ Currently provided helpers:
   value/node tags.
 * :func:`onnx_light.tools.write_value_and_node_tags_to_metadata` -- tag
   values and nodes as ``shape``, ``axes``, ``weight`` or ``ambiguous`` in metadata.
+* :func:`~onnx_light.tools.pipeline_export.pipeline_to_onnx_models` -- convert a
+  :class:`~onnx_light.onnx.PipelineProto` into standard ONNX models, one per stage,
+  which onnxruntime can load.
 * :func:`~onnx_light.tools.pretty_print.pretty_onnx` -- render any ONNX proto
   (model, graph, function, node, attribute, value info, tensor) as a
   compact human-readable string.

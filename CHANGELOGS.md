@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.2.16] – Unreleased
 
+### New Features
+
+- Added `onnx_light.tools.pipeline_export.pipeline_to_onnx_models` and `save_pipeline_as_onnx` to export each `PipelineProto` stage as a standard ONNX model that onnxruntime can load. Persistent bindings and generation settings are kept as metadata; extensions without ONNX equivalent are reported. Documented the proto messages upstream ONNX does not define ([#6242](https://github.com/xadupre/onnx-light/pull/6242)).
+
 ## [0.2.15] – Unreleased
 
 ### Improvements

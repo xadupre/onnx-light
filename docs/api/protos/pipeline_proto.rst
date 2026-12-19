@@ -55,6 +55,10 @@ The default binary file extensions are ``.pipe-onnx`` and ``.pipeline``.
 ``onnx_light.onnx.load(path)`` selects ``PipelineProto`` for either extension.
 Other extensions and bytes inputs continue to select ``ModelProto``.
 
+ONNX Runtime cannot load a ``PipelineProto``. Use
+:func:`~onnx_light.tools.pipeline_export.save_pipeline_as_onnx` to export each
+stage as a standard ``.onnx`` model.
+
 See :ref:`l-example-pipeline-proto` for a self-contained example covering
 construction, validation, binary serialization, and deterministic generation
 from the reloaded models, including the current Python execution limitations.

@@ -192,22 +192,36 @@ unknown extension fields without understanding or executing those fields.
      - The replayable edit log is an optimizer artifact, not an ONNX model.
        The rewritten graph can still use only standard ONNX features.
 
-Planned export to ONNX Runtime
-------------------------------
+Exporting a pipeline for ONNX Runtime
+-------------------------------------
 
-A future export function should convert a ``PipelineProto`` into one or more
-standard ``ModelProto`` files that ONNX Runtime can load. A pipeline with one
-portable stage could yield one file; pipelines with separate stages could
-yield one file per stage. The exported models do not replace the generation
-loop: the caller still runs the stages in order, feeds back cache outputs,
-and handles sampling and stopping.
+:func:`~onnx_light.tools.pipeline_export.pipeline_to_onnx_models` converts a
+``PipelineProto`` into one standard ``ModelProto`` per stage present
+(``encoder``, ``embedding``, ``prefill``, ``decode``), and
+:func:`~onnx_light.tools.pipeline_export.save_pipeline_as_onnx` saves them as
+``<prefix>.<stage>.onnx`` files that ONNX Runtime can load, optionally with
+external weights. The source pipeline is not modified.
 
-Export should preserve the stage interfaces, lower extensions only when
-their behavior can be represented in standard ONNX, and report unsupported
-types, operators, or state contracts instead of silently dropping them.
-Successful export should be verified by loading the emitted models with
-ONNX Runtime and comparing their outputs with those of the source stages.
-This conversion is not implemented yet.
+.. code-block:: python
+
+    from onnx_light import onnx
+    from onnx_light.tools.pipeline_export import save_pipeline_as_onnx
+
+    pipeline = onnx.load("model.pipeline")
+    paths = save_pipeline_as_onnx(pipeline, "exported", save_as_external_data=True)
+    # {"prefill": "exported/<name>.prefill.onnx", "decode": ...}
+
+The exported models do not include the generation loop: the caller runs the
+stages in order, passes values between stages by name, feeds persistent
+outputs back as inputs, and handles sampling and stopping. Persistent
+bindings are removed from the graphs and recorded as JSON in the
+``onnx_light.persistent_bindings`` metadata entry; the stage name and the
+generation settings are recorded in ``onnx_light.pipeline.*`` entries.
+Optimizer replay plans are dropped because they do not change the model.
+Extended initializers, struct types, and ``ai.rt`` operators have no
+standard equivalent: the export raises
+:class:`~onnx_light.tools.pipeline_export.PipelineExportError` listing every
+occurrence instead of silently dropping them.
 
 No protobuf dependency
 -----------------------

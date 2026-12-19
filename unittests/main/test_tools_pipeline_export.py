@@ -1,0 +1,136 @@
+import os
+import json
+import tempfile
+import unittest
+
+import numpy
+
+from onnx_light import onnx
+from onnx_light.ext_test_case import ExtTestCase, import_or_skip
+import onnx_light.onnx.numpy_helper as onh
+from onnx_light.onnx.onnx_pb import PersistentBindingProto
+from onnx_light.onnx_lib import parser
+from onnx_light.tools.pipeline_export import (
+    GENERATION_METADATA_KEY,
+    PERSISTENT_BINDINGS_METADATA_KEY,
+    STAGE_METADATA_KEY,
+    PipelineExportError,
+    pipeline_to_onnx_models,
+    save_pipeline_as_onnx,
+)
+
+
+def _metadata(model):
+    return {entry.key: entry.value for entry in model.metadata_props}
+
+
+def _make_pipeline():
+    embedding = parser.parse_model(
+        '<ir_version: 10, opset_import: ["" : 23, "ai.rt" : 1]>'
+        "embedding (int64[B, S] input_ids) => (float[B, S, 3] inputs_embeds)"
+        "{ inputs_embeds = Gather(table, input_ids) }"
+    )
+    embedding.graph.initializer.append(
+        onh.from_array(numpy.arange(9, dtype=numpy.float32).reshape(3, 3), name="table")
+    )
+    prefill = parser.parse_model(
+        '<ir_version: 10, opset_import: ["" : 23]>'
+        "prefill (float[B, S, 3] inputs_embeds, float[B, 3] state_in)"
+        " => (float[B, S, 3] logits, float[B, 3] state_out)"
+        "{ logits = Neg(inputs_embeds) state_out = Identity(state_in) }"
+    )
+    prefill.graph.persistent_bindings.append(
+        PersistentBindingProto(input_name="state_in", output_name="state_out")
+    )
+    return onnx.PipelineProto(
+        name="demo", embedding=embedding, prefill=prefill, max_new_tokens=4, top_k=2
+    )
+
+
+class TestPipelineExport(ExtTestCase):
+    def test_export_stages_and_metadata(self):
+        pipeline = _make_pipeline()
+        original = pipeline.SerializeToString()
+        models = pipeline_to_onnx_models(pipeline)
+        self.assertEqual(pipeline.SerializeToString(), original)
+        self.assertEqual(list(models), ["embedding", "prefill"])
+        embedding, prefill = models["embedding"], models["prefill"]
+        # The unused onnx-light runtime domain is dropped.
+        self.assertEqual([(o.domain, o.version) for o in embedding.opset_import], [("", 23)])
+        self.assertEqual(len(prefill.graph.persistent_bindings), 0)
+        metadata = _metadata(prefill)
+        self.assertEqual(metadata[STAGE_METADATA_KEY], "prefill")
+        self.assertEqual(
+            json.loads(metadata[PERSISTENT_BINDINGS_METADATA_KEY]),
+            [{"input": "state_in", "output": "state_out"}],
+        )
+        settings = json.loads(metadata[GENERATION_METADATA_KEY])
+        self.assertEqual(settings["max_new_tokens"], 4)
+        self.assertEqual(settings["top_k"], 2)
+        self.assertEqual(settings["input_ids_name"], "input_ids")
+        self.assertNotIn(
+            STAGE_METADATA_KEY,
+            _metadata(pipeline_to_onnx_models(pipeline, add_metadata=False)["prefill"]),
+        )
+
+    def test_reports_extensions(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 23, "ai.rt" : 1]>'
+            "bad (float[B, S, 3] x) => (float[B, S, 3] logits)"
+            "{ y = ai.rt.Custom(x) logits = Identity(y) }"
+        )
+        model.graph.extended_initializer.append(
+            onnx.ExtendedInitializerProto(encoded_value=onnx.EncodedValueProto(name="encoded"))
+        )
+        model.graph.value_info.add().CopyFrom(
+            onnx.ValueInfoProto(name="y", type=onnx.TypeProto(struct_type=onnx.StructTypeProto()))
+        )
+        with self.assertRaises(PipelineExportError) as context:
+            pipeline_to_onnx_models(onnx.PipelineProto(prefill=model))
+        issues = "\n".join(context.exception.issues)
+        self.assertIn("ai.rt::Custom", issues)
+        self.assertIn("extended initializers ('encoded')", issues)
+        self.assertIn("struct type", issues)
+
+    def test_requires_prefill(self):
+        with self.assertRaises(ValueError):
+            pipeline_to_onnx_models(onnx.PipelineProto())
+
+    def test_saved_models_run_with_onnxruntime(self):
+        InferenceSession = import_or_skip("onnxruntime", "InferenceSession")
+        pipeline = _make_pipeline()
+        with tempfile.TemporaryDirectory() as directory:
+            for external in (False, True):
+                with self.subTest(external=external):
+                    paths = save_pipeline_as_onnx(
+                        pipeline,
+                        directory,
+                        prefix=f"external{int(external)}",
+                        save_as_external_data=external,
+                    )
+                    self.assertEqual(
+                        os.path.basename(paths["prefill"]),
+                        f"external{int(external)}.prefill.onnx",
+                    )
+                    sessions = {
+                        stage: InferenceSession(path, providers=["CPUExecutionProvider"])
+                        for stage, path in paths.items()
+                    }
+                    (embeds,) = sessions["embedding"].run(
+                        None, {"input_ids": numpy.array([[2, 0]], dtype=numpy.int64)}
+                    )
+                    state = numpy.ones((1, 3), dtype=numpy.float32)
+                    logits, new_state = sessions["prefill"].run(
+                        None, {"inputs_embeds": embeds, "state_in": state}
+                    )
+                    table = numpy.arange(9, dtype=numpy.float32).reshape(3, 3)
+                    self.assertEqualArray(-table[[[2, 0]]], logits)
+                    self.assertEqualArray(state, new_state)
+
+    def test_rejects_path_prefix(self):
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
+            save_pipeline_as_onnx(_make_pipeline(), directory, prefix="../escape")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

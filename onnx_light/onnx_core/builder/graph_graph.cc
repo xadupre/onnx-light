@@ -3346,7 +3346,13 @@ ModelProto ApplyNamedModelRewriting(const ModelProto &model, const std::string &
     }
     throw std::invalid_argument(message + ".");
   }
-  return GraphBuilder(model, std::move(schema_lookup)).ApplyRewritings(found->second).ToModel();
+  GraphBuilder function_orderer("function_orderer", schema_lookup);
+  ModelProto ordered_model = utils::CopyWithSharedTensorStorage(model);
+  ordered_model.ref_functions() =
+      function_orderer.DependencyOrderFunctions(std::move(ordered_model.ref_functions()));
+  return GraphBuilder(ordered_model, std::move(schema_lookup))
+      .ApplyRewritings(found->second)
+      .ToModel();
 }
 
 GraphBuilder GraphBuilder::ApplyRewritings(const std::string &name) const {

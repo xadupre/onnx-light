@@ -3781,6 +3781,30 @@ TEST(GraphGraph, NativeExportRejectsCyclesAndUndefinedDependencies) {
   }
 }
 
+TEST(GraphGraph, AppliesNamedModelRewritingWithoutChangingSource) {
+  const auto make = [](const char *op_type) {
+    core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 18}});
+    builder.MakeInput("X", core::symbolic::TensorType::kFloat, MakeShape({2}));
+    builder.MakeNode(op_type, {"X"}, {"Y"});
+    builder.MakeOutput("Y");
+    return builder;
+  };
+  auto source = make("Abs");
+  auto model = source.ToModel();
+  const auto target = make("Neg").ToModel();
+  model.add_rewritings("alternate", source.DiffRewritings(target));
+  model.add_rewritings("invalid", model.rewritings().at("alternate")).clear_hash_before();
+  const auto before = model.SerializeAsString();
+  const auto selected = core::builder::ApplyNamedModelRewriting(model, "alternate", SchemaLookup());
+  EXPECT_TRUE(selected.graph().Equals(target.graph()));
+  EXPECT_TRUE(selected.rewritings().empty());
+  EXPECT_THROW(core::builder::ApplyNamedModelRewriting(model, "missing", SchemaLookup()),
+               std::invalid_argument);
+  EXPECT_THROW(core::builder::ApplyNamedModelRewriting(model, "invalid", SchemaLookup()),
+               core::builder::BuilderError);
+  EXPECT_EQ(model.SerializeAsString(), before);
+}
+
 TEST(GraphGraph, ModelDiffReplacesSameNameInitializerWithoutCopyingRetainedStorage) {
   const auto make = [](bool target) {
     core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 18}});

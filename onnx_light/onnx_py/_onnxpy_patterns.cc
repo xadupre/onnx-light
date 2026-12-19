@@ -173,6 +173,15 @@ NB_MODULE(_onnxpypatterns, m) {
       nb::arg("model"), nb::arg("options") = ModelOptimizationOptions{},
       "Returns an optimized model, sharing eligible tensor storage with the source.");
 
+  m.def(
+      "apply_named_model_rewriting",
+      [](const ModelProto &model, const std::string &name) {
+        return core::builder::ApplyNamedModelRewriting(model, name, [](const std::string &op_type) {
+          return onnx_op::GetAllOnnxOpSchemasWithHistory(op_type, false);
+        });
+      },
+      nb::arg("model"), nb::arg("name"), "Returns a model with the named rewriting applied.");
+
   nb::class_<onnx_patterns::FunctionPattern, core::builder::PatternOptimization>(
       m, "FunctionPattern",
       "Creates a fixed-arity rewrite from template and replacement ONNX functions.")

@@ -3331,6 +3331,24 @@ void GraphBuilder::AddRewriting(const std::string &name, const RewritingProto &r
   rewritings_.emplace(name, utils::CopyWithSharedTensorStorage(rewrites));
 }
 
+ModelProto ApplyNamedModelRewriting(const ModelProto &model, const std::string &name,
+                                    GraphBuilder::SchemaLookupFn schema_lookup) {
+  const auto &rewritings = model.rewritings();
+  const auto found = rewritings.find(name);
+  if (found == rewritings.end()) {
+    std::string message = "Unknown rewriting '" + name + "'. Available rewritings: ";
+    if (rewritings.empty())
+      message += "(none)";
+    for (auto it = rewritings.begin(); it != rewritings.end(); ++it) {
+      if (it != rewritings.begin())
+        message += ", ";
+      message += "'" + it->first + "'";
+    }
+    throw std::invalid_argument(message + ".");
+  }
+  return GraphBuilder(model, std::move(schema_lookup)).ApplyRewritings(found->second).ToModel();
+}
+
 GraphBuilder GraphBuilder::ApplyRewritings(const std::string &name) const {
   const auto found = rewritings_.find(name);
   if (found == rewritings_.end())

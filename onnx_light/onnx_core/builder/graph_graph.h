@@ -328,4 +328,10 @@ ONNX_LIGHT_CORE_API ModelProto OptimizeModel(const ModelProto &model,
                                              GraphBuilder::SchemaLookupFn schema_lookup = {},
                                              OptimizationReport *report = nullptr);
 
+/// Materializes one named rewriting without modifying the source model.
+/// Unknown names report the available variants. Kernel resolution is left to execution.
+ONNX_LIGHT_CORE_API ModelProto
+ApplyNamedModelRewriting(const ModelProto &model, const std::string &name,
+                         GraphBuilder::SchemaLookupFn schema_lookup = {});
+
 } // namespace ONNX_LIGHT_NAMESPACE::core::builder

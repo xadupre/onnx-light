@@ -438,15 +438,9 @@ class ReferenceEvaluator:
         if rewriting is not None:
             if not isinstance(proto, ModelProto):
                 raise TypeError("Rewriting selection requires a ModelProto.")
-            plans = proto.rewritings
-            if rewriting not in plans:
-                available = ", ".join(map(repr, self._rewriting_names)) or "(none)"
-                raise ValueError(
-                    f"Unknown rewriting {rewriting!r}. Available rewritings: {available}."
-                )
-            from ..onnx_core.optimization import apply_rewritings_to_model
+            from ..onnx_py import _onnxpypatterns  # type: ignore[attr-defined]
 
-            proto = apply_rewritings_to_model(proto, plans[rewriting])
+            proto = _onnxpypatterns.apply_named_model_rewriting(proto, rewriting)
         if optimize is not None:
             if not isinstance(proto, ModelProto):
                 raise TypeError("Optimization requires a ModelProto.")

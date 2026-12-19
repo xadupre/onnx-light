@@ -83,6 +83,7 @@ jobs:
           python .github/scripts/report_proto_binary_size.py \
             wheelhouse/*.whl \
             --summary "${GITHUB_STEP_SUMMARY}"
+      - uses: ./.github/actions/check-wheel-sboms
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -127,6 +128,7 @@ jobs:
           CIBW_ENVIRONMENT: >
             CMAKE_BUILD_PARALLEL_LEVEL=${{ steps.cpu_count.outputs.count }}
             CMAKE_ARGS=-DONNX_HARDENING=ON
+      - uses: ./.github/actions/check-wheel-sboms
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -171,6 +173,7 @@ jobs:
             CMAKE_BUILD_PARALLEL_LEVEL=${{ steps.cpu_count.outputs.count }}
             MACOSX_DEPLOYMENT_TARGET=${{ env.MACOSX_DEPLOYMENT_TARGET }}
             CMAKE_ARGS='-DONNX_HARDENING=ON -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=${{ env.MACOSX_DEPLOYMENT_TARGET }} -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+      - uses: ./.github/actions/check-wheel-sboms
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

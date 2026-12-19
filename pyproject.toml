@@ -64,6 +64,7 @@ cmake.version = ">=4.0"
 wheel.packages = ["onnx_light"]
 sdist.include = [
     "sbom.cdx.json",
+    "cmake/wheel_sbom.py",
     "onnx_light/_version.py",
     "onnx_proto/cmake/onnx_light_version.cmake",
     "onnx_proto/cmake/onnx_light_version.h",

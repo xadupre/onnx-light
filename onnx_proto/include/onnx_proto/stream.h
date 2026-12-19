@@ -1,6 +1,7 @@
 #pragma once
 
 #include "binary_stream.h"
+#include "thread_pool.h"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -41,6 +42,7 @@ class ONNX_LIGHT_PROTO_API MmapFileStream : public StringStream {
 public:
   /** Maps the file at *file_path* and exposes its contents as a binary stream. */
   explicit MmapFileStream(const std::string &file_path);
+  ~MmapFileStream() override;
   /** Pins a securely opened source before deferred parsing starts. */
   void PinDeferredSource();
   /** Returns the descriptor pinned for deferred parsing. */
@@ -476,6 +478,7 @@ public:
     owned_.assign(std::istreambuf_iterator<char>(*stream), std::istreambuf_iterator<char>());
     Setup(reinterpret_cast<const uint8_t *>(owned_.data()), static_cast<int64_t>(owned_.size()));
   }
+  ~IstreamStream() override;
 
 protected:
   /** Owned copy of the source stream's bytes; keeps data_ valid for the stream's life. */

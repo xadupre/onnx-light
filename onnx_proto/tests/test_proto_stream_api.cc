@@ -680,6 +680,57 @@ TEST_F(ExternalDataDescriptorTest, RetainedStreamsIgnoreJunctionReplacement) {
 }
 #endif
 
+TEST(proto_stream_api, StringStreamsStartAndRestartDelayedIO) {
+  const uint8_t input[] = {42};
+  uint8_t output = 0;
+  utils::StringStream reader;
+  utils::StringWriteStream writer;
+  reader.Setup(input, sizeof(input));
+  writer.pre_allocate(2);
+  EXPECT_FALSE(reader.HasParallelizationStarted());
+  EXPECT_FALSE(writer.HasParallelizationStarted());
+  reader.WaitForDelayedBlock();
+  writer.WaitForDelayedBlock();
+
+  utils::DelayedBlock read{1, &output, 0};
+  utils::DelayedWriteBlock write{1, &output};
+  EXPECT_ANY_THROW(reader.ReadDelayedBlock(read));
+  EXPECT_ANY_THROW(writer.WriteDelayedBlock(write));
+  for (int i = 0; i < 2; ++i) {
+    reader.StartThreadPool(1);
+    writer.StartThreadPool(1);
+    EXPECT_TRUE(reader.HasParallelizationStarted());
+    EXPECT_TRUE(writer.HasParallelizationStarted());
+    EXPECT_ANY_THROW(reader.Setup(input, sizeof(input)));
+    reader.ReadDelayedBlock(read);
+    reader.WaitForDelayedBlock();
+    EXPECT_EQ(output, 42);
+    write.offset = -1;
+    writer.WriteDelayedBlock(write);
+    writer.WaitForDelayedBlock();
+    EXPECT_FALSE(reader.HasParallelizationStarted());
+    EXPECT_FALSE(writer.HasParallelizationStarted());
+    reader.Setup(input, sizeof(input));
+  }
+  ASSERT_EQ(writer.size(), 2);
+  EXPECT_EQ(writer.data()[0], 42);
+  EXPECT_EQ(writer.data()[1], 42);
+}
+
+TEST(proto_stream_api, IstreamDestructionDrainsReadsBeforeReleasingStorage) {
+  const std::string input(1024, 'x');
+  std::istringstream source(input);
+  std::vector<uint8_t> output(input.size());
+  {
+    utils::IstreamStream reader(&source);
+    // With no workers, the copy runs deterministically during pool destruction.
+    reader.StartThreadPool(0);
+    utils::DelayedBlock read{output.size(), output.data(), 0};
+    reader.ReadDelayedBlock(read);
+  }
+  EXPECT_EQ(std::string(output.begin(), output.end()), input);
+}
+
 TEST(proto_stream_api, SerializeToStringReturnsTrue) {
   AttributeProto attr = MakeIntAttr();
   std::string serialized;

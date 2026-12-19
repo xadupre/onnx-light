@@ -27,6 +27,8 @@ token IDs, masks, or positions. Matching prefill and decode inputs borrow its
 outputs as fixed feeds; unused encoder outputs are dropped. ``GenerationState``
 retains these outputs across ``Reset()`` without rerunning the encoder.
 Python exposes the same stage as ``ReferenceEvaluator.generate(..., encoder=...)``.
+``verify_pipeline`` checks that same-name encoder outputs and prefill or decode
+inputs have matching tensor element types, ranks, and fixed dimensions.
 
 Both language-model interfaces are checked before execution, even when zero
 tokens are requested. They must agree on generated input names, element types

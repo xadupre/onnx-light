@@ -12,6 +12,13 @@ optimize
         onnx-light optimize model.onnx --output model.opt.onnx --patterns L1,L2
         onnx-light optimize model.onnx --output model.opt.onnx --patterns NotNot,CastCast
 
+pipeline-export
+    Exports a pipeline's stages as standard ONNX models.
+
+    Usage::
+
+        onnx-light pipeline-export model.pipeline --output models
+
 fillshape
     Fills a model's ``graph.value_info`` and ``graph.output`` with the shapes
     inferred by ``onnx_shapes`` shape inference.
@@ -2349,12 +2356,50 @@ def _cmd_run(args: argparse.Namespace) -> None:
         _dump_tensors_as_model(all_tensors, dump_path)
 
 
+def _cmd_pipeline_export(args: argparse.Namespace) -> None:
+    from .onnx import PipelineProto, load
+    from .tools.pipeline_export import save_pipeline_as_onnx
+
+    pipeline = load(args.pipeline)
+    if not isinstance(pipeline, PipelineProto):
+        raise ValueError("Expected a pipeline file with a .pipeline or .pipe-onnx extension.")
+    paths = save_pipeline_as_onnx(
+        pipeline,
+        args.output,
+        prefix=args.prefix,
+        save_as_external_data=args.external_data,
+        add_metadata=not args.no_metadata,
+    )
+    for stage, path in paths.items():
+        print(f"{stage}: {path}")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="onnx-light", description="onnx-light command-line utilities."
     )
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     subparsers.required = True
+
+    pipeline_parser = subparsers.add_parser(
+        "pipeline-export",
+        help="Export pipeline stages as standard ONNX models.",
+        description="Export each PipelineProto stage as a standard ONNX model.",
+    )
+    pipeline_parser.add_argument("pipeline", help="Input .pipeline or .pipe-onnx file.")
+    pipeline_parser.add_argument(
+        "--output", "-o", required=True, help="Destination directory for stage models."
+    )
+    pipeline_parser.add_argument("--prefix", help="Output filename prefix (not a path).")
+    pipeline_parser.add_argument(
+        "--external-data",
+        action="store_true",
+        help="Save large weights in a separate file per stage.",
+    )
+    pipeline_parser.add_argument(
+        "--no-metadata", action="store_true", help="Omit pipeline stage and generation metadata."
+    )
+    pipeline_parser.set_defaults(func=_cmd_pipeline_export)
 
     optimize_parser = subparsers.add_parser(
         "optimize",

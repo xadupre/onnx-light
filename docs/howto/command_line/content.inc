@@ -38,6 +38,9 @@ Command overview
     * - :ref:`optimize <l-cli-optimize>`
       - Rewrites a model using default patterns, named groups, or explicit patterns.
       - Optimize a model while reusing its external weight files.
+    * - ``pipeline-export``
+      - Exports pipeline stages as standard ONNX models.
+      - Run individual stages with ONNX Runtime. See :doc:`/api/protos/pipeline_proto`.
     * - :ref:`show <l-cli-show>`
       - Renders a model as text, a diagram, Python code, or C++ code.
       - Review a model or generate code that rebuilds it.

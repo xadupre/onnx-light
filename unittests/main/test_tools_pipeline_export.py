@@ -1,5 +1,8 @@
 import os
 import json
+from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -130,6 +133,86 @@ class TestPipelineExport(ExtTestCase):
     def test_rejects_path_prefix(self):
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
             save_pipeline_as_onnx(_make_pipeline(), directory, prefix="../escape")
+
+    def test_command_line_export(self):
+        InferenceSession = import_or_skip("onnxruntime", "InferenceSession")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.pipeline"
+            pipeline = _make_pipeline()
+            pipeline.embedding.graph.initializer[0].CopyFrom(
+                onh.from_array(
+                    numpy.arange(900, dtype=numpy.float32).reshape(300, 3), name="table"
+                )
+            )
+            onnx.save(pipeline, source)
+            original = source.read_bytes()
+            for external in (False, True):
+                with self.subTest(external=external):
+                    output = root / f"output{external}"
+                    command = [
+                        sys.executable,
+                        "-m",
+                        "onnx_light",
+                        "pipeline-export",
+                        str(source),
+                        "-o",
+                        str(output),
+                        "--prefix",
+                        "exported",
+                    ]
+                    if external:
+                        command.extend(["--external-data", "--no-metadata"])
+                    result = subprocess.run(command, capture_output=True, text=True, check=True)
+                    self.assertIn("embedding:", result.stdout)
+                    self.assertIn("prefill:", result.stdout)
+                    embedding = output / "exported.embedding.onnx"
+                    prefill = output / "exported.prefill.onnx"
+                    session = InferenceSession(str(embedding), providers=["CPUExecutionProvider"])
+                    (embeds,) = session.run(
+                        None, {"input_ids": numpy.array([[2, 0]], dtype=numpy.int64)}
+                    )
+                    table = numpy.arange(9, dtype=numpy.float32).reshape(3, 3)
+                    self.assertEqualArray(table[[[2, 0]]], embeds)
+                    metadata = _metadata(onnx.load(prefill))
+                    self.assertEqual(STAGE_METADATA_KEY in metadata, not external)
+                    self.assertIn(PERSISTENT_BINDINGS_METADATA_KEY, metadata)
+                    if external:
+                        self.assertTrue((output / "exported.embedding.onnx.data").exists())
+                        model = onnx.load(embedding, load_external_data=False)
+                        self.assertEqual(
+                            model.graph.initializer[0].data_location, onnx.TensorProto.EXTERNAL
+                        )
+            self.assertEqual(source.read_bytes(), original)
+
+    def test_command_line_rejects_invalid_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.pipeline"
+            onnx.save(_make_pipeline(), source)
+            output = root / "output"
+            command = [
+                sys.executable,
+                "-m",
+                "onnx_light",
+                "pipeline-export",
+                str(source),
+                "-o",
+                str(output),
+                "--prefix",
+                "../escape",
+            ]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("plain file name", result.stderr)
+            self.assertFalse(output.exists())
+            model_path = root / "model.onnx"
+            onnx.save(_make_pipeline().prefill, model_path)
+            command[4] = str(model_path)
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Expected a pipeline file", result.stderr)
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

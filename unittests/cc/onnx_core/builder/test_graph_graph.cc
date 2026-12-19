@@ -3805,6 +3805,29 @@ TEST(GraphGraph, AppliesNamedModelRewritingWithoutChangingSource) {
   EXPECT_EQ(model.SerializeAsString(), before);
 }
 
+TEST(GraphGraph, NamedModelRewritingRejectsDuplicateNormalizedOpsets) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 18}});
+  builder.MakeInput("X", core::symbolic::TensorType::kFloat, MakeShape({2}));
+  builder.MakeNode("Abs", {"X"}, {"Y"});
+  builder.MakeOutput("Y");
+  auto model = builder.ToModel();
+  model.add_rewritings("same", builder.DiffRewritings(model));
+
+  for (const auto &domains :
+       {std::pair{"", "ai.onnx"}, std::pair{"onnx.ai", "ai.onnx"}, std::pair{"custom", "custom"}}) {
+    auto invalid = model;
+    invalid.ref_opset_import().clear();
+    auto *first = invalid.add_opset_import();
+    first->set_domain(domains.first);
+    first->set_version(18);
+    auto *second = invalid.add_opset_import();
+    second->set_domain(domains.second);
+    second->set_version(19);
+    EXPECT_THROW(core::builder::ApplyNamedModelRewriting(invalid, "same", SchemaLookup()),
+                 std::invalid_argument);
+  }
+}
+
 TEST(GraphGraph, ModelDiffReplacesSameNameInitializerWithoutCopyingRetainedStorage) {
   const auto make = [](bool target) {
     core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 18}});

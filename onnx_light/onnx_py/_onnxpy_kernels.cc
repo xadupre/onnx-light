@@ -48,6 +48,7 @@
 #include <nanobind/stl/vector.h>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_set>
 
 namespace nb = nanobind;
@@ -94,6 +95,19 @@ void AddOnnxPyGguf(nb::module_ &m);
 void AddOnnxPyTuning(nb::module_ &m);
 
 namespace {
+
+struct KeepBorrowedModelAlive {
+  static void precall(PyObject **, size_t, nb::detail::cleanup_list *) {}
+
+  template <size_t N>
+  static void postcall(PyObject **args, std::integral_constant<size_t, N> nargs,
+                       PyObject *&result) {
+    // Both model constructors have rewriting as their last argument.
+    if (args[N - 1] == Py_None)
+      nb::detail::process_postcall(args, nargs, result,
+                                   static_cast<nb::keep_alive<1, 2> *>(nullptr));
+  }
+};
 
 core::runtime::ContextualCustomKernelFn PythonCustomKernel(nb::callable fn,
                                                            bool with_opset = false) {
@@ -2276,7 +2290,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::arg("model"), nb::kw_only(), nb::arg("parameters").none() = nb::none(),
           nb::arg("verbose") = 0, nb::arg("cpu_execution").none() = nb::none(),
           nb::arg("check_shapes") = false, nb::arg("allow_external_output_allocators") = false,
-          nb::arg("rewriting").none() = nb::none(), nb::keep_alive<1, 2>(),
+          nb::arg("rewriting").none() = nb::none(), nb::call_policy<KeepBorrowedModelAlive>(),
           "Builds a session over an :class:`ExecutionPlan` the session owns, "
           "built from ``model.graph`` or its named ``rewriting``. "
           "Without a rewriting, the binding keeps ``model`` alive for the borrowed graph.")
@@ -2314,7 +2328,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
               new (self) RuntimeSession(model, options);
           },
           nb::arg("model"), nb::arg("options"), nb::kw_only(),
-          nb::arg("rewriting").none() = nb::none(), nb::keep_alive<1, 2>(),
+          nb::arg("rewriting").none() = nb::none(), nb::call_policy<KeepBorrowedModelAlive>(),
           "Builds a session over an :class:`ExecutionPlan` the session owns, built "
           "from ``model.graph``, using a :class:`RuntimeSessionOptions` bundle. "
           "If ``rewriting`` is provided, the session materializes and owns that named variant. "

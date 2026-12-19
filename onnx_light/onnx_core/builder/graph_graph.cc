@@ -3346,6 +3346,13 @@ ModelProto ApplyNamedModelRewriting(const ModelProto &model, const std::string &
     }
     throw std::invalid_argument(message + ".");
   }
+  std::set<std::string> domains;
+  for (const auto &opset : model.opset_import()) {
+    const auto domain = NormaliseDomain(opset.domain());
+    if (!domains.insert(domain).second)
+      throw std::invalid_argument("ApplyNamedModelRewriting: duplicate opset import for domain '" +
+                                  domain + "'.");
+  }
   GraphBuilder function_orderer("function_orderer", schema_lookup);
   ModelProto ordered_model = utils::CopyWithSharedTensorStorage(model);
   ordered_model.ref_functions() =

@@ -170,6 +170,18 @@ The same method accepts a ``RewritingProto`` directly instead of a name.
 For ``SequenceMap``, named-plan compatibility also requires a registered
 output-packing callback, not just the control-flow handler and body kernels.
 
+``ReferenceEvaluator(model, rewriting=name)`` selects a variant for inference
+and generation without changing the original model. The C++ method
+``RuntimeSession::PrepareModel`` applies the rewriting before optional optimization.
+For direct inference, ``RuntimeSession(model, rewriting=name)`` builds a session
+that owns the selected variant.
+Omitting ``rewriting`` runs the base graph.
+``evaluator.rewriting_names`` lists the available names.
+For generation with an embedding or encoder evaluator, select the rewriting
+on each evaluator separately. Selection runs before generation prepares the
+graph, since preparation can invalidate the stored plans. Execution still
+requires kernels for the operators in the selected variant.
+
 ``model.add_rewriting(name, plan)`` rejects duplicate names.
 ``model.rewritings`` is a mutable map, not a detached Python dictionary.
 As with nanobind's standard map bindings, reading an entry returns a plan

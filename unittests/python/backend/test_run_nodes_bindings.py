@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gc
 import struct
+import sys
 import tempfile
 import unittest
 import weakref
@@ -24,6 +25,7 @@ import numpy as np
 
 from onnx_light.ext_test_case import ExtTestCase, import_or_skip
 from onnx_light.onnx import TensorProto
+from onnx_light.onnx_core.optimization import diff_models
 from onnx_light.onnx_lib import parser
 
 # The kernels runtime is only available in the full build; skip this module on a
@@ -74,6 +76,64 @@ _MODEL_SRC = (
 
 
 class TestRunNodesBindings(ExtTestCase):
+    def test_model_session_rewriting_rejects_duplicate_opsets(self):
+        source = (
+            '<ir_version: 10, opset_import: ["" : 18]>'
+            "agraph (float[1] x) => (float[1] y) { y = Abs(x) }"
+        )
+        target = (
+            '<ir_version: 10, opset_import: ["" : 18]>'
+            "agraph (float[1] x) => (float[1] y) { y = Neg(x) }"
+        )
+        for domain in ("", "ai.onnx", "onnx.ai"):
+            for version in (18, 19):
+                with self.subTest(domain=domain, version=version):
+                    model = parser.parse_model(source)
+                    model.add_rewriting(
+                        "alternate", diff_models(model, parser.parse_model(target))
+                    )
+                    model.opset_import.add(domain=domain, version=version)
+                    for construct in (
+                        lambda: rt.RuntimeSession(model, rewriting="alternate"),
+                        lambda: rt.RuntimeSession(
+                            model, rt.RuntimeSessionOptions(), rewriting="alternate"
+                        ),
+                        lambda: rt.RuntimeSession.prepare_model(model, "alternate", True),
+                    ):
+                        with self.assertRaisesRegex(ValueError, "duplicate opset import"):
+                            construct()
+
+    def test_model_session_rewriting_source_lifetime(self):
+        source = (
+            '<ir_version: 10, opset_import: ["" : 18]>'
+            "agraph (float[1] x) => (float[1] y) { y = Abs(x) }"
+        )
+        target = (
+            '<ir_version: 10, opset_import: ["" : 18]>'
+            "agraph (float[1] x) => (float[1] y) { y = Neg(x) }"
+        )
+        for with_options in (False, True):
+            for rewriting in ("omitted", None, "alternate"):
+                with self.subTest(with_options=with_options, rewriting=rewriting):
+                    model = parser.parse_model(source)
+                    model.add_rewriting(
+                        "alternate", diff_models(model, parser.parse_model(target))
+                    )
+                    baseline = sys.getrefcount(model)
+                    kwargs = {} if rewriting == "omitted" else {"rewriting": rewriting}
+                    if with_options:
+                        session = rt.RuntimeSession(model, rt.RuntimeSessionOptions(), **kwargs)
+                    else:
+                        session = rt.RuntimeSession(model, **kwargs)
+                    borrowed = rewriting != "alternate"
+                    self.assertEqual(sys.getrefcount(model), baseline + borrowed)
+                    del model
+                    gc.collect()
+                    ctx = rt.RuntimeContext()
+                    ctx.set("x", _make_float_tensor("x", [2.0]))
+                    session.run(ctx)
+                    self.assertEqual(_unpack_floats(ctx.get("y")), (2.0 if borrowed else -2.0,))
+
     def test_model_session_accepts_initializer_consumption_option(self):
         for consume in (False, True):
             with self.subTest(consume=consume):

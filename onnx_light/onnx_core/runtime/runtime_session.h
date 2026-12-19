@@ -44,6 +44,12 @@
  */
 
 namespace ONNX_LIGHT_NAMESPACE::core {
+namespace builder {
+struct ModelOptimizationOptions;
+}
+namespace schema {
+class LightOpSchema;
+}
 namespace shapes {
 // Forward declaration: VerifyDeclaredShape threads a ShapesContext (defined
 // in onnx_core/shapes/shapes_context.h) through SymShape::FitsConcreteShape
@@ -204,6 +210,21 @@ struct KernelTuningResolutionStatistics {
  */
 class RuntimeSession {
 public:
+  using SchemaLookup = std::function<std::vector<schema::LightOpSchema>(const std::string &)>;
+
+  struct PreparedModel {
+    /// Null when execution can use the original model without changes.
+    std::unique_ptr<ModelProto> model;
+    std::vector<std::string> rewriting_names;
+  };
+
+  /// Selects a named rewriting before optimization, without modifying the source model.
+  /// The resulting model can be used by both inference and generation.
+  static PreparedModel PrepareModel(const ModelProto &model,
+                                    const std::optional<std::string> &rewriting = std::nullopt,
+                                    const builder::ModelOptimizationOptions *optimize = nullptr,
+                                    const SchemaLookup &schema_lookup = {});
+
   /**
    * Builds a session over an :cpp:class:`ExecutionPlan` the session owns,
    * constructed from ``model``'s graph (:cpp:func:`ModelProto::graph`). Use
@@ -225,6 +246,9 @@ public:
   explicit RuntimeSession(const ModelProto &model, int verbose = 0);
   RuntimeSession(const ModelProto &model, RuntimeSessionOptions options);
   RuntimeSession(ModelProto &model, RuntimeSessionOptions options);
+  /// Builds a session that owns the named variant; the source model need not outlive it.
+  RuntimeSession(const ModelProto &model, const std::string &rewriting,
+                 RuntimeSessionOptions options, const SchemaLookup &schema_lookup = {});
   RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options);
 
   /**
@@ -531,6 +555,7 @@ protected:
                     const std::unordered_set<std::string> &preparable_inputs) const;
 
 private:
+  RuntimeSession(std::unique_ptr<ModelProto> model, RuntimeSessionOptions options);
   RuntimeSession(const ModelProto &model, RuntimeSessionOptions options, GraphProto *consumable);
   RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options,
                  const OpsetImports *inherited_opset_imports, const FunctionMap *model_functions);
@@ -612,6 +637,9 @@ private:
   /// :cpp:func:`Run`. Only runs when :cpp:member:`output_names_` is populated
   /// (sessions built from a :cpp:class:`ModelProto` / :cpp:class:`GraphProto`).
   void MaterializeBorrowedOutputs(RuntimeContext &rt) const;
+
+  /// Keeps a materialized variant alive for the plan, functions and initializer views.
+  std::unique_ptr<ModelProto> owned_model_;
 
   /// Plan owned by the session, referenced by :cpp:member:`plan_` when the
   /// session is constructed from a :cpp:class:`ModelProto` or

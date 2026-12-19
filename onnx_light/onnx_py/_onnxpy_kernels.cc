@@ -8,6 +8,7 @@
 #include "_onnxpy_node_list.h"
 #include "_onnxpy_numpy_api.h"
 #include "onnx_core/backend_test/test_case.h"
+#include "onnx_core/builder/graph_graph.h"
 #include "onnx_core/compute/execute_action.h"
 #include "onnx_core/compute/execution_plan.h"
 #include "onnx_core/compute/raw_buffer_allocator.h"
@@ -26,6 +27,8 @@
 #include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_core/runtime/tuning/kernel_tuning_cache.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
+#include "onnx_extensions/patterns/dispatch_table.h"
+#include "onnx_op/operator_sets.h"
 
 #include <algorithm>
 #include <array>
@@ -45,6 +48,7 @@
 #include <nanobind/stl/vector.h>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_set>
 
 namespace nb = nanobind;
@@ -91,6 +95,19 @@ void AddOnnxPyGguf(nb::module_ &m);
 void AddOnnxPyTuning(nb::module_ &m);
 
 namespace {
+
+struct KeepBorrowedModelAlive {
+  static void precall(PyObject **, size_t, nb::detail::cleanup_list *) {}
+
+  template <size_t N>
+  static void postcall(PyObject **args, std::integral_constant<size_t, N> nargs,
+                       PyObject *&result) {
+    // Both model constructors have rewriting as their last argument.
+    if (args[N - 1] == Py_None)
+      nb::detail::process_postcall(args, nargs, result,
+                                   static_cast<nb::keep_alive<1, 2> *>(nullptr));
+  }
+};
 
 core::runtime::ContextualCustomKernelFn PythonCustomKernel(nb::callable fn,
                                                            bool with_opset = false) {
@@ -909,6 +926,41 @@ nb::object TensorToNumpy(Tensor &tensor, RuntimeContext &rt, nb::handle source =
   }
 
   return NewNumpyArray(NumpyDtype(tensor.data_type), tensor.shape, data, std::move(owner));
+}
+
+std::vector<core::schema::LightOpSchema> LookupRuntimeModelSchemas(const std::string &op_type) {
+  return onnx_op::GetAllOnnxOpSchemasWithHistory(op_type, false);
+}
+
+nb::tuple PrepareRuntimeModel(nb::object proto, nb::handle rewriting, nb::handle optimize) {
+  using core::builder::ModelOptimizationOptions;
+  const bool default_optimization = optimize.is(nb::bool_(true));
+  if (!optimize.is_none() && !default_optimization &&
+      !nb::isinstance<ModelOptimizationOptions>(optimize))
+    throw nb::type_error("optimize must be None, True, or ModelOptimizationOptions.");
+  if (!rewriting.is_none() && !nb::isinstance<nb::str>(rewriting))
+    throw nb::type_error("rewriting must be a string or None.");
+  if (!nb::isinstance<ModelProto>(proto)) {
+    if (!rewriting.is_none())
+      throw nb::type_error("Rewriting selection requires a ModelProto.");
+    if (!optimize.is_none())
+      throw nb::type_error("Optimization requires a ModelProto.");
+    return nb::make_tuple(std::move(proto), nb::tuple());
+  }
+
+  const ModelOptimizationOptions defaults;
+  const ModelOptimizationOptions *options = nullptr;
+  if (!optimize.is_none()) {
+    options =
+        default_optimization ? &defaults : &nb::cast<const ModelOptimizationOptions &>(optimize);
+    onnx_patterns::RegisterPatterns();
+  }
+  auto prepared = RuntimeSession::PrepareModel(nb::cast<const ModelProto &>(proto),
+                                               nb::cast<std::optional<std::string>>(rewriting),
+                                               options, LookupRuntimeModelSchemas);
+  if (prepared.model)
+    proto = nb::cast(std::move(*prepared.model));
+  return nb::make_tuple(std::move(proto), nb::tuple(nb::cast(prepared.rewriting_names)));
 }
 
 class ReferenceEvaluatorRunner {
@@ -2211,31 +2263,37 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       ":class:`RuntimeContext`; subsequent calls reuse those cached instances. When "
       ":attr:`RuntimeContext.release_intermediates` is enabled, :func:`run` also "
       "frees each intermediate whose last reference has been reached.")
+      .def_static("prepare_model", &PrepareRuntimeModel, nb::arg("proto"),
+                  nb::arg("rewriting").none() = nb::none(), nb::arg("optimize").none() = nb::none(),
+                  "Returns the prepared execution model and its original variant names.")
       .def(
           "__init__",
           [](RuntimeSession *self, const ModelProto &model, nb::object parameters_obj, int verbose,
              std::optional<CpuExecutionPolicy> cpu_execution, bool check_shapes,
-             bool allow_external_output_allocators) {
+             bool allow_external_output_allocators, const std::optional<std::string> &rewriting) {
             RuntimeParameters parameters = parameters_obj.is_none()
                                                ? RuntimeParameters()
                                                : nb::cast<RuntimeParameters>(parameters_obj);
-            new (self) RuntimeSession(
-                model, core::runtime::RuntimeSessionOptions{
-                           .parameters = std::move(parameters),
-                           .cpu_execution = std::move(cpu_execution),
-                           .verbose = verbose,
-                           .check_shapes = check_shapes,
-                           .allow_external_output_allocators = allow_external_output_allocators,
-                       });
+            RuntimeSessionOptions options{
+                .parameters = std::move(parameters),
+                .cpu_execution = std::move(cpu_execution),
+                .verbose = verbose,
+                .check_shapes = check_shapes,
+                .allow_external_output_allocators = allow_external_output_allocators,
+            };
+            if (rewriting)
+              new (self)
+                  RuntimeSession(model, *rewriting, std::move(options), LookupRuntimeModelSchemas);
+            else
+              new (self) RuntimeSession(model, std::move(options));
           },
           nb::arg("model"), nb::kw_only(), nb::arg("parameters").none() = nb::none(),
           nb::arg("verbose") = 0, nb::arg("cpu_execution").none() = nb::none(),
           nb::arg("check_shapes") = false, nb::arg("allow_external_output_allocators") = false,
-          nb::keep_alive<1, 2>(),
+          nb::arg("rewriting").none() = nb::none(), nb::call_policy<KeepBorrowedModelAlive>(),
           "Builds a session over an :class:`ExecutionPlan` the session owns, "
-          "built from ``model.graph``. Use this when no precomputed plan is "
-          "available: ``model`` (and the graph it owns) must outlive the session; "
-          "this binding keeps ``model`` alive for at least as long as the session.")
+          "built from ``model.graph`` or its named ``rewriting``. "
+          "Without a rewriting, the binding keeps ``model`` alive for the borrowed graph.")
       .def(
           "__init__",
           [](RuntimeSession *self, const ExecutionPlan &plan, nb::object parameters_obj,
@@ -2262,13 +2320,19 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "alive for at least as long as the session.")
       .def(
           "__init__",
-          [](RuntimeSession *self, ModelProto &model, const RuntimeSessionOptions &options) {
-            new (self) RuntimeSession(model, options);
+          [](RuntimeSession *self, ModelProto &model, const RuntimeSessionOptions &options,
+             const std::optional<std::string> &rewriting) {
+            if (rewriting)
+              new (self) RuntimeSession(model, *rewriting, options, LookupRuntimeModelSchemas);
+            else
+              new (self) RuntimeSession(model, options);
           },
-          nb::arg("model"), nb::arg("options"), nb::keep_alive<1, 2>(),
+          nb::arg("model"), nb::arg("options"), nb::kw_only(),
+          nb::arg("rewriting").none() = nb::none(), nb::call_policy<KeepBorrowedModelAlive>(),
           "Builds a session over an :class:`ExecutionPlan` the session owns, built "
           "from ``model.graph``, using a :class:`RuntimeSessionOptions` bundle. "
-          "``model`` must outlive the session; this binding keeps it alive.")
+          "If ``rewriting`` is provided, the session materializes and owns that named variant. "
+          "Otherwise this binding keeps ``model`` alive for the borrowed graph.")
       .def(
           "__init__",
           [](RuntimeSession *self, const ExecutionPlan &plan,

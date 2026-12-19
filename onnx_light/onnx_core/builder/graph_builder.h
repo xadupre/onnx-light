@@ -413,7 +413,8 @@ public:
 
   /// Declares a graph output from a ready-made :cpp:class:`ValueInfoProto`.
   /// Rejects tensor declarations incompatible with an existing inferred descriptor
-  /// and uses the inferred tensor type and shape for compatible declarations.
+  /// and uses the inferred tensor type and shape for compatible declarations,
+  /// except that declarations using dimension ranges retain their shape.
   /// Refines an undefined inferred element type from a concrete declaration and
   /// incrementally refreshes affected consumers and compute metadata. Retains
   /// that refinement after producer reinference and rebuilding, including when

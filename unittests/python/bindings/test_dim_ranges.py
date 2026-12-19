@@ -143,6 +143,54 @@ class TestDimRanges(ExtTestCase):
         with self.assertRaisesRegex(ValueError, "declared range"):
             session.run(context)
 
+    def test_roundtrip_preserves_ranged_output_and_intermediate(self):
+        from onnx_light.onnx_core.graph_builder import GraphBuilder
+
+        for intermediate in (False, True):
+            with self.subTest(intermediate=intermediate):
+                nodes = [oh.make_node("Identity", ["X"], ["T" if intermediate else "Y"])]
+                if intermediate:
+                    nodes.append(oh.make_node("ReduceSum", ["T"], ["Y"], keepdims=0))
+                output = _float_info("Y", [] if intermediate else ["N"])
+                value_info = [_float_info("T", ["N"])] if intermediate else []
+                graph = oh.make_graph(
+                    nodes, "graph", [_float_info("X", ["M"])], [output], value_info=value_info
+                )
+                function = oh.make_function(
+                    "custom",
+                    "Copy",
+                    ["X"],
+                    ["Y"],
+                    nodes,
+                    [oh.make_opsetid("", 18)],
+                    value_info=[_float_info("X", ["M"]), output, *value_info],
+                )
+                oh.set_dim_range(graph, "N", max=64)
+                oh.set_dim_range(function, "N", max=64)
+                model = oh.make_model(
+                    graph,
+                    functions=[function],
+                    opset_imports=[oh.make_opsetid("", 18), oh.make_opsetid("custom", 1)],
+                )
+                for _ in range(2):
+                    builder = GraphBuilder(model)
+                    annotation = oh.make_tensor_value_info("X", TensorProto.DOUBLE, ["K"])
+                    builder.update_input(annotation)
+                    builder.get_local_function("Copy", "custom").update_input(annotation)
+                    model = builder.to_onnx()
+                    check_model(model)
+                    self.assertEqual(
+                        model.graph.output[0].type.tensor_type.elem_type, TensorProto.DOUBLE
+                    )
+                    graph_values = model.graph.value_info if intermediate else model.graph.output
+                    function_values = model.functions[0].value_info
+                    name = "T" if intermediate else "Y"
+                    for values in (graph_values, function_values):
+                        value = next(value for value in values if value.name == name)
+                        self.assertEqual(value.type.tensor_type.shape.dim[0].dim_param, "N")
+                    if not intermediate:
+                        self.assertEqual(value.type.tensor_type.elem_type, TensorProto.DOUBLE)
+
     def test_lora_zero_rank_and_hint_overflow(self):
         graph = oh.make_graph(
             [

@@ -1495,6 +1495,21 @@ void RuntimeSession::Run(RuntimeContext &rt) {
         const auto &expected = unwrap_optional(decl);
         if (item.kind == RuntimeValue::Kind::kTensor) {
           verify_ranges(name, expected, item.tensor.shape);
+        } else if (item.kind == RuntimeValue::Kind::kEncoded) {
+          const auto &encoded = item.Encoded();
+          EXT_ENFORCE_INVALID(encoded.has_logical_type() &&
+                                  encoded.logical_type().has_tensor_type() &&
+                                  encoded.logical_type().tensor_type().has_shape(),
+                              "RuntimeSession: encoded ranged value '", name,
+                              "' requires a concrete logical tensor shape.");
+          std::vector<int64_t> shape;
+          for (const auto &dim : encoded.logical_type().tensor_type().shape().dim()) {
+            EXT_ENFORCE_INVALID(dim.has_dim_value() && dim.dim_value() >= 0,
+                                "RuntimeSession: encoded ranged value '", name,
+                                "' requires a concrete logical tensor shape.");
+            shape.push_back(dim.dim_value());
+          }
+          verify_ranges(name, expected, shape);
         } else {
           EXT_ENFORCE_INVALID(item.kind == RuntimeValue::Kind::kSequence &&
                                   expected.has_sequence_type(),
@@ -1536,8 +1551,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
         target = std::max(target, bytes);
       }
     }
-    const auto warm = [&](RawBufferAllocator *arena, size_t bytes) {
-      if (!arena || bytes == 0)
+    const auto warm = [&](auto *arena, size_t bytes) {
+      if (!arena || bytes == 0 || bytes > arena->retention_cap())
         return;
       RawBuffer *buffer;
       try {

@@ -55,6 +55,22 @@ The default binary file extensions are ``.pipe-onnx`` and ``.pipeline``.
 ``onnx_light.onnx.load(path)`` selects ``PipelineProto`` for either extension.
 Other extensions and bytes inputs continue to select ``ModelProto``.
 
+ONNX Runtime cannot load a ``PipelineProto``. Use
+:func:`~onnx_light.tools.pipeline_export.save_pipeline_as_onnx` to export each
+stage as a standard ``.onnx`` model.
+The same export is available from the command line::
+
+    onnx-light pipeline-export model.pipeline --output models --external-data
+
+Omit ``--external-data`` to store weights inline. With this option, weights
+smaller than 1024 bytes remain inline. Use ``--prefix`` to select a plain
+filename prefix and ``--no-metadata`` to omit stage and generation
+metadata (persistent bindings are always recorded). Existing output files may
+be overwritten. The exported models do not implement the generation loop.
+External tensor payloads must be loaded into memory before export; stale external
+references are removed from the exported copies. TIMESTAMP and DURATION tensor
+types, like struct types and extended initializers, are rejected.
+
 See :ref:`l-example-pipeline-proto` for a self-contained example covering
 construction, validation, binary serialization, and deterministic generation
 from the reloaded models, including the current Python execution limitations.

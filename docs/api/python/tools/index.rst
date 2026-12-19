@@ -9,6 +9,7 @@ onnx_light.tools
     kernel_inventory
     kernel_reports
     mermaid
+    pipeline_export
     pretty_print
     schema_comparison
     schema_diff

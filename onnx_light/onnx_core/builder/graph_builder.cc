@@ -2500,14 +2500,23 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
   graph_template_.quantization_annotation_ = graph.quantization_annotation_;
   graph_template_.metadata_props_ = graph.metadata_props_;
   graph_template_.persistent_bindings_ = graph.persistent_bindings_;
-  value_infos_ = graph.value_info();
-  for (auto &value : value_infos_) {
-    if (!HasDeclaredType(value))
-      value.clear_type();
-    if (value.has_type()) {
-      compute_.Shapes().RecordDimensionNames(value.type());
+  value_infos_.clear();
+  if (!graph.value_info().empty()) {
+    const auto defined = GraphDefinedNames(graph);
+    value_infos_.reserve(graph.value_info().size());
+    for (const auto &info : graph.value_info()) {
+      const auto &name = info.name().value();
+      // Stale annotations must not seed shapes or tags for values that no longer exist.
+      if (name.empty() || (!defined.contains(name) && !inherited_names_.contains(name)))
+        continue;
+      auto &value = value_infos_.add();
+      value = info;
+      if (HasDeclaredType(value))
+        compute_.Shapes().RecordDimensionNames(value.type());
+      else
+        value.clear_type();
+      compute_.SeedValueTag(name, DeclaredValueTag(value), nodes_);
     }
-    compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value), nodes_);
   }
   std::unordered_map<std::string, const ValueInfoProto *> declared_values;
   declared_values.reserve(value_infos_.size() + graph.output().size());

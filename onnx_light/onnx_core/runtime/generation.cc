@@ -135,9 +135,10 @@ void ValidateStorage(const Tensor &tensor) {
                         "Generate: invalid tensor storage.");
     return;
   }
-  EXT_ENFORCE_INVALID(tensor.size_bytes() == PackedByteSize(tensor.data_type, count) &&
-                          (tensor.size_bytes() == 0 || tensor.bytes() != nullptr),
-                      "Generate: invalid tensor storage.");
+  EXT_ENFORCE_INVALID(
+      tensor.size_bytes() == PackedByteSize(tensor.data_type, count) &&
+          (tensor.size_bytes() == 0 || tensor.is_device_resident() || tensor.bytes() != nullptr),
+      "Generate: invalid tensor storage.");
 }
 
 const Tensor &IntMatrix(const RuntimeValueMap &feeds, const std::string &name) {
@@ -289,7 +290,8 @@ int64_t Sample(const Tensor &logits, int64_t offset, int64_t vocabulary,
 }
 
 void RunGraph(const ModelProto &model, RuntimeContext &invocation, RuntimeValueMap &values,
-              RuntimeSession &session) {
+              RuntimeSession &session,
+              const std::unordered_set<std::string> *selected_outputs = nullptr) {
   invocation.ResetInvocation();
   for (const auto &input : model.graph().input()) {
     const std::string &name = input.name();
@@ -322,6 +324,8 @@ void RunGraph(const ModelProto &model, RuntimeContext &invocation, RuntimeValueM
   session.Run(invocation);
   for (const auto &declared : model.graph().output()) {
     const std::string &output = declared.name();
+    if (selected_outputs && !selected_outputs->contains(output))
+      continue;
     if (invocation.Has(output)) {
       values.insert_or_assign(output,
                               RuntimeValue(std::move(invocation.Get(output)).RetainStorage()));
@@ -479,7 +483,8 @@ CollectPipelineValueNames(const ModelProto &model,
 }
 
 void ValidatePipelineValueNames(const ModelProto &embedding, const ModelProto &language,
-                                const RuntimeContext &context) {
+                                const RuntimeContext &context,
+                                const char *stages = "embedding and language models") {
   std::unordered_set<std::string> public_connections;
   for (const ValueInfoProto &output : embedding.graph().output())
     if (HasInput(language, output.name()))
@@ -496,16 +501,26 @@ void ValidatePipelineValueNames(const ModelProto &embedding, const ModelProto &l
       collisions.push_back(name);
   std::sort(collisions.begin(), collisions.end());
   collisions.erase(std::unique(collisions.begin(), collisions.end()), collisions.end());
-  EXT_ENFORCE_INVALID(
-      collisions.empty(), "Generate: private value name '", collisions.front(),
-      "' is shared by the embedding and language models; private value names must be unique.");
+  EXT_ENFORCE_INVALID(collisions.empty(), "Generate: private value name '", collisions.front(),
+                      "' is shared by the ", stages, "; private value names must be unique.");
 }
 
 struct GenerationPipelineView {
   const ModelProto *prefill = nullptr;
   const ModelProto *embedding = nullptr;
   const ModelProto *decode = nullptr;
+  const ModelProto *encoder = nullptr;
+  RuntimeSession *encoder_session = nullptr;
 };
+
+GenerationPipelineView MakeGenerationPipelineView(const PipelineProto &pipeline,
+                                                  RuntimeSession *encoder_session = nullptr) {
+  return {.prefill = pipeline.has_prefill() ? &pipeline.prefill() : nullptr,
+          .embedding = pipeline.has_embedding() ? &pipeline.embedding() : nullptr,
+          .decode = pipeline.has_decode() ? &pipeline.decode() : nullptr,
+          .encoder = pipeline.has_encoder() ? &pipeline.encoder() : nullptr,
+          .encoder_session = encoder_session};
+}
 
 const ValueInfoProto &GenerationValue(const utils::RepeatedProtoField<ValueInfoProto> &values,
                                       const std::string &name) {
@@ -812,16 +827,6 @@ Tensor WithPipelineExecutor(const LoadedRuntimePipeline &pipeline, RuntimeContex
   return request();
 }
 
-Tensor GenerateLoadedPipeline(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
-                              const RuntimeValueMap &feeds, const GenerationOptions *options) {
-  return WithPipelineExecutor(pipeline, context, [&]() {
-    return options == nullptr
-               ? Generate(pipeline.pipeline(), context, feeds, pipeline.session_options())
-               : Generate(pipeline.pipeline(), context, feeds, *options,
-                          pipeline.session_options());
-  });
-}
-
 } // namespace
 
 namespace {
@@ -860,17 +865,20 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
 static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContext &context,
                            const RuntimeValueMap &prefill_feeds,
                            const RuntimeValueMap &decode_feeds,
-                           const RuntimeValueMap &embedding_feeds, const GenerationOptions &options,
+                           const RuntimeValueMap &embedding_feeds,
+                           const RuntimeValueMap &encoder_feeds, const GenerationOptions &options,
                            RuntimeSessionOptions session_options,
                            const RuntimeValueMap &unscoped_feeds,
                            std::unique_ptr<GenerationExecution> *retained = nullptr,
-                           GenerationExecution *reusable = nullptr, bool prepare_only = false);
+                           GenerationExecution *reusable = nullptr, bool prepare_only = false,
+                           std::optional<RuntimeValueMap> *retained_encoder_outputs = nullptr);
 
 static Tensor GeneratePipeline(const GenerationPipelineView &pipeline, RuntimeContext &context,
                                const RuntimeValueMap &feeds, const GenerationOptions &options,
                                RuntimeSessionOptions session_options,
                                std::unique_ptr<GenerationExecution> *retained = nullptr,
-                               GenerationExecution *reusable = nullptr, bool prepare_only = false) {
+                               GenerationExecution *reusable = nullptr, bool prepare_only = false,
+                               std::optional<RuntimeValueMap> *retained_encoder_outputs = nullptr) {
   if (retained && *retained)
     return ContinueGeneration(**retained, options);
   EXT_ENFORCE_INVALID(pipeline.prefill != nullptr, "Generate: prefill model is required.");
@@ -879,14 +887,17 @@ static Tensor GeneratePipeline(const GenerationPipelineView &pipeline, RuntimeCo
       pipeline.decode == nullptr ? RuntimeValueMap{} : ScopeFeeds(*pipeline.decode, feeds, false);
   RuntimeValueMap embedding_feeds =
       pipeline.embedding == nullptr ? RuntimeValueMap{} : ScopeFeeds(*pipeline.embedding, feeds);
+  RuntimeValueMap encoder_feeds =
+      pipeline.encoder == nullptr ? RuntimeValueMap{} : ScopeFeeds(*pipeline.encoder, feeds);
   for (const auto &[name, value] : feeds) {
     (void)value;
     EXT_ENFORCE_INVALID(prefill_feeds.contains(name) || decode_feeds.contains(name) ||
-                            embedding_feeds.contains(name),
+                            embedding_feeds.contains(name) || encoder_feeds.contains(name),
                         "Generate: unknown feed '", name, "'.");
   }
-  return GenerateImpl(pipeline, context, prefill_feeds, decode_feeds, embedding_feeds, options,
-                      std::move(session_options), feeds, retained, reusable, prepare_only);
+  return GenerateImpl(pipeline, context, prefill_feeds, decode_feeds, embedding_feeds,
+                      encoder_feeds, options, std::move(session_options), feeds, retained, reusable,
+                      prepare_only, retained_encoder_outputs);
 }
 
 void PrepareGenerationModel(ModelProto &model, const std::string &logits_name) {
@@ -1126,18 +1137,29 @@ Tensor Generate(const PipelineProto &pipeline, RuntimeContext &context,
                 const RuntimeValueMap &feeds, const GenerationOptions &options,
                 RuntimeSessionOptions session_options) {
   EXT_ENFORCE_INVALID(pipeline.has_prefill(), "Generate: prefill model is required.");
-  const GenerationPipelineView view{.prefill = &pipeline.prefill(),
-                                    .embedding =
-                                        pipeline.has_embedding() ? &pipeline.embedding() : nullptr,
-                                    .decode = pipeline.has_decode() ? &pipeline.decode() : nullptr};
+  const GenerationPipelineView view = MakeGenerationPipelineView(pipeline);
   return GeneratePipeline(view, context, feeds, options, std::move(session_options));
 }
 
 Tensor Generate(const ModelProto &prefill, const ModelProto *embedding, RuntimeContext &context,
                 const RuntimeValueMap &feeds, const GenerationOptions &options,
-                RuntimeSessionOptions session_options) {
-  return GeneratePipeline(GenerationPipelineView{.prefill = &prefill, .embedding = embedding},
-                          context, feeds, options, std::move(session_options));
+                RuntimeSessionOptions session_options, const ModelProto *encoder) {
+  return GeneratePipeline(
+      GenerationPipelineView{.prefill = &prefill, .embedding = embedding, .encoder = encoder},
+      context, feeds, options, std::move(session_options));
+}
+
+static Tensor GenerateLoadedPipeline(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
+                                     const RuntimeValueMap &feeds,
+                                     const GenerationOptions *options) {
+  return WithPipelineExecutor(pipeline, context, [&]() {
+    const GenerationPipelineView view =
+        MakeGenerationPipelineView(pipeline.pipeline(), pipeline.encoder_session());
+    return options == nullptr
+               ? GeneratePipeline(view, context, feeds, PipelineOptions(pipeline.pipeline()),
+                                  pipeline.session_options())
+               : GeneratePipeline(view, context, feeds, *options, pipeline.session_options());
+  });
 }
 
 Tensor Generate(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
@@ -1150,14 +1172,14 @@ Tensor Generate(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
   return GenerateLoadedPipeline(pipeline, context, feeds, &options);
 }
 
-static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContext &context,
-                           const RuntimeValueMap &prefill_feeds,
-                           const RuntimeValueMap &decode_feeds,
-                           const RuntimeValueMap &embedding_feeds, const GenerationOptions &options,
-                           RuntimeSessionOptions session_options,
-                           const RuntimeValueMap &unscoped_feeds,
-                           std::unique_ptr<GenerationExecution> *retained,
-                           GenerationExecution *reusable, bool prepare_only) {
+static Tensor
+GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContext &context,
+             const RuntimeValueMap &prefill_feeds, const RuntimeValueMap &decode_feeds,
+             const RuntimeValueMap &embedding_feeds, const RuntimeValueMap &encoder_feeds,
+             const GenerationOptions &options, RuntimeSessionOptions session_options,
+             const RuntimeValueMap &unscoped_feeds, std::unique_ptr<GenerationExecution> *retained,
+             GenerationExecution *reusable, bool prepare_only,
+             std::optional<RuntimeValueMap> *retained_encoder_outputs) {
   EXT_ENFORCE_INVALID(pipeline.prefill != nullptr, "Generate: prefill model is required.");
   const ModelProto &model = *pipeline.prefill;
   const bool split = pipeline.decode != nullptr;
@@ -1347,6 +1369,69 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
     EXT_ENFORCE_INVALID(position >= 0 && position <= std::numeric_limits<int64_t>::max() -
                                                          options.max_new_tokens,
                         "Generate: invalid or overflowing position ID.");
+  std::unordered_set<std::string> encoder_connections;
+  if (pipeline.encoder) {
+    const ModelProto &encoder = *pipeline.encoder;
+    ValidateGraph(encoder);
+    EXT_ENFORCE_INVALID(encoder.graph().persistent_bindings().empty(),
+                        "Generate: encoder inputs cannot be persistent.");
+    const auto is_control = [&](const std::string &name) {
+      return name == options.input_ids_name || name == options.attention_mask_name ||
+             name == options.position_ids_name;
+    };
+    for (const auto &input : encoder.graph().input()) {
+      EXT_ENFORCE_INVALID(!is_control(input.name()),
+                          "Generate: encoder cannot receive token, mask or position inputs.");
+      const auto feed = encoder_feeds.find(input.name());
+      if (feed != encoder_feeds.end() && input.type().has_tensor_type()) {
+        EXT_ENFORCE_INVALID(feed->second.kind == RuntimeValue::Kind::kTensor,
+                            "Generate: expected encoder tensor feed '", input.name(), "'.");
+        const auto &tensor = feed->second.tensor;
+        ValidateStorage(tensor);
+        ValidateGenerationTensor(input, static_cast<int64_t>(tensor.data_type), tensor.shape);
+      }
+    }
+    if (embedded)
+      ValidatePipelineValueNames(encoder, *pipeline.embedding, context,
+                                 "encoder and embedding models");
+    const StructTypeCatalogue no_structs;
+    for (const auto *stage : {&model, pipeline.decode}) {
+      if (!stage)
+        continue;
+      ValidatePipelineValueNames(encoder, *stage, context, "encoder and language models");
+      for (const auto &output : encoder.graph().output()) {
+        const auto &name = output.name();
+        if (!HasInput(*stage, name))
+          continue;
+        EXT_ENFORCE_INVALID(!is_control(name),
+                            "Generate: encoder output cannot replace a generated input.");
+        for (const auto &binding : stage->graph().persistent_bindings())
+          EXT_ENFORCE_INVALID(binding.input_name() != name,
+                              "Generate: encoder output cannot replace a persistent input.");
+        if (embedded)
+          for (const auto &embedded_output : pipeline.embedding->graph().output())
+            EXT_ENFORCE_INVALID(embedded_output.name() != name,
+                                "Generate: encoder and embedding both supply '", name, "'.");
+        EXT_ENFORCE_INVALID(!unscoped_feeds.contains(name) || encoder_feeds.contains(name),
+                            "Generate: feed conflicts with encoder output '", name, "'.");
+        const auto &input = GenerationValue(stage->graph().input(), name);
+        EXT_ENFORCE_INVALID(
+            output.type().has_tensor_type() &&
+                output.type().tensor_type().elem_type() != TensorProto::STRING &&
+                CompatibleGenerationTypes(output.type(), input.type(), no_structs, no_structs),
+            "Generate: incompatible encoder connection '", name, "'.");
+        for (const auto *value : {&output, &input}) {
+          const auto &tensor = value->type().tensor_type();
+          const auto &dims = tensor.shape().dim();
+          EXT_ENFORCE_INVALID(
+              !tensor.has_shape() ||
+                  (!dims.empty() && (!dims[0].has_dim_value() || dims[0].dim_value() == batch)),
+              "Generate: encoder connection '", name, "' has incompatible batch.");
+        }
+        encoder_connections.insert(name);
+      }
+    }
+  }
   if (split) {
     ValidateSplitGeneration(pipeline, options, batch, prompt_length, axes, largest_eos_token_id);
     StructTypeCatalogue embedding_types;
@@ -1362,6 +1447,8 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
                                                            : embedding_feeds;
       for (const auto &input : stage->graph().input()) {
         const auto &name = input.name();
+        if (stage != pipeline.embedding && encoder_connections.contains(name))
+          continue;
         const bool generated = name == options.input_ids_name ||
                                name == options.attention_mask_name ||
                                name == options.position_ids_name;
@@ -1439,7 +1526,7 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
       context.cpu_executor()->EnableCounters();
     session_options.cpu_execution.reset();
   }
-  if (embedded || split) {
+  if (embedded || split || pipeline.encoder) {
     // Sizes the shared arena before any session captures its allocator.
     const ExecutionPlan *largest = &context.GetExecutionPlan(model);
     const auto include_plan = [&](const ModelProto &graph_model) {
@@ -1451,6 +1538,8 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
       include_plan(*pipeline.embedding);
     if (split)
       include_plan(*pipeline.decode);
+    if (pipeline.encoder)
+      include_plan(*pipeline.encoder);
     context.BindExecutionPlan(*largest);
   }
   RuntimeValueMap current;
@@ -1462,6 +1551,46 @@ static Tensor GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContex
   RuntimeValueMap decode_current;
   for (const auto &[name, value] : decode_feeds)
     decode_current.emplace(name, value.BorrowView());
+  if (pipeline.encoder) {
+    std::optional<RuntimeValueMap> local_outputs;
+    auto &outputs = retained_encoder_outputs ? *retained_encoder_outputs : local_outputs;
+    if (!outputs) {
+      RuntimeValueMap encoded;
+      for (const auto &[name, value] : encoder_feeds)
+        encoded.emplace(name, value.BorrowView());
+      std::optional<RuntimeSession> local_encoder_session;
+      RuntimeSession *encoder_session = pipeline.encoder_session;
+      if (!encoder_session) {
+        local_encoder_session.emplace(*pipeline.encoder, session_options);
+        encoder_session = &*local_encoder_session;
+      }
+      RunGraph(*pipeline.encoder, context, encoded, *encoder_session, &encoder_connections);
+      context.ResetInvocation();
+      RuntimeValueMap connected;
+      for (const auto &name : encoder_connections) {
+        auto &value = encoded.at(name);
+        EXT_ENFORCE_INVALID(value.kind == RuntimeValue::Kind::kTensor &&
+                                !value.tensor.shape.empty() && value.tensor.shape[0] == batch,
+                            "Generate: encoder output '", name, "' has incompatible batch.");
+        const auto &tensor = value.tensor;
+        ValidateStorage(tensor);
+        ValidateGenerationTensor(GenerationValue(pipeline.encoder->graph().output(), name),
+                                 static_cast<int64_t>(tensor.data_type), tensor.shape);
+        for (const auto *stage : {&model, pipeline.decode})
+          if (stage && HasInput(*stage, name))
+            ValidateGenerationTensor(GenerationValue(stage->graph().input(), name),
+                                     static_cast<int64_t>(tensor.data_type), tensor.shape);
+        connected.emplace(name, std::move(value));
+      }
+      outputs.emplace(std::move(connected));
+    }
+    for (const auto &[name, value] : *outputs) {
+      if (HasInput(model, name))
+        current.insert_or_assign(name, value.BorrowView());
+      if (split && HasInput(*pipeline.decode, name))
+        decode_current.insert_or_assign(name, value.BorrowView());
+    }
+  }
   if (reusable && !CanReuseGenerationSessions(*reusable))
     reusable = nullptr;
   std::unique_ptr<RuntimeSession> embedding_session;
@@ -1810,6 +1939,7 @@ struct GenerationState::Impl {
   RuntimeSessionOptions session_options;
   std::unique_ptr<GenerationExecution> execution;
   std::unique_ptr<GenerationExecution> reusable;
+  std::optional<RuntimeValueMap> encoder_outputs;
   const LoadedRuntimePipeline *loaded = nullptr;
   std::atomic_flag busy = ATOMIC_FLAG_INIT;
 
@@ -1839,7 +1969,8 @@ GenerationState::GenerationState(const PipelineProto &pipeline, RuntimeContext &
           GenerationPipelineView{.prefill = pipeline.has_prefill() ? &pipeline.prefill() : nullptr,
                                  .embedding =
                                      pipeline.has_embedding() ? &pipeline.embedding() : nullptr,
-                                 .decode = pipeline.has_decode() ? &pipeline.decode() : nullptr},
+                                 .decode = pipeline.has_decode() ? &pipeline.decode() : nullptr,
+                                 .encoder = pipeline.has_encoder() ? &pipeline.encoder() : nullptr},
           context, feeds, options, std::move(session_options))) {}
 
 GenerationState::~GenerationState() = default;
@@ -1852,6 +1983,7 @@ GenerationState::GenerationState(const LoadedRuntimePipeline &pipeline, RuntimeC
                                  const RuntimeValueMap &feeds, const GenerationOptions &options)
     : GenerationState(pipeline.pipeline(), context, feeds, options, pipeline.session_options()) {
   impl_->loaded = &pipeline;
+  impl_->pipeline.encoder_session = pipeline.encoder_session();
 }
 
 void GenerationState::Prepare() {
@@ -1870,7 +2002,8 @@ void GenerationState::Prepare() {
   options.max_logit_bytes = 0;
   const auto request = [&]() {
     return GeneratePipeline(impl_->pipeline, impl_->context, impl_->feeds, options,
-                            impl_->session_options, &impl_->execution, impl_->reusable.get(), true);
+                            impl_->session_options, &impl_->execution, impl_->reusable.get(), true,
+                            &impl_->encoder_outputs);
   };
   if (impl_->loaded)
     WithPipelineExecutor(*impl_->loaded, impl_->context, request);
@@ -1889,7 +2022,8 @@ Tensor GenerationState::Generate(int64_t max_new_tokens, GenerationStepCallback 
   options.max_logit_bytes = max_logit_bytes;
   const auto request = [&]() {
     return GeneratePipeline(impl_->pipeline, impl_->context, impl_->feeds, options,
-                            impl_->session_options, &impl_->execution, impl_->reusable.get());
+                            impl_->session_options, &impl_->execution, impl_->reusable.get(), false,
+                            &impl_->encoder_outputs);
   };
   auto result =
       impl_->loaded ? WithPipelineExecutor(*impl_->loaded, impl_->context, request) : request();

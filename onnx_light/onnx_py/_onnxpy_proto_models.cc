@@ -163,6 +163,7 @@ void AddProtoModels(nb::module_ &m) {
       .PYFIELD_OPTIONAL_INT(PipelineProto, pipeline_version)
       .PYFIELD_STR(PipelineProto, doc_string)
       .PYFIELD_OPTIONAL_PROTO(PipelineProto, embedding)
+      .PYFIELD_OPTIONAL_PROTO(PipelineProto, encoder)
       .PYFIELD_OPTIONAL_PROTO(PipelineProto, prefill)
       .PYFIELD_OPTIONAL_PROTO(PipelineProto, decode)
       .PYFIELD_OPTIONAL_INT(PipelineProto, max_new_tokens)
@@ -196,6 +197,8 @@ void AddProtoModels(nb::module_ &m) {
               return self.has_doc_string();
             if (field_name == "embedding")
               return self.has_embedding();
+            if (field_name == "encoder")
+              return self.has_encoder();
             if (field_name == "prefill")
               return self.has_prefill();
             if (field_name == "decode")

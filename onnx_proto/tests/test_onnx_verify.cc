@@ -643,6 +643,7 @@ TEST(onnx_verify, VerifyPipeline_ModelsConfigurationAndMetadata) {
   *pipeline.mutable_prefill() = MakeValidModel();
   *pipeline.mutable_embedding() = MakeValidModel();
   *pipeline.mutable_decode() = MakeValidModel();
+  *pipeline.mutable_encoder() = MakeValidModel();
   pipeline.set_max_new_tokens(32);
   pipeline.set_temperature(0);
   pipeline.set_seed(42);
@@ -655,6 +656,9 @@ TEST(onnx_verify, VerifyPipeline_ModelsConfigurationAndMetadata) {
   metadata->set_key("family");
   metadata->set_value("decoder-only");
   EXPECT_NO_THROW(VerifyPipeline(pipeline));
+  pipeline.mutable_encoder()->clear_graph();
+  EXPECT_THROW(VerifyPipeline(pipeline), std::invalid_argument);
+  *pipeline.mutable_encoder() = MakeValidModel();
 
   pipeline.add_eos_token_ids(-1);
   EXPECT_THROW(VerifyPipeline(pipeline), std::invalid_argument);

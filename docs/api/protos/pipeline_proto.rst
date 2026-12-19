@@ -6,7 +6,7 @@ PipelineProto
     :members:
 
 ``PipelineProto`` bundles the ONNX models used by a text-generation pipeline.
-``prefill`` is required; ``embedding`` and ``decode`` are optional. Tensor
+``prefill`` is required; ``encoder``, ``embedding`` and ``decode`` are optional. Tensor
 interfaces and token-generation settings are stored directly on the pipeline.
 A value transferred between two models must have the same name on the source
 output and target input; the pipeline does not contain a connection or
@@ -21,6 +21,12 @@ continues to run as before. A separate decode graph receives one token per row,
 the complete growing attention mask, and the current position IDs. An optional
 embedding graph runs before either language-model stage. Sampling, EOS, padding
 and step observation use the same generation loop.
+
+An optional encoder runs once before prefill on its declared feeds, without
+token IDs, masks, or positions. Matching prefill and decode inputs borrow its
+outputs as fixed feeds; unused encoder outputs are dropped. ``GenerationState``
+retains these outputs across ``Reset()`` without rerunning the encoder.
+Python exposes the same stage as ``ReferenceEvaluator.generate(..., encoder=...)``.
 
 Both language-model interfaces are checked before execution, even when zero
 tokens are requested. They must agree on generated input names, element types

@@ -78,7 +78,7 @@ digraph protos {
         "StructTypeProto.BitPacking.Component";
     }
 
-    PipelineProto -> ModelProto [label="embedding, prefill, decode"];
+    PipelineProto -> ModelProto [label="encoder, embedding, prefill, decode", fontsize=9];
     PipelineProto -> StringStringEntryProto [label="metadata_props"];
 
     ModelProto -> GraphProto [label="graph"];

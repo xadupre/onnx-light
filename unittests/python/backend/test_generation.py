@@ -83,6 +83,38 @@ def _shared_encoded(model, name, values):
 
 
 class TestGeneration(ExtTestCase):
+    def test_encoder_stage(self):
+        encoder = ReferenceEvaluator(
+            parser.parse_model(
+                '<ir_version: 10, opset_import: ["" : 23]>'
+                "encoder (float[B, 1, 3] features)"
+                " => (float[B, 1, 3] bias, float[B, 1, 3] unused)"
+                "{ bias = Identity(features) unused = Abs(features) }"
+            )
+        )
+        decoder_model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 23]>'
+            "decoder (int64[B, S] input_ids, float[B, 1, 3] bias)"
+            " => (float[B, S, 3] logits)"
+            "{ base_logits = Gather(table, input_ids) logits = Add(base_logits, bias) }"
+        )
+        decoder_model.graph.initializer.append(transition_model().graph.initializer[0])
+        decoder = ReferenceEvaluator(decoder_model)
+        input_ids = numpy.array([[0]], dtype=numpy.int64)
+        features = numpy.array([[[0, 0, 10]]], dtype=numpy.float32)
+        actual = decoder.generate(
+            {"input_ids": input_ids, "features": features}, max_new_tokens=3, encoder=encoder
+        )
+        expected = decoder.generate({"input_ids": input_ids, "bias": features}, max_new_tokens=3)
+        numpy.testing.assert_array_equal(actual, [[0, 2, 2, 2]])
+        numpy.testing.assert_array_equal(actual, expected)
+        with self.assertRaisesRegex(ValueError, "incompatible batch"):
+            decoder.generate(
+                {"input_ids": input_ids, "features": numpy.repeat(features, 2, axis=0)},
+                max_new_tokens=1,
+                encoder=encoder,
+            )
+
     def test_retained_native_generation(self):
         model = transition_model()
         evaluator = ReferenceEvaluator(model)

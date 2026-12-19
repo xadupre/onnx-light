@@ -551,11 +551,13 @@ RuntimeValueMap FeedbackValuesFromPython(nb::dict values, const ModelProto *mode
 
 RuntimeValueMap GenerationValuesFromPython(nb::dict values, const ModelProto &prefill,
                                            const ModelProto *embedding,
-                                           const ModelProto *decode = nullptr) {
+                                           const ModelProto *decode = nullptr,
+                                           const ModelProto *encoder = nullptr) {
   RuntimeValueMap result;
   std::shared_ptr<const core::runtime::QuantizationParameterCatalogue> prefill_parameters;
   std::shared_ptr<const core::runtime::QuantizationParameterCatalogue> embedding_parameters;
   std::shared_ptr<const core::runtime::QuantizationParameterCatalogue> decode_parameters;
+  std::shared_ptr<const core::runtime::QuantizationParameterCatalogue> encoder_parameters;
   const auto has_input = [](const ModelProto &model, const std::string &name) {
     return std::any_of(model.graph().input().begin(), model.graph().input().end(),
                        [&](const ValueInfoProto &input) { return input.name() == name; });
@@ -571,6 +573,9 @@ RuntimeValueMap GenerationValuesFromPython(nb::dict values, const ModelProto &pr
       } else if (decode && has_input(*decode, name)) {
         model = decode;
         parameters = &decode_parameters;
+      } else if (encoder && has_input(*encoder, name)) {
+        model = encoder;
+        parameters = &encoder_parameters;
       }
     }
     result.emplace(name, FeedbackValueFromPython(name, value, 0, model, parameters));
@@ -581,7 +586,8 @@ RuntimeValueMap GenerationValuesFromPython(nb::dict values, const ModelProto &pr
 RuntimeValueMap GenerationValuesFromPython(nb::dict values, const PipelineProto &pipeline) {
   return GenerationValuesFromPython(values, pipeline.prefill(),
                                     pipeline.has_embedding() ? &pipeline.embedding() : nullptr,
-                                    pipeline.has_decode() ? &pipeline.decode() : nullptr);
+                                    pipeline.has_decode() ? &pipeline.decode() : nullptr,
+                                    pipeline.has_encoder() ? &pipeline.encoder() : nullptr);
 }
 
 nb::object FeedbackValueToPython(RuntimeValue value, const StructTypeCatalogue &catalogue = {},
@@ -2457,7 +2463,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::arg("options") = nb::none(), nb::keep_alive<1, 2>(), nb::keep_alive<1, 3>())
       .def("prepare", &core::runtime::GenerationState::Prepare,
            nb::call_guard<nb::gil_scoped_release>(),
-           "Prepares prefill kernels without generating tokens; repeated calls are idempotent.")
+           "Prepares prefill kernels and any encoder feeds without generating tokens.")
       .def(
           "generate",
           [](core::runtime::GenerationState &self, int64_t max_new_tokens) {
@@ -2468,7 +2474,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "Appends up to this many tokens and returns the complete sequence. Zero performs no "
           "model invocation. RNG and pending tokens continue from the preceding call.")
       .def("reset", &core::runtime::GenerationState::Reset,
-           "Restarts the original prompt and seed, retaining successful prepared sessions.");
+           "Restarts the original prompt and seed, retaining encoder feeds and prepared sessions.");
 
   rt_mod.def(
       "generate",
@@ -2489,7 +2495,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       "generate_pipeline",
       [](const ModelProto &model, RuntimeContext &context, ReferenceEvaluatorRunner &runner,
          nb::dict feeds, const core::runtime::GenerationOptions &options,
-         RuntimeSessionOptions session_options, nb::object embedding) {
+         RuntimeSessionOptions session_options, nb::object embedding, nb::object encoder) {
         RuntimeContext execution_context(
             context, core::runtime::RuntimeContextOptions{
                          .events_enabled = context.events_enabled(),
@@ -2500,13 +2506,17 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                      });
         const ModelProto *embedding_model =
             embedding.is_none() ? nullptr : &nb::cast<const ModelProto &>(embedding);
-        auto inputs = GenerationValuesFromPython(feeds, model, embedding_model);
+        const ModelProto *encoder_model =
+            encoder.is_none() ? nullptr : &nb::cast<const ModelProto &>(encoder);
+        auto inputs =
+            GenerationValuesFromPython(feeds, model, embedding_model, nullptr, encoder_model);
         nb::gil_scoped_release release;
         return core::runtime::Generate(model, embedding_model, execution_context, inputs, options,
-                                       std::move(session_options));
+                                       std::move(session_options), encoder_model);
       },
       nb::arg("model"), nb::arg("context"), nb::arg("runner"), nb::arg("feeds"), nb::arg("options"),
-      nb::arg("session_options"), nb::arg("embedding"),
+      nb::arg("session_options"), nb::arg("embedding").none(),
+      nb::arg("encoder").none() = nb::none(),
       "Generates tokens with graphs connected by name and a single shared runtime context.");
 
   nb::class_<core::runtime::TaskCompletion>(

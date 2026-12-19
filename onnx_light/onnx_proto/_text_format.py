@@ -260,6 +260,7 @@ def _build_schema() -> dict[type, list[tuple[str, Any, bool]]]:
             ("pipeline_version", _INT, False),
             ("doc_string", _STR, False),
             ("embedding", _msg(ModelProto), False),
+            ("encoder", _msg(ModelProto), False),
             ("prefill", _msg(ModelProto), False),
             ("decode", _msg(ModelProto), False),
             ("max_new_tokens", _INT, False),

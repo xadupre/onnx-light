@@ -39,7 +39,7 @@ references are explicitly marked rather than expanded as nested messages.
 .. code-block:: text
 
    PipelineProto
-   ├── embedding, prefill, decode → ModelProto
+   ├── encoder, embedding, prefill, decode → ModelProto
    └── metadata_props → StringStringEntryProto
 
    ModelProto

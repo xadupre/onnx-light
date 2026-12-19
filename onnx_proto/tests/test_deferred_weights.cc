@@ -482,13 +482,14 @@ TEST_F(DeferredWeights, PipelineExportsRejectSourcesInEveryStageBeforeWriting) {
     auto model = Load();
     if (loaded)
       model.LoadWeights();
-    for (int stage = 0; stage < 3; ++stage) {
+    for (int stage = 0; stage < 4; ++stage) {
       SCOPED_TRACE(stage);
       SCOPED_TRACE(loaded);
       PipelineProto pipeline;
       auto &part = stage == 0   ? pipeline.ref_embedding()
                    : stage == 1 ? pipeline.ref_prefill()
-                                : pipeline.ref_decode();
+                   : stage == 2 ? pipeline.ref_decode()
+                                : pipeline.ref_encoder();
       part.CopyFrom(model);
       std::string output;
       EXPECT_THROW(pipeline.SerializeToString(output), std::runtime_error);

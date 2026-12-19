@@ -637,6 +637,8 @@ LoadedRuntimePipeline::LoadedRuntimePipeline(const std::string &path, RuntimeCon
   if (!session_options_.value_store)
     session_options_.value_store = std::make_shared<ValueStore>();
   std::vector<ModelProto *> models;
+  if (pipeline_.has_encoder())
+    models.push_back(pipeline_.mutable_encoder());
   if (pipeline_.has_embedding())
     models.push_back(pipeline_.mutable_embedding());
   models.push_back(pipeline_.mutable_prefill());
@@ -644,11 +646,14 @@ LoadedRuntimePipeline::LoadedRuntimePipeline(const std::string &path, RuntimeCon
     models.push_back(pipeline_.mutable_decode());
   auto sessions = LoadSessions(std::span<ModelProto *>{models}, path, rt, session_options_,
                                load_options, statistics_);
-  prefill_session_ = std::move(sessions[pipeline_.has_embedding() ? 1 : 0]);
-  if (pipeline_.has_decode())
-    decode_session_ = std::move(sessions.back());
+  size_t stage = 0;
+  if (pipeline_.has_encoder())
+    encoder_session_ = std::move(sessions[stage++]);
   if (pipeline_.has_embedding())
-    embedding_session_ = std::move(sessions.front());
+    embedding_session_ = std::move(sessions[stage++]);
+  prefill_session_ = std::move(sessions[stage++]);
+  if (pipeline_.has_decode())
+    decode_session_ = std::move(sessions[stage]);
 }
 
 LoadedRuntimePipeline::~LoadedRuntimePipeline() = default;

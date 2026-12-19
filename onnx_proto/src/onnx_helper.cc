@@ -588,6 +588,8 @@ SerializeCallbackRestorer ApplySerializeRawDataCallback(PipelineProto &pipeline,
   };
   if (pipeline.has_embedding())
     apply(pipeline.ref_embedding());
+  if (pipeline.has_encoder())
+    apply(pipeline.ref_encoder());
   if (pipeline.has_prefill())
     apply(pipeline.ref_prefill());
   if (pipeline.has_decode())
@@ -1831,7 +1833,7 @@ const GraphProto &FindGraphAttribute(const NodeProto &node, const char *attr_nam
 }
 
 PipelineProto MakePipeline(const ModelProto &prefill, const ModelProto *decode,
-                           const ModelProto *embedding) {
+                           const ModelProto *embedding, const ModelProto *encoder) {
   PipelineProto pipeline;
   *pipeline.mutable_prefill() = prefill;
   if (decode != nullptr) {
@@ -1839,6 +1841,9 @@ PipelineProto MakePipeline(const ModelProto &prefill, const ModelProto *decode,
   }
   if (embedding != nullptr) {
     *pipeline.mutable_embedding() = *embedding;
+  }
+  if (encoder != nullptr) {
+    *pipeline.mutable_encoder() = *encoder;
   }
   return pipeline;
 }

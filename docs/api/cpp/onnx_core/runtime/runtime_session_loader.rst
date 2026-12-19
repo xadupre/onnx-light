@@ -38,14 +38,14 @@ Owning pipelines
 ----------------
 
 ``LoadedRuntimePipeline(path, context, session_options, load_options)`` loads a
-``PipelineProto`` with a required prefill model and optional embedding and decode
-models. The owner retains all models and their prepared stage sessions. It exposes
-``pipeline()`` for read-only inspection, ``prefill_session()`` and the nullable
-``embedding_session()`` and ``decode_session()`` for direct stage access.
+``PipelineProto`` with a required prefill model and optional encoder, embedding and
+decode models. The owner retains all models and their prepared stage sessions. It
+exposes ``pipeline()`` for read-only inspection, ``prefill_session()`` and the nullable
+``encoder_session()``, ``embedding_session()`` and ``decode_session()`` for direct access.
 
 All stages are inspected and their combined payload reservation is admitted
-before any external read. Stages then load sequentially, embedding first (when
-present), followed by prefill and decode (when present), using
+before any external read. Stages then load sequentially in encoder, embedding,
+prefill, and decode order (skipping absent stages), using
 the same bounded reader/preparation machinery as single models. At most one
 I/O worker and one queued root tensor exist across the pipeline. Serial mode
 reads a stage's payloads before preparing that stage. The shared memory limit

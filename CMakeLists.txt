@@ -1195,10 +1195,11 @@ if(ONNX_LIGHT_BUILD_FUZZERS)
 
   file(GLOB ONNX_LIGHT_FUZZ_SOURCES CONFIGURE_DEPENDS
        "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_*.cc")
+  set(onnx_light_kernel_fuzzers fuzz_reduction fuzz_native_kernels)
 
   foreach(fuzz_source IN LISTS ONNX_LIGHT_FUZZ_SOURCES)
     get_filename_component(fuzz_target "${fuzz_source}" NAME_WE)
-    if(fuzz_target STREQUAL "fuzz_reduction" AND NOT ONNX_LIGHT_BUILD_KERNELS)
+    if(fuzz_target IN_LIST onnx_light_kernel_fuzzers AND NOT ONNX_LIGHT_BUILD_KERNELS)
       continue()
     endif()
     add_executable(${fuzz_target} "${fuzz_source}")
@@ -1206,7 +1207,7 @@ if(ONNX_LIGHT_BUILD_FUZZERS)
         "${ROOT_INCLUDE_PATH}"
         "${ONNX_PROTO_PATH}"
     )
-    if(fuzz_target STREQUAL "fuzz_reduction")
+    if(fuzz_target IN_LIST onnx_light_kernel_fuzzers)
       target_link_libraries(${fuzz_target} PRIVATE lib_onnx_kernels)
     else()
       target_link_libraries(${fuzz_target} PRIVATE lib_onnx_lib lib_onnx_shape)

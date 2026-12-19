@@ -66,6 +66,8 @@ void MatMulCompute(const Tensor &a, const Tensor &b, Tensor &output,
   const int64_t k = a2[a2.size() - 1];
   const int64_t n = b2[b2.size() - 1];
   EXT_ENFORCE_INVALID(k == b2[b2.size() - 2], kMatMulName, " got incompatible inner dimensions.");
+  if (output.size_bytes() == 0)
+    return;
 
   Shape a_prefix, b_prefix;
   a_prefix.insert(a_prefix.begin(), a2.begin(), a2.end() - 2);

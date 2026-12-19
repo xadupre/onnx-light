@@ -19,7 +19,9 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined(_WIN32)
@@ -34,6 +36,184 @@
 
 namespace ONNX_LIGHT_NAMESPACE {
 ExternalDataLocationExistsError::~ExternalDataLocationExistsError() = default;
+
+namespace {
+
+constexpr std::array<std::string_view, 3> kDimRangePrefixes{
+    "onnx_light.dim.min.", "onnx_light.dim.max.", "onnx_light.dim.hint_max."};
+
+const TensorShapeProto *FindDimParamShape(const TypeProto &type) {
+  const TypeProto *current = &type;
+  while (true) {
+    if (current->has_tensor_type())
+      return &current->tensor_type().shape();
+    else if (current->has_sparse_tensor_type())
+      return &current->sparse_tensor_type().shape();
+    else if (current->has_optional_type())
+      current = &current->optional_type().elem_type();
+    else if (current->has_sequence_type())
+      current = &current->sequence_type().elem_type();
+    else if (current->has_map_type())
+      current = &current->map_type().value_type();
+    else
+      return nullptr;
+  }
+}
+
+template <typename Scope> std::unordered_set<std::string> DimParams(const Scope &scope) {
+  std::unordered_set<std::string> names;
+  const auto collect = [&](const auto &values) {
+    for (const auto &value : values) {
+      if (const auto *shape = value.has_type() ? FindDimParamShape(value.type()) : nullptr)
+        for (const auto &dim : shape->dim())
+          if (dim.has_dim_param() && !dim.dim_param().empty())
+            names.insert(dim.dim_param());
+    }
+  };
+  if constexpr (std::is_same_v<Scope, GraphProto>) {
+    collect(scope.input());
+    collect(scope.output());
+  }
+  collect(scope.value_info());
+  return names;
+}
+
+void CheckDimRange(const std::string &name, const DimRange &range) {
+  if (range.min < 0 || (range.max && *range.max < range.min) ||
+      (range.hint_max &&
+       (*range.hint_max < range.min || (range.max && *range.hint_max > *range.max))))
+    throw std::invalid_argument("Invalid dimension range or hint for '" + name + "'.");
+}
+
+template <typename Scope> DimRanges ReadScopeDimRanges(const Scope &scope, const DimRanges &outer) {
+  std::unordered_map<std::string, std::array<std::optional<int64_t>, 3>> local;
+  for (const auto &entry : scope.metadata_props()) {
+    const std::string_view key = entry.key().value();
+    for (size_t i = 0; i < kDimRangePrefixes.size(); ++i) {
+      if (!key.starts_with(kDimRangePrefixes[i]))
+        continue;
+      auto &bound = local[std::string(key.substr(kDimRangePrefixes[i].size()))][i];
+      if (bound)
+        throw std::invalid_argument("Duplicate dimension metadata key '" + std::string(key) + "'.");
+      const auto &text = entry.value().value();
+      int64_t value = 0;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+      if (error != std::errc{} || end != text.data() + text.size() || value < 0)
+        throw std::invalid_argument("Invalid dimension metadata value for '" + std::string(key) +
+                                    "'.");
+      bound = value;
+      break;
+    }
+  }
+  DimRanges ranges = outer;
+  if (local.empty())
+    return ranges;
+  const auto names = DimParams(scope);
+  for (const auto &[name, bounds] : local) {
+    if (!names.contains(name))
+      throw std::invalid_argument("Unknown dim_param '" + name + "' in dimension metadata.");
+    auto &range = ranges[name];
+    if ((bounds[0] && *bounds[0] < range.min) ||
+        (bounds[1] && range.max && *bounds[1] > *range.max))
+      throw std::invalid_argument("Dimension range widens the enclosing range for '" + name + "'.");
+    range.min = bounds[0].value_or(range.min);
+    if (bounds[1])
+      range.max = bounds[1];
+    // An enclosing performance hint need not apply to a narrower branch.
+    if (bounds[2])
+      range.hint_max = bounds[2];
+    else if (range.hint_max &&
+             (*range.hint_max < range.min || (range.max && *range.hint_max > *range.max)))
+      range.hint_max.reset();
+    CheckDimRange(name, range);
+  }
+  return ranges;
+}
+
+template <typename Scope>
+void SetScopeDimRange(Scope &scope, const std::string &name,
+                      const std::array<std::optional<int64_t>, 3> &bounds) {
+  CheckDimRange(name, {bounds[0].value_or(0), bounds[1], bounds[2]});
+  if (!DimParams(scope).contains(name))
+    throw std::invalid_argument("Unknown dim_param '" + name + "' in dimension metadata.");
+  decltype(Scope{}.metadata_props_) updated;
+  std::array<std::string, 3> keys;
+  for (size_t i = 0; i < keys.size(); ++i)
+    keys[i] = std::string(kDimRangePrefixes[i]) + name;
+  for (const auto &entry : scope.metadata_props())
+    if (std::ranges::find(keys, entry.key().value()) == keys.end())
+      updated.push_back(entry);
+  for (size_t i = 0; i < keys.size(); ++i) {
+    if (bounds[i]) {
+      auto &entry = updated.add();
+      entry.set_key(keys[i]);
+      entry.set_value(std::to_string(*bounds[i]));
+    }
+  }
+  scope.ref_metadata_props() = std::move(updated);
+}
+
+void ValidateChildDimRanges(const utils::RepeatedProtoField<NodeProto> &nodes,
+                            const DimRanges &outer, size_t depth);
+
+void ValidateGraphDimRanges(const GraphProto &graph, const DimRanges &outer, size_t depth) {
+  if (depth > 128)
+    throw std::invalid_argument("Dimension metadata: maximum graph nesting depth exceeded.");
+  ValidateChildDimRanges(graph.node(), ReadScopeDimRanges(graph, outer), depth);
+}
+
+void ValidateAttributeDimRanges(const AttributeProto &attribute, const DimRanges &outer,
+                                size_t depth) {
+  if (attribute.has_g())
+    ValidateGraphDimRanges(attribute.g(), outer, depth + 1);
+  for (const auto &graph : attribute.graphs())
+    ValidateGraphDimRanges(graph, outer, depth + 1);
+}
+
+void ValidateChildDimRanges(const utils::RepeatedProtoField<NodeProto> &nodes,
+                            const DimRanges &outer, size_t depth) {
+  for (const auto &node : nodes)
+    for (const auto &attribute : node.attribute())
+      ValidateAttributeDimRanges(attribute, outer, depth);
+}
+
+} // namespace
+
+bool UsesDimRange(const TypeProto &type, const DimRanges &ranges) {
+  if (!ranges.empty())
+    if (const auto *shape = FindDimParamShape(type))
+      for (const auto &dim : shape->dim())
+        if (dim.has_dim_param() && ranges.contains(dim.dim_param().value()))
+          return true;
+  return false;
+}
+
+DimRanges ReadDimRanges(const GraphProto &graph, const DimRanges &outer) {
+  return ReadScopeDimRanges(graph, outer);
+}
+
+DimRanges ReadDimRanges(const FunctionProto &function) { return ReadScopeDimRanges(function, {}); }
+
+void ValidateDimRanges(const GraphProto &graph, const DimRanges &outer) {
+  ValidateGraphDimRanges(graph, outer, 0);
+}
+
+void ValidateDimRanges(const FunctionProto &function) {
+  const auto ranges = ReadDimRanges(function);
+  for (const auto &attribute : function.attribute_proto())
+    ValidateAttributeDimRanges(attribute, ranges, 0);
+  ValidateChildDimRanges(function.node(), ranges, 0);
+}
+
+void SetDimRange(GraphProto &graph, const std::string &name, std::optional<int64_t> min,
+                 std::optional<int64_t> max, std::optional<int64_t> hint_max) {
+  SetScopeDimRange(graph, name, {min, max, hint_max});
+}
+
+void SetDimRange(FunctionProto &function, const std::string &name, std::optional<int64_t> min,
+                 std::optional<int64_t> max, std::optional<int64_t> hint_max) {
+  SetScopeDimRange(function, name, {min, max, hint_max});
+}
 
 bool IsSafeExternalDataLocation(std::string_view location) {
   if (location.empty()) {

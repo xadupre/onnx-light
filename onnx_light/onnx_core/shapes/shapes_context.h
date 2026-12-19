@@ -19,6 +19,7 @@
 #include "onnx_core/symbolic/sym_sequence.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_proto/onnx.h"
+#include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/simple_string.h"
 
 /**
@@ -429,6 +430,7 @@ public:
     topk_k_dims_.clear();
     next_topk_k_dim_ = 0;
     dim_values_.clear();
+    declared_dim_ranges_.clear();
   }
 
   /// Returns (and records) the symbolic dimension name to use for the TopK
@@ -791,12 +793,17 @@ public:
   }
 
   /// ``true`` when a ``lhs <= rhs`` constraint is recorded.
-  /// ``lhs == rhs`` always returns ``true``.
+  /// Also recognizes direct hard bounds from metadata. ``lhs == rhs`` always returns ``true``.
   bool HasLessEqualConstraint(const std::string &lhs, const std::string &rhs) const {
-    if (lhs == rhs) {
+    if (lhs == rhs || le_constraints_.contains(LessEqualConstraint(lhs, rhs))) {
       return true;
     }
-    return le_constraints_.find(LessEqualConstraint(lhs, rhs)) != le_constraints_.end();
+    const auto left = declared_dim_ranges_.find(lhs);
+    if (left != declared_dim_ranges_.end() && left->second.max &&
+        std::to_string(*left->second.max) == rhs)
+      return true;
+    const auto right = declared_dim_ranges_.find(rhs);
+    return right != declared_dim_ranges_.end() && std::to_string(right->second.min) == lhs;
   }
 
   /// Number of recorded ``<=`` constraints.
@@ -808,6 +815,11 @@ public:
   LessEqualConstraints() const noexcept {
     return le_constraints_;
   }
+
+  /// Stores graph or function declarations alongside inferred constraints, without specializing
+  /// symbolic dimensions. Hints are advisory and are not inference constraints.
+  void SetDeclaredDimRanges(DimRanges ranges) { declared_dim_ranges_ = std::move(ranges); }
+  const DimRanges &DeclaredDimRanges() const noexcept { return declared_dim_ranges_; }
 
   /// Removes only constraints contributed by ``node`` during shape inference.
   /// Retains constraints also contributed by other nodes or explicit callers.
@@ -848,7 +860,7 @@ public:
 
   /// Seeds ``*this`` from the initializers and inputs of ``graph`` and
   /// then runs :cpp:func:`ComputeShapes` on its nodes.
-  void ComputeShapeGraph(const GraphProto &graph);
+  void ComputeShapeGraph(const GraphProto &graph, const DimRanges &outer_ranges = {});
 
   /// Runs shape inference on ``model.graph()``, also recording opset
   /// versions and local functions from ``model``.
@@ -994,6 +1006,7 @@ private:
   std::unordered_map<std::string, const FunctionProto *> local_functions_;
   std::unordered_map<std::string, std::shared_ptr<const FunctionProto>> owned_local_functions_;
   CustomShapeInferenceMap custom_shape_inference_;
+  DimRanges declared_dim_ranges_;
   std::unordered_map<std::string, int> operator_schema_versions_;
   std::unordered_set<Constraint, PairStringHash> constraints_;
   std::unordered_set<LessEqualConstraint, PairStringHash> le_constraints_;

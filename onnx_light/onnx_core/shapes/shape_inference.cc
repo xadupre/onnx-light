@@ -163,6 +163,7 @@ void ExpandLocalFunctionCall(ShapesContext &ctx, const NodeProto &node, const Fu
     ~PopActive() { stack.pop_back(); }
   } pop_active{active};
   ShapesContext sub_ctx = ctx.MakeChildContext("function");
+  sub_ctx.SetDeclaredDimRanges(ReadDimRanges(func));
   sub_ctx.set_events_enabled(false);
   sub_ctx.clear_event_callback();
   // Let the function's own opset imports override the inherited caller opsets.
@@ -1234,7 +1235,8 @@ void ShapesContext::ComputeShapes(const utils::RepeatedProtoField<NodeProto> &no
   current_node_index_ = -1;
 }
 
-void ShapesContext::ComputeShapeGraph(const GraphProto &graph) {
+void ShapesContext::ComputeShapeGraph(const GraphProto &graph, const DimRanges &outer_ranges) {
+  SetDeclaredDimRanges(ReadDimRanges(graph, outer_ranges));
   graph_annotation_symbols_.clear();
   ModelProto declarations;
   declarations.ref_struct_types() = StructTypes();
@@ -1466,6 +1468,7 @@ void ShapesContext::ComputeShapeModel(const ModelProto &model,
   // expand calls to them. The pointers reference entries owned by
   // ``model`` and remain valid for the duration of this call.
   for (std::size_t i = 0; i < model.functions().size(); ++i) {
+    ValidateDimRanges(model.functions()[i]);
     SetLocalFunction(&model.functions()[i]);
   }
   EXT_ENFORCE_INVALID(model.has_graph(),

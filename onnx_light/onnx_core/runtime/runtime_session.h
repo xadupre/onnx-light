@@ -518,7 +518,8 @@ protected:
                           const OpsetImports *inherited_opset_imports = nullptr, int verbose = 0,
                           std::shared_ptr<ValueStore> value_store = nullptr,
                           std::unordered_set<std::string> immutable_inputs = {},
-                          const FunctionMap *model_functions = nullptr);
+                          const FunctionMap *model_functions = nullptr,
+                          const DimRanges &outer_ranges = {});
 
   /// Default node-kernel resolution used during
   /// :cpp:func:`InitializeKernels`, so :cpp:class:`RuntimeSession` and
@@ -533,7 +534,8 @@ protected:
 private:
   RuntimeSession(const ModelProto &model, RuntimeSessionOptions options, GraphProto *consumable);
   RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options,
-                 const OpsetImports *inherited_opset_imports, const FunctionMap *model_functions);
+                 const OpsetImports *inherited_opset_imports, const FunctionMap *model_functions,
+                 const DimRanges &outer_ranges = {});
   /// A node's kernel instance built once during
   /// :cpp:func:`InitializeKernels`, together with the normalised ``domain``
   /// and ``op_type`` fused into a single ``"<domain>:<op_type>"`` key (the

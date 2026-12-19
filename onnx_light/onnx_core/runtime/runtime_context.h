@@ -799,6 +799,11 @@ public:
   /// Returns the configured device arena, or ``nullptr`` for host execution.
   const std::shared_ptr<DeviceArena> &device_arena() const noexcept { return device_arena_; }
 
+  /// Number of symbolic tensor axes observed above their advisory maxima in this context.
+  size_t dim_hint_overflows() const noexcept { return dim_hint_overflows_; }
+  /// Largest buffer size successfully warmed by dimension-based planning in this context.
+  size_t dim_preallocated_bytes() const noexcept { return dim_preallocated_bytes_; }
+
   /// Logical device the graph is evaluated on (see
   /// :cpp:member:`RuntimeContextOptions::device`). The C++ reference runtime
   /// only ships CPU kernels; :cpp:enumerator:`symbolic::Device::kUndefined`
@@ -1248,6 +1253,8 @@ private:
   /// Allocator currently reported by :cpp:func:`allocator`, switched by
   /// :cpp:func:`SetActiveAllocator`. Defaults to :cpp:var:`allocator_`.
   RawBufferAllocator *active_allocator_ = nullptr;
+  size_t dim_hint_overflows_ = 0;
+  size_t dim_preallocated_bytes_ = 0;
   /// Store shared by the root session and every nested invocation context.
   std::shared_ptr<ValueStore> value_store_;
   /// Per-output-slot I/O roles for the node currently being dispatched, set by

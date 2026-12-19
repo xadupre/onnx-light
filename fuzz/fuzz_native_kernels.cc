@@ -93,7 +93,8 @@ void CheckGemm(Input &input) {
     for (int64_t j = 0; j < n; ++j) {
       double sum = 0;
       for (int64_t p = 0; p < k; ++p) {
-        sum += a[trans_a ? p * m + i : i * k + p] * b[trans_b ? j * k + p : p * n + j];
+        sum += static_cast<double>(a[trans_a ? p * m + i : i * k + p]) *
+               static_cast<double>(b[trans_b ? j * k + p : p * n + j]);
       }
       if (out[i * n + j] != alpha * sum +
                                 (bias ? static_cast<double>(beta) * static_cast<double>(c[j]) : 0.0)) {

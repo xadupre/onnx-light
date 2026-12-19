@@ -1503,6 +1503,8 @@ void ParsePipelineProtoFromStream(PipelineProto &pipeline, utils::BinaryStream &
   } else {
     pipeline.ParseFromStream(stream, options);
   }
+  if (options._touch_raw_data_pages && stream.HasParallelizationStarted())
+    stream.WaitForDelayedBlock();
   const bool clear = external_weights && clear_external_data;
   if (!clear && !options._touch_raw_data_pages)
     return;

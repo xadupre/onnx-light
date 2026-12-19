@@ -84,6 +84,16 @@ Configure-time options
    * - ``ONNX_LIGHT_BUILD_TESTS``
      - ``OFF``
      - Builds C++ tests. Reduced tests remain available when kernels are off.
+   * - ``ONNX_LIGHT_TEST_OPTIMIZATION``
+     - ``DEFAULT``
+     - Keeps the toolchain's optimization flags by default. Set to ``1`` or
+       ``0`` to compile the C++ unit tests in the top-level Release build with
+       ``-O1`` or ``-O0`` (``/O1`` or ``/Od`` for MSVC-style compilers).
+       This does not change library flags, consumer checks, or other build
+       configurations. With GNU-style compilers and ``ONNX_HARDENING=ON``,
+       use ``1`` or ``DEFAULT`` because fortification requires optimization.
+       With GCC and level ``1``, ``-Wmaybe-uninitialized`` remains a warning
+       for the affected test targets even when ``ONNX_LIGHT_WERROR=ON``.
    * - ``ONNX_LIGHT_BUILD_BENCHMARKS``
      - ``OFF``
      - Builds C++ benchmarks.

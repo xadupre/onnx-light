@@ -95,7 +95,8 @@ void CheckGemm(Input &input) {
       for (int64_t p = 0; p < k; ++p) {
         sum += a[trans_a ? p * m + i : i * k + p] * b[trans_b ? j * k + p : p * n + j];
       }
-      if (out[i * n + j] != alpha * sum + (bias ? beta * c[j] : 0.0)) {
+      if (out[i * n + j] != alpha * sum +
+                                (bias ? static_cast<double>(beta) * static_cast<double>(c[j]) : 0.0)) {
         std::abort();
       }
     }

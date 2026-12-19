@@ -331,6 +331,11 @@ class ReferenceEvaluator:
 
     Parameters
     ----------
+    rewriting:
+        Name of a rewriting stored in a ``ModelProto`` (including serialized
+        bytes or a path). ``None`` (the default) runs the base graph. The named
+        variant is applied before optimization and used for both :meth:`run`
+        and :meth:`generate`. The supplied model is not modified by selection.
     optimize:
         ``None`` (the default) preserves the input graph. ``True`` uses
         default optimization settings; a ``ModelOptimizationOptions`` instance
@@ -371,9 +376,9 @@ class ReferenceEvaluator:
     consume_initializers:
         Allows preparations to replace exclusively consumed initializer payloads.
         Defaults to ``False``. Passing ``True`` transfers the supplied model's
-        payload ownership when optimization is disabled; do not reuse/share that
-        model or reset its resolved kernels afterward. With optimization enabled,
-        consumption applies only to the private optimized model. Shared,
+        payload ownership when neither a rewriting nor optimization is selected;
+        do not reuse/share that model or reset its resolved kernels afterward.
+        Otherwise, consumption applies only to the private model. Shared,
         overridable, and graph-output initializers remain unchanged. Prepared
         kernels must support every inference shape without reading the retired
         representation. Model-based generation requires reusable sources and
@@ -409,6 +414,7 @@ class ReferenceEvaluator:
         cpu_execution_counters: bool = False,
         consume_initializers: bool = False,
         optimize: Literal[True] | ModelOptimizationOptions | None = None,
+        rewriting: str | None = None,
     ) -> None:
         if optimize is not None and optimize is not True:
             from ..onnx_core import optimization
@@ -417,6 +423,8 @@ class ReferenceEvaluator:
                 raise TypeError("optimize must be None, True, or ModelOptimizationOptions.")
         if not isinstance(consume_initializers, bool):
             raise TypeError("consume_initializers must be a bool.")
+        if rewriting is not None and not isinstance(rewriting, str):
+            raise TypeError("rewriting must be a string or None.")
         proto = self._load_proto(proto)
         if consume_initializers and not isinstance(proto, ModelProto):
             raise TypeError("Initializer consumption requires a ModelProto.")
@@ -424,6 +432,21 @@ class ReferenceEvaluator:
             raise TypeError(f"verbose must be an integer, not {type(verbose).__name__}.")
         if verbose < 0:
             raise ValueError(f"verbose must be non-negative, got {verbose}.")
+        self._rewriting_names = (
+            tuple(sorted(proto.rewritings)) if isinstance(proto, ModelProto) else ()
+        )
+        if rewriting is not None:
+            if not isinstance(proto, ModelProto):
+                raise TypeError("Rewriting selection requires a ModelProto.")
+            plans = proto.rewritings
+            if rewriting not in plans:
+                available = ", ".join(map(repr, self._rewriting_names)) or "(none)"
+                raise ValueError(
+                    f"Unknown rewriting {rewriting!r}. Available rewritings: {available}."
+                )
+            from ..onnx_core.optimization import apply_rewritings_to_model
+
+            proto = apply_rewritings_to_model(proto, plans[rewriting])
         if optimize is not None:
             if not isinstance(proto, ModelProto):
                 raise TypeError("Optimization requires a ModelProto.")
@@ -759,6 +782,11 @@ class ReferenceEvaluator:
     # -- public properties --------------------------------------------------
 
     @property
+    def rewriting_names(self) -> tuple[str, ...]:
+        """Returns the sorted rewriting names from the model at construction."""
+        return self._rewriting_names
+
+    @property
     def input_names(self) -> list[str]:
         """Names of the graph (or function) inputs, in declaration order.
 
@@ -924,14 +952,15 @@ class ReferenceEvaluator:
         input/output names, without additional mappings. Both graphs use one call-local context
         configured from this evaluator: its custom kernels, CPU executor and
         execution settings apply to both models. The embedding evaluator
-        supplies only its model, not its context or CPU policy.
+        supplies only its model (with its selected rewriting, if any), not its
+        context or CPU policy.
         With cached decoding, ``prefill_only_inputs`` lists embedding-only auxiliary
         tensor feeds such as image/video features. After prefill, their leading
         dimension becomes zero, preserving dtype and trailing dimensions. Each
         listed input requires an explicit nonscalar tensor feed and cannot be a
         token, mask or position input. Other feeds remain fixed.
 
-        With ``encoder``, the encoder model runs once on its declared feeds
+        With ``encoder``, its selected model runs once on its declared feeds
         before prefill. Outputs named by this model's inputs are borrowed as
         fixed feeds for every step. Other encoder outputs are dropped.
 

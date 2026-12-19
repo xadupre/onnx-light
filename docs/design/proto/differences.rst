@@ -157,6 +157,58 @@ a consumer that understands onnx-light extensions or a separate format.
        ``.onnxc`` files, including authenticated encryption.
      - ``.onnxc`` is an onnx-light container, not a standard ``.onnx`` file.
 
+Proto messages not defined by upstream ONNX
+-------------------------------------------
+
+Sharing the protobuf wire encoding does not make an onnx-light extension
+part of the ONNX schema. In particular, upstream ONNX does not define the
+following messages. A parser may accept a standard ``ModelProto`` containing
+unknown extension fields without understanding or executing those fields.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 38 62
+
+   * - onnx-light messages
+     - What is not portable as-is
+   * - **PipelineProto**
+     - A generation container for ``prefill`` and optional ``encoder``,
+       ``embedding``, and ``decode`` models. The container is not a
+       ``ModelProto`` and cannot be loaded directly by upstream ONNX or
+       ONNX Runtime. See :doc:`/api/protos/pipeline_proto`.
+   * - **PersistentBindingProto**
+     - ``GraphProto.persistent_bindings`` declares which outputs feed the
+       next invocation. A standard ONNX runner does not apply those bindings.
+   * - **ExtendedInitializerProto**, **EncodedValueProto**,
+       **AffineLayoutProto**, and **StructTypeProto**
+     - Extended initializers, encoded tensor payloads, and structured type
+       declarations require a consumer that understands their layout and
+       type information. See :doc:`/api/protos/extended_initializer_proto`
+       and :doc:`/api/protos/encoded_value_proto`.
+   * - **PagedCacheProto** and **PagedCacheBlockProto**
+     - Paged KV cache storage, including pages with encoded keys or values.
+       See :doc:`/api/protos/paged_cache_proto`.
+   * - **RewritingProto**, **LocalRewritingProto**, and **MoveNodeProto**
+     - The replayable edit log is an optimizer artifact, not an ONNX model.
+       The rewritten graph can still use only standard ONNX features.
+
+Planned export to ONNX Runtime
+------------------------------
+
+A future export function should convert a ``PipelineProto`` into one or more
+standard ``ModelProto`` files that ONNX Runtime can load. A pipeline with one
+portable stage could yield one file; pipelines with separate stages could
+yield one file per stage. The exported models do not replace the generation
+loop: the caller still runs the stages in order, feeds back cache outputs,
+and handles sampling and stopping.
+
+Export should preserve the stage interfaces, lower extensions only when
+their behavior can be represented in standard ONNX, and report unsupported
+types, operators, or state contracts instead of silently dropping them.
+Successful export should be verified by loading the emitted models with
+ONNX Runtime and comparing their outputs with those of the source stages.
+This conversion is not implemented yet.
+
 No protobuf dependency
 -----------------------
 

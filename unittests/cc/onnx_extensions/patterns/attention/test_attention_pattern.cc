@@ -1110,6 +1110,160 @@ TEST(AttentionGQAPattern, EmitsAttentionCacheOutputsAndRejectsOldOpset) {
   EXPECT_EQ(pattern.Match(rejected_graph, rejected.Nodes()[8]).pattern, nullptr);
 }
 
+namespace {
+
+enum class TiledGqaVariant {
+  Normal,
+  WrongRepeatAxis,
+  InfiniteMask,
+  SharedScores,
+  WrongSoftmaxAxis
+};
+
+core::builder::GraphBuilder MakeTiledGqaBuilder(bool fp16, bool symbolic, int opset = 28,
+                                                TiledGqaVariant variant = TiledGqaVariant::Normal) {
+  using core::symbolic::SymDim;
+  using core::symbolic::SymShape;
+  using core::symbolic::TensorType;
+  core::builder::GraphBuilder builder("tiled_gqa", SchemaLookup());
+  builder.SetOpsetVersion("", opset);
+  const auto type = fp16 ? TensorType::kFloat16 : TensorType::kFloat;
+  const SymDim batch = symbolic ? SymDim("batch") : SymDim(2);
+  const SymDim past = symbolic ? SymDim("past_sequence") : SymDim(2);
+  const SymDim seq = symbolic ? SymDim("sequence") : SymDim(3);
+  const SymDim total = symbolic ? SymDim("total_sequence") : SymDim(5);
+  const SymShape q_shape({batch, 12, seq, 128});
+  const SymShape kv_shape({batch, 2, seq, 128});
+  const SymShape past_shape({batch, 2, past, 128});
+  builder.MakeInput("query", type, q_shape);
+  builder.MakeInput("key", type, kv_shape);
+  builder.MakeInput("value", type, kv_shape);
+  builder.MakeInput("past_key", type, past_shape);
+  builder.MakeInput("past_value", type, past_shape);
+  if (symbolic) {
+    builder.MakeInput("attention_mask", TensorType::kBool, SymShape({batch, total}));
+    AddInt64(builder, "int_zero", {}, {0});
+    AddInt64(builder, "int_one", {}, {1});
+    AddInt64(builder, "int_two", {}, {2});
+    AddInt64(builder, "row_axis", {1}, {1});
+    AddInt64(builder, "mask_axes", {2}, {1, 2});
+    builder.MakeNode("Shape", {"past_key"}, {"past_shape"});
+    builder.MakeNode("Shape", {"attention_mask"}, {"mask_shape"});
+    builder.MakeNode("Gather", {"past_shape", "int_two"}, {"past_len"});
+    builder.MakeNode("Gather", {"mask_shape", "int_one"}, {"total_len"});
+    builder.MakeNode("Range", {"past_len", "total_len", "int_one"}, {"query_positions"});
+    builder.MakeNode("Range", {"int_zero", "total_len", "int_one"}, {"key_positions"});
+    builder.MakeNode("Unsqueeze", {"query_positions", "row_axis"}, {"query_rows"});
+    builder.MakeNode("LessOrEqual", {"key_positions", "query_rows"}, {"causal"});
+    builder.MakeNode("Unsqueeze", {"attention_mask", "mask_axes"}, {"padding"});
+    builder.MakeNode("And", {"causal", "padding"}, {"visible"});
+  } else {
+    builder.MakeInput("visible", TensorType::kBool, SymShape({batch, 1, seq, total}));
+  }
+  AddInt64(builder, "axis", {1}, {2});
+  AddInt64(builder, "repeats", {5},
+           variant == TiledGqaVariant::WrongRepeatAxis ? std::vector<int64_t>{1, 6, 1, 1, 1}
+                                                       : std::vector<int64_t>{1, 1, 6, 1, 1});
+  AddInt64(builder, "repeat_shape", {4}, {0, 12, -1, 128});
+  AddFloat(builder, "zero", {}, {0.0F});
+  const float blocked = variant == TiledGqaVariant::InfiniteMask
+                            ? -std::numeric_limits<float>::infinity()
+                            : (fp16 ? -65504.0F : std::numeric_limits<float>::lowest());
+  AddFloat(builder, "blocked", {}, {blocked});
+  builder.MakeNode("Where", {"visible", "zero", "blocked"}, {"mask32"});
+  if (fp16) {
+    builder.MakeNode("Cast", {"mask32"}, {"mask"}, "", "", IntAttr("to", 10));
+    TensorProto scale;
+    scale.set_name("scale");
+    scale.set_data_type(static_cast<int32_t>(TensorProto::DataType::FLOAT16));
+    scale.dims().push_back(1);
+    scale.int32_data().push_back(0x2c00); // 0.0625
+    builder.MakeInitializer(std::move(scale));
+  } else {
+    AddFloat(builder, "scale", {1}, {0.0625F});
+  }
+  for (const std::string kv : {"key", "value"}) {
+    builder.MakeNode("Concat", {"past_" + kv, kv}, {"present_" + kv}, "", "", IntAttr("axis", 2));
+    builder.MakeNode("Unsqueeze", {"present_" + kv, "axis"}, {kv + "_u"});
+    builder.MakeNode("Tile", {kv + "_u", "repeats"}, {kv + "_t"});
+    builder.MakeNode("Reshape", {kv + "_t", "repeat_shape"}, {kv + "_r"});
+  }
+  builder.MakeNode("Transpose", {"key_r"}, {"key_tpose"}, "", "", PermAttr({0, 1, 3, 2}));
+  builder.MakeNode("MatMul", {"query", "key_tpose"}, {"scores"});
+  builder.MakeNode("Mul",
+                   fp16 ? std::vector<std::string>{"scores", "scale"}
+                        : std::vector<std::string>{"scale", "scores"},
+                   {"scaled"});
+  builder.MakeNode("Add",
+                   fp16 ? std::vector<std::string>{"scaled", "mask"}
+                        : std::vector<std::string>{"mask32", "scaled"},
+                   {"masked"});
+  if (fp16) {
+    builder.MakeNode("Cast", {"masked"}, {"masked32"}, "", "", IntAttr("to", 1));
+  }
+  builder.MakeNode("Softmax", {fp16 ? "masked32" : "masked"}, {"probs"}, "", "",
+                   IntAttr("axis", variant == TiledGqaVariant::WrongSoftmaxAxis ? 2 : -1));
+  if (fp16) {
+    builder.MakeNode("Cast", {"probs"}, {"probs16"}, "", "", IntAttr("to", 10));
+  }
+  builder.MakeNode("MatMul", {fp16 ? "probs16" : "probs", "value_r"}, {"Y"});
+  for (const char *name : {"Y", "present_key", "present_value"}) {
+    builder.MakeOutput(name, builder.GetShape(name));
+  }
+  if (variant == TiledGqaVariant::SharedScores) {
+    builder.MakeOutput("scores", builder.GetShape("scores"));
+  }
+  return builder;
+}
+
+} // namespace
+
+TEST(AttentionGQAPattern, FusesTiledBlockBuilderAttention) {
+  for (const bool symbolic : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "symbolic=" << symbolic);
+    auto builder = MakeTiledGqaBuilder(false, symbolic, symbolic ? 28 : 23);
+    const auto present_shape = builder.GetShape("present_key").Shape();
+    OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(builder);
+    const auto &nodes = builder.Nodes();
+    const auto index = FindNode(builder, "Attention");
+    ASSERT_LT(index, nodes.size());
+    const auto &attention = nodes[index];
+    EXPECT_EQ(GetAttributeOr<int64_t>(attention, "q_num_heads", 0), 12);
+    EXPECT_EQ(GetAttributeOr<int64_t>(attention, "kv_num_heads", 0), 2);
+    EXPECT_EQ(GetAttributeOr<int64_t>(attention, "softmax_precision", 0), 0);
+    EXPECT_FLOAT_EQ(GetAttributeOr<float>(attention, "scale", 0), 0.0625F);
+    ASSERT_EQ(attention.input_size(), 6);
+    EXPECT_EQ(attention.input()[3].value(), "mask32");
+    EXPECT_EQ(attention.input()[4].value(), "past_key");
+    EXPECT_EQ(attention.input()[5].value(), "past_value");
+    ASSERT_EQ(attention.output_size(), 3);
+    EXPECT_EQ(attention.output()[1].value(), "present_key");
+    EXPECT_EQ(attention.output()[2].value(), "present_value");
+    EXPECT_EQ(builder.GetShape("present_key").Shape(), present_shape);
+    EXPECT_EQ(builder.GetShape("present_value").Shape(), present_shape);
+    EXPECT_EQ(nodes[nodes.size() - 1].output()[0].value(), "Y");
+    EXPECT_EQ(FindNode(builder, "Expand") != nodes.size(), symbolic);
+    for (const char *op : {"Tile", "Softmax", "MatMul"}) {
+      EXPECT_EQ(FindNode(builder, op), nodes.size());
+    }
+  }
+}
+
+TEST(AttentionGQAPattern, RejectsUnsafeTiledBlockBuilderAttention) {
+  auto old = MakeTiledGqaBuilder(false, false, 22);
+  OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(old, false);
+  for (const bool symbolic : {false, true}) {
+    auto fp16 = MakeTiledGqaBuilder(true, symbolic);
+    OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(fp16, false);
+  }
+  for (const auto variant : {TiledGqaVariant::WrongRepeatAxis, TiledGqaVariant::InfiniteMask,
+                             TiledGqaVariant::SharedScores, TiledGqaVariant::WrongSoftmaxAxis}) {
+    SCOPED_TRACE(static_cast<int>(variant));
+    auto builder = MakeTiledGqaBuilder(false, false, 28, variant);
+    OptimizeAndVerify<onnx_patterns::AttentionGQAPattern>(builder, false);
+  }
+}
+
 TEST(RotaryConcatPartPattern, RejectsNonZeroPaddingAndNonContiguousSlices) {
   auto make_split = [](bool nonzero) {
     core::builder::GraphBuilder builder("rotary_split_guard", SchemaLookup());

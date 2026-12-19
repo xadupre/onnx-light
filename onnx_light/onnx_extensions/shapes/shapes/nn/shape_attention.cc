@@ -40,12 +40,9 @@ void RequireRank4(const SymShape &shape, const char *name) {
                       "' must have rank 4, got ", shape.Rank(), ".");
 }
 
-// Returns ``a + b`` when both dims are static; otherwise returns ``a``.
 SymDim AddDims(const SymDim &a, const SymDim &b) {
-  if (a.IsInt() && b.IsInt()) {
-    return SymDim(core::shapes::CheckedDimensionAdd(a.AsInt(), b.AsInt()));
-  }
-  return a;
+  return core::symbolic::FromDimType(
+      core::expressions::dim_add(core::symbolic::ToDimType(a), core::symbolic::ToDimType(b)));
 }
 
 // Divides a (possibly symbolic) hidden dimension by ``num_heads``. When the
@@ -166,14 +163,14 @@ void ComputeShapeAttentionRank3(ShapesContext &ctx, const NodeProto &node, const
     RequireRank4(past_k_shape, past_key);
     batch = MergeDim(batch, past_k_shape[0], "batch");
     head_size = MergeDim(head_size, past_k_shape[3], "head_size");
-    total_seq_len = AddDims(kv_seq_len, past_k_shape[2]);
+    total_seq_len = AddDims(past_k_shape[2], kv_seq_len);
   }
   if (past_value != nullptr && ctx.Has(past_value)) {
     const SymShape &past_v_shape = ctx.Get(past_value).Shape();
     RequireRank4(past_v_shape, past_value);
     batch = MergeDim(batch, past_v_shape[0], "batch");
     if (past_key == nullptr || !ctx.Has(past_key)) {
-      total_seq_len = AddDims(kv_seq_len, past_v_shape[2]);
+      total_seq_len = AddDims(past_v_shape[2], kv_seq_len);
     }
   }
 
@@ -278,7 +275,7 @@ void ComputeShapeAttention(ShapesContext &ctx, const NodeProto &node, const char
     batch = MergeDim(batch, past_k_shape[0], "batch");
     kv_num_heads = MergeDim(kv_num_heads, past_k_shape[1], "kv_num_heads");
     head_size = MergeDim(head_size, past_k_shape[3], "head_size");
-    total_seq_len = AddDims(kv_seq_len, past_k_shape[2]);
+    total_seq_len = AddDims(past_k_shape[2], kv_seq_len);
   }
   if (past_value != nullptr && ctx.Has(past_value)) {
     const SymShape &past_v_shape = ctx.Get(past_value).Shape();
@@ -286,7 +283,7 @@ void ComputeShapeAttention(ShapesContext &ctx, const NodeProto &node, const char
     batch = MergeDim(batch, past_v_shape[0], "batch");
     kv_num_heads = MergeDim(kv_num_heads, past_v_shape[1], "kv_num_heads");
     if (past_key == nullptr || !ctx.Has(past_key)) {
-      total_seq_len = AddDims(kv_seq_len, past_v_shape[2]);
+      total_seq_len = AddDims(past_v_shape[2], kv_seq_len);
     }
   }
 

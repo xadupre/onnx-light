@@ -1464,6 +1464,39 @@ public:
  * The Not box appears only for switched local masks, which must be bool. The
  * ONNX form copies the ``scale`` and ``is_causal`` attributes, while the local
  * ``scale_sqrt`` input is squared into the Attention ``scale`` attribute.
+ *
+ * The block-builder form uses a float32 finite additive mask and scales QK after
+ * MatMul. Float16 is rejected because its Add rounds before Softmax, unlike
+ * Attention's float32 bias addition. Q, K, and V are packed to rank three so
+ * the head counts can be specified explicitly, while the present caches and Y
+ * retain their original rank-four layout. Scaling is mathematically equivalent but
+ * need not round identically to a separate MatMul and Mul.
+ *
+ * @code
+ * Before:
+ *   past K/V, current K/V → ┌───────────────────────────────┐
+ *                          │ Concat → Unsqueeze → Tile    │
+ *                          │             → Reshape         │
+ *                          └───────────────┬───────────────┘
+ *                                          ↓ repeated K/V
+ *   Q, scale, mask → ┌──────────────────────────────────────────┐
+ *                    │ QKᵀ → Mul → Add → Softmax → MatMul(V)    │
+ *                    └──────────────────────┬───────────────────┘
+ *                                           ↓ Y
+ * After:
+ *   Q, current K/V → ┌─────────────────────┐
+ *                    │ Transpose → Reshape │
+ *                    └──────────┬──────────┘
+ *                               ↓
+ *   mask, past K/V → ┌─────────────────────┐ → present K/V
+ *                    │      Attention      │
+ *                    └──────────┬──────────┘
+ *                               ↓
+ *                    ┌─────────────────────┐
+ *                    │ Reshape → Transpose │
+ *                    └──────────┬──────────┘
+ *                               ↓ Y
+ * @endcode
  */
 class AttentionGQAPattern final : public core::builder::PatternOptimization {
 public:

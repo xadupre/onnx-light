@@ -1325,6 +1325,281 @@ bool IsLocalAttentionGqaCall(const NodeProto &node) {
          name.starts_with("LocalAttentionGQAsQ_to") || name.starts_with("LocalAttentionGQAsQSW_to");
 }
 
+struct TiledGqa {
+  std::vector<const NodeProto *> nodes;
+  const NodeProto *key_cache = nullptr;
+  const NodeProto *value_cache = nullptr;
+  std::string query;
+  std::string mask;
+  int64_t query_heads = 0;
+  int64_t kv_heads = 0;
+  int64_t head_size = 0;
+  double scale = 0;
+  bool float_softmax = false;
+  bool broadcast_query = false;
+};
+
+const NodeProto *MatchTiledCache(core::builder::GraphGraph &graph, const std::string &expanded,
+                                 TiledGqa &match) {
+  const NodeProto *reshape = graph.NodeBefore(expanded);
+  if (!IsNode(reshape, "Reshape", 2, 1) || GetAttributeOr<int64_t>(*reshape, "allowzero", 0) != 0) {
+    return nullptr;
+  }
+  const NodeProto *tile = graph.NodeBefore(reshape->input()[0].value());
+  if (!IsNode(tile, "Tile", 2, 1)) {
+    return nullptr;
+  }
+  const NodeProto *unsqueeze = graph.NodeBefore(tile->input()[0].value());
+  if (!IsNode(unsqueeze, "Unsqueeze", 2, 1) ||
+      !(HasAxes(graph, unsqueeze, {2}) || HasAxes(graph, unsqueeze, {-3}))) {
+    return nullptr;
+  }
+  const auto &present = unsqueeze->input()[0].value();
+  const NodeProto *cache = graph.NodeBefore(present);
+  int64_t axis = 0, heads = 0;
+  std::vector<int64_t> repeats;
+  std::vector<int64_t> target;
+  if (!IsNode(cache, "Concat", 2, 1) || !NormalizedAxis(*cache, 4, axis) || axis != 2 ||
+      !HasRank(graph, present, 4) || !StaticDimension(graph, present, 1, heads) || heads <= 0 ||
+      match.query_heads <= heads || match.query_heads % heads != 0 ||
+      (match.kv_heads != 0 && heads != match.kv_heads) ||
+      !ReadInt64Constant(graph, tile->input()[1].value(), repeats) ||
+      repeats != std::vector<int64_t>{1, 1, match.query_heads / heads, 1, 1} ||
+      !ReadInt64Constant(graph, reshape->input()[1].value(), target) || target.size() != 4 ||
+      target[1] != match.query_heads || target[3] != match.head_size) {
+    return nullptr;
+  }
+  // The canonical reshape copies batch (0) and infers sequence length (-1),
+  // or spells those dimensions out if they are static.
+  const SymShape &shape = graph.GetShape(present).Shape();
+  if ((target[0] != 0 && (target[0] <= 0 || shape[0] != SymDim(target[0]))) ||
+      (target[2] != -1 && (target[2] <= 0 || shape[2] != SymDim(target[2])))) {
+    return nullptr;
+  }
+  match.kv_heads = heads;
+  match.nodes.insert(match.nodes.end(), {cache, unsqueeze, tile, reshape});
+  return cache;
+}
+
+bool IsGqaCast(const NodeProto *node, TensorProto::DataType to) {
+  return IsNode(node, "Cast", 1, 1) && node->overload().empty() &&
+         GetAttributeOr<int64_t>(*node, "to", 0) == static_cast<int64_t>(to);
+}
+
+bool MatchFiniteGqaMask(core::builder::GraphGraph &graph, const std::string &mask,
+                        const std::string &scores, TensorType type, bool &broadcast_query) {
+  // Attention adds the bias in float32, without the original float16 Add's rounding.
+  if (type == TensorType::kFloat16 || !graph.HasType(mask) || graph.GetType(mask) != type ||
+      !graph.HasShape(mask) || !HasRank(graph, scores, 4)) {
+    return false;
+  }
+  const SymShape &mask_shape = graph.GetShape(mask).Shape();
+  const SymShape &scores_shape = graph.GetShape(scores).Shape();
+  if (mask_shape.Rank() < 2 || mask_shape.Rank() > scores_shape.Rank()) {
+    return false;
+  }
+  broadcast_query = false;
+  for (std::size_t i = 0; i < mask_shape.Rank(); ++i) {
+    const std::size_t axis = scores_shape.Rank() - mask_shape.Rank() + i;
+    if (axis == 3 && mask_shape[i] == SymDim(1) && scores_shape[axis] != SymDim(1)) {
+      return false;
+    }
+    if (mask_shape[i] == SymDim(1) || mask_shape[i] == scores_shape[axis]) {
+      continue;
+    }
+    if (axis < 2 || (mask_shape[i].IsInt() && scores_shape[axis].IsInt())) {
+      return false;
+    }
+    // The value MatMul already requires the key length to stay unchanged.
+    // Unlike Add, Attention cannot broadcast the query length up to the mask length.
+    broadcast_query |= axis == 2;
+  }
+  // Attention zeroes completely masked rows; the original Softmax does not.
+  // Keep the exporter's finite additive bias as-is.
+  const NodeProto *where = graph.NodeBefore(mask);
+  double allowed = 0, blocked = 0;
+  return IsNode(where, "Where", 3, 1) && where->overload().empty() &&
+         ReadConstantScalar(graph, where->input()[1].value(), allowed) && allowed == 0 &&
+         ReadConstantScalar(graph, where->input()[2].value(), blocked) && std::isfinite(blocked) &&
+         blocked < 0;
+}
+
+std::optional<TiledGqa> MatchTiledGqa(core::builder::GraphGraph &graph, const NodeProto &output) {
+  if (!IsNode(&output, "MatMul", 2, 1) || graph.NodeBefore(output.output()[0].value()) != &output) {
+    return std::nullopt;
+  }
+  TiledGqa match;
+  const NodeProto *softmax = graph.NodeBefore(output.input()[0].value());
+  match.float_softmax = IsGqaCast(softmax, TensorProto::DataType::FLOAT16);
+  if (match.float_softmax) {
+    match.nodes.push_back(softmax);
+    softmax = graph.NodeBefore(softmax->input()[0].value());
+  }
+  if (!IsNode(softmax, "Softmax", 1, 1) || (Axis(*softmax, -1) != -1 && Axis(*softmax) != 3)) {
+    return std::nullopt;
+  }
+  const NodeProto *add = graph.NodeBefore(softmax->input()[0].value());
+  if (match.float_softmax) {
+    if (!IsGqaCast(add, TensorProto::DataType::FLOAT)) {
+      return std::nullopt;
+    }
+    match.nodes.push_back(add);
+    add = graph.NodeBefore(add->input()[0].value());
+  }
+  if (!IsNode(add, "Add", 2, 1)) {
+    return std::nullopt;
+  }
+  for (int score_index : {0, 1}) {
+    const NodeProto *mul = graph.NodeBefore(add->input()[score_index].value());
+    if (!IsNode(mul, "Mul", 2, 1)) {
+      continue;
+    }
+    for (int matmul_index : {0, 1}) {
+      const NodeProto *qk = graph.NodeBefore(mul->input()[matmul_index].value());
+      const auto &scale_name = mul->input()[1 - matmul_index].value();
+      if (!IsNode(qk, "MatMul", 2, 1) || !ReadConstantScalar(graph, scale_name, match.scale) ||
+          !std::isfinite(match.scale) || match.scale <= 0 ||
+          match.scale > std::numeric_limits<float>::max()) {
+        continue;
+      }
+      const auto &query = qk->input()[0].value();
+      const auto &mask = add->input()[1 - score_index].value();
+      const TensorType type = match.float_softmax ? TensorType::kFloat16 : TensorType::kFloat;
+      const NodeProto *key_t = graph.NodeBefore(qk->input()[1].value());
+      if (!graph.HasType(query) || graph.GetType(query) != type || !HasRank(graph, query, 4) ||
+          !graph.HasType(scale_name) || graph.GetType(scale_name) != type ||
+          !MatchFiniteGqaMask(graph, mask, qk->output()[0].value(), type, match.broadcast_query) ||
+          !IsNode(key_t, "Transpose", 1, 1) || !HasPerm(*key_t, {0, 1, 3, 2})) {
+        continue;
+      }
+      const auto &key_expanded = key_t->input()[0].value();
+      if (!StaticDimension(graph, query, 1, match.query_heads) ||
+          !StaticDimension(graph, query, 3, match.head_size) || match.head_size <= 0 ||
+          match.query_heads <= 0 ||
+          match.query_heads > std::numeric_limits<int64_t>::max() / match.head_size) {
+        continue;
+      }
+      match.query = query;
+      match.mask = mask;
+      match.key_cache = MatchTiledCache(graph, key_expanded, match);
+      match.value_cache = MatchTiledCache(graph, output.input()[1].value(), match);
+      if (match.key_cache == nullptr || match.value_cache == nullptr ||
+          match.key_cache == match.value_cache) {
+        return std::nullopt;
+      }
+      for (int i : {0, 1}) {
+        const auto &key = match.key_cache->input()[i].value();
+        const auto &value = match.value_cache->input()[i].value();
+        if (!HasRank(graph, key, 4) || !HasRank(graph, value, 4) || !graph.HasType(key) ||
+            !graph.HasType(value) || graph.GetType(key) != type || graph.GetType(value) != type) {
+          return std::nullopt;
+        }
+        const SymShape &shape = graph.GetShape(key).Shape();
+        const SymShape &query_shape = graph.GetShape(query).Shape();
+        if (shape != graph.GetShape(value).Shape() || shape[0] != query_shape[0] ||
+            shape[1] != SymDim(match.kv_heads) || shape[3] != query_shape[3]) {
+          return std::nullopt;
+        }
+      }
+      match.nodes.insert(match.nodes.end(), {key_t, qk, mul, add, softmax, &output});
+      const std::unordered_set<const NodeProto *> removed(match.nodes.begin(), match.nodes.end());
+      const auto &key_present = match.key_cache->output()[0].value();
+      const auto &value_present = match.value_cache->output()[0].value();
+      const std::unordered_set<std::string> preserved = {key_present, value_present,
+                                                         output.output()[0].value()};
+      if (removed.size() != match.nodes.size() ||
+          HasUnsafeMovedOutput(graph, key_present, output, removed) ||
+          HasUnsafeMovedOutput(graph, value_present, output, removed)) {
+        return std::nullopt;
+      }
+      for (const auto &input :
+           {query, mask, match.key_cache->input()[0].value(), match.key_cache->input()[1].value(),
+            match.value_cache->input()[0].value(), match.value_cache->input()[1].value()}) {
+        if (removed.count(graph.NodeBefore(input)) != 0) {
+          return std::nullopt;
+        }
+      }
+      for (const NodeProto *node : match.nodes) {
+        if (!node->overload().empty() ||
+            NodeOutputHasExternalUse(graph, *node, removed, preserved)) {
+          return std::nullopt;
+        }
+      }
+      return match;
+    }
+  }
+  return std::nullopt;
+}
+
+utils::RepeatedProtoField<NodeProto> ApplyTiledGqa(core::builder::GraphGraph &graph,
+                                                   const NodeProto &output, const TiledGqa &match) {
+  auto &builder = graph.Builder();
+  const std::string name = "AttentionGQAPattern--" + output.name().value();
+  utils::RepeatedProtoField<NodeProto> result;
+  auto transpose = [&](const std::string &input, const std::string &transposed) {
+    NodeProto node = MakePatternNode("Transpose", {input}, {transposed}, "", name);
+    AddIntsAttribute(node, "perm", {0, 2, 1, 3});
+    result.push_back(std::move(node));
+  };
+  auto shape = [&](const std::vector<int64_t> &dims) {
+    const std::string target = FreeInitializerName(builder, name + "--shape");
+    builder.MakeInitializer(MakeInitializer<int64_t>(target.c_str(), {int64_t(dims.size())}, dims));
+    return target;
+  };
+  auto reshape = [&](const std::string &input, const std::string &target,
+                     const std::string &reshaped) {
+    result.push_back(MakePatternNode("Reshape", {input, target}, {reshaped}, "", name));
+  };
+  auto pack = [&](const std::string &input, const std::string &target) {
+    const std::string transposed = builder.UniqueName(name + "--transposed");
+    const std::string packed = builder.UniqueName(name + "--packed");
+    transpose(input, transposed);
+    reshape(transposed, target, packed);
+    return packed;
+  };
+  const auto q_shape = shape({0, 0, match.query_heads * match.head_size});
+  const auto kv_shape = shape({0, 0, match.kv_heads * match.head_size});
+  std::string query_input = match.query;
+  if (match.broadcast_query) {
+    const int64_t axis = static_cast<int64_t>(graph.GetShape(match.mask).Shape().Rank()) - 2;
+    const std::string mask_length = builder.UniqueName(name + "--mask_length");
+    NodeProto mask_shape = MakePatternNode("Shape", {match.mask}, {mask_length}, "", name);
+    AddIntAttribute(mask_shape, "start", axis);
+    AddIntAttribute(mask_shape, "end", axis + 1);
+    result.push_back(std::move(mask_shape));
+    const std::string expand_target = builder.UniqueName(name + "--expand_shape");
+    NodeProto target =
+        MakePatternNode("Concat", {mask_length, shape({1})}, {expand_target}, "", name);
+    AddIntAttribute(target, "axis", 0);
+    result.push_back(std::move(target));
+    query_input = builder.UniqueName(name + "--expanded_query");
+    result.push_back(
+        MakePatternNode("Expand", {match.query, expand_target}, {query_input}, "", name));
+  }
+  const auto query = pack(query_input, q_shape);
+  const auto key = pack(match.key_cache->input()[1].value(), kv_shape);
+  const auto value = pack(match.value_cache->input()[1].value(), kv_shape);
+  const std::string packed_output = builder.UniqueName(name + "--packed_output");
+  NodeProto attention = MakePatternNode(
+      "Attention",
+      {query, key, value, match.mask, match.key_cache->input()[0].value(),
+       match.value_cache->input()[0].value()},
+      {packed_output, match.key_cache->output()[0].value(), match.value_cache->output()[0].value()},
+      "", name);
+  AddIntAttribute(attention, "q_num_heads", match.query_heads);
+  AddIntAttribute(attention, "kv_num_heads", match.kv_heads);
+  AddFloatAttribute(attention, "scale", static_cast<float>(match.scale));
+  if (match.float_softmax) {
+    AddIntAttribute(attention, "softmax_precision",
+                    static_cast<int64_t>(TensorProto::DataType::FLOAT));
+  }
+  result.push_back(std::move(attention));
+  const std::string unpacked = builder.UniqueName(name + "--unpacked");
+  reshape(packed_output, shape({0, 0, match.query_heads, match.head_size}), unpacked);
+  transpose(unpacked, output.output()[0].value());
+  return result;
+}
+
 } // namespace
 
 core::builder::MatchResult AttentionGQAPattern::Match(core::builder::GraphGraph &graph,
@@ -1332,6 +1607,11 @@ core::builder::MatchResult AttentionGQAPattern::Match(core::builder::GraphGraph 
   if (!candidate.overload().empty() || !MainOpsetAtLeast(graph, 23) ||
       candidate.output_size() != 1) {
     return NoMatch(candidate, "AttentionGQAPattern requires opset 23 and one output.");
+  }
+  if (IsDefaultOp(candidate, "MatMul")) {
+    auto tiled = MatchTiledGqa(graph, candidate);
+    return tiled ? core::builder::MatchResult{this, std::move(tiled->nodes), &candidate}
+                 : NoMatch(candidate, "MatMul does not end a supported tiled GQA decomposition.");
   }
   const bool onnx_attention = IsNode(&candidate, "Attention", -1, 1);
   const bool local_attention = IsLocalAttentionGqaCall(candidate);
@@ -1435,6 +1715,14 @@ core::builder::MatchResult AttentionGQAPattern::Match(core::builder::GraphGraph 
 utils::RepeatedProtoField<NodeProto>
 AttentionGQAPattern::Apply(core::builder::GraphGraph &graph,
                            const std::vector<const NodeProto *> &nodes) const {
+  if (!nodes.empty() && IsNode(nodes.back(), "MatMul")) {
+    const auto tiled =
+        MainOpsetAtLeast(graph, 23) ? MatchTiledGqa(graph, *nodes.back()) : std::nullopt;
+    if (!tiled || tiled->nodes != nodes) {
+      throw BuilderError("AttentionGQAPattern::Apply received an inconsistent tiled GQA match.");
+    }
+    return ApplyTiledGqa(graph, *nodes.back(), *tiled);
+  }
   if (nodes.size() != 9 || nodes[0] == nullptr || nodes[1] == nullptr || nodes[8] == nullptr) {
     throw BuilderError("AttentionGQAPattern::Apply expects cache Concat nodes and Attention.");
   }

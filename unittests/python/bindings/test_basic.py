@@ -422,6 +422,69 @@ class TestIOPipeline(ExtTestCase):
         pipeline.ParseFromString(serialized)
         return pipeline
 
+    def test_load_pipeline_materializes_all_external_stages(self) -> None:
+        """Loads stage weights from relative byte ranges in separate files."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir, "pipeline.pipe-onnx")
+            stages = {}
+            expected = {}
+            for index, stage in enumerate(("encoder", "embedding", "prefill", "decode")):
+                model = _simple_model()
+                stages[stage] = model
+                location = f"{stage}.data"
+                payload = np.array([index, index + 10], dtype="<f4").tobytes()
+                expected[stage] = payload
+                prefix = b"pad!"
+                if stage == "decode":
+                    location = "decode.safetensors"
+                    header = b'{"weight":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}}'
+                    header += b" " * (-len(header) % 8)
+                    prefix = len(header).to_bytes(8, "little") + header
+                (path.parent / location).write_bytes(prefix + payload)
+                tensor = model.graph.initializer.add()
+                tensor.name = "weight"
+                tensor.data_type = onnxl.TensorProto.FLOAT
+                tensor.dims.append(2)
+                tensor.data_location = onnxl.TensorProto.EXTERNAL
+                for key, value in [
+                    ("location", location),
+                    ("offset", str(len(prefix))),
+                    ("length", str(len(payload))),
+                ]:
+                    tensor.external_data.add(key=key, value=value)
+            onnxl.save(onnxl.PipelineProto(**stages), path)
+
+            metadata = onnxl.load(path, load_external_data=False)
+            self.assertEqual(metadata.prefill.graph.initializer[0].raw_data, b"")
+            self.assertEqual(
+                metadata.prefill.graph.initializer[0].data_location, onnxl.TensorProto.EXTERNAL
+            )
+            for options in ({"num_threads": 2, "min_block_size": 1}, {"no_copy": True}):
+                with self.subTest(options=options):
+                    loaded = onnxl.load(path, load_external_data=True, **options)
+                    for stage, payload in expected.items():
+                        tensor = getattr(loaded, stage).graph.initializer[0]
+                        self.assertEqual(tensor.raw_data, payload, stage)
+                        self.assertEqual(tensor.data_location, onnxl.TensorProto.DEFAULT)
+                        self.assertFalse(tensor.external_data)
+
+    def test_load_pipeline_rejects_external_range_outside_file(self) -> None:
+        """Rejects incomplete external tensor payloads in pipeline stages."""
+        model = _simple_model()
+        tensor = model.graph.initializer.add()
+        tensor.name = "weight"
+        tensor.data_type = onnxl.TensorProto.FLOAT
+        tensor.dims.append(2)
+        tensor.data_location = onnxl.TensorProto.EXTERNAL
+        tensor.external_data.add(key="location", value="short.data")
+        tensor.external_data.add(key="length", value="8")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = pathlib.Path(temp_dir, "pipeline.pipeline")
+            (path.parent / "short.data").write_bytes(np.array([1], dtype="<f4").tobytes())
+            onnxl.save(onnxl.PipelineProto(prefill=model), path)
+            with self.assertRaisesRegex(RuntimeError, "out of bounds"):
+                onnxl.load(path, load_external_data=True)
+
     def test_serialize_callbacks_apply_to_string_file_and_descriptor(self) -> None:
         """Checks callback edits of equal and different sizes on every output path."""
         for original, replacement in [("old", "new"), ("", "expanded")]:

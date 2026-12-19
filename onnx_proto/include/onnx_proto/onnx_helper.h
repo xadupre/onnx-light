@@ -723,15 +723,23 @@ inline void ParseProtoFromStream(ModelProto &model, utils::BinaryStream &stream,
   ParseModelProtoFromStream(model, stream, options, clear_external_data);
 }
 
-/** Specializes ParseProtoFromStream for a self-contained PipelineProto. */
+/**
+ * Parses a pipeline, resolving each stage's weights when the stream provides external data.
+ * @param pipeline Pipeline to parse.
+ * @param stream Input stream shared by every stage.
+ * @param options Parsing options.
+ * @param clear_external_data If true, removes external references after loading their bytes.
+ */
+ONNX_LIGHT_PROTO_API void ParsePipelineProtoFromStream(PipelineProto &pipeline,
+                                                       utils::BinaryStream &stream,
+                                                       ParseOptions &options,
+                                                       bool clear_external_data = true);
+
+/** Specializes ParseProtoFromStream for PipelineProto. */
 template <>
 inline void ParseProtoFromStream(PipelineProto &pipeline, utils::BinaryStream &stream,
-                                 ParseOptions &options, bool) {
-  EXT_ENFORCE(options.format == SerializeFormat::kOnnx,
-              "PipelineProto parsing only supports SerializeFormat::kOnnx.");
-  EXT_ENFORCE(!stream.ExternalWeights(),
-              "PipelineProto parsing does not support external-weight input.");
-  pipeline.ParseFromStream(stream, options);
+                                 ParseOptions &options, bool clear_external_data) {
+  ParsePipelineProtoFromStream(pipeline, stream, options, clear_external_data);
 }
 
 ////////////////////

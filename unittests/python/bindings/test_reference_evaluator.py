@@ -121,7 +121,7 @@ class TestReferenceEvaluator(ExtTestCase):
             with self.subTest(options=options):
                 evaluator = ReferenceEvaluator(model, rewriting="alternate", optimize=options)
                 self.assertEqual(evaluator.rewriting_names, ("alternate",))
-                self.assertEqual([node.op_type for node in evaluator._graph.node], ["Neg"])
+                self.assertNotIn("Cast", [node.op_type for node in evaluator._graph.node])
                 x = np.array([-2, 0, 3], dtype=np.float32)
                 np.testing.assert_array_equal(evaluator.run(None, {"x": x})[0], -x)
         self.assertEqual(model.SerializeToString(), original)

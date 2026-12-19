@@ -253,6 +253,47 @@ class TestPipelineExport(ExtTestCase):
         exported = pipeline_to_onnx_models(pipeline)["prefill"]
         self.assertIn("ai.rt", [op.domain for op in exported.opset_import])
 
+    def test_function_reference_attributes_keep_absent_payloads(self):
+        pipeline = _make_pipeline()
+        function = pipeline.prefill.functions.add(name="local", domain="example")
+        node = function.node.add(op_type="Custom")
+        fields = (
+            ("g", onnx.AttributeProto.GRAPH),
+            ("t", onnx.AttributeProto.TENSOR),
+            ("tp", onnx.AttributeProto.TYPE_PROTO),
+            ("sparse_tensor", onnx.AttributeProto.SPARSE_TENSOR),
+        )
+        for field, attr_type in fields:
+            node.attribute.add(name=field, ref_attr_name=field, type=attr_type)
+        original = pipeline.SerializeToString()
+        exported = pipeline_to_onnx_models(pipeline)["prefill"]
+        self.assertEqual(pipeline.SerializeToString(), original)
+        for attribute, (field, _) in zip(exported.functions[0].node[0].attribute, fields):
+            with self.subTest(field=field):
+                self.assertEqual(attribute.ref_attr_name, field)
+                self.assertFalse(attribute.HasField(field))
+
+    def test_rejects_nonlocal_time_operators(self):
+        pipeline = _make_pipeline()
+        model = pipeline.prefill
+        model.graph.node.add(op_type="Cast", domain="ai.time")
+        function = model.functions.add(name="local", domain="example")
+        function.node.add(op_type="Cast", domain="ai.time")
+        default = function.attribute_proto.add(name="graph", type=onnx.AttributeProto.GRAPH)
+        default.g.node.add(op_type="Cast", domain="ai.time")
+        with self.assertRaises(PipelineExportError) as context:
+            pipeline_to_onnx_models(pipeline)
+        self.assertEqual(str(context.exception).count("ai.time::Cast"), 3)
+
+    def test_allows_local_time_function(self):
+        pipeline = _make_pipeline()
+        model = pipeline.prefill
+        model.graph.node.add(op_type="Cast", domain="ai.time")
+        model.functions.add(name="Cast", domain="ai.time")
+        self.assertEqual(
+            pipeline_to_onnx_models(pipeline)["prefill"].graph.node[-1].domain, "ai.time"
+        )
+
     def test_saved_models_run_with_onnxruntime(self):
         InferenceSession = import_or_skip("onnxruntime", "InferenceSession")
         pipeline = _make_pipeline()

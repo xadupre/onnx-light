@@ -19,7 +19,7 @@ onnx-light extensions are handled as follows:
 * ``ModelProto.rewritings`` is removed: these replay plans do not change the
   canonical model;
 * extended initializers, struct types, TIMESTAMP and DURATION tensor types,
-  and ``ai.rt`` operators that are not model-local functions cannot be
+  and ``ai.rt`` or ``ai.time`` operators that are not model-local functions cannot be
   represented in standard ONNX. The export raises :class:`PipelineExportError`
   and lists every occurrence instead of silently dropping them;
 * external tensors must have materialized ``raw_data``. Their old external
@@ -63,6 +63,7 @@ GENERATION_METADATA_KEY = "onnx_light.pipeline.generation"
 PERSISTENT_BINDINGS_METADATA_KEY = "onnx_light.persistent_bindings"
 
 _ONNX_LIGHT_RUNTIME_DOMAIN = "ai.rt"
+_ONNX_LIGHT_OPERATOR_DOMAINS = {_ONNX_LIGHT_RUNTIME_DOMAIN, "ai.time"}
 _DEFAULT_INTERFACE_NAMES = {
     "input_ids_name": "input_ids",
     "logits_name": "logits",
@@ -119,7 +120,7 @@ def _check_sparse_tensor(tensor, where: str, issues: list[str]) -> None:
 
 
 def _check_attribute(attribute, local_functions: set, where: str, issues: list[str]) -> bool:
-    if attribute.type == AttributeProto.GRAPH:
+    if attribute.type == AttributeProto.GRAPH and attribute.HasField("g"):
         return _check_graph(attribute.g, local_functions, where, issues)
     if attribute.type == AttributeProto.GRAPHS:
         uses_runtime_domain = False
@@ -128,17 +129,17 @@ def _check_attribute(attribute, local_functions: set, where: str, issues: list[s
                 graph, local_functions, f"{where}[{position}]", issues
             )
         return uses_runtime_domain
-    if attribute.type == AttributeProto.TYPE_PROTO:
+    if attribute.type == AttributeProto.TYPE_PROTO and attribute.HasField("tp"):
         _check_type(attribute.tp, where, issues)
     elif attribute.type == AttributeProto.TYPE_PROTOS:
         for position, type_proto in enumerate(attribute.type_protos):
             _check_type(type_proto, f"{where}[{position}]", issues)
-    elif attribute.type == AttributeProto.TENSOR:
+    elif attribute.type == AttributeProto.TENSOR and attribute.HasField("t"):
         _check_tensor(attribute.t, where, issues)
     elif attribute.type == AttributeProto.TENSORS:
         for position, tensor in enumerate(attribute.tensors):
             _check_tensor(tensor, f"{where}[{position}]", issues)
-    elif attribute.type == AttributeProto.SPARSE_TENSOR:
+    elif attribute.type == AttributeProto.SPARSE_TENSOR and attribute.HasField("sparse_tensor"):
         _check_sparse_tensor(attribute.sparse_tensor, where, issues)
     elif attribute.type == AttributeProto.SPARSE_TENSORS:
         for position, tensor in enumerate(attribute.sparse_tensors):
@@ -150,9 +151,9 @@ def _check_nodes(nodes, local_functions: set, where: str, issues: list[str]) -> 
     uses_runtime_domain = False
     for index, node in enumerate(nodes):
         node_where = f"{where}/node[{index}] {node.name or node.op_type!r}"
-        if node.domain == _ONNX_LIGHT_RUNTIME_DOMAIN:
+        if node.domain in _ONNX_LIGHT_OPERATOR_DOMAINS:
             if (node.domain, node.op_type, node.overload) in local_functions:
-                uses_runtime_domain = True
+                uses_runtime_domain |= node.domain == _ONNX_LIGHT_RUNTIME_DOMAIN
             else:
                 issues.append(
                     f"{node_where} uses operator {node.domain}::{node.op_type}, "

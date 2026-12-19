@@ -5,6 +5,7 @@
 #include "onnx_core/runtime/kernels/kernel_context.h"
 
 #include "onnx_core/runtime/tuning/kernel_tuning.h"
+#include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_light_helpers.h"
 
 #include <atomic>

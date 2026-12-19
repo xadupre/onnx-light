@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "onnx_core/shapes/dispatch_table.h"
+#include "onnx_core/shapes/peak_memory.h"
 #include "onnx_core/shapes/shape_check.h"
 #include "onnx_core/symbolic/symbolic_helper.h"
 

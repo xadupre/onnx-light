@@ -4,11 +4,10 @@
 
 #pragma once
 
-#include "onnx_core/shapes/dispatch_table.h"
-
 #include "onnx_core/runtime/kernels/kernel_context.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include "onnx_core/shapes/peak_memory.h"
 #include "onnx_extensions/kernels/tuning/portable_gemm_tuning.h"
 #include "onnx_extensions/kernels/tuning/portable_parallel_tuning.h"
 

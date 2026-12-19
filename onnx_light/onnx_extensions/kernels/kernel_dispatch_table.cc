@@ -8,6 +8,7 @@
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
+#include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_extensions/kernels/kernels/ai_time/kernel_time.h"
 #include "onnx_extensions/kernels/kernels/generator/include_generator_kernels.h"
 #include "onnx_extensions/kernels/kernels/image/include_image_kernels.h"

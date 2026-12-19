@@ -266,8 +266,43 @@ ExecutionPlan::ExecutionPlan(const utils::RepeatedProtoField<NodeProto> &nodes,
   BuildActions();
 }
 
-ExecutionPlan::ExecutionPlan(const GraphProto &graph, const ExecutionPlanner &planner) {
+void ExecutionPlan::AddRangedValues(const utils::RepeatedProtoField<ValueInfoProto> &values) {
+  if (dim_ranges_.empty())
+    return;
+  for (const auto &value : values) {
+    if (value.has_type() && UsesDimRange(value.type(), dim_ranges_))
+      ranged_values_.emplace(value.name().value(), value.type());
+  }
+}
+
+void ExecutionPlan::SetRangedInputs(const std::vector<std::string> &external_inputs) {
+  if (ranged_values_.empty())
+    return;
+  const auto add = [&](const std::vector<std::string> &names) {
+    for (const auto &name : names)
+      if (ranged_values_.contains(name))
+        ranged_inputs_.insert(name);
+  };
+  add(inputs_);
+  add(initializers_);
+  add(external_inputs);
+  std::unordered_set<std::string> produced;
+  for (const auto *node : nodes_)
+    for (const auto &name : node->output())
+      produced.insert(name);
+  for (const auto &name : outputs_)
+    if (!produced.contains(name) && ranged_values_.contains(name))
+      ranged_inputs_.insert(name);
+}
+
+ExecutionPlan::ExecutionPlan(const GraphProto &graph, const ExecutionPlanner &planner,
+                             const DimRanges &outer_ranges)
+    : dim_ranges_(ReadDimRanges(graph, outer_ranges)) {
+  ValidateDimRanges(graph, outer_ranges);
   VerifyPersistentInputUses(graph);
+  AddRangedValues(graph.value_info());
+  AddRangedValues(graph.output());
+  AddRangedValues(graph.input());
   inputs_.reserve(graph.input().size());
   for (size_t i = 0; i < graph.input().size(); ++i) {
     const std::string name = graph.input()[i].name();
@@ -293,7 +328,9 @@ ExecutionPlan::ExecutionPlan(const GraphProto &graph, const ExecutionPlanner &pl
     }
   }
   SetNodes(graph.node(), planner);
-  for (const std::string &name : core::graph::CollectExternalInputs(graph.node())) {
+  const auto external_inputs = core::graph::CollectExternalInputs(graph.node());
+  SetRangedInputs(external_inputs);
+  for (const std::string &name : external_inputs) {
     keep_.insert(name);
   }
   std::unordered_set<std::string> seen;
@@ -308,6 +345,7 @@ ExecutionPlan::ExecutionPlan(const ModelProto &model, const ExecutionPlanner &pl
   std::unordered_set<std::string> seen(value_names_.begin(), value_names_.end());
   LocalFunctionIndex functions;
   for (const FunctionProto &func : model.functions()) {
+    ValidateDimRanges(func);
     functions[FunctionKey(func.domain(), func.name(), func.overload())] = &func;
     for (const auto &input : func.input()) {
       AddValueName(input, seen, value_names_);
@@ -334,7 +372,10 @@ ExecutionPlan::ExecutionPlan(const ModelProto &model, const ExecutionPlanner &pl
                         expanded_value_slot_count_);
 }
 
-ExecutionPlan::ExecutionPlan(const FunctionProto &func, const ExecutionPlanner &planner) {
+ExecutionPlan::ExecutionPlan(const FunctionProto &func, const ExecutionPlanner &planner)
+    : dim_ranges_(ReadDimRanges(func)) {
+  ValidateDimRanges(func);
+  AddRangedValues(func.value_info());
   inputs_.reserve(func.input_size());
   for (size_t i = 0; i < static_cast<std::size_t>(func.input_size()); ++i) {
     const std::string name = func.input(i);
@@ -352,7 +393,9 @@ ExecutionPlan::ExecutionPlan(const FunctionProto &func, const ExecutionPlanner &
     }
   }
   SetNodes(func.node(), planner);
-  for (const std::string &name : core::graph::CollectExternalInputs(func.node())) {
+  const auto external_inputs = core::graph::CollectExternalInputs(func.node());
+  SetRangedInputs(external_inputs);
+  for (const std::string &name : external_inputs) {
     keep_.insert(name);
   }
   for (const auto &input : func.input()) {

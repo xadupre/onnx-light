@@ -1,0 +1,195 @@
+import unittest
+
+import numpy as np
+
+import onnx_light.onnx.helper as oh
+import onnx_light.onnx.numpy_helper as onh
+from onnx_light.ext_test_case import ExtTestCase, import_or_skip
+from onnx_light.onnx import StringStringEntryProto, TensorProto
+from onnx_light.onnx.checker import ValidationError, check_graph, check_model
+
+
+def _float_info(name, shape):
+    return oh.make_tensor_value_info(name, TensorProto.FLOAT, shape)
+
+
+def _model(graph, **kwargs):
+    return oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)], **kwargs)
+
+
+def _metadata(scope, field, value):
+    entry = StringStringEntryProto()
+    entry.key = f"onnx_light.dim.{field}"
+    entry.value = value
+    scope.metadata_props.append(entry)
+
+
+class TestDimRanges(ExtTestCase):
+    def test_metadata(self):
+        graph = oh.make_graph(
+            [oh.make_node("Identity", ["X"], ["Y"])],
+            "identity",
+            [_float_info("X", ["n.with.dot"])],
+            [_float_info("Y", ["n.with.dot"])],
+        )
+        self.assertEqual(oh.get_dim_ranges(graph), {})
+        oh.set_dim_range(graph, "n.with.dot", min=1, max=64, hint_max=32)
+        self.assertEqual(oh.get_dim_ranges(graph), {"n.with.dot": (1, 64, 32)})
+        with self.assertRaises(ValueError):
+            oh.set_dim_range(graph, "n.with.dot", max=4, hint_max=5)
+        self.assertEqual(oh.get_dim_ranges(graph), {"n.with.dot": (1, 64, 32)})
+        oh.set_dim_range(graph, "n.with.dot", hint_max=16)
+        self.assertEqual(oh.get_dim_ranges(graph), {"n.with.dot": (0, None, 16)})
+        check_model(_model(graph))
+
+    def test_invalid_metadata(self):
+        for entries in (
+            [("min.N", "-1")],
+            [("max.N", "6.4")],
+            [("max.N", str(2**63))],
+            [("max.N", "3"), ("min.N", "4")],
+            [("max.N", "3"), ("hint_max.N", "4")],
+            [("max.N", "3"), ("max.N", "4")],
+            [("max.unknown", "4")],
+        ):
+            with self.subTest(entries=entries):
+                graph = oh.make_graph([], "identity", [_float_info("X", ["N"])], [])
+                for field, value in entries:
+                    _metadata(graph, field, value)
+                with self.assertRaises(ValueError):
+                    oh.get_dim_ranges(graph)
+                with self.assertRaises(ValidationError):
+                    check_graph(graph)
+                with self.assertRaises(ValidationError):
+                    check_model(_model(graph))
+
+    def test_subgraph_narrowing(self):
+        def branch(name):
+            return oh.make_graph(
+                [oh.make_node("Identity", ["X"], [name])],
+                name,
+                [],
+                [_float_info(name, ["N"])],
+                value_info=[_float_info("X", ["N"])],
+            )
+
+        def model_with_bound(bound):
+            then = branch("short")
+            oh.set_dim_range(then, "N", max=bound)
+            graph = oh.make_graph(
+                [
+                    oh.make_node(
+                        "If", ["cond"], ["Y"], then_branch=then, else_branch=branch("long")
+                    )
+                ],
+                "branching",
+                [
+                    oh.make_tensor_value_info("cond", TensorProto.BOOL, []),
+                    _float_info("X", ["N"]),
+                ],
+                [_float_info("Y", ["N"])],
+            )
+            oh.set_dim_range(graph, "N", min=1, max=8, hint_max=6)
+            return _model(graph)
+
+        model = model_with_bound(4)
+        check_model(model)
+        with self.assertRaisesRegex(ValidationError, "widens"):
+            check_model(model_with_bound(9))
+        runtime = import_or_skip("onnx_light.onnx_py._onnxpykernels", "runtime")
+        session, context = runtime.RuntimeSession(model), runtime.RuntimeContext()
+        context.put("X", runtime.tensor_from_proto(onh.from_array(np.ones(6, np.float32))))
+        context.put("cond", runtime.tensor_from_proto(onh.from_array(np.array(False))))
+        session.run(context)
+        context.put("cond", runtime.tensor_from_proto(onh.from_array(np.array(True))))
+        with self.assertRaisesRegex(ValueError, "declared range"):
+            session.run(context)
+
+    def test_function_scope(self):
+        function = oh.make_function(
+            "custom",
+            "Copy",
+            ["A"],
+            ["B"],
+            [oh.make_node("Identity", ["A"], ["B"])],
+            [oh.make_opsetid("", 18)],
+            value_info=[_float_info("A", ["N"]), _float_info("B", ["N"])],
+        )
+        oh.set_dim_range(function, "N", max=4)
+        graph = oh.make_graph(
+            [oh.make_node("Copy", ["X"], ["Y"], domain="custom")],
+            "call",
+            [_float_info("X", ["N"])],
+            [_float_info("Y", ["N"])],
+        )
+        oh.set_dim_range(graph, "N", max=2)
+        model = oh.make_model(
+            graph,
+            functions=[function],
+            opset_imports=[oh.make_opsetid("", 18), oh.make_opsetid("custom", 1)],
+        )
+        check_model(model)
+        from onnx_light.onnx_core.graph_builder import GraphBuilder
+
+        builder = GraphBuilder(model)
+        self.assertTrue(builder.shapes.has_less_equal_constraint("N", "2"))
+        exported = builder.to_onnx()
+        self.assertEqual(oh.get_dim_ranges(exported.graph), {"N": (0, 2, None)})
+        self.assertEqual(oh.get_dim_ranges(exported.functions[0]), {"N": (0, 4, None)})
+        oh.set_dim_range(model.functions[0], "N", max=1)
+        runtime = import_or_skip("onnx_light.onnx_py._onnxpykernels", "runtime")
+        session, context = runtime.RuntimeSession(model), runtime.RuntimeContext()
+        context.put("X", runtime.tensor_from_proto(onh.from_array(np.ones(2, np.float32))))
+        with self.assertRaisesRegex(ValueError, "declared range"):
+            session.run(context)
+
+    def test_lora_zero_rank_and_hint_overflow(self):
+        graph = oh.make_graph(
+            [
+                oh.make_node("MatMul", ["X", "A"], ["hidden"]),
+                oh.make_node("MatMul", ["hidden", "B"], ["correction"]),
+                oh.make_node("Add", ["base", "correction"], ["Y"]),
+            ],
+            "lora",
+            [
+                _float_info("X", ["S", 3]),
+                _float_info("A", [3, "R"]),
+                _float_info("B", ["R", 2]),
+                _float_info("base", ["S", 2]),
+            ],
+            [_float_info("Y", ["S", 2])],
+        )
+        oh.set_dim_range(graph, "R", max=4)
+        oh.set_dim_range(graph, "S", min=1, hint_max=1024)
+        runtime = import_or_skip("onnx_light.onnx_py._onnxpykernels", "runtime")
+        session, context = runtime.RuntimeSession(_model(graph)), runtime.RuntimeContext()
+
+        def run(length, rank):
+            values = {
+                "X": np.ones((length, 3), np.float32),
+                "A": np.ones((3, rank), np.float32),
+                "B": np.ones((rank, 2), np.float32),
+                "base": np.ones((length, 2), np.float32),
+            }
+            for name, value in values.items():
+                context.put(name, runtime.tensor_from_proto(onh.from_array(value)))
+            session.run(context)
+            expected = values["base"] + (values["X"] @ values["A"]) @ values["B"]
+            return expected
+
+        for length, rank in ((2, 2), (2, 0), (2, 2), (1024, 2), (1025, 2)):
+            with self.subTest(length=length, rank=rank):
+                before = context.dim_hint_overflows
+                expected = run(length, rank)
+                actual = np.frombuffer(context.get("Y").raw_data(), dtype=np.float32)
+                np.testing.assert_array_equal(actual.reshape(expected.shape), expected)
+                self.assertEqual(context.dim_preallocated_bytes, 1024 * 2 * 4)
+                self.assertEqual(context.dim_hint_overflows > before, length > 1024)
+        with self.assertRaisesRegex(ValueError, "dimension 'R'"):
+            run(2, 5)
+        with self.assertRaisesRegex(ValueError, "dimension 'S'"):
+            run(0, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

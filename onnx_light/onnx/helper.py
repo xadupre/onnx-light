@@ -3,6 +3,7 @@ import re
 from typing import Any, NoReturn
 
 from .. import onnx
+from ..onnx_py import _onnxpyprotoop
 from ..onnx_proto._helper import (  # noqa: F401
     get_attribute_value,
     make_attribute,
@@ -37,6 +38,25 @@ from ..onnx_proto._helper import (  # noqa: F401
 
 _LINEAGE_KEY = "onnx.lineage"
 _LINEAGE_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def set_dim_range(
+    scope: onnx.GraphProto | onnx.FunctionProto,
+    name: str,
+    *,
+    min: int | None = None,
+    max: int | None = None,
+    hint_max: int | None = None,
+) -> None:
+    """Replaces a symbolic dimension's range metadata, removing omitted properties."""
+    _onnxpyprotoop._set_dim_range(scope, name, min, max, hint_max)
+
+
+def get_dim_ranges(
+    scope: onnx.GraphProto | onnx.FunctionProto,
+) -> dict[str, tuple[int, int | None, int | None]]:
+    """Returns local declarations as ``name: (min, max, hint_max)``."""
+    return _onnxpyprotoop._get_dim_ranges(scope)
 
 
 def _lineage_prop(model: onnx.ModelProto) -> onnx.StringStringEntryProto | None:

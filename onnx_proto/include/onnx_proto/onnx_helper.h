@@ -6,12 +6,44 @@
 #include <bit>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE {
+
+/// Inclusive hard bounds and an optional advisory maximum for a symbolic dimension.
+struct DimRange {
+  int64_t min = 0;
+  std::optional<int64_t> max;
+  std::optional<int64_t> hint_max;
+};
+
+using DimRanges = std::unordered_map<std::string, DimRange>;
+
+/// Reports whether a value type references any dimension in the supplied declarations.
+ONNX_LIGHT_PROTO_API bool UsesDimRange(const TypeProto &type, const DimRanges &ranges);
+
+/// Reads and validates declarations in one graph scope, optionally inheriting outer bounds.
+ONNX_LIGHT_PROTO_API DimRanges ReadDimRanges(const GraphProto &graph, const DimRanges &outer = {});
+/// Reads and validates declarations in a function's independent scope.
+ONNX_LIGHT_PROTO_API DimRanges ReadDimRanges(const FunctionProto &function);
+/// Validates declarations throughout a graph or function, including nested graph attributes.
+ONNX_LIGHT_PROTO_API void ValidateDimRanges(const GraphProto &graph, const DimRanges &outer = {});
+ONNX_LIGHT_PROTO_API void ValidateDimRanges(const FunctionProto &function);
+
+/// Replaces a dimension's declaration; omitted properties are removed.
+ONNX_LIGHT_PROTO_API void SetDimRange(GraphProto &graph, const std::string &name,
+                                      std::optional<int64_t> min = {},
+                                      std::optional<int64_t> max = {},
+                                      std::optional<int64_t> hint_max = {});
+ONNX_LIGHT_PROTO_API void SetDimRange(FunctionProto &function, const std::string &name,
+                                      std::optional<int64_t> min = {},
+                                      std::optional<int64_t> max = {},
+                                      std::optional<int64_t> hint_max = {});
 
 namespace utils::detail {
 

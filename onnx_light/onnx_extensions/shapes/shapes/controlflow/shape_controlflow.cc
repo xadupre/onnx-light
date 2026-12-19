@@ -60,7 +60,7 @@ const ShapesContext &InferSubgraph(ShapesContext &parent_ctx, const char *branch
     }
   }
   const size_t events_before = local.Events().size();
-  local.ComputeShapeGraph(subgraph);
+  local.ComputeShapeGraph(subgraph, parent_ctx.DeclaredDimRanges());
   if (parent_ctx.events_enabled()) {
     const auto &local_events = local.Events();
     for (size_t i = events_before; i < local_events.size(); ++i) {

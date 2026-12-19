@@ -95,6 +95,10 @@ def check_graph(graph: _P.GraphProto) -> None:  # type: ignore
     """
     if not isinstance(graph, _P.GraphProto):  # type: ignore
         raise ValidationError(f"Expected a GraphProto, got {type(graph)}")
+    try:
+        _P._validate_graph_dim_ranges(graph)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
 
 
 def check_function_call_cycles(model: _P.ModelProto) -> None:  # type: ignore

@@ -1298,6 +1298,11 @@ static void check_graph_impl(const GraphProto &graph, const CheckerContext &ctx,
 
 void check_graph(const GraphProto &graph, const CheckerContext &ctx,
                  const LexicalScopeContext &parent_lex) {
+  try {
+    ValidateDimRanges(graph);
+  } catch (const std::invalid_argument &error) {
+    fail_check(error.what());
+  }
   check_graph_impl(graph, ctx, parent_lex, {});
 }
 
@@ -1553,6 +1558,11 @@ void check_model_local_functions(const ModelProto &model, const CheckerContext &
 
 void check_function(const FunctionProto &function, const CheckerContext &ctx,
                     const LexicalScopeContext &parent_lex) {
+  try {
+    ValidateDimRanges(function);
+  } catch (const std::invalid_argument &error) {
+    fail_check(error.what());
+  }
   enforce_non_empty_field(function, name);
 
   if (ctx.get_ir_version() >= 0x00000008) {

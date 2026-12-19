@@ -222,7 +222,7 @@ public:
   SubgraphSession(const GraphProto &graph, const OpsetImports *opset_imports = nullptr,
                   std::shared_ptr<ValueStore> value_store = nullptr,
                   std::unordered_set<std::string> immutable_inputs = {},
-                  const FunctionMap *model_functions = nullptr);
+                  const FunctionMap *model_functions = nullptr, const DimRanges &outer_ranges = {});
 
   /**
    * Evaluates the subgraph once in ``rt``, seeded with the cached initializers

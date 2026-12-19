@@ -5,12 +5,58 @@
 #include "onnx_core/compute/inplace_reuse_types.h"
 #include "onnx_core/runtime/runtime_session.h"
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <stdexcept>
 #include <string_view>
 
 using namespace ONNX_LIGHT_NAMESPACE;
 using namespace ONNX_LIGHT_NAMESPACE::core::runtime;
+
+TEST(ExecutionPlanner, WarmsArenaAndChecksHardBoundsIndependentlyOfHints) {
+  ModelProto model;
+  model.add_opset("test.planner", 1);
+  auto &graph = *model.add_graph();
+  graph.add_node("Copy", {"x"}, {"y"}, "test.planner");
+  auto declare = [](ValueInfoProto &value, const char *name) {
+    value.set_name(name);
+    auto &type = *value.mutable_type()->mutable_tensor_type();
+    type.set_elem_type(TensorProto::FLOAT);
+    type.mutable_shape()->add_dim()->set_dim_param("N");
+  };
+  declare(*graph.add_input(), "x");
+  declare(*graph.add_output(), "y");
+  EXPECT_THROW(SetDimRange(graph, "N", 1, 2000, 2048), std::invalid_argument);
+  SetDimRange(graph, "N", 1, 4096, 2048);
+  EXPECT_EQ(ReadDimRanges(graph).at("N").hint_max, 2048);
+
+  RuntimeSession session(model);
+  RuntimeContext rt;
+  rt.RegisterCustomKernel("test.planner", "Copy", [](const NodeProto &, RuntimeContext &ctx) {
+    const auto &input = ctx.Get("x");
+    auto output = ctx.MakeOutputTensor(0, input.data_type, input.shape, input.size_bytes());
+    std::copy_n(input.AsFloat(), input.element_count(), output.AsFloat());
+    ctx.Put("y", std::move(output));
+  });
+  for (const int64_t n : {8, 2048, 3000}) {
+    const std::vector<float> data(n, 2.0f);
+    rt.Put("x", Tensor::FromFloat("x", {n}, data));
+    const size_t overflows = rt.dim_hint_overflows();
+    session.Run(rt);
+    EXPECT_EQ(rt.dim_preallocated_bytes(), 2048u * sizeof(float));
+    EXPECT_EQ(rt.dim_hint_overflows() > overflows, n > 2048);
+    const auto &result = rt.Get("y");
+    EXPECT_EQ(result.shape, Shape({n}));
+    EXPECT_TRUE(std::equal(data.begin(), data.end(), result.AsFloat()));
+    ASSERT_TRUE(rt.Remove("y"));
+    EXPECT_GE(static_cast<IOArena *>(rt.io_allocator())->RetainedSize(), 2048u * sizeof(float));
+  }
+  for (const int64_t n : {0, 4097}) {
+    rt.Put("x", Tensor::FromFloat("x", {n}, std::vector<float>(n)));
+    EXPECT_THROW(session.Run(rt), std::invalid_argument);
+    EXPECT_FALSE(rt.Has("y"));
+  }
+}
 
 TEST(ExecutionPlanner, IsSessionLocalAndLeavesNestedBodiesInDefaultOrder) {
   const std::string domain = "test.planner";

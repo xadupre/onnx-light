@@ -201,6 +201,26 @@ void AddProtoGraphs(nb::module_ &m) {
            "Sets metadata property *key* to *value*, updating an existing entry in place.");
   DECLARE_REPEATED_FIELD_PROTO(FunctionProto, rep_function);
 
+  const auto bind_dim_ranges = [&]<typename Scope>() {
+    m.def(
+        "_set_dim_range",
+        [](Scope &scope, const std::string &name, std::optional<int64_t> min,
+           std::optional<int64_t> max,
+           std::optional<int64_t> hint_max) { SetDimRange(scope, name, min, max, hint_max); },
+        nb::arg("scope"), nb::arg("name"), nb::arg("min").none(), nb::arg("max").none(),
+        nb::arg("hint_max").none());
+    m.def("_get_dim_ranges", [](const Scope &scope) {
+      nb::dict result;
+      for (const auto &[name, range] : ReadDimRanges(scope))
+        result[nb::cast(name)] =
+            nb::make_tuple(range.min, nb::cast(range.max), nb::cast(range.hint_max));
+      return result;
+    });
+  };
+  bind_dim_ranges.operator()<GraphProto>();
+  bind_dim_ranges.operator()<FunctionProto>();
+  m.def("_validate_graph_dim_ranges", [](const GraphProto &graph) { ValidateDimRanges(graph); });
+
   PYDEFINE_PROTO(m, LocalRewritingProto)
       .PYFIELD_STR(LocalRewritingProto, pattern_name)
       .PYFIELD(LocalRewritingProto, graph_path)

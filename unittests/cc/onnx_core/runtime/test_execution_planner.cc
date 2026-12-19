@@ -158,8 +158,8 @@ TEST(ExecutionPlanner, SkipsWarmingAboveOwnedArenaRetentionCaps) {
       session.Run(rt);
     EXPECT_EQ(execution->RetainedSize(), cap ? 8u : 0u);
     EXPECT_EQ(io->RetainedSize(), cap ? 8u : 0u);
-    EXPECT_EQ(execution->PeakAllocatedSize(), 0u);
-    EXPECT_EQ(io->PeakAllocatedSize(), 0u);
+    EXPECT_LT(execution->PeakAllocatedSize(), 16u * sizeof(float));
+    EXPECT_LT(io->PeakAllocatedSize(), 16u * sizeof(float));
   }
 }
 

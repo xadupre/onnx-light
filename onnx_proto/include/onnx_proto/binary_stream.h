@@ -2,7 +2,6 @@
 
 #include "onnx_light_helpers.h"
 #include "simple_string.h"
-#include "thread_pool.h"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -63,6 +62,8 @@ inline constexpr SerializeSizeResult operator+(SerializeSizeResult left,
 }
 
 namespace utils {
+
+class ThreadPool;
 
 /** Signed byte-offset type used by stream seek and length operations. */
 typedef int64_t offset_t;
@@ -400,12 +401,12 @@ class ONNX_LIGHT_PROTO_API StringStream : public BinaryStream {
 
 public:
   /** Initializes an empty stream pointing to no data. */
-  explicit inline StringStream() : BinaryStream(), pos_(0), size_(0), data_(nullptr) {}
+  explicit StringStream();
   /** Initializes a stream that reads *size* bytes starting at *data*.
    *  Accepts protobuf-style const void* buffers so StringStream can serve as the
    *  google::protobuf::io::ArrayInputStream alias. */
-  explicit inline StringStream(const void *data, int64_t size)
-      : BinaryStream(), pos_(0), size_(size), data_(static_cast<const uint8_t *>(data)) {}
+  explicit StringStream(const void *data, int64_t size);
+  ~StringStream() override;
   /** Resets the stream to read *size* bytes starting at *data*. */
   void Setup(const uint8_t *data, int64_t size);
   virtual void CanRead(uint64_t len, const char *msg) override;
@@ -425,7 +426,7 @@ public:
 
   // parallelization of big blocks.
   /** Returns true once StartThreadPool() has been called and is still active. */
-  virtual bool HasParallelizationStarted() const override { return thread_pool_.IsStarted(); }
+  virtual bool HasParallelizationStarted() const override;
   virtual void StartThreadPool(size_t n_threads) override;
   virtual void ReadDelayedBlock(DelayedBlock &block) override;
   virtual void WaitForDelayedBlock() override;
@@ -446,7 +447,7 @@ protected:
   /** List of blocks scheduled for parallel asynchronous processing. */
   std::vector<DelayedBlock> blocks_;
   /** Thread pool used for parallel block reads. */
-  ThreadPool thread_pool_;
+  std::unique_ptr<ThreadPool> thread_pool_;
 };
 
 /** Binary writer backed by an owned memory buffer.
@@ -456,7 +457,8 @@ protected:
 class ONNX_LIGHT_PROTO_API StringWriteStream : public BinaryWriteStream {
 public:
   /** Initializes an empty write stream with no pre-allocated storage. */
-  explicit inline StringWriteStream() : BinaryWriteStream(), buffer_(), write_pos_(0) {}
+  explicit StringWriteStream();
+  ~StringWriteStream() override;
   virtual void write_raw_bytes(const uint8_t *data, offset_t n_bytes) override;
   /** Returns the number of bytes written so far. */
   virtual int64_t size() const override;
@@ -477,7 +479,7 @@ public:
 
   // parallelization of big blocks.
   /** Returns true once StartThreadPool() has been called and is still active. */
-  virtual bool HasParallelizationStarted() const override { return thread_pool_.IsStarted(); }
+  virtual bool HasParallelizationStarted() const override;
   virtual void StartThreadPool(size_t n_threads) override;
   virtual void WriteDelayedBlock(DelayedWriteBlock &block) override;
   virtual void WaitForDelayedBlock() override;
@@ -489,8 +491,8 @@ protected:
   offset_t write_pos_;
 
   // parallelization
-  /** Thread pool used for parallel block writes. */
-  ThreadPool thread_pool_;
+  /** Thread pool used for parallel block writes; destroyed before buffer_. */
+  std::unique_ptr<ThreadPool> thread_pool_;
 };
 
 /** Binary writer backed by a caller-provided fixed-capacity memory buffer.

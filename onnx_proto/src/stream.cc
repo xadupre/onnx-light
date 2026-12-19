@@ -1,6 +1,7 @@
 #include "stream.h"
 #include "external_data_internal.h"
 #include "onnx_helper.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -707,12 +708,24 @@ int64_t BinaryStream::ByteCount() const { return tell() - backed_up_; }
 // StringStream
 ///////////////
 
+StringStream::StringStream() : StringStream(nullptr, 0) {}
+
+StringStream::StringStream(const void *data, int64_t size)
+    : pos_(0), size_(size), data_(static_cast<const uint8_t *>(data)) {}
+
+StringStream::~StringStream() = default;
+
+bool StringStream::HasParallelizationStarted() const {
+  return thread_pool_ && thread_pool_->IsStarted();
+}
+
 void StringStream::Setup(const uint8_t *data, int64_t size) {
-  EXT_ENFORCE(!thread_pool_.IsStarted(), "ThreadPool is still running.");
+  EXT_ENFORCE(!StringStream::HasParallelizationStarted(), "ThreadPool is still running.");
   pos_ = 0;
   size_ = size;
   data_ = data;
-  thread_pool_.Clear();
+  if (thread_pool_)
+    thread_pool_->Clear();
   blocks_.clear();
 }
 
@@ -783,19 +796,25 @@ void StringStream::LimitTo(uint64_t len) {
 }
 
 void StringStream::ReadDelayedBlock(DelayedBlock &block) {
-  EXT_ENFORCE(thread_pool_.IsStarted(), "Thread pool is not started, cannot read delayed block.");
+  EXT_ENFORCE(StringStream::HasParallelizationStarted(),
+              "Thread pool is not started, cannot read delayed block.");
   EXT_ENFORCE(block.stream_id == 0,
               "Only one stream is allowed to read delayed blocks, but stream_id=", block.stream_id);
   blocks_.push_back(block);
-  thread_pool_.SubmitTask(
+  thread_pool_->SubmitTask(
       [this, block]() { memcpy(block.data, this->data_ + block.offset, block.size); });
   pos_ += block.size;
 }
 
-void StringStream::WaitForDelayedBlock() { thread_pool_.Wait(); }
+void StringStream::WaitForDelayedBlock() {
+  if (thread_pool_)
+    thread_pool_->Wait();
+}
 
 void StringStream::StartThreadPool(size_t n_threads) {
-  thread_pool_.Start(static_cast<int32_t>(n_threads));
+  if (!thread_pool_)
+    thread_pool_ = std::make_unique<ThreadPool>();
+  thread_pool_->Start(static_cast<int32_t>(n_threads));
 }
 
 ////////////////////
@@ -983,12 +1002,23 @@ void StringWriteStream::BackUp(int count) {
   write_pos_ -= count;
 }
 
+StringWriteStream::StringWriteStream() : write_pos_(0) {}
+
+StringWriteStream::~StringWriteStream() = default;
+
+bool StringWriteStream::HasParallelizationStarted() const {
+  return thread_pool_ && thread_pool_->IsStarted();
+}
+
 void StringWriteStream::StartThreadPool(size_t n_threads) {
-  thread_pool_.Start(static_cast<int32_t>(n_threads));
+  if (!thread_pool_)
+    thread_pool_ = std::make_unique<ThreadPool>();
+  thread_pool_->Start(static_cast<int32_t>(n_threads));
 }
 
 void StringWriteStream::WriteDelayedBlock(DelayedWriteBlock &block) {
-  EXT_ENFORCE(thread_pool_.IsStarted(), "Thread pool is not started, cannot write delayed block.");
+  EXT_ENFORCE(StringWriteStream::HasParallelizationStarted(),
+              "Thread pool is not started, cannot write delayed block.");
   if (block.offset == -1) {
     block.offset = static_cast<offset_t>(write_pos_);
   }
@@ -1005,10 +1035,13 @@ void StringWriteStream::WriteDelayedBlock(DelayedWriteBlock &block) {
   uint8_t *dest = reinterpret_cast<uint8_t *>(buffer_.data()) + block.offset;
   // block.data must remain valid (point to live proto data) until WaitForDelayedBlock() returns.
   // This is the caller's responsibility, identical to the FileWriteStream contract.
-  thread_pool_.SubmitTask([dest, block]() { std::memcpy(dest, block.data, block.size); });
+  thread_pool_->SubmitTask([dest, block]() { std::memcpy(dest, block.data, block.size); });
 }
 
-void StringWriteStream::WaitForDelayedBlock() { thread_pool_.Wait(); }
+void StringWriteStream::WaitForDelayedBlock() {
+  if (thread_pool_)
+    thread_pool_->Wait();
+}
 
 //////////////////////////
 // BorrowedStringWriteStream
@@ -1040,7 +1073,8 @@ bool BorrowedStringWriteStream::Next(void **data, int *size) {
 }
 
 void BorrowedStringWriteStream::WriteDelayedBlock(DelayedWriteBlock &block) {
-  EXT_ENFORCE(thread_pool_.IsStarted(), "Thread pool is not started, cannot write delayed block.");
+  EXT_ENFORCE(StringWriteStream::HasParallelizationStarted(),
+              "Thread pool is not started, cannot write delayed block.");
   if (block.offset == -1) {
     block.offset = static_cast<offset_t>(write_pos_);
   }
@@ -1052,7 +1086,7 @@ void BorrowedStringWriteStream::WriteDelayedBlock(DelayedWriteBlock &block) {
               " exceeds capacity=", capacity_);
   write_pos_ += static_cast<offset_t>(block.size);
   uint8_t *dest = data_ + block.offset;
-  thread_pool_.SubmitTask([dest, block]() { std::memcpy(dest, block.data, block.size); });
+  thread_pool_->SubmitTask([dest, block]() { std::memcpy(dest, block.data, block.size); });
 }
 
 ////////////////
@@ -1726,6 +1760,10 @@ MmapFileStream::MmapFileStream(const std::string &file_path)
   // size==0 means NotEnd() is immediately false and no read can be issued.
   Setup(mmap_.get(), fsize);
 }
+
+MmapFileStream::~MmapFileStream() { thread_pool_.reset(); }
+
+IstreamStream::~IstreamStream() { thread_pool_.reset(); }
 
 void FileStream::ReadDelayedBlock(DelayedBlock &block) {
   EXT_ENFORCE(thread_pool_.IsStarted(), "Thread pool is not started, cannot read delayed block.");

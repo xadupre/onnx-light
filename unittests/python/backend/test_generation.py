@@ -14,6 +14,7 @@ import onnx_light.onnx.numpy_helper as onh
 from onnx_light.onnx_lib import TensorProto, parser
 
 runtime = import_or_skip("onnx_light.onnx_py._onnxpykernels", "runtime")
+diff_models = import_or_skip("onnx_light.onnx_core.optimization", "diff_models")
 add_quantization_parameters = import_or_skip(
     "onnx_light.onnx_core.quantization", "add_quantization_parameters"
 )
@@ -735,6 +736,24 @@ class TestGeneration(ExtTestCase):
                 numpy.testing.assert_array_equal(result, expected)
         self.assertEqual(feeds["past"].shape, (1, 0, 3))
 
+        embedding_target = _parse_model(embedding_model.SerializeToString())
+        table = numpy.array([[1, 0, 4], [4, 1, 0], [0, 4, 1]], dtype=numpy.float32)
+        embedding_target.graph.initializer[0].CopyFrom(onh.from_array(table, name="table"))
+        embedding_model.add_rewriting("alternate", diff_models(embedding_model, embedding_target))
+        decoder_target = _parse_model(decoder_model.SerializeToString())
+        decoder_target.graph.node[-1].op_type = "Neg"
+        decoder_model.add_rewriting("alternate", diff_models(decoder_model, decoder_target))
+        selected_embedding = ReferenceEvaluator(embedding_model, rewriting="alternate")
+        selected_decoder = ReferenceEvaluator(decoder_model, rewriting="alternate")
+        numpy.testing.assert_array_equal(
+            decoder.generate(feeds, max_new_tokens=4, embedding=selected_embedding),
+            [[0, 2, 1, 0, 2]],
+        )
+        numpy.testing.assert_array_equal(
+            selected_decoder.generate(feeds, max_new_tokens=4, embedding=selected_embedding),
+            expected,
+        )
+
     def test_split_embedding_prefill_only_image_features(self):
         embedding_model = parser.parse_model(
             '<ir_version: 10, opset_import: ["" : 23]>'
@@ -950,6 +969,29 @@ class TestGeneration(ExtTestCase):
             evaluator.generate({"input_ids": feeds["input_ids"]})
         with self.assertRaisesRegex(ValueError, "dtype mismatch"):
             evaluator.generate({**feeds, "past_ids": numpy.empty((1, 0), dtype=numpy.float32)})
+
+        target = _parse_model(model.SerializeToString())
+        table = numpy.array([[0, 0, 4], [4, 0, 0], [0, 4, 0]], dtype=numpy.float32)
+        target.graph.initializer[0].CopyFrom(onh.from_array(table, name="table"))
+        reverse_plan = diff_models(model, target)
+        model.add_rewriting("original", diff_models(model, model))
+        model.add_rewriting("reverse", reverse_plan)
+        with self.assertRaisesRegex(ValueError, r"missing.*'original'.*'reverse'"):
+            ReferenceEvaluator(model, rewriting="missing")
+        with self.assertRaisesRegex(TypeError, "requires a ModelProto"):
+            ReferenceEvaluator(model.graph, rewriting="reverse")
+        with self.assertRaisesRegex(TypeError, "rewriting must be a string or None"):
+            ReferenceEvaluator(model, rewriting=1)
+        selected = ReferenceEvaluator(model.SerializeToString(), rewriting="reverse")
+        self.assertEqual(selected.rewriting_names, ("original", "reverse"))
+        numpy.testing.assert_array_equal(selected.run(["logits"], feeds)[0], [[[0, 0, 4]]])
+        for _ in range(2):
+            numpy.testing.assert_array_equal(
+                selected.generate(feeds, max_new_tokens=4), [[0, 2, 1, 0, 2]]
+            )
+        numpy.testing.assert_array_equal(
+            ReferenceEvaluator(model).generate(feeds, max_new_tokens=4), [[0, 1, 2, 0, 1]]
+        )
 
     def test_persistent_state_with_multiple_consumers(self):
         model = parser.parse_model(

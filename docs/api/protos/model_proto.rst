@@ -171,8 +171,10 @@ For ``SequenceMap``, named-plan compatibility also requires a registered
 output-packing callback, not just the control-flow handler and body kernels.
 
 ``ReferenceEvaluator(model, rewriting=name)`` selects a variant for inference
-and generation without changing the original model. The native evaluator
-prepares the model by applying the rewriting before optional optimization.
+and generation without changing the original model. The C++ method
+``RuntimeSession::PrepareModel`` applies the rewriting before optional optimization.
+For direct inference, ``RuntimeSession(model, rewriting=name)`` builds a session
+that owns the selected variant.
 Omitting ``rewriting`` runs the base graph.
 ``evaluator.rewriting_names`` lists the available names.
 For generation with an embedding or encoder evaluator, select the rewriting

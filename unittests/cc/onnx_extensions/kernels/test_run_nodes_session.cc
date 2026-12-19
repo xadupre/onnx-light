@@ -5,8 +5,10 @@
 #include "test_run_nodes_helpers.h"
 
 #include "onnx_core/backend_test/test_case.h"
+#include "onnx_core/builder/graph_builder.h"
 #include "onnx_core/runtime/tuning/kernel_tuning.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
+#include "onnx_op/operator_sets.h"
 #include "onnx_proto/onnx_helper.h"
 
 #include <gtest/gtest.h>
@@ -67,6 +69,37 @@ private:
 };
 
 } // namespace
+
+TEST(RuntimeSession, OwnsAndExecutesNamedRewriting) {
+  const auto lookup = [](const std::string &op_type) {
+    return onnx_op::GetAllOnnxOpSchemasWithHistory(op_type, false);
+  };
+  const auto make = [&](const char *op_type) {
+    core::builder::GraphBuilder builder("g", lookup, {{"", 18}});
+    builder.MakeInput("x", core::symbolic::TensorType::kFloat, core::symbolic::SymShape());
+    builder.MakeNode(op_type, {"x"}, {"y"});
+    builder.MakeOutput("y");
+    return builder;
+  };
+  const auto run = [](RuntimeSession &session) {
+    RuntimeContext rt(KernelContext(DefaultOpset(18)));
+    rt.Set("x", Tensor::FromFloat("x", {}, {2.0f}));
+    session.Run(rt);
+    return rt.Get("y").AsFloat()[0];
+  };
+
+  const auto selected = [&]() {
+    auto source = make("Abs");
+    auto model = source.ToModel();
+    model.add_rewritings("alternate", source.DiffRewritings(make("Neg").ToModel()));
+    RuntimeSession base(model);
+    EXPECT_FLOAT_EQ(run(base), 2.0f);
+    EXPECT_THROW((RuntimeSession(model, "missing", RuntimeSessionOptions{}, lookup)),
+                 std::invalid_argument);
+    return std::make_unique<RuntimeSession>(model, "alternate", RuntimeSessionOptions{}, lookup);
+  }();
+  EXPECT_FLOAT_EQ(run(*selected), -2.0f);
+}
 
 TEST(RuntimeSession, InitializesKernelsThenRunsAndReleases) {
   // A RuntimeSession is constructed with a precomputed ExecutionPlan; its

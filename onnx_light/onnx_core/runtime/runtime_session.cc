@@ -16,6 +16,7 @@
 #include <string>
 #include <utility>
 
+#include "onnx_core/builder/graph_graph.h"
 #include "onnx_core/compute/constant_info.h"
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
@@ -282,6 +283,23 @@ void VerifyConcreteShape(const std::string &name, const core::symbolic::SymShape
 
 RuntimeSession::~RuntimeSession() = default;
 
+RuntimeSession::PreparedModel
+RuntimeSession::PrepareModel(const ModelProto &model, const std::optional<std::string> &rewriting,
+                             const builder::ModelOptimizationOptions *optimize,
+                             const SchemaLookup &schema_lookup) {
+  PreparedModel result;
+  result.rewriting_names.reserve(model.rewritings().size());
+  for (const auto &entry : model.rewritings())
+    result.rewriting_names.push_back(entry.first);
+  if (rewriting)
+    result.model = std::make_unique<ModelProto>(
+        builder::ApplyNamedModelRewriting(model, *rewriting, schema_lookup));
+  if (optimize)
+    result.model = std::make_unique<ModelProto>(
+        builder::OptimizeModel(result.model ? *result.model : model, *optimize, schema_lookup));
+  return result;
+}
+
 RuntimeSession::RuntimeSession(const ModelProto &model, int verbose)
     : RuntimeSession(model, RuntimeSessionOptions{
                                 .parameters = RuntimeParameters(),
@@ -295,6 +313,17 @@ RuntimeSession::RuntimeSession(const ModelProto &model, RuntimeSessionOptions op
 RuntimeSession::RuntimeSession(ModelProto &model, RuntimeSessionOptions options)
     : RuntimeSession(model, std::move(options),
                      model.has_graph() ? model.mutable_graph() : nullptr) {}
+
+RuntimeSession::RuntimeSession(const ModelProto &model, const std::string &rewriting,
+                               RuntimeSessionOptions options, const SchemaLookup &schema_lookup)
+    : RuntimeSession(std::make_unique<ModelProto>(
+                         builder::ApplyNamedModelRewriting(model, rewriting, schema_lookup)),
+                     std::move(options)) {}
+
+RuntimeSession::RuntimeSession(std::unique_ptr<ModelProto> model, RuntimeSessionOptions options)
+    : RuntimeSession(*model, std::move(options)) {
+  owned_model_ = std::move(model);
+}
 
 RuntimeSession::RuntimeSession(const ModelProto &model, RuntimeSessionOptions options,
                                GraphProto *consumable)

@@ -425,10 +425,9 @@ class ReferenceEvaluator:
             raise TypeError(f"verbose must be an integer, not {type(verbose).__name__}.")
         if verbose < 0:
             raise ValueError(f"verbose must be non-negative, got {verbose}.")
-        proto, rewriting_names = _runtime.ReferenceEvaluatorRunner.prepare_model(
+        proto, self._rewriting_names = _runtime.RuntimeSession.prepare_model(
             proto, rewriting, optimize
         )
-        self._rewriting_names = tuple(rewriting_names)
         self._model: ModelProto | None = None
         self._graph: GraphProto | None = None
         self._function: FunctionProto | None = None

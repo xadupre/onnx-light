@@ -140,6 +140,36 @@ class TestModelDiff(ExtTestCase):
         self.assertEqual(list(plan.rewrites[0].matched_nodes), [0])
         self.assertEquivalent(target, apply_rewritings_to_model(base, plan))
 
+    def test_diff_ignores_stale_value_info_and_preserves_live_annotations(self):
+        for stale_base, stale_target in [(True, False), (False, True), (True, True)]:
+            with self.subTest(stale_base=stale_base, stale_target=stale_target):
+                base, target = _model(), _model("Mul")
+                for model, stale, removed in [
+                    (base, stale_base, "removed_from_base"),
+                    (target, stale_target, "removed_from_target"),
+                ]:
+                    nodes = [
+                        oh.make_node("Neg", ["x"], ["live"]),
+                        oh.make_node(model.graph.node[0].op_type, ["live", "w"], ["y"]),
+                    ]
+                    model.graph.node.clear()
+                    model.graph.node.extend(nodes)
+                    live = oh.make_tensor_value_info("live", TensorProto.FLOAT, [2])
+                    live.metadata_props.add(key="user.annotation", value="retained")
+                    model.graph.value_info.append(live)
+                    if stale:
+                        info = oh.make_tensor_value_info(removed, TensorProto.FLOAT, [2])
+                        info.metadata_props.add(key="onnx_light.value_tag", value="weight")
+                        model.graph.value_info.append(info)
+                plan = diff_models(base, target)
+                replayed = apply_rewritings_to_model(base, plan)
+                self.assertEquivalent(target, replayed)
+                self.assertEqual([v.name for v in replayed.graph.value_info], ["live"])
+                self.assertIn(
+                    ("user.annotation", "retained"),
+                    [(p.key, p.value) for p in replayed.graph.value_info[0].metadata_props],
+                )
+
     def test_moves_use_dependency_repaired_node_positions(self):
         base, target = _model(), _model()
         base.graph.node.clear()

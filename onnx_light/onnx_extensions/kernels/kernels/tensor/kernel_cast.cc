@@ -34,7 +34,7 @@ namespace {
 
 constexpr uint32_t kTuningAbi = 1;
 constexpr int64_t kPortableParallelMinimum = core::runtime::kParallelForGrainSize;
-constexpr std::array<int32_t, 28> kSupportedElementTypes = {
+constexpr std::array<int32_t, 27> kSupportedElementTypes = {
     static_cast<int32_t>(DataType::FLOAT),        static_cast<int32_t>(DataType::DOUBLE),
     static_cast<int32_t>(DataType::INT32),        static_cast<int32_t>(DataType::INT64),
     static_cast<int32_t>(DataType::INT8),         static_cast<int32_t>(DataType::UINT8),
@@ -48,7 +48,7 @@ constexpr std::array<int32_t, 28> kSupportedElementTypes = {
     static_cast<int32_t>(DataType::UINT2),        static_cast<int32_t>(DataType::FLOAT4E2M1),
     static_cast<int32_t>(DataType::FLOAT6E2M3),   static_cast<int32_t>(DataType::FLOAT6E3M2),
     static_cast<int32_t>(DataType::COMPLEX64),    static_cast<int32_t>(DataType::COMPLEX128),
-    static_cast<int32_t>(DataType::UINT32),       static_cast<int32_t>(DataType::UINT64),
+    static_cast<int32_t>(DataType::UINT32),
 };
 // Returns true when ``dtype`` is one of the numeric (non-STRING) element
 // types supported by ``Cast``. Element bytes for these types live in

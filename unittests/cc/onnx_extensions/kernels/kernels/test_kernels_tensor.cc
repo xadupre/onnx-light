@@ -1261,6 +1261,8 @@ TEST(KernelClass, CastClassWideIntegersRoundDirectlyToFloat) {
   EXPECT_EQ(unsigned_output.AsFloat()[1], 0x1p63f);
   EXPECT_EQ(unsigned_output.AsFloat()[2], 0x1.000002p63f);
   EXPECT_THROW((void)cast(unsigned_input, DataType::INT64), std::invalid_argument);
+  EXPECT_THROW((void)cast(unsigned_input, DataType::DOUBLE), std::invalid_argument);
+  EXPECT_THROW((void)cast(unsigned_input, DataType::UINT64), std::invalid_argument);
 }
 
 TEST(KernelClass, CastClassWideIntegersRoundToBfloat16) {

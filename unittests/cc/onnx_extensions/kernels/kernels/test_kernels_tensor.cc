@@ -2754,6 +2754,24 @@ TEST(KernelClass, SplitClassNegativeAxis) {
   EXPECT_FLOAT_EQ(outs[1].AsFloat()[3], 8.f);
 }
 
+TEST(KernelClass, SplitClassRejectsNegativeFinalChunk) {
+  const KernelContext ctx{DefaultOpset(18)};
+  onnx_kernels::kernel::Split split{ctx};
+  // Use zero rows to check split-size validation independently of data copying.
+  const Tensor x = Tensor::FromFloat("", {0, 5}, {});
+  EXPECT_THROW((void)split(x, /*axis=*/1, /*split=*/{}, /*num_outputs=*/4), std::invalid_argument);
+}
+
+TEST(KernelClass, SplitClassAllowsZeroFinalChunk) {
+  const KernelContext ctx{DefaultOpset(18)};
+  onnx_kernels::kernel::Split split{ctx};
+  const Tensor x = Tensor::FromFloat("", {0, 6}, {});
+  const auto outs = split(x, /*axis=*/1, /*split=*/{}, /*num_outputs=*/4);
+  ASSERT_EQ(outs.size(), 4u);
+  EXPECT_EQ(outs[2].shape, (std::vector<int64_t>{0, 2}));
+  EXPECT_EQ(outs[3].shape, (std::vector<int64_t>{0, 0}));
+}
+
 TEST(KernelClass, SplitClassRejectsBadAxis) {
   const KernelContext ctx{DefaultOpset(18)};
   onnx_kernels::kernel::Split split{ctx};

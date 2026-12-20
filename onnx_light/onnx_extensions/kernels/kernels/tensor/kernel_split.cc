@@ -43,14 +43,11 @@ std::vector<int64_t> ResolveSplitSizes(int64_t axis_dim, std::span<const int64_t
                       "kernel::Split: either 'split' or 'num_outputs' must be specified.");
   // Per ONNX Split-18 spec: divide evenly; the last chunk takes the remainder
   // and may be smaller. ``chunk = ceil(axis_dim / num_outputs)``.
-  const int64_t chunk = (axis_dim + num_outputs - 1) / num_outputs;
+  const int64_t chunk = axis_dim / num_outputs + (axis_dim % num_outputs != 0);
+  EXT_ENFORCE_INVALID(chunk == 0 || num_outputs - 1 <= axis_dim / chunk,
+                      "kernel::Split: num_outputs would produce a negative final split.");
   std::vector<int64_t> sizes(static_cast<size_t>(num_outputs), chunk);
-  int64_t remaining = axis_dim;
-  for (size_t i = 0; i + 1 < sizes.size(); ++i) {
-    remaining -= chunk;
-  }
-  // The last chunk takes whatever is left (may be 0 or smaller than chunk).
-  sizes.back() = remaining < 0 ? 0 : remaining;
+  sizes.back() = axis_dim - chunk * (num_outputs - 1);
   return sizes;
 }
 

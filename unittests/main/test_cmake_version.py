@@ -7,12 +7,6 @@ from pathlib import Path
 class TestCMakeVersion(unittest.TestCase):
     root = Path(__file__).resolve().parents[2]
 
-    def assert_cmake_4_in_lock(self, lock):
-        requirements = (self.root / ".github/requirements" / lock).read_text(encoding="utf-8")
-        version = re.search(r"^cmake==(\d+)\.", requirements, flags=re.MULTILINE)
-        self.assertIsNotNone(version)
-        self.assertGreaterEqual(int(version[1]), 4)
-
     def test_build_entry_points_require_cmake_4(self):
         paths = [
             self.root / "CMakeLists.txt",
@@ -38,27 +32,26 @@ class TestCMakeVersion(unittest.TestCase):
 
     def test_ci_only_builds_with_cmake_4_or_newer(self):
         workflows = self.root / ".github/workflows"
-        core = (workflows / "ci_core.yml").read_text(encoding="utf-8")
-        matrix = re.search(r"cmake: \[([^\]]+)\]", core)
-        self.assertIsNotNone(matrix)
-        versions = re.findall(r'"(\d+)\.\d+\.\d+"', matrix[1])
-        self.assertTrue(versions)
-        self.assertTrue(all(int(major) >= 4 for major in versions))
+        pixi = tomllib.loads((self.root / "pixi.toml").read_text(encoding="utf-8"))
         for name, environment in (("ci_core.yml", "ci-cmake"), ("clang_tidy.yml", "ci-build")):
             with self.subTest(workflow=name):
                 self.assertIn(
                     f"environment: {environment}", (workflows / name).read_text(encoding="utf-8")
                 )
-        for name, lock in (
-            ("build_release_cpp.yml", "cmake.txt"),
-            ("kernel_reports.yml", "kernel-reports.txt"),
+        for name, environment, source in (
+            ("ci_core.yml", "ci-free-threaded", "dependencies"),
+            ("build_release_cpp.yml", "ci-release", "dependencies"),
+            ("kernel_reports.yml", "ci-kernel-reports", "pypi-dependencies"),
         ):
             with self.subTest(workflow=name):
                 self.assertIn(
-                    f"-r .github/requirements/{lock}",
-                    (workflows / name).read_text(encoding="utf-8"),
+                    f"environment: {environment}", (workflows / name).read_text(encoding="utf-8")
                 )
-                self.assert_cmake_4_in_lock(lock)
+                version = re.fullmatch(
+                    r"==(\d+)\.\d+\.\d+", pixi["feature"][environment][source]["cmake"]
+                )
+                self.assertIsNotNone(version)
+                self.assertGreaterEqual(int(version[1]), 4)
         self.assertIn('"cmake>=4.0"', (workflows / "cq_fuzz.yml").read_text(encoding="utf-8"))
 
     def test_ci_installs_persistent_cmake_before_package_builds(self):

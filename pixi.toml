@@ -2,7 +2,7 @@
 name = "onnx-light"
 description = "onnx without protobuf"
 channels = ["conda-forge"]
-platforms = ["linux-64", "osx-arm64", "win-64"]
+platforms = ["linux-64", "linux-aarch64", "osx-arm64", "win-64", "win-arm64"]
 
 # Environment providing the build/runtime/dev/docs dependencies declared in
 # pyproject.toml. nanobind comes from PyPI until version 3 is available on
@@ -23,6 +23,9 @@ pip = "*"
 nanobind = ">=3.0.1"
 
 # CI keeps the runner's compiler rather than activating a Conda toolchain.
+[feature.local-toolchain]
+platforms = ["linux-64", "osx-arm64", "win-64"]
+
 [feature.local-toolchain.dependencies]
 cxx-compiler = "*"
 
@@ -67,12 +70,55 @@ platforms = ["linux-64"]
 [feature.ci-py312.dependencies]
 python = "3.12.*"
 
+[feature.ci-py313]
+platforms = ["linux-64", "osx-arm64", "win-64"]
+
 [feature.ci-py313.dependencies]
 python = "3.13.*"
+
+[feature.ci-cmake]
+platforms = ["linux-64", "osx-arm64", "win-64"]
 
 [feature.ci-cmake.dependencies]
 cmake = ">=4.0"
 ninja = "*"
+
+[feature.ci-release]
+platforms = ["linux-64", "linux-aarch64", "osx-arm64", "win-64", "win-arm64"]
+
+[feature.ci-release.dependencies]
+cmake = "==4.5.1"
+
+[feature.ci-free-threaded]
+platforms = ["linux-64"]
+
+[feature.ci-free-threaded.dependencies]
+python = { version = "3.13.*", build = "*_cp313t" }
+cmake = "==4.3.3"
+
+[feature.ci-free-threaded.pypi-options]
+no-build = true
+
+[feature.ci-free-threaded.pypi-dependencies]
+nanobind = "==3.1.0"
+numpy = "==2.4.6"
+setuptools = "==84.2.1"
+
+[feature.ci-kernel-reports]
+platforms = ["linux-64", "linux-aarch64"]
+
+[feature.ci-kernel-reports.dependencies]
+python = { version = "3.13.*", build = "*_cp313" }
+
+[feature.ci-kernel-reports.pypi-options]
+no-build = true
+
+[feature.ci-kernel-reports.pypi-dependencies]
+cmake = "==4.5.1"
+ml-dtypes = "==0.6.0"
+nanobind = "==3.1.0"
+numpy = "==2.5.3"
+pytest = "==9.1.1"
 
 [feature.ci-coverage]
 platforms = ["linux-64"]
@@ -98,6 +144,9 @@ default = { features = ["local-toolchain"], solve-group = "default" }
 dev = { features = ["dev", "dev-tools", "local-toolchain"], solve-group = "default" }
 docs = { features = ["docs", "local-toolchain"], solve-group = "default" }
 ci-cmake = { features = ["ci-cmake"], no-default-feature = true }
+ci-release = { features = ["ci-release"], no-default-feature = true }
+ci-free-threaded = { features = ["ci-free-threaded"], no-default-feature = true }
+ci-kernel-reports = { features = ["ci-kernel-reports"], no-default-feature = true }
 ci-build = { features = ["ci-py312"], solve-group = "ci-py312" }
 ci-docs = { features = ["ci-py312", "docs"], solve-group = "ci-py312" }
 ci-dev = { features = ["ci-py313", "dev"], solve-group = "ci-py313" }

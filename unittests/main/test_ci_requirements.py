@@ -24,6 +24,7 @@ class TestCiRequirements(unittest.TestCase):
             ("ci-dev", "3.13.*", build | runtime | {"pytest", "ninja"}),
             ("ci-coverage", "3.13.*", build | runtime | {"pytest-cov", "gcovr"}),
             ("ci-docs", "3.12.*", build | runtime | {"sphinx", "onnxscript"}),
+            ("ci-style", "3.12.*", {"black", "ruff"}),
         ):
             with self.subTest(profile=profile):
                 configuration = pixi["environments"][profile]

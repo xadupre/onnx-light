@@ -19,9 +19,18 @@ class TestReleaseCppWorkflow(unittest.TestCase):
         self.assertNotIn("contents: write", self.build_job)
 
     def test_cmake_is_installed_before_checking_out_a_release_ref(self):
-        lock = self.build_job.index("-r .github/requirements/cmake.txt")
+        lock = self.build_job.index("environment: ci-release")
         requested_ref = self.build_job.index("ref: ${{ inputs.tag }}")
         self.assertLess(lock, requested_ref, "Older tags may not contain the CMake lock.")
+
+    def test_release_ref_does_not_replace_the_toolchain_checkout(self):
+        checkout_marker = "      - name: Check out the requested source ref"
+        checkout = self.build_job.split(checkout_marker, 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("'release-source' || '.'", self.build_job)
+        self.assertIn("if: env.SOURCE_DIR != '.'", checkout)
+        self.assertIn("path: ${{ env.SOURCE_DIR }}", checkout)
+        self.assertIn('cmake -S "$SOURCE_DIR" -B build/cpp', self.build_job)
+        self.assertIn('cmake -S "$env:SOURCE_DIR" -B build/cpp', self.build_job)
 
     def test_release_publication_uses_a_separate_write_scoped_job(self):
         self.assertIn("needs: build_cpp_artifacts", self.publish_job)

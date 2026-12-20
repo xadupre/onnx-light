@@ -140,35 +140,23 @@ jobs:
           done
 
   free_threaded:
-    name: free-threaded build (CMake ${{ matrix.cmake }}, Python 3.13t)
+    name: free-threaded build (Python 3.13t)
     needs: [reduced_tests_ubuntu, no_onnx_tests_ubuntu, changes]
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        cmake: ["4.3.3"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up locked CMake
+      - name: Set up locked free-threaded Python and build tools
         uses: ./.github/actions/setup-ci-pixi
         with:
-          environment: dev
+          environment: ci-free-threaded
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.13t"
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get install -y libssl-dev
-          cmake --version | grep -Fx "cmake version ${{ matrix.cmake }}"
-          python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/free-threaded.txt
+      - name: Install OpenSSL (Linux)
+        run: sudo apt-get install -y libssl-dev
 
       - name: Set up sccache
         id: sccache

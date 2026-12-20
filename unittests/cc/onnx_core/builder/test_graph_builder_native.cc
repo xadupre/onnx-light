@@ -535,6 +535,37 @@ TEST(GraphBuilder, NativeFunctionSeedsLateIntermediateTags) {
   EXPECT_EQ(release->value(), "intermediate");
 }
 
+TEST(GraphBuilder, NativeImportRetainsRangedStaleAnnotationWithoutSeedingTags) {
+  core::builder::GraphBuilder seed("g", SchemaLookup(), {{"", 18}});
+  seed.MakeInput("X", core::symbolic::TensorType::kFloat, MakeShape({2}));
+  seed.MakeNode("Identity", {"X"}, {"Y"});
+  seed.MakeOutput("Y");
+  ModelProto model = seed.ToModel();
+  auto *stale = model.mutable_graph()->add_value_info();
+  stale->set_name("T");
+  auto *type = stale->mutable_type()->mutable_tensor_type();
+  type->set_elem_type(TensorProto::FLOAT);
+  type->mutable_shape()->add_dim()->set_dim_param("N_0");
+  auto *tag = stale->add_metadata_props();
+  tag->set_key(core::compute::kValueTagMetadataKey);
+  tag->set_value("shape");
+  auto *range = model.mutable_graph()->add_metadata_props();
+  range->set_key("onnx_light.dim.max.N_0");
+  range->set_value("64");
+
+  core::builder::GraphBuilder builder(model, SchemaLookup());
+  EXPECT_FALSE(builder.HasName("T"));
+  EXPECT_FALSE(builder.HasShape("T"));
+  EXPECT_NE(builder.UniqueDimensionName("N"), "N_0");
+  EXPECT_EQ(builder.Compute().ValueTags().count("T"), 0u);
+  EXPECT_EQ(builder.RemoveUnusedNodes(), 0u);
+  EXPECT_EQ(builder.Compute().ValueTags().count("T"), 0u);
+  const GraphProto graph = builder.ToGraph();
+  ASSERT_EQ(graph.value_info().size(), 1u);
+  EXPECT_EQ(graph.value_info(0).name(), "T");
+  EXPECT_EQ(graph.value_info(0).type().tensor_type().shape().dim(0).dim_param(), "N_0");
+}
+
 TEST(GraphBuilder, NativeFunctionRejectsRecursionAndWrongArity) {
   core::builder::GraphBuilder seed("g", SchemaLookup());
   seed.SetOpsetVersion("", 18);

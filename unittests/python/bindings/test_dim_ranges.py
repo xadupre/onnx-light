@@ -246,8 +246,17 @@ class TestDimRanges(ExtTestCase):
         builder = GraphBuilder(_model(graph))
         self.assertEqual(builder.remove_unused_nodes(), 1)
         model = builder.to_onnx()
-        check_model(model)
-        self.assertEqual(oh.get_dim_ranges(model.graph)["N"], (0, 64, None))
+        for _ in range(3):
+            check_model(model)
+            self.assertEqual(oh.get_dim_ranges(model.graph)["N"], (0, 64, None))
+            value = next(value for value in model.graph.value_info if value.name == "T")
+            self.assertEqual(value.type.tensor_type.shape.dim[0].dim_param, "N")
+            model.graph.value_info.append(_float_info("stale", ["unbounded"]))
+            builder = GraphBuilder(model)
+            self.assertFalse(builder.has_name("T"))
+            self.assertFalse(builder.has_shape("T"))
+            model = builder.to_onnx()
+            self.assertNotIn("stale", [value.name for value in model.graph.value_info])
 
     def test_shape_writeback_preserves_ranged_dimensions(self):
         from onnx_light.onnx_core.shape_inference import infer_shapes_model

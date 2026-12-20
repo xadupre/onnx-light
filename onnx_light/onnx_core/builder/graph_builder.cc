@@ -1689,8 +1689,15 @@ void GraphBuilder::RefreshAfterMutation(RefreshKind kind) {
 void GraphBuilder::RebuildMetadata() {
   InvalidateRewritings();
   compute_.ResetMetadata();
+  GraphProto graph = BuildGraphImpl(/*validate_persistent_bindings=*/false,
+                                    /*share_initializers=*/true);
+  const auto defined = GraphDefinedNames(graph);
+  const auto is_live = [&](const std::string &name) {
+    return defined.contains(name) || inherited_names_.contains(name);
+  };
   for (const auto &value : value_infos_) {
-    compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value));
+    if (is_live(value.name().value()))
+      compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value));
   }
   std::unordered_set<std::string> input_names;
   input_names.reserve(inputs_.size());
@@ -1735,8 +1742,12 @@ void GraphBuilder::RebuildMetadata() {
     compute_.SeedReuseOutput(name, nodes_, compute_.Shapes());
   }
 
-  GraphProto graph = BuildGraphImpl(/*validate_persistent_bindings=*/false,
-                                    /*share_initializers=*/true);
+  for (auto it = graph.ref_value_info().begin(); it != graph.ref_value_info().end();) {
+    if (!is_live(it->name().value()))
+      it = graph.ref_value_info().erase(it);
+    else
+      ++it;
+  }
   compute_.ComputeValueAndNodeTags(graph);
   compute_.ComputeConstants(graph);
 }
@@ -2517,8 +2528,10 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
     value_infos_.reserve(graph.value_info().size());
     for (const auto &info : graph.value_info()) {
       const auto &name = info.name().value();
-      // Stale annotations must not seed shapes or tags for values that no longer exist.
-      if (name.empty() || (!defined.contains(name) && !inherited_names_.contains(name)))
+      if (name.empty())
+        continue;
+      const bool live = defined.contains(name) || inherited_names_.contains(name);
+      if (!live && !(info.has_type() && UsesDimRange(info.type(), Shapes().DeclaredDimRanges())))
         continue;
       auto &value = value_infos_.add();
       value = info;
@@ -2526,6 +2539,9 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
         compute_.Shapes().RecordDimensionNames(value.type());
       else
         value.clear_type();
+      // Stale annotations must not seed shapes or tags for values that no longer exist.
+      if (!live)
+        continue;
       compute_.SeedValueTag(name, DeclaredValueTag(value), nodes_);
     }
   }

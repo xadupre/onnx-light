@@ -5,7 +5,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.2.17] – Unreleased
 
-## [0.2.16] – Unreleased
+### New Features
+
+- Models can declare hard bounds and advisory maxima for symbolic dimensions. The runtime enforces hard bounds and uses advisory maxima to size CPU arena buffers; valid inputs above a hint still run ([#6247](https://github.com/xadupre/onnx-light/pull/6247)).
+
+### Bug Fixes
+
+- Shape inference preserves declared symbolic ranges on sequence outputs while updating other inferred dimensions, including shared dimensions when `SequenceConstruct` combines tensors of different shapes ([#6264](https://github.com/xadupre/onnx-light/pull/6264), [#6267](https://github.com/xadupre/onnx-light/pull/6267)).
+- `Cast` avoids double rounding from 64-bit integers to `FLOAT` and `BFLOAT16` and accepts `UINT64` inputs for `FLOAT`, `FLOAT16`, and `BFLOAT16` ([#6263](https://github.com/xadupre/onnx-light/pull/6263)).
+- `Split-18` rejects output counts that would produce a negative final chunk, while still allowing a zero-length final chunk ([#6260](https://github.com/xadupre/onnx-light/pull/6260)).
+
+### Documentation & CI
+
+- Consolidated CI dependency locks in `pixi.lock`. Weekly upstream compatibility checks still use the latest `onnx-weekly` and `onnxruntime` ([#6262](https://github.com/xadupre/onnx-light/pull/6262)).
+
+## [0.2.16] – 2026-12-20
 
 ### New Features
 

@@ -12,7 +12,7 @@
 //   make_seed_corpus <version_converter_out_dir>
 //                    <parser_out_dir>
 //                    <shape_inference_out_dir>
-//                    [external_data_out_dir [reduction_out_dir]]
+//                    [external_data_out_dir [reduction_out_dir [native_kernels_out_dir]]]
 //
 // Model seeds are authored in ONNX text format and serialized to bytes
 // via ``OnnxParser``, so the seed bodies stay close to what a human
@@ -145,13 +145,31 @@ void write_reduction_seeds(const std::filesystem::path &dir) {
   seed("l1_explicit_full_axes.bin", {0x06, 3, 0x13, 1, 2, 0, 0, 10, 147, 30});
 }
 
+void write_native_kernel_seeds(const std::filesystem::path &dir) {
+  const auto seed = [&](const char *name, std::initializer_list<uint8_t> bytes) {
+    write_file(dir, name, std::string(bytes.begin(), bytes.end()));
+  };
+  // See fuzz_native_kernels.cc for the operator-specific fields after the selector.
+  seed("gemm_transposed_bias.bin",
+       {0, 1, 2, 1, 31, 32, 224, 16, 8, 24, 40, 56, 72, 88, 104, 248, 64, 128});
+  seed("dft_onesided_padding.bin", {1, 1, 2, 4, 25, 32, 64, 224, 16, 240, 96});
+  seed("dft_complex_inverse.bin", {1, 0, 2, 1, 10, 32, 16, 64, 240, 224, 96});
+  seed("layer_normalization_suffix.bin",
+       {2, 1, 1, 1, 15, 16, 32, 240, 80, 48, 96, 160, 64, 32, 224, 64, 96, 20, 40, 60, 80});
+  seed("scatter_replacement.bin",
+       {3, 2, 1, 4, 1, 2, 16, 32, 48, 64, 80, 96, 240, 224, 0, 128, 128, 0, 128, 0});
+  seed("scatter_add_repeated_indices.bin", {3,  1,   2,  3,   2,  0,   16,  32,  48,  64, 80, 96,
+                                            32, 224, 64, 192, 96, 160, 128, 128, 128, 0,  0,  0});
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
-  if (argc < 4 || argc > 6) {
+  if (argc < 4 || argc > 7) {
     std::cerr << "Usage: " << (argc > 0 ? argv[0] : "make_seed_corpus")
               << " <version_converter_out_dir> <parser_out_dir>"
-                 " <shape_inference_out_dir> [external_data_out_dir [reduction_out_dir]]\n";
+                 " <shape_inference_out_dir>"
+                 " [external_data_out_dir [reduction_out_dir [native_kernels_out_dir]]]\n";
     return 2;
   }
   const std::filesystem::path vc_dir = argv[1];
@@ -400,8 +418,11 @@ agraph (string[3] X) => (Y) {
       write_file(external_dir, "save_model_regular.bin", external_data_seed(6, 0));
       write_file(external_dir, "model_roundtrip.bin", external_data_seed(7, 0));
     }
-    if (argc == 6) {
+    if (argc >= 6) {
       write_reduction_seeds(argv[5]);
+    }
+    if (argc == 7) {
+      write_native_kernel_seeds(argv[6]);
     }
   } catch (const std::exception &ex) {
     std::cerr << "make_seed_corpus: " << ex.what() << "\n";

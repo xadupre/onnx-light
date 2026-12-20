@@ -20,6 +20,7 @@ and rewritten directly against the onnx-light C++ API.
 | `fuzz_ort_flatbuffers.cc`         | `ModelProto::ParseFromString` with `SerializeFormat::kOrtFlatbuffers`    | Raw bytes → ORT flatbuffer parser   |
 | `fuzz_inliner.cc`                 | Local and selected function inlining, including schema functions         | Raw model bytes or a bounded function fixture, selected by the final byte |
 | `fuzz_reduction.cc`               | Native float32 `ReduceSum`, `ReduceMean`, `ReduceL1`, and `ReduceMax` kernels | Bounded shape, axes, attributes, and tensor values |
+| `fuzz_native_kernels.cc`          | Native float32 `Gemm`, `DFT`, `LayerNormalization`, and `ScatterElements` kernels | Bounded, compatible tensors and attributes |
 | `make_seed_corpus.cc`             | *(seed generator, not a fuzzer)*                                         | Writes seed files for OSS-Fuzz      |
 
 ## Building
@@ -73,6 +74,7 @@ Each harness is a standard libFuzzer executable:
 ./build-fuzz/fuzz_ort_flatbuffers -runs=1000
 ./build-fuzz/fuzz_inliner -runs=1000
 ./build-fuzz/fuzz_reduction -runs=1000 -max_len=263
+./build-fuzz/fuzz_native_kernels -runs=1000 -max_len=101
 ```
 
 To generate seed corpora that OSS-Fuzz uses as starting inputs:
@@ -83,14 +85,16 @@ To generate seed corpora that OSS-Fuzz uses as starting inputs:
     /tmp/fuzz_seeds/parser \
     /tmp/fuzz_seeds/shape_inference \
     /tmp/fuzz_seeds/external_data \
-    /tmp/fuzz_seeds/reduction
+    /tmp/fuzz_seeds/reduction \
+    /tmp/fuzz_seeds/native_kernels
 ```
 
 The fourth output directory is optional, preserving existing three-output
 invocations. It contains 21 external-data seeds adapted from
 [onnx/onnx#8659](https://github.com/onnx/onnx/pull/8659).
 The optional fifth directory contains six compact float32 reduction seeds.
-`fuzz_reduction` is built only when `ONNX_LIGHT_BUILD_KERNELS=ON` (the default).
+The optional sixth directory contains six successful native-kernel cases.
+Both native harnesses are built only when `ONNX_LIGHT_BUILD_KERNELS=ON` (the default).
 
 The harnesses accept a seed-corpus directory as a positional
 argument:
@@ -98,6 +102,7 @@ argument:
 ```bash
 ./build-fuzz/fuzz_shape_inference /tmp/fuzz_seeds/shape_inference -runs=1000
 ./build-fuzz/fuzz_reduction /tmp/fuzz_seeds/reduction -runs=1000 -max_len=263
+./build-fuzz/fuzz_native_kernels /tmp/fuzz_seeds/native_kernels -runs=1000 -max_len=101
 ```
 
 ## How OSS-Fuzz uses these files
@@ -150,6 +155,7 @@ real bugs.
 | `fuzz_version_converter.cc` | A successful conversion of a fully checked model also passes a full check and imports the requested default-domain opset. Refusing a conversion is allowed. |
 | `fuzz_inliner.cc` | Inlining all functions from the acyclic, matching-opset fixture leaves no local function definitions or calls, including calls inside subgraphs. |
 | `fuzz_reduction.cc` | The returned tensor has float32 type, the reference shape and byte count, and values matching an independent coordinate-based reduction. |
+| `fuzz_native_kernels.cc` | All outputs have float32 type and the expected shape, byte count, and values, including LayerNormalization's mean and inverse standard deviation. |
 
 ### Why `LLVMFuzzerTestOneInput`?
 
@@ -170,6 +176,37 @@ any bytes beyond the tensor are ignored. Sum, L1, and max are exact on this
 domain; mean allows float32 rounding. With empty axes and the no-op flag,
 L1 still computes elementwise absolute values. Since every generated case is
 valid, the harness does not suppress exceptions.
+
+### `fuzz_native_kernels.cc` structured inputs
+
+Of the operators in [onnx/onnx#8944](https://github.com/onnx/onnx/pull/8944),
+this target covers four gaps not exercised by `fuzz_reduction`. It calls the
+native CPU kernels directly:
+
+| Operator | Generated cases and reference check |
+|---|---|
+| `Gemm` | Both transpose flags, coefficients, and optional row-broadcast bias; compares against scalar dot products. |
+| `DFT` | Real or complex forward transforms, one-sided real forward transforms, and full complex inverse transforms; compares against a complex Fourier sum, including padding and truncation. |
+| `LayerNormalization` | One- or two-dimensional suffixes, optional bias, and varying epsilon; compares against a two-pass mean and variance calculation. |
+| `ScatterElements` | Both axes and signed index forms, replacement at distinct offsets, and addition at possibly repeated offsets; compares against coordinate-based updates. |
+
+The low two bits of the first byte select the operator. Subsequent bytes
+select dimensions, attributes, and finite values. Missing bytes are zero and
+unused trailing bytes are ignored. Each tensor has at most 64 elements, and
+the largest case reads at most 101 bytes. All generated cases are valid for
+the selected kernel: exceptions are not suppressed. Malformed-model
+validation remains in the parser and checker harnesses.
+
+The other registered kernels from the upstream list are deferred to keep this
+harness focused: `LinearAttention`, `RotaryEmbedding`, `AffineGrid`,
+`BatchNormalization`, `MaxUnpool`, `ReduceLogSumExp`, `MelWeightMatrix`,
+`StringNormalizer`, `Unique`, `BitShift`, `Squeeze`, `Unsqueeze`, and the
+ML and training operators (`ArrayFeatureExtractor`, `LinearClassifier`,
+`Adam`, `Momentum`, `Adagrad`). The reduction target does not cover
+`ReduceLogSumExp`. `If`, `Loop`, local functions, and `Constant` attribute
+encodings are not part of this direct-call target; nested graphs and local
+functions already have separate shape-inference and inliner coverage, not
+equivalent runtime coverage.
 
 ### `fuzz_external_data.cc` filesystem boundary
 
@@ -200,10 +237,12 @@ suppressed. Scheduler-dependent replacement races remain outside the harness.
 
 1. Create `fuzz/fuzz_<name>.cc` following the pattern of an existing
    harness (single `extern "C" int LLVMFuzzerTestOneInput(const
-   uint8_t *data, size_t size)` entry point that catches every
-   exception).
+   uint8_t *data, size_t size)` entry point). Handle expected input
+   rejection where applicable without suppressing unexpected failures.
 2. CMake picks the new file up automatically because the fuzzer
-   target list is globbed from `fuzz/fuzz_*.cc`.
+   target list is globbed from `fuzz/fuzz_*.cc`. Kernel-only targets
+   also go in `onnx_light_kernel_fuzzers`. List the target and its
+   smoke run in `.github/workflows/cq_fuzz.yml`.
 3. If the fuzzer benefits from seed inputs, add them to
    `fuzz/make_seed_corpus.cc` and wire up the matching output
    directory in the OSS-Fuzz `build.sh`.

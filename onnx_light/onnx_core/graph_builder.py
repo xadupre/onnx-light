@@ -348,7 +348,8 @@ class GraphBuilder(_C.GraphBuilder):
 
         from .optimization import GraphGraph, ModelOptimizationOptions
 
-        if not isinstance(optimize, (OptimizationMode, ModelOptimizationOptions)):
+        options_type: type[ModelOptimizationOptions] = ModelOptimizationOptions
+        if not isinstance(optimize, (OptimizationMode, options_type)):
             raise TypeError("optimize must be an OptimizationMode or ModelOptimizationOptions.")
         if not isinstance(kind, _C.ProtoKind):
             raise TypeError("kind must be a ProtoKind.")
@@ -365,7 +366,7 @@ class GraphBuilder(_C.GraphBuilder):
         working.copy_device_targets_from(self)
         for pattern in self.registered_patterns():
             working.register_pattern(pattern)
-        if isinstance(optimize, ModelOptimizationOptions):
+        if isinstance(optimize, options_type):
             graph = (
                 GraphGraph(working)
                 if optimize.patterns is None

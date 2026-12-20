@@ -20,6 +20,7 @@
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/shapes/dispatch_table.h"
+#include "onnx_core/shapes/shape_inference.h"
 #include "onnx_proto/onnx_alias.h"
 #include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/onnx_tree_ensemble.h"
@@ -1481,16 +1482,21 @@ void GraphBuilder::RefreshInferredOutputTypes(
     const std::unordered_set<std::string> &changed_values) {
   for (auto &output : outputs_) {
     const std::string name = output.name().value();
+    const auto update_type = [&](const TypeProto &inferred) {
+      TypeProto updated = inferred;
+      core::shapes::PreserveRangeDimensions(updated, output.type(), Shapes().DeclaredDimRanges());
+      *output.mutable_type() = std::move(updated);
+    };
     if (changed_values.contains(name) && output.has_type() && output.type().has_tensor_type() &&
         Shapes().Has(name)) {
       ValueInfoProto inferred;
       if (SymTensorToValueInfo(Shapes().Get(name), inferred)) {
-        *output.mutable_type() = inferred.type();
+        update_type(inferred.type());
       }
     } else if (changed_values.contains(name) && output.has_type() &&
                output.type().has_tensor_type() && Shapes().HasType(name) &&
                Shapes().GetType(name).has_tensor_type()) {
-      *output.mutable_type() = Shapes().GetType(name);
+      update_type(Shapes().GetType(name));
     }
   }
 }
@@ -1683,8 +1689,15 @@ void GraphBuilder::RefreshAfterMutation(RefreshKind kind) {
 void GraphBuilder::RebuildMetadata() {
   InvalidateRewritings();
   compute_.ResetMetadata();
+  GraphProto graph = BuildGraphImpl(/*validate_persistent_bindings=*/false,
+                                    /*share_initializers=*/true);
+  const auto defined = GraphDefinedNames(graph);
+  const auto is_live = [&](const std::string &name) {
+    return defined.contains(name) || inherited_names_.contains(name);
+  };
   for (const auto &value : value_infos_) {
-    compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value));
+    if (is_live(value.name().value()))
+      compute_.SeedValueTag(value.name().value(), DeclaredValueTag(value));
   }
   std::unordered_set<std::string> input_names;
   input_names.reserve(inputs_.size());
@@ -1729,8 +1742,12 @@ void GraphBuilder::RebuildMetadata() {
     compute_.SeedReuseOutput(name, nodes_, compute_.Shapes());
   }
 
-  GraphProto graph = BuildGraphImpl(/*validate_persistent_bindings=*/false,
-                                    /*share_initializers=*/true);
+  for (auto it = graph.ref_value_info().begin(); it != graph.ref_value_info().end();) {
+    if (!is_live(it->name().value()))
+      it = graph.ref_value_info().erase(it);
+    else
+      ++it;
+  }
   compute_.ComputeValueAndNodeTags(graph);
   compute_.ComputeConstants(graph);
 }
@@ -2197,10 +2214,11 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
       refined = RefineTensorDtype(inferred, refined_dtype);
       tensor_refined = true;
     }
-    auto *tensor = output.mutable_type()->mutable_tensor_type();
-    tensor->set_elem_type(dtype);
-    tensor->clear_shape();
-    auto *shape = tensor->mutable_shape();
+    TypeProto updated = output.type();
+    auto *updated_tensor = updated.mutable_tensor_type();
+    updated_tensor->set_elem_type(dtype);
+    updated_tensor->clear_shape();
+    auto *shape = updated_tensor->mutable_shape();
     for (const auto &dimension : inferred.Shape().Dims()) {
       auto *dim = shape->add_dim();
       if (dimension.IsInt()) {
@@ -2209,6 +2227,8 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
         dim->set_dim_param(dimension.AsExpr());
       }
     }
+    core::shapes::PreserveRangeDimensions(updated, value_info.type(), Shapes().DeclaredDimRanges());
+    *output.mutable_type() = std::move(updated);
   } else if (has_type && value_info.type().has_tensor_type() && Shapes().HasType(name) &&
              Shapes().GetType(name).has_tensor_type()) {
     const auto inferred_dtype = Shapes().GetType(name).tensor_type().elem_type();
@@ -2499,6 +2519,8 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
   graph_template_.doc_string_ = graph.doc_string_;
   graph_template_.quantization_annotation_ = graph.quantization_annotation_;
   graph_template_.metadata_props_ = graph.metadata_props_;
+  compute_.Shapes().SetDeclaredDimRanges(ReadDimRanges(
+      graph, parent_ == nullptr ? DimRanges{} : parent_->Shapes().DeclaredDimRanges()));
   graph_template_.persistent_bindings_ = graph.persistent_bindings_;
   value_infos_.clear();
   if (!graph.value_info().empty()) {
@@ -2506,8 +2528,10 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
     value_infos_.reserve(graph.value_info().size());
     for (const auto &info : graph.value_info()) {
       const auto &name = info.name().value();
-      // Stale annotations must not seed shapes or tags for values that no longer exist.
-      if (name.empty() || (!defined.contains(name) && !inherited_names_.contains(name)))
+      if (name.empty())
+        continue;
+      const bool live = defined.contains(name) || inherited_names_.contains(name);
+      if (!live && !(info.has_type() && UsesDimRange(info.type(), Shapes().DeclaredDimRanges())))
         continue;
       auto &value = value_infos_.add();
       value = info;
@@ -2515,6 +2539,9 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
         compute_.Shapes().RecordDimensionNames(value.type());
       else
         value.clear_type();
+      // Stale annotations must not seed shapes or tags for values that no longer exist.
+      if (!live)
+        continue;
       compute_.SeedValueTag(name, DeclaredValueTag(value), nodes_);
     }
   }
@@ -2607,6 +2634,8 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
 }
 
 void GraphBuilder::ImportFunction(const FunctionProto &function) {
+  ValidateDimRanges(function);
+  compute_.Shapes().SetDeclaredDimRanges(ReadDimRanges(function));
   // Copy scalar metadata directly. Copying the whole function serializes nested
   // graph attributes before immediately discarding its repeated fields.
   function_template_ = FunctionProto{};
@@ -3316,7 +3345,8 @@ void GraphBuilder::PruneValueInfos() {
     }
   }
   for (auto it = value_infos_.begin(); it != value_infos_.end();) {
-    if (existing.find(it->name().value()) == existing.end()) {
+    if (existing.find(it->name().value()) == existing.end() &&
+        !(it->has_type() && UsesDimRange(it->type(), Shapes().DeclaredDimRanges()))) {
       it = value_infos_.erase(it);
     } else {
       ++it;
@@ -4166,7 +4196,8 @@ std::size_t GraphBuilder::InlineLocalFunctions(
   std::vector<GraphBuilder *> functions;
   functions.reserve(local_functions_.size());
   for (const auto &function : local_functions_) {
-    if (selected(function->function_domain_, function->name())) {
+    if (selected(function->function_domain_, function->name()) &&
+        function->Shapes().DeclaredDimRanges().empty()) {
       functions.push_back(function.get());
     }
   }
@@ -5316,15 +5347,20 @@ template <typename Proto> void GraphBuilder::Finalize(Proto &graph) {
       "GraphBuilder::Finalize: peak-memory metadata is not aligned with the graph.");
   // Writes inferred shapes (value_info), in-place / release-after / shape-tag
   // metadata and per-node peak memory.
+  const auto &ranges = Shapes().DeclaredDimRanges();
+  const auto preserve_type = [&](const auto &value) {
+    return value.has_type() &&
+           (HasStructuredType(value.type()) || UsesDimRange(value.type(), ranges));
+  };
   if constexpr (std::is_same_v<Proto, GraphProto>) {
     compute_.WriteToGraph(graph);
     for (std::size_t i = 0; i < inputs_.size(); ++i) {
-      if (inputs_[i].has_type() && HasStructuredType(inputs_[i].type())) {
+      if (preserve_type(inputs_[i])) {
         graph.ref_input()[i].ref_type() = inputs_[i].type();
       }
     }
     for (std::size_t i = 0; i < outputs_.size(); ++i) {
-      if (outputs_[i].has_type() && HasStructuredType(outputs_[i].type())) {
+      if (preserve_type(outputs_[i])) {
         graph.ref_output()[i].ref_type() = outputs_[i].type();
       }
     }
@@ -5338,13 +5374,28 @@ template <typename Proto> void GraphBuilder::Finalize(Proto &graph) {
       }
     }
     for (const auto &output : outputs_) {
-      if (!output.has_type() || !HasStructuredType(output.type())) {
+      if (!preserve_type(output)) {
         continue;
       }
       for (auto &value : graph.ref_value_info()) {
         if (value.name() == output.name()) {
           value.ref_type() = output.type();
         }
+      }
+    }
+  }
+  if (!ranges.empty()) {
+    std::unordered_map<std::string, const TypeProto *> declared;
+    for (const auto &value : value_infos_)
+      if (value.has_type() && UsesDimRange(value.type(), ranges))
+        declared.emplace(value.name().value(), &value.type());
+    for (auto &value : graph.ref_value_info()) {
+      const auto found = declared.find(value.name().value());
+      if (found != declared.end()) {
+        if (value.has_type())
+          core::shapes::PreserveRangeDimensions(value.ref_type(), *found->second, ranges);
+        else
+          value.ref_type() = *found->second;
       }
     }
   }
@@ -5368,7 +5419,8 @@ template <typename Proto> void GraphBuilder::Finalize(Proto &graph) {
     }
   }
   for (auto it = graph.ref_value_info().begin(); it != graph.ref_value_info().end();) {
-    if (live_values.count(it->name().value()) == 0) {
+    if (live_values.count(it->name().value()) == 0 &&
+        !(it->has_type() && UsesDimRange(it->type(), ranges))) {
       it = graph.ref_value_info().erase(it);
     } else {
       ++it;
@@ -5387,6 +5439,8 @@ GraphProto GraphBuilder::ToGraph() {
   }
   GraphProto graph = BuildGraph();
   Finalize(graph);
+  ValidateDimRanges(graph,
+                    parent_ == nullptr ? DimRanges{} : parent_->Shapes().DeclaredDimRanges());
   if (!graph.persistent_bindings().empty()) {
     StructTypeCatalogue catalogue;
     catalogue.Build(Shapes().StructTypes());
@@ -5525,6 +5579,7 @@ FunctionProto GraphBuilder::ExportFunction(const std::string &domain, bool model
     }
   }
   Finalize(function);
+  ValidateDimRanges(function);
   return function;
 }
 

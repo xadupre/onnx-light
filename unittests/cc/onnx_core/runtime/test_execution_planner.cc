@@ -4,13 +4,164 @@
 
 #include "onnx_core/compute/inplace_reuse_types.h"
 #include "onnx_core/runtime/runtime_session.h"
+#include "onnx_proto/onnx_verify.h"
 
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <stdexcept>
 #include <string_view>
 
 using namespace ONNX_LIGHT_NAMESPACE;
 using namespace ONNX_LIGHT_NAMESPACE::core::runtime;
+
+TEST(ExecutionPlanner, WarmsArenaAndChecksHardBoundsIndependentlyOfHints) {
+  ModelProto model;
+  model.add_opset("test.planner", 1);
+  auto &graph = *model.add_graph();
+  graph.add_node("Copy", {"x"}, {"y"}, "test.planner");
+  auto declare = [](ValueInfoProto &value, const char *name) {
+    value.set_name(name);
+    auto &type = *value.mutable_type()->mutable_tensor_type();
+    type.set_elem_type(TensorProto::FLOAT);
+    type.mutable_shape()->add_dim()->set_dim_param("N");
+  };
+  declare(*graph.add_input(), "x");
+  declare(*graph.add_output(), "y");
+  EXPECT_THROW(SetDimRange(graph, "N", 1, 2000, 2048), std::invalid_argument);
+  SetDimRange(graph, "N", 1, 4096, 2048);
+  EXPECT_EQ(ReadDimRanges(graph).at("N").hint_max, 2048);
+
+  RuntimeSession session(model);
+  RuntimeContext rt;
+  rt.RegisterCustomKernel("test.planner", "Copy", [](const NodeProto &, RuntimeContext &ctx) {
+    const auto &input = ctx.Get("x");
+    auto output = ctx.MakeOutputTensor(0, input.data_type, input.shape, input.size_bytes());
+    std::copy_n(input.AsFloat(), input.element_count(), output.AsFloat());
+    ctx.Put("y", std::move(output));
+  });
+  for (const int64_t n : {8, 2048, 3000}) {
+    const std::vector<float> data(n, 2.0f);
+    rt.Put("x", Tensor::FromFloat("x", {n}, data));
+    const size_t overflows = rt.dim_hint_overflows();
+    session.Run(rt);
+    EXPECT_EQ(rt.dim_preallocated_bytes(), 2048u * sizeof(float));
+    EXPECT_EQ(rt.dim_hint_overflows() > overflows, n > 2048);
+    const auto &result = rt.Get("y");
+    EXPECT_EQ(result.shape, Shape({n}));
+    EXPECT_TRUE(std::equal(data.begin(), data.end(), result.AsFloat()));
+    ASSERT_TRUE(rt.Remove("y"));
+    EXPECT_GE(static_cast<IOArena *>(rt.io_allocator())->RetainedSize(), 2048u * sizeof(float));
+  }
+  for (const int64_t n : {0, 4097}) {
+    rt.Put("x", Tensor::FromFloat("x", {n}, std::vector<float>(n)));
+    EXPECT_THROW(session.Run(rt), std::invalid_argument);
+    EXPECT_FALSE(rt.Has("y"));
+  }
+}
+
+TEST(ExecutionPlanner, ChecksEncodedTensorAndSequenceRanges) {
+  for (const bool sequence : {false, true}) {
+    SCOPED_TRACE(sequence);
+    ModelProto model;
+    model.add_opset("", 18);
+    auto &graph = *model.add_graph();
+    auto *input = graph.add_input();
+    input->set_name("x");
+    auto *type = input->mutable_type();
+    if (sequence)
+      type = type->mutable_sequence_type()->mutable_elem_type();
+    auto *tensor = type->mutable_tensor_type();
+    tensor->set_elem_type(TensorProto::FLOAT);
+    tensor->mutable_shape()->add_dim()->set_dim_param("N");
+    *graph.add_output() = *input;
+    SetDimRange(graph, "N", 1, 4, 2);
+
+    RuntimeSession session(model);
+    RuntimeContext rt;
+    const auto put = [&](int64_t size, bool concrete = true) {
+      EncodedValueProto encoded;
+      auto *logical = encoded.mutable_logical_type()->mutable_tensor_type();
+      logical->set_elem_type(TensorProto::FLOAT);
+      auto *dim = logical->mutable_shape()->add_dim();
+      if (concrete)
+        dim->set_dim_value(size);
+      else
+        dim->set_dim_param("unknown");
+      auto *affine = encoded.mutable_affine();
+      affine->set_storage_type(TensorProto::INT8);
+      affine->mutable_scale()->set_data_type(TensorProto::FLOAT);
+      affine->mutable_scale()->add_float_data(0.5f);
+      *encoded.mutable_raw_data() = std::vector<uint8_t>(static_cast<size_t>(size), 2);
+      if (concrete && size > 0) {
+        EXPECT_NO_THROW(StructTypeCatalogue{}.ValidateEncodedValue(encoded));
+      }
+      RuntimeValue value(std::move(encoded));
+      if (sequence) {
+        std::vector<RuntimeValue> elements;
+        elements.push_back(std::move(value));
+        value = RuntimeValue(std::move(elements));
+      }
+      rt.PutValue("x", std::move(value));
+    };
+    for (int64_t size : {1, 3}) {
+      put(size);
+      const auto before = rt.dim_hint_overflows();
+      EXPECT_NO_THROW(session.Run(rt));
+      EXPECT_EQ(rt.dim_hint_overflows() > before, size > 2);
+    }
+    for (int64_t size : {0, 5}) {
+      put(size);
+      EXPECT_THROW(session.Run(rt), std::invalid_argument);
+    }
+    put(1, false);
+    EXPECT_THROW(session.Run(rt), std::invalid_argument);
+  }
+}
+
+TEST(ExecutionPlanner, SkipsWarmingAboveOwnedArenaRetentionCaps) {
+  ModelProto model;
+  model.add_opset("test.planner", 1);
+  auto &graph = *model.add_graph();
+  graph.add_node("Copy", {"x"}, {"t"}, "test.planner");
+  graph.add_node("Copy", {"t"}, {"y"}, "test.planner");
+  const auto declare = [](ValueInfoProto &value, const char *name) {
+    value.set_name(name);
+    auto *tensor = value.mutable_type()->mutable_tensor_type();
+    tensor->set_elem_type(TensorProto::FLOAT);
+    tensor->mutable_shape()->add_dim()->set_dim_param("N");
+  };
+  declare(*graph.add_input(), "x");
+  declare(*graph.add_value_info(), "t");
+  declare(*graph.add_output(), "y");
+  SetDimRange(graph, "N", 0, 16, 16);
+  RuntimeSession session(model);
+  RuntimeContext rt;
+  rt.RegisterCustomKernel("test.planner", "Copy", [](const NodeProto &node, RuntimeContext &ctx) {
+    ctx.Put(node.output(0), ctx.Get(node.input(0)));
+  });
+  rt.Put("x", Tensor::FromFloat("x", {1}, {1}));
+  session.Run(rt);
+  auto *execution = static_cast<ExecutionArena *>(rt.execution_allocator());
+  auto *io = static_cast<IOArena *>(rt.io_allocator());
+  for (const size_t cap : {size_t{0}, size_t{16}}) {
+    execution->SetRetentionCap(cap);
+    io->SetRetentionCap(cap);
+    if (cap) {
+      auto *a = execution->Allocate(8);
+      execution->Free(a);
+      auto *b = io->Allocate(8);
+      io->Free(b);
+    }
+    execution->ResetPeak();
+    io->ResetPeak();
+    for (int i = 0; i < 2; ++i)
+      session.Run(rt);
+    EXPECT_EQ(execution->RetainedSize(), cap ? 8u : 0u);
+    EXPECT_EQ(io->RetainedSize(), cap ? 8u : 0u);
+    EXPECT_LT(execution->PeakAllocatedSize(), 16u * sizeof(float));
+    EXPECT_LT(io->PeakAllocatedSize(), 16u * sizeof(float));
+  }
+}
 
 TEST(ExecutionPlanner, IsSessionLocalAndLeavesNestedBodiesInDefaultOrder) {
   const std::string domain = "test.planner";

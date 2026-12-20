@@ -413,7 +413,8 @@ public:
 
   /// Declares a graph output from a ready-made :cpp:class:`ValueInfoProto`.
   /// Rejects tensor declarations incompatible with an existing inferred descriptor
-  /// and uses the inferred tensor type and shape for compatible declarations.
+  /// and uses the inferred tensor type and shape for compatible declarations,
+  /// except that declarations using dimension ranges retain their shape.
   /// Refines an undefined inferred element type from a concrete declaration and
   /// incrementally refreshes affected consumers and compute metadata. Retains
   /// that refinement after producer reinference and rebuilding, including when
@@ -611,7 +612,8 @@ public:
   /// into nested subgraphs, whose bodies may call the enclosing local
   /// functions too. Local function definitions that are no longer referenced
   /// once every call site has been inlined are dropped, so a fully inlined
-  /// model carries no leftover function.
+  /// model carries no leftover function. Functions with declared dimension ranges
+  /// are not inlined, so their independently scoped constraints remain intact.
   ///
   /// The set of functions to inline is selected by ``(domain, name)`` pairs.
   /// A pair matches a local function when both its domain and name match; an
@@ -623,6 +625,7 @@ public:
   /// are inlined. When ``exclude`` is non-empty every local function except
   /// those matched by one of its pairs is inlined. Passing a non-empty
   /// ``include`` together with a non-empty ``exclude`` throws a ``BuilderError``.
+  /// Range-bearing functions remain excluded even when selected explicitly.
   ///
   /// @param include ``(domain, name)`` pairs of the only functions to inline;
   ///                empty for all.

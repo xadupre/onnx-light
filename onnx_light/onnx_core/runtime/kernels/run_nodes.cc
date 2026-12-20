@@ -390,9 +390,9 @@ Tensor SliceTensorAlongAxis(const Tensor &t, int64_t axis, int64_t index,
 SubgraphSession::SubgraphSession(const GraphProto &graph, const OpsetImports *opset_imports,
                                  std::shared_ptr<ValueStore> value_store,
                                  std::unordered_set<std::string> immutable_inputs,
-                                 const FunctionMap *model_functions)
+                                 const FunctionMap *model_functions, const DimRanges &outer_ranges)
     : RuntimeSession(graph, opset_imports, 0, std::move(value_store), std::move(immutable_inputs),
-                     model_functions) {
+                     model_functions, outer_ranges) {
   SetNestedExecution();
   const auto &outs = graph.output();
   output_names_.reserve(outs.size());
@@ -1516,7 +1516,8 @@ ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::s
                          const std::string &op_type, const KernelContext &kernel_context,
                          const OpsetImports *opset_imports, std::shared_ptr<ValueStore> value_store,
                          const std::unordered_set<std::string> &immutable_inputs,
-                         const FunctionMap *model_functions, bool allow_function_calls) {
+                         const FunctionMap *model_functions, bool allow_function_calls,
+                         const DimRanges &outer_ranges) {
   if (value_store == nullptr) {
     value_store = rt.value_store_owner();
   }
@@ -1530,10 +1531,10 @@ ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::s
     // selected branch's kernels from scratch.
     auto then_session = std::make_shared<SubgraphSession>(
         then_branch, opset_imports, value_store,
-        CapturedImmutableInputs(then_branch, immutable_inputs), model_functions);
+        CapturedImmutableInputs(then_branch, immutable_inputs), model_functions, outer_ranges);
     auto else_session = std::make_shared<SubgraphSession>(
         else_branch, opset_imports, value_store,
-        CapturedImmutableInputs(else_branch, immutable_inputs), model_functions);
+        CapturedImmutableInputs(else_branch, immutable_inputs), model_functions, outer_ranges);
     return std::make_unique<IfKernel>(node, std::move(then_session), std::move(else_session),
                                       kernel_context);
   }
@@ -1543,21 +1544,21 @@ ResolveNodeKernelDefault(const NodeProto &node, RuntimeContext &rt, const std::s
     // reused across every iteration of every invocation of this node.
     auto body_session = std::make_shared<SubgraphSession>(
         body, opset_imports, std::move(value_store),
-        CapturedImmutableInputs(body, immutable_inputs), model_functions);
+        CapturedImmutableInputs(body, immutable_inputs), model_functions, outer_ranges);
     return std::make_unique<LoopKernel>(node, std::move(body_session), kernel_context);
   }
   if (domain == kDefaultOnnxDomain && op_type == "Scan") {
     const GraphProto &body = GetRequiredGraphAttribute(node, "body");
     auto body_session = std::make_shared<SubgraphSession>(
         body, opset_imports, std::move(value_store),
-        CapturedImmutableInputs(body, immutable_inputs), model_functions);
+        CapturedImmutableInputs(body, immutable_inputs), model_functions, outer_ranges);
     return std::make_unique<ScanKernel>(node, std::move(body_session), kernel_context);
   }
   if (domain == kDefaultOnnxDomain && op_type == "SequenceMap") {
     const GraphProto &body = GetRequiredGraphAttribute(node, "body");
     auto body_session = std::make_shared<SubgraphSession>(
         body, opset_imports, std::move(value_store),
-        CapturedImmutableInputs(body, immutable_inputs), model_functions);
+        CapturedImmutableInputs(body, immutable_inputs), model_functions, outer_ranges);
     return std::make_unique<SequenceMapKernel>(node, std::move(body_session), kernel_context);
   }
 

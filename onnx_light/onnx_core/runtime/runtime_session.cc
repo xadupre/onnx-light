@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <span>
 #include <string>
 #include <utility>
@@ -279,6 +280,43 @@ void VerifyConcreteShape(const std::string &name, const core::symbolic::SymShape
                       declared.ToString(), ".");
 }
 
+// Limit speculative allocations from untrusted metadata. The generic allocator still sizes
+// live tensors from their actual runtime shape.
+size_t EstimateRangeBytes(const TypeProto::Tensor &tensor, const DimRanges &ranges,
+                          const std::unordered_map<std::string, int64_t> &observed_dims) {
+  constexpr int64_t kMaxWarmBytes = 64 * 1024 * 1024;
+  if (!tensor.has_elem_type() || tensor.elem_type() == TensorProto::STRING ||
+      tensor.elem_type() == TensorProto::UNDEFINED ||
+      !TensorProto::DataType_IsValid(tensor.elem_type()))
+    return 0;
+  int64_t count = 1;
+  bool bounded = false;
+  for (const auto &dim : tensor.shape().dim()) {
+    int64_t extent = dim.has_dim_value() ? dim.dim_value() : -1;
+    if (dim.has_dim_param()) {
+      const auto &symbol = dim.dim_param().value();
+      const auto observed = observed_dims.find(symbol);
+      if (observed != observed_dims.end())
+        extent = observed->second;
+      const auto range = ranges.find(symbol);
+      if (range != ranges.end()) {
+        const auto &estimate = range->second.hint_max ? range->second.hint_max : range->second.max;
+        if (estimate) {
+          if (extent > *estimate)
+            return 0;
+          extent = *estimate;
+          bounded = true;
+        }
+      }
+    }
+    if (extent <= 0 || count > kMaxWarmBytes / extent)
+      return 0;
+    count *= extent;
+  }
+  const size_t bytes = bounded ? PackedByteSize(tensor.elem_type(), count) : 0;
+  return bytes <= kMaxWarmBytes ? bytes : 0;
+}
+
 } // namespace
 
 RuntimeSession::~RuntimeSession() = default;
@@ -357,20 +395,20 @@ RuntimeSession::RuntimeSession(const ModelProto &model, RuntimeSessionOptions op
 RuntimeSession::RuntimeSession(const GraphProto &graph, const OpsetImports *inherited_opset_imports,
                                int verbose, std::shared_ptr<ValueStore> value_store,
                                std::unordered_set<std::string> immutable_inputs,
-                               const FunctionMap *model_functions)
+                               const FunctionMap *model_functions, const DimRanges &outer_ranges)
     : RuntimeSession(graph,
                      RuntimeSessionOptions{.verbose = verbose,
                                            .value_store = std::move(value_store),
                                            .immutable_inputs = std::move(immutable_inputs)},
-                     inherited_opset_imports, model_functions) {}
+                     inherited_opset_imports, model_functions, outer_ranges) {}
 
 RuntimeSession::RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options)
     : RuntimeSession(graph, std::move(options), nullptr, nullptr) {}
 
 RuntimeSession::RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options,
                                const OpsetImports *inherited_opset_imports,
-                               const FunctionMap *model_functions)
-    : default_plan_(graph, options.execution_planner), plan_(default_plan_),
+                               const FunctionMap *model_functions, const DimRanges &outer_ranges)
+    : default_plan_(graph, options.execution_planner, outer_ranges), plan_(default_plan_),
       execution_executor_(std::move(options.execution_executor)),
       inherited_opset_imports_(inherited_opset_imports),
       inherited_model_functions_(model_functions),
@@ -667,9 +705,9 @@ RuntimeSession::ResolveNodeKernel(const NodeProto &node, RuntimeContext &rt,
                                   const std::string &domain, const std::string &op_type,
                                   const KernelContext &kernel_context,
                                   const std::unordered_set<std::string> &preparable_inputs) const {
-  return detail::ResolveNodeKernelDefault(node, rt, domain, op_type, kernel_context,
-                                          EffectiveOpsetImports(), value_store_, preparable_inputs,
-                                          EffectiveModelFunctions(), !execution_executor_);
+  return detail::ResolveNodeKernelDefault(
+      node, rt, domain, op_type, kernel_context, EffectiveOpsetImports(), value_store_,
+      preparable_inputs, EffectiveModelFunctions(), !execution_executor_, plan_.dim_ranges());
 }
 
 int32_t
@@ -1433,6 +1471,132 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     rt.SetValueStore(value_store_);
   }
   const std::unordered_set<std::string> seeded_initializers = SeedInitializers(rt);
+  std::unordered_map<std::string, int64_t> observed_dims;
+  const auto verify_ranges = [&](const std::string &name, const TypeProto &type,
+                                 std::span<const int64_t> shape) {
+    EXT_ENFORCE_INVALID(type.has_tensor_type() || type.has_sparse_tensor_type(),
+                        "RuntimeSession: expected a tensor for ranged value '", name, "'.");
+    const auto &dims = type.has_tensor_type() ? type.tensor_type().shape().dim()
+                                              : type.sparse_tensor_type().shape().dim();
+    EXT_ENFORCE_INVALID(dims.size() == shape.size(), "RuntimeSession: wrong rank for '", name,
+                        "' with a declared dimension range.");
+    for (size_t i = 0; i < dims.size(); ++i) {
+      if (!dims[i].has_dim_param())
+        continue;
+      const auto &symbol = dims[i].dim_param().value();
+      const int64_t size = shape[i];
+      auto [observed, inserted] = observed_dims.try_emplace(symbol, size);
+      if (!inserted)
+        observed->second = std::max(observed->second, size);
+      const auto found = plan_.dim_ranges().find(symbol);
+      if (found == plan_.dim_ranges().end())
+        continue;
+      const auto &range = found->second;
+      EXT_ENFORCE_INVALID(size >= range.min && (!range.max || size <= *range.max),
+                          "RuntimeSession: dimension '", symbol, "' of '", name, "' is ", size,
+                          ", outside its declared range.");
+      if (range.hint_max && size > *range.hint_max)
+        ++rt.dim_hint_overflows_;
+    }
+  };
+  const auto unwrap_optional = [](const TypeProto &type) -> const TypeProto & {
+    const TypeProto *current = &type;
+    while (current->has_optional_type())
+      current = &current->optional_type().elem_type();
+    return *current;
+  };
+  const auto verify_value_type = [&](const std::string &name, const TypeProto &declared) {
+    const auto &type = unwrap_optional(declared);
+    const auto &context = std::as_const(rt);
+    if (context.Has(name)) {
+      verify_ranges(name, type, context.Get(name).shape);
+    } else if (context.HasShape(name)) {
+      const int64_t length = static_cast<int64_t>(context.GetShape(name).size());
+      verify_ranges(name, type, {&length, 1});
+    } else if (context.HasSequence(name)) {
+      EXT_ENFORCE_INVALID(type.has_sequence_type(),
+                          "RuntimeSession: unexpected sequence for ranged value '", name, "'.");
+      for (const auto &tensor : context.GetSequence(name).values)
+        verify_ranges(name, unwrap_optional(type.sequence_type().elem_type()), tensor.shape);
+    } else if (const auto value = context.values().find(name); value != context.values().end()) {
+      const auto visit = [&](const auto &self, const RuntimeValue &item,
+                             const TypeProto &decl) -> void {
+        const auto &expected = unwrap_optional(decl);
+        if (item.kind == RuntimeValue::Kind::kTensor) {
+          verify_ranges(name, expected, item.tensor.shape);
+        } else if (item.kind == RuntimeValue::Kind::kEncoded) {
+          const auto &encoded = item.Encoded();
+          EXT_ENFORCE_INVALID(encoded.has_logical_type() &&
+                                  encoded.logical_type().has_tensor_type() &&
+                                  encoded.logical_type().tensor_type().has_shape(),
+                              "RuntimeSession: encoded ranged value '", name,
+                              "' requires a concrete logical tensor shape.");
+          std::vector<int64_t> shape;
+          for (const auto &dim : encoded.logical_type().tensor_type().shape().dim()) {
+            EXT_ENFORCE_INVALID(dim.has_dim_value() && dim.dim_value() >= 0,
+                                "RuntimeSession: encoded ranged value '", name,
+                                "' requires a concrete logical tensor shape.");
+            shape.push_back(dim.dim_value());
+          }
+          verify_ranges(name, expected, shape);
+        } else {
+          EXT_ENFORCE_INVALID(item.kind == RuntimeValue::Kind::kSequence &&
+                                  expected.has_sequence_type(),
+                              "RuntimeSession: incompatible kind for ranged value '", name, "'.");
+          for (const auto &element : item.elements)
+            self(self, element, expected.sequence_type().elem_type());
+        }
+      };
+      visit(visit, value->second, type);
+    } else if (context.HasMap(name)) {
+      // Runtime maps store scalar values. A declared tensor axis is incompatible with them.
+      EXT_THROW_INVALID("RuntimeSession: map cannot supply a ranged tensor axis for '", name, "'.");
+    } else if (const auto source = consumable_initializers_.find(name);
+               source != consumable_initializers_.end()) {
+      verify_ranges(name, type, source->second.tensor->dims().values());
+    }
+  };
+  const auto verify_value_ranges = [&](const std::string &name) {
+    const auto [begin, end] = plan_.ranged_values().equal_range(name);
+    for (auto it = begin; it != end; ++it)
+      verify_value_type(name, it->second);
+  };
+  if (!plan_.ranged_values().empty()) {
+    for (const auto &name : plan_.ranged_inputs())
+      verify_value_ranges(name);
+
+    // Warm one reusable buffer per owned CPU arena.
+    size_t execution_bytes = 0;
+    size_t io_bytes = 0;
+    if (!rt.device_arena()) {
+      for (const auto &[name, type] : plan_.ranged_values()) {
+        if (!type.has_tensor_type() || plan_.ranged_inputs().contains(name))
+          continue;
+        const size_t bytes =
+            EstimateRangeBytes(type.tensor_type(), plan_.dim_ranges(), observed_dims);
+        size_t &target = route_declared_outputs_to_io_ && output_names_set_.contains(name)
+                             ? io_bytes
+                             : execution_bytes;
+        target = std::max(target, bytes);
+      }
+    }
+    const auto warm = [&](auto *arena, size_t bytes) {
+      if (!arena || bytes == 0 || bytes > arena->retention_cap())
+        return;
+      RawBuffer *buffer;
+      try {
+        buffer = arena->Allocate(bytes);
+      } catch (const std::bad_alloc &) {
+        return;
+      }
+      arena->Free(buffer);
+      rt.dim_preallocated_bytes_ = std::max(rt.dim_preallocated_bytes_, bytes);
+    };
+    if (rt.execution_allocator() == rt.execution_arena_owner_.get())
+      warm(rt.execution_arena_owner_.get(), execution_bytes);
+    if (rt.io_allocator() == rt.io_arena_owner_.get())
+      warm(rt.io_arena_owner_.get(), io_bytes);
+  }
   // Kernels are resolved against ``rt`` on the first run and cached; later
   // runs reuse the same built instances without redoing the per-node
   // dispatch lookup or re-constructing concrete kernels.
@@ -1443,6 +1607,9 @@ void RuntimeSession::Run(RuntimeContext &rt) {
   if (preparation_failure_)
     std::rethrow_exception(preparation_failure_);
   auto available_preparation_outputs = SeedConstants(rt);
+  if (!plan_.ranged_values().empty())
+    for (const auto &name : available_preparation_outputs)
+      verify_value_ranges(name);
   if (pending_preparation_count_ != 0) {
     for (size_t index = 0; index < preparations_.size(); ++index)
       QueuePreparation(index);
@@ -1584,6 +1751,9 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     }
     for (const auto &name : node.output())
       rt.ValidateStoredValueDevices(name);
+    if (!plan_.ranged_values().empty())
+      for (const auto &name : node.output())
+        verify_value_ranges(name);
     if (pending_preparation_count_ != 0 || pending_tuning_count_ != 0)
       for (const auto &output : node.output()) {
         available_preparation_outputs.insert(output);

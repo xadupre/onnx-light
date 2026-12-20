@@ -1,6 +1,31 @@
 onnx_light.onnx.helper
 ======================
 
+Symbolic dimension ranges
+-------------------------
+
+Use ``set_dim_range(graph, "seq", min=1, hint_max=2048)`` to declare a
+nonzero sequence length and an advisory maximum. Use ``max`` for a hard
+upper bound. The default lower bound is zero; an omitted upper bound is
+unbounded. The name must appear verbatim as a ``dim_param`` in the scope.
+``get_dim_ranges`` reports local declarations as ``(min, max, hint_max)``
+tuples. These helpers also accept ``FunctionProto`` with its own dimension
+names, declared in the function's ``value_info``. Nested graphs inherit
+enclosing bounds and may narrow them.
+
+Shape inference preserves range-bearing dimension annotations while updating
+other dimensions and element types. If inference changes the rank of an
+annotated tensor, it raises an error rather than assigning a range to the
+wrong axis.
+
+Hard bounds are checked at runtime even when general shape checking is
+disabled. Advisory maxima never change valid shapes or results. The CPU
+runtime can use them to warm reusable buffers when enough shape information
+is available. A larger invocation uses the normal allocator;
+``RuntimeContext.dim_hint_overflows`` counts tensor axes that exceeded their
+hints, and ``RuntimeContext.dim_preallocated_bytes`` reports the largest
+buffer warmed by dimension-based planning.
+
 Model lineage
 -------------
 

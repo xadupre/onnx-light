@@ -7,6 +7,7 @@
 #include "onnx_core/compute/execute_action.h"
 #include "onnx_light_helpers.h"
 #include "onnx_proto/onnx.h"
+#include "onnx_proto/onnx_helper.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -81,7 +82,8 @@ public:
   /// Builds the plan for ``graph``. ``keep`` is seeded with the graph's
   /// declared inputs, initializers and declared outputs. Rejects persistent
   /// inputs that have no value-uses in the graph.
-  explicit ExecutionPlan(const GraphProto &graph, const ExecutionPlanner &planner = {});
+  explicit ExecutionPlan(const GraphProto &graph, const ExecutionPlanner &planner = {},
+                         const DimRanges &outer_ranges = {});
 
   /// Builds the root graph plan for ``model`` and extends its stable value
   /// directory with every model-local function. Arena sizing counts each
@@ -158,6 +160,11 @@ public:
   /// Returns the number of stable runtime value slots required by this plan.
   uint32_t value_slot_count() const noexcept { return static_cast<uint32_t>(value_names_.size()); }
 
+  /// Effective graph or function declarations, separate from inferred shape expressions.
+  const DimRanges &dim_ranges() const noexcept { return dim_ranges_; }
+  const auto &ranged_values() const noexcept { return ranged_values_; }
+  const auto &ranged_inputs() const noexcept { return ranged_inputs_; }
+
   /// Returns a conservative fixed arena capacity for this plan. Every named
   /// value reserves one result slot and one overlapping workspace/structured
   /// payload slot. Model plans count repeated and nested local-function call
@@ -213,7 +220,12 @@ private:
                 const ExecutionPlanner &planner = {});
   void ApplyNodeOrder(const ExecutionPlanner &planner);
   void BuildValueDirectory(const utils::RepeatedProtoField<NodeProto> &nodes);
+  void AddRangedValues(const utils::RepeatedProtoField<ValueInfoProto> &values);
+  void SetRangedInputs(const std::vector<std::string> &external_inputs);
 
+  DimRanges dim_ranges_;
+  std::unordered_multimap<std::string, TypeProto> ranged_values_;
+  std::unordered_set<std::string> ranged_inputs_;
   std::unordered_set<std::string> keep_;
   std::unordered_map<const NodeProto *, size_t> node_index_;
   /// Declared inputs (in order) used to schedule lock / unlock actions.

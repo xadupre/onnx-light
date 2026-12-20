@@ -2975,6 +2975,10 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::rv_policy::reference_internal, "Kernel construction context (opset).")
       .def_prop_ro("kernel_usage_enabled", &RuntimeContext::kernel_usage_enabled,
                    "Whether backend kernel usage recording is enabled.")
+      .def_prop_ro("dim_hint_overflows", &RuntimeContext::dim_hint_overflows,
+                   "Number of observed tensor axes above their advisory maxima.")
+      .def_prop_ro("dim_preallocated_bytes", &RuntimeContext::dim_preallocated_bytes,
+                   "Largest buffer warmed by dimension-based planning.")
       .def("set_kernel_usage_enabled", &RuntimeContext::set_kernel_usage_enabled,
            nb::arg("enabled"),
            "Enables or disables backend kernel usage recording without clearing "

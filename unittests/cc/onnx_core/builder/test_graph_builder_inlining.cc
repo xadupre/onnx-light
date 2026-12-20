@@ -4,6 +4,7 @@
 
 #include "test_graph_builder_helpers.h"
 
+#include "onnx_core/runtime/runtime_session.h"
 #include "onnx_helper.h"
 
 #include <gtest/gtest.h>
@@ -49,6 +50,82 @@ TEST(GraphBuilder, InlineLocalFunctionsExpandsCallSite) {
   EXPECT_FALSE(builder.HasLocalFunction("MyFct"));
   // A second pass has nothing left to inline.
   EXPECT_EQ(builder.InlineLocalFunctions(), 0u);
+}
+
+TEST(GraphBuilder, InlineLocalFunctionsRetainsRangedFunctions) {
+  for (const bool hint_only : {false, true}) {
+    for (const bool wrapped : {false, true}) {
+      SCOPED_TRACE(hint_only);
+      SCOPED_TRACE(wrapped);
+      ModelProto model;
+      model.set_ir_version(10);
+      model.add_opset("", 18);
+      model.add_opset("custom", 1);
+      auto *graph = model.mutable_graph();
+      graph->set_name("g");
+      const auto declare = [](ValueInfoProto &value, const char *name, const char *symbol) {
+        value.set_name(name);
+        auto *type = value.mutable_type()->mutable_tensor_type();
+        type->set_elem_type(TensorProto::FLOAT);
+        type->mutable_shape()->add_dim()->set_dim_param(symbol);
+      };
+      declare(*graph->add_input(), "X", "M");
+      declare(*graph->add_output(), "Y", "M");
+      graph->add_node(MakeNode(wrapped ? "Wrapper" : "Copy", {"X"}, {"Y"}, "custom"));
+
+      FunctionProto copy;
+      copy.set_name("Copy");
+      copy.set_domain("custom");
+      copy.add_opset("", 18);
+      copy.add_input("a");
+      copy.add_output("b");
+      declare(*copy.add_value_info(), "a", "N");
+      declare(*copy.add_value_info(), "b", "N");
+      copy.add_node(MakeNode("Identity", {"a"}, {"b"}));
+      SetDimRange(copy, "N", {}, hint_only ? std::optional<int64_t>{} : std::optional<int64_t>{4},
+                  hint_only ? std::optional<int64_t>{4} : std::optional<int64_t>{});
+      model.add_function(std::move(copy));
+      if (wrapped) {
+        FunctionProto wrapper;
+        wrapper.set_name("Wrapper");
+        wrapper.set_domain("custom");
+        wrapper.add_opset("custom", 1);
+        wrapper.add_input("a");
+        wrapper.add_output("b");
+        wrapper.add_node(MakeNode("Copy", {"a"}, {"b"}, "custom"));
+        model.add_function(std::move(wrapper));
+      }
+
+      core::builder::GraphBuilder builder(model, SchemaLookup());
+      EXPECT_EQ(builder.InlineLocalFunctions(), wrapped ? 1u : 0u);
+      EXPECT_EQ(builder.InlineLocalFunctions({{"custom", "Copy"}}), 0u);
+      ASSERT_EQ(builder.Nodes().size(), 1u);
+      EXPECT_EQ(builder.Nodes()[0].op_type(), "Copy");
+      EXPECT_TRUE(builder.HasLocalFunction("Copy"));
+      EXPECT_FALSE(builder.HasLocalFunction("Wrapper"));
+      const ModelProto exported = builder.ToModel();
+      ASSERT_EQ(exported.functions().size(), 1u);
+      const auto range = ReadDimRanges(exported.functions(0)).at("N");
+      EXPECT_EQ(range.max, hint_only ? std::optional<int64_t>{} : std::optional<int64_t>{4});
+      EXPECT_EQ(range.hint_max, hint_only ? std::optional<int64_t>{4} : std::optional<int64_t>{});
+
+      core::runtime::RuntimeSession session(exported);
+      core::runtime::RuntimeContext context;
+      context.RegisterCustomKernel("", "Identity", [](const NodeProto &node, auto &ctx) {
+        ctx.Put(node.output(0), ctx.Get(node.input(0)));
+      });
+      for (const int64_t n : {4, 5}) {
+        context.Put("X", core::runtime::Tensor::FromFloat("X", {n}, std::vector<float>(n, 1)));
+        if (n == 5 && !hint_only) {
+          EXPECT_THROW(session.Run(context), std::invalid_argument);
+        } else {
+          EXPECT_NO_THROW(session.Run(context));
+          EXPECT_EQ(context.Get("Y").shape, core::runtime::Shape({n}));
+          EXPECT_TRUE(context.Remove("Y"));
+        }
+      }
+    }
+  }
 }
 
 TEST(GraphBuilder, InlineLocalFunctionsMovesUnchangedNodes) {

@@ -4186,7 +4186,8 @@ std::size_t GraphBuilder::InlineLocalFunctions(
   std::vector<GraphBuilder *> functions;
   functions.reserve(local_functions_.size());
   for (const auto &function : local_functions_) {
-    if (selected(function->function_domain_, function->name())) {
+    if (selected(function->function_domain_, function->name()) &&
+        function->Shapes().DeclaredDimRanges().empty()) {
       functions.push_back(function.get());
     }
   }

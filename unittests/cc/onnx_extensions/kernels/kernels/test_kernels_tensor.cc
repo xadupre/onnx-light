@@ -1377,6 +1377,19 @@ TEST(KernelClass, CastClassRejectsUnsupportedTo) {
                std::invalid_argument);
 }
 
+TEST(KernelClass, CastInPlaceRejectsUnsupportedUint64Pairs) {
+  using core::runtime::DataType;
+  const KernelContext ctx{DefaultOpset(13)};
+  const Cast cast{ctx};
+  const Tensor float_input = Tensor::FromFloat("", {0}, {});
+  const Tensor unsigned_input = Tensor::FromUint64("", {0}, {});
+  Tensor signed_output = Tensor::FromInt64("", {0}, {});
+  Tensor unsigned_output = Tensor::FromUint64("", {0}, {});
+  EXPECT_THROW(cast(unsigned_input, DataType::INT64, signed_output), std::invalid_argument);
+  EXPECT_THROW(cast(unsigned_input, DataType::UINT64, unsigned_output), std::invalid_argument);
+  EXPECT_THROW(cast(float_input, DataType::UINT64, unsigned_output), std::invalid_argument);
+}
+
 TEST(KernelClass, CastInPlaceRejectsDtypeMismatch) {
   const KernelContext ctx{DefaultOpset(13)};
   Cast cast_kernel{ctx};

@@ -821,6 +821,16 @@ public:
   void SetDeclaredDimRanges(DimRanges ranges) { declared_dim_ranges_ = std::move(ranges); }
   const DimRanges &DeclaredDimRanges() const noexcept { return declared_dim_ranges_; }
 
+  /// Preserves declared ranged axes, including axes in nested element or value types.
+  void PreserveRangeDimensions(TypeProto &inferred, const TypeProto &declared) const;
+
+  /// Converts a sequence descriptor to a type, including a common shape if known.
+  static TypeProto SequenceTypeFromDescriptor(const SymSequence &sequence);
+
+  /// Writes the inferred descriptor for ``value.name()`` while preserving declared ranged axes.
+  /// Returns whether an inferred descriptor was written.
+  bool ApplyInferredShape(ValueInfoProto &value) const;
+
   /// Removes only constraints contributed by ``node`` during shape inference.
   /// Retains constraints also contributed by other nodes or explicit callers.
   void RemoveNodeConstraints(const NodeProto &node);

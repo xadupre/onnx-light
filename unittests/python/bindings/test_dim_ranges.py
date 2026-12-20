@@ -258,6 +258,64 @@ class TestDimRanges(ExtTestCase):
             model = builder.to_onnx()
             self.assertNotIn("stale", [value.name for value in model.graph.value_info])
 
+    def test_refresh_ranged_sequence_outputs(self):
+        from onnx_light.onnx_core.graph_builder import GraphBuilder
+
+        for op_type, optional in (
+            ("Identity", False),
+            ("Identity", True),
+            ("SequenceConstruct", False),
+        ):
+            with self.subTest(op_type=op_type, optional=optional):
+
+                def sequence_info(name, dtype, shape):
+                    info = oh.make_tensor_sequence_value_info(name, dtype, shape)
+                    if optional:
+                        return oh.make_value_info(name, oh.make_optional_type_proto(info.type))
+                    return info
+
+                input_info = (
+                    oh.make_tensor_value_info if op_type == "SequenceConstruct" else sequence_info
+                )
+                x = input_info("X", TensorProto.FLOAT, ["M", 5])
+                y = sequence_info("Y", TensorProto.FLOAT, ["N", 3])
+                node = oh.make_node(op_type, ["X"], ["Y"])
+                graph = oh.make_graph([node], "g", [x], [y])
+                function = oh.make_function(
+                    "custom",
+                    "Copy",
+                    ["X"],
+                    ["Y"],
+                    [node],
+                    [oh.make_opsetid("", 18)],
+                    value_info=[x, y],
+                )
+                oh.set_dim_range(graph, "N", max=64)
+                oh.set_dim_range(function, "N", max=32)
+                builder = GraphBuilder(_model(graph, functions=[function]))
+                initial = builder.build_graph().output[0].type
+                if optional:
+                    initial = initial.optional_type.elem_type
+                self.assertEqual(
+                    initial.sequence_type.elem_type.tensor_type.shape.dim[1].dim_value, 5
+                )
+
+                annotation = input_info("X", TensorProto.DOUBLE, ["K", 4])
+                builder.update_input(annotation)
+                builder.get_local_function("Copy", "custom").update_input(annotation)
+
+                model = builder.to_onnx()
+                check_model(model)
+                function_output = next(v for v in model.functions[0].value_info if v.name == "Y")
+                for value in (model.graph.output[0], function_output):
+                    tp = value.type.optional_type.elem_type if optional else value.type
+                    tensor = tp.sequence_type.elem_type.tensor_type
+                    self.assertEqual(tensor.elem_type, TensorProto.DOUBLE)
+                    self.assertEqual(tensor.shape.dim[0].dim_param, "N")
+                    self.assertEqual(tensor.shape.dim[1].dim_value, 4)
+                self.assertEqual(oh.get_dim_ranges(model.graph), {"N": (0, 64, None)})
+                self.assertEqual(oh.get_dim_ranges(model.functions[0]), {"N": (0, 32, None)})
+
     def test_shape_writeback_preserves_ranged_dimensions(self):
         from onnx_light.onnx_core.shape_inference import infer_shapes_model
 
@@ -288,19 +346,24 @@ class TestDimRanges(ExtTestCase):
         self.assertNotIn("max", metadata)
         self.assertEqual(metadata["custom"], "kept")
 
-        sequence = oh.make_graph(
-            [oh.make_node("Identity", ["X"], ["Y"])],
-            "sequence",
-            [oh.make_tensor_sequence_value_info("X", TensorProto.DOUBLE, ["M", 4])],
-            [oh.make_tensor_sequence_value_info("Y", TensorProto.FLOAT, ["N", 3])],
-        )
-        oh.set_dim_range(sequence, "N", max=64)
-        model = _model(sequence)
-        infer_shapes_model(model)
-        tensor = model.graph.output[0].type.sequence_type.elem_type.tensor_type
-        self.assertEqual(tensor.elem_type, TensorProto.DOUBLE)
-        self.assertEqual(tensor.shape.dim[0].dim_param, "N")
-        self.assertEqual(tensor.shape.dim[1].dim_value, 4)
+        for op_type, input_info in (
+            ("Identity", oh.make_tensor_sequence_value_info),
+            ("SequenceConstruct", oh.make_tensor_value_info),
+        ):
+            with self.subTest(op_type=op_type):
+                sequence = oh.make_graph(
+                    [oh.make_node(op_type, ["X"], ["Y"])],
+                    "sequence",
+                    [input_info("X", TensorProto.DOUBLE, ["M", 4])],
+                    [oh.make_tensor_sequence_value_info("Y", TensorProto.FLOAT, ["N", 3])],
+                )
+                oh.set_dim_range(sequence, "N", max=64)
+                model = _model(sequence)
+                infer_shapes_model(model)
+                tensor = model.graph.output[0].type.sequence_type.elem_type.tensor_type
+                self.assertEqual(tensor.elem_type, TensorProto.DOUBLE)
+                self.assertEqual(tensor.shape.dim[0].dim_param, "N")
+                self.assertEqual(tensor.shape.dim[1].dim_value, 4)
 
         incompatible = oh.make_graph(
             [oh.make_node("Identity", ["X"], ["Y"])],

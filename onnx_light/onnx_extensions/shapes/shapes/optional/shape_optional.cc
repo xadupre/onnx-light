@@ -4,7 +4,6 @@
 
 #include "onnx_extensions/shapes/shapes/optional/shape_optional.h"
 
-#include <algorithm>
 #include <string>
 
 #include "onnx_core/shapes/shape_check.h"
@@ -27,27 +26,6 @@ const AttributeProto *FindOptionalAttribute(const NodeProto &node, const char *n
   return nullptr;
 }
 
-TypeProto SequenceTypeFromDescriptor(const SymSequence &sequence) {
-  TypeProto type;
-  TypeProto::Tensor *tensor =
-      type.mutable_sequence_type()->mutable_elem_type()->mutable_tensor_type();
-  tensor->set_elem_type(static_cast<int>(TensorTypeToDataType(sequence.ElemDtype())));
-  if (sequence.HasElemShapes() && !sequence.ElemShapes().empty() &&
-      std::all_of(sequence.ElemShapes().begin(), sequence.ElemShapes().end(),
-                  [&](const SymShape &shape) { return shape == sequence.ElemShapes().front(); })) {
-    TensorShapeProto *shape = tensor->add_shape();
-    for (const SymDim &dimension : sequence.ElemShapes().front().Dims()) {
-      auto *dim = shape->add_dim();
-      if (dimension.IsInt()) {
-        dim->set_dim_value(dimension.AsInt());
-      } else if (dimension.IsExpr()) {
-        dim->set_dim_param(dimension.AsExpr());
-      }
-    }
-  }
-  return type;
-}
-
 } // namespace
 
 void ComputeShapeOptional(ShapesContext &ctx, const NodeProto &node) {
@@ -66,8 +44,9 @@ void ComputeShapeOptional(ShapesContext &ctx, const NodeProto &node) {
     if (ctx.HasSequence(input_name)) {
       const SymSequence sequence(ctx.GetSequence(input_name));
       if (ctx.HasType(input_name) || sequence.HasElemDtype()) {
-        const TypeProto input_type = ctx.HasType(input_name) ? ctx.GetType(input_name)
-                                                             : SequenceTypeFromDescriptor(sequence);
+        const TypeProto input_type = ctx.HasType(input_name)
+                                         ? ctx.GetType(input_name)
+                                         : ShapesContext::SequenceTypeFromDescriptor(sequence);
         TypeProto optional_type;
         optional_type.mutable_optional_type()->ref_elem_type() = input_type;
         ctx.SetSequenceWithType(node.output(0), SymSequence(sequence), optional_type);

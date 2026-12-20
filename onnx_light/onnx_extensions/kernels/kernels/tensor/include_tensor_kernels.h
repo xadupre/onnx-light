@@ -92,7 +92,8 @@ public:
 ///
 /// Supports whole-byte numeric types and ``STRING`` conversions, as well as
 /// FLOAT8 and packed sub-byte types with their supported floating-point or
-/// integer partners. Packed destination writes remain serial because adjacent
+/// integer partners. UINT64 inputs can only convert to FLOAT, FLOAT16, or
+/// BFLOAT16. Packed destination writes remain serial because adjacent
 /// elements share bytes; other conversions use the configured parallel threshold.
 /// Out-of-range floating-point values when casting to an integer dtype
 /// follow C++ ``static_cast`` semantics, which matches the behaviour

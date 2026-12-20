@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -25,6 +26,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -265,7 +267,7 @@ int64_t LoadAsInt64(const Tensor &x, int64_t i) {
 }
 
 // Returns one numeric element of ``x`` (at flat index ``i``) converted to
-// ``double``. Integer-to-integer casts use ``LoadAsInt64`` to preserve low bits.
+// ``double``. Integer casts that need the low bits bypass this helper.
 double LoadAsDouble(const Tensor &x, int64_t i) {
   switch (static_cast<DataType>(x.data_type)) {
   case DataType::FLOAT:
@@ -313,6 +315,31 @@ double LoadAsDouble(const Tensor &x, int64_t i) {
   }
 }
 
+// Rounds the integer significand directly to avoid a spurious tie through float32.
+template <typename T> std::uint16_t IntegerToBfloat16Bits(T value) {
+  const bool negative = value < T{0};
+  // Use unsigned arithmetic so the magnitude of INT64_MIN is representable.
+  const uint64_t bits = static_cast<uint64_t>(value);
+  const uint64_t magnitude = negative ? uint64_t{0} - bits : bits;
+  if (magnitude == 0)
+    return 0;
+
+  const int exponent = static_cast<int>(std::bit_width(magnitude)) - 1;
+  uint64_t significand;
+  if (exponent <= 7) {
+    significand = magnitude << (7 - exponent);
+  } else {
+    const int shift = exponent - 7;
+    significand = magnitude >> shift;
+    const uint64_t half = uint64_t{1} << (shift - 1);
+    const uint64_t remainder = magnitude - (significand << shift);
+    significand += remainder > half || (remainder == half && (significand & 1) != 0);
+  }
+  // Subtract the implicit bit; a rounding carry then increments the exponent.
+  return static_cast<std::uint16_t>((negative ? 0x8000 : 0) + ((exponent + 127) << 7) +
+                                    (significand - 128));
+}
+
 // Writes the integer or floating-point value ``v`` into the numeric output
 // buffer at flat index ``i``. For ``BOOL``, follows ONNX
 // reference semantics: the value is true iff ``v`` is not zero (including
@@ -358,13 +385,19 @@ template <typename T> void StoreFromValue(Tensor &output, int64_t i, T v) {
     output.AsBool()[i] = (v != 0) ? uint8_t{1} : uint8_t{0};
     return;
   case DataType::FLOAT16: {
+    // Float32 represents every integer in the finite float16 range exactly.
     const std::uint16_t bits = FloatToFloat16Bits(static_cast<float>(v));
     std::memcpy(output.mutable_bytes() + static_cast<size_t>(i) * sizeof(std::uint16_t), &bits,
                 sizeof(bits));
     return;
   }
   case DataType::BFLOAT16: {
-    const std::uint16_t bits = FloatToBfloat16Bits(static_cast<float>(v));
+    std::uint16_t bits;
+    if constexpr (std::is_integral_v<T>) {
+      bits = IntegerToBfloat16Bits(v);
+    } else {
+      bits = FloatToBfloat16Bits(static_cast<float>(v));
+    }
     std::memcpy(output.mutable_bytes() + static_cast<size_t>(i) * sizeof(std::uint16_t), &bits,
                 sizeof(bits));
     return;
@@ -516,13 +549,16 @@ void Cast::operator()(const Tensor &x, int32_t to, Tensor &output) const {
 }
 
 void Cast::operator()(const Tensor &x, int32_t to, bool saturate, Tensor &output) const {
+  const bool from_uint64 = x.data_type == DataType::UINT64;
+  const bool to_float = IsAnyFloat(to);
   EXT_ENFORCE_INVALID(
-      IsSupportedCastDtype(x.data_type), "kernel::Cast: unsupported input dtype ",
-      std::to_string(x.data_type),
+      IsSupportedCastDtype(x.data_type) || (from_uint64 && to_float),
+      "kernel::Cast: unsupported input dtype ", std::to_string(x.data_type),
       " (supported: FLOAT, DOUBLE, INT32, INT64, INT8, UINT8, "
       "INT16, UINT16, UINT32, BOOL, STRING, FLOAT16, BFLOAT16, FLOAT8E4M3FN, FLOAT8E4M3FNUZ, "
       "FLOAT8E5M2, FLOAT8E5M2FNUZ, FLOAT8E8M0, FLOAT4E2M1, FLOAT6E2M3, FLOAT6E3M2, "
-      "INT4, UINT4, INT2, UINT2, COMPLEX64, COMPLEX128).");
+      "INT4, UINT4, INT2, UINT2, COMPLEX64, COMPLEX128; UINT64 only to FLOAT, FLOAT16, "
+      "or BFLOAT16).");
   EXT_ENFORCE_INVALID(
       IsSupportedCastDtype(to), "kernel::Cast: unsupported 'to' dtype ", std::to_string(to),
       " (supported: FLOAT, DOUBLE, INT32, INT64, INT8, UINT8, "
@@ -871,12 +907,19 @@ void Cast::operator()(const Tensor &x, int32_t to, bool saturate, Tensor &output
     return;
   }
 
-  const bool integer_cast = IsIntegerCastDtype(x.data_type) && IsIntegerCastDtype(to);
+  if (from_uint64) {
+    EXT_ENFORCE_INVALID(x.size_bytes() == PackedByteSize(x.data_type, n) &&
+                            output.size_bytes() == PackedByteSize(to, n),
+                        "kernel::Cast: unexpected buffer size in bytes.");
+  }
+  const bool integer_cast = IsIntegerCastDtype(x.data_type) && (IsIntegerCastDtype(to) || to_float);
   ParallelFor(
       n, tuning().parallel_minimum_elements,
       [&](int64_t begin, int64_t end) {
         for (int64_t i = begin; i < end; ++i) {
-          if (integer_cast) {
+          if (from_uint64) {
+            StoreFromValue(output, i, x.AsUint64()[i]);
+          } else if (integer_cast) {
             StoreFromValue(output, i, LoadAsInt64(x, i));
           } else {
             StoreFromValue(output, i, LoadAsDouble(x, i));

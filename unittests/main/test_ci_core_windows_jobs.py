@@ -97,9 +97,14 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
 
     def test_windows_ninja_is_installed_and_verified_before_configuration(self):
         """Ensures both Windows builds provide their selected generator explicitly."""
-        for job_name, setup_name, build_name in (
-            ("core_tests", "Install Ninja (Windows)", "Build and Install package (Windows)"),
-            ("windows_x86_build", "Install CMake and Ninja", "Configure 32-bit CMake build"),
+        for job_name, environment, setup_name, build_name in (
+            (
+                "core_tests",
+                "ci-dev",
+                "Verify Ninja (Windows)",
+                "Build and Install package (Windows)",
+            ),
+            ("windows_x86_build", "ci-cmake", "Verify Ninja", "Configure 32-bit CMake build"),
         ):
             with self.subTest(job=job_name):
                 match = re.search(
@@ -110,15 +115,9 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
                 setup_marker = f"- name: {setup_name}\n"
                 self.assertIn(setup_marker, job)
                 setup = job.split(setup_marker, 1)[1].split("\n      - ", 1)[0]
-                self.assertRegex(
-                    setup,
-                    r"python -m pip install --require-hashes[^\n]*"
-                    r"-r \.github/requirements/ninja\.txt",
-                )
+                pixi = job.index("uses: ./.github/actions/setup-ci-pixi")
+                self.assertIn(f"environment: {environment}", job[pixi : job.index(setup_marker)])
                 self.assertIn("ninja --version", setup)
-                self.assertLess(
-                    setup.index("python -m pip install"), setup.index("ninja --version")
-                )
                 self.assertLess(job.index(setup_marker), job.index(f"- name: {build_name}\n"))
                 if job_name == "core_tests":
                     self.assertIn("if: runner.os == 'Windows'", setup)

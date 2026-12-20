@@ -21,10 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: "3.13"
+          environment: ci-dev
 
       - name: Install OpenSSL and clang (Linux)
         run: sudo apt-get install -y libssl-dev clang
@@ -35,9 +34,6 @@ jobs:
           CMAKE_BUILD_PARALLEL_LEVEL=$(python -c 'import os; print(os.cpu_count() or 1)')
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}"
-
-      - name: Install locked CI dependencies
-        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/dev.txt
 
       - name: Build and install package (Debug + ASan + UBSan)
         env:

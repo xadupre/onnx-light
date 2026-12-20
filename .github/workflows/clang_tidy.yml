@@ -37,16 +37,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: "3.12"
+          environment: ci-build
 
       - name: Install system dependencies
         run: sudo apt-get install -y clang clang-tidy ninja-build libssl-dev
-
-      - name: Install Python build dependencies
-        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/build.txt
 
       - name: Set up sccache
         id: sccache

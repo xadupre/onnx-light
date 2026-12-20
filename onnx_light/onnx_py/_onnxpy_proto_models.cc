@@ -489,7 +489,8 @@ void AddProtoModels(nb::module_ &m) {
       "verify_pipeline", [](const PipelineProto &pipeline) { VerifyPipeline(pipeline); },
       nb::arg("pipeline"),
       "Validates an LLM PipelineProto: the prefill model is present, every contained model is "
-      "structurally valid, generation settings are in range, and metadata keys are unique. "
+      "structurally valid, encoder connections have compatible tensor types and shapes, "
+      "generation settings are in range, and metadata keys are unique. "
       "Raises ValueError on failure.");
 }
 

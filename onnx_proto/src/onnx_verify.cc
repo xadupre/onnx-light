@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -2161,6 +2162,29 @@ void VerifyPipeline(const PipelineProto &pipeline) {
     VerifyModel(pipeline.encoder());
   if (pipeline.has_decode())
     VerifyModel(pipeline.decode());
+
+  if (pipeline.has_encoder()) {
+    const StructTypeCatalogue no_structs;
+    const auto verify_connections = [&](const ModelProto &model, const char *stage) {
+      std::unordered_map<std::string_view, const TypeProto *> inputs;
+      for (const auto &input : model.graph().input())
+        inputs.emplace(input.name().sv(), &input.type());
+      for (const auto &output : pipeline.encoder().graph().output()) {
+        const auto input = inputs.find(output.name().sv());
+        if (input == inputs.end())
+          continue;
+        const TypeProto &type = output.type();
+        EXT_ENFORCE_INVALID(
+            type.has_tensor_type() && type.tensor_type().elem_type() != TensorProto::STRING &&
+                CompatiblePersistentType(no_structs, type, *input->second, 0),
+            "PipelineProto: incompatible encoder output '", output.name(), "' for ", stage,
+            " input: expected matching tensor element type, rank, and fixed dimensions.");
+      }
+    };
+    verify_connections(pipeline.prefill(), "prefill");
+    if (pipeline.has_decode())
+      verify_connections(pipeline.decode(), "decode");
+  }
 
   EXT_ENFORCE_INVALID(!pipeline.has_max_new_tokens() || pipeline.ref_max_new_tokens() >= 0,
                       "PipelineProto max_new_tokens must be nonnegative.");

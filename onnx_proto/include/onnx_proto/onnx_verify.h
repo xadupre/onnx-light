@@ -457,9 +457,11 @@ ONNX_LIGHT_PROTO_API void VerifyModel(const ModelProto &model);
 /**
  * Validates an LLM PipelineProto and every contained ModelProto.
  *
- * The prefill model is required. Optional embedding and decode models are
- * validated when present. Generation limits and sampling parameters must be
- * in range, and metadata keys must be unique.
+ * The prefill model is required. Optional encoder, embedding and decode models
+ * are validated when present. Encoder outputs consumed by prefill or decode
+ * must be non-string tensors with compatible element types, ranks and fixed
+ * dimensions. Generation limits and sampling parameters must be in range,
+ * and metadata keys must be unique.
  *
  * @param pipeline Pipeline to validate.
  *

@@ -670,6 +670,53 @@ TEST(onnx_verify, VerifyPipeline_ModelsConfigurationAndMetadata) {
   EXPECT_THROW(VerifyPipeline(pipeline), std::invalid_argument);
 }
 
+TEST(onnx_verify, VerifyPipeline_EncoderConnections) {
+  PipelineProto pipeline;
+  auto &encoder = *pipeline.mutable_encoder();
+  encoder = MakeValidModel();
+  auto &encoder_graph = *encoder.mutable_graph();
+  auto *encoder_shape =
+      encoder_graph.mutable_output(0)->mutable_type()->mutable_tensor_type()->mutable_shape();
+  encoder_shape->add_dim();
+  encoder_shape->add_dim()->set_dim_value(4);
+  *encoder_graph.mutable_input(0)->mutable_type() = encoder_graph.output(0).type();
+  encoder_graph.add_output(encoder_graph.input(0));
+
+  auto &prefill = *pipeline.mutable_prefill();
+  prefill = MakeValidModel();
+  auto &graph = *prefill.mutable_graph();
+  graph.mutable_input(0)->set_name("y");
+  *graph.mutable_node(0)->mutable_input(0) = "y";
+  graph.mutable_output(0)->set_name("logits");
+  *graph.mutable_node(0)->mutable_output(0) = "logits";
+  auto *input = graph.mutable_input(0)->mutable_type()->mutable_tensor_type();
+  input->mutable_shape()->add_dim()->set_dim_param("batch");
+  input->mutable_shape()->add_dim()->set_dim_value(4);
+  *graph.mutable_output(0)->mutable_type() = graph.input(0).type();
+  EXPECT_NO_THROW(VerifyPipeline(pipeline));
+  auto &decode = *pipeline.mutable_decode();
+  decode = prefill;
+  EXPECT_NO_THROW(VerifyPipeline(pipeline));
+
+  for (auto *model : {&prefill, &decode}) {
+    SCOPED_TRACE(model == &prefill ? "prefill" : "decode");
+    auto &type = *model->mutable_graph()->mutable_input(0)->mutable_type()->mutable_tensor_type();
+    type.set_elem_type(TensorProto::INT64);
+    EXPECT_THROW(VerifyPipeline(pipeline), std::invalid_argument);
+    type.set_elem_type(TensorProto::FLOAT);
+
+    auto &shape = *type.mutable_shape();
+    shape.add_dim()->set_dim_value(1);
+    EXPECT_THROW(VerifyPipeline(pipeline), std::invalid_argument);
+    shape.mutable_dim()->RemoveLast();
+
+    shape.mutable_dim(1)->set_dim_value(5);
+    EXPECT_THROW(VerifyPipeline(pipeline), std::invalid_argument);
+    shape.mutable_dim(1)->set_dim_value(4);
+    EXPECT_NO_THROW(VerifyPipeline(pipeline));
+  }
+}
+
 TEST(onnx_verify, VerifyPipeline_RequiresValidPrefill) {
   PipelineProto pipeline;
   EXPECT_THROW(VerifyPipeline(pipeline), std::invalid_argument);

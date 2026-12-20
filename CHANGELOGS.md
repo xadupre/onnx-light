@@ -7,17 +7,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
-- Added `onnx_light.tools.pipeline_export.pipeline_to_onnx_models` and `save_pipeline_as_onnx` to export each `PipelineProto` stage as a standard ONNX model that onnxruntime can load. Persistent bindings and generation settings are kept as metadata; extensions without ONNX equivalent are reported. Documented the proto messages upstream ONNX does not define ([#6242](https://github.com/xadupre/onnx-light/pull/6242)).
+- Added `onnx_light.tools.pipeline_export.pipeline_to_onnx_models`, `save_pipeline_as_onnx`, and the `onnx-light pipeline-export` command to export each `PipelineProto` stage as a standard ONNX model that ONNX Runtime can load. Persistent bindings and generation settings are kept as metadata; extensions without an ONNX equivalent are reported. Documented the proto messages upstream ONNX does not define ([#6242](https://github.com/xadupre/onnx-light/pull/6242)).
+- Native generation pipelines can run an optional encoder once per request and reuse its outputs during prefill and decode. Pipeline validation checks element types, ranks, and fixed dimensions where encoder outputs feed same-name inputs ([#6227](https://github.com/xadupre/onnx-light/pull/6227), [#6251](https://github.com/xadupre/onnx-light/pull/6251)).
+- `ReferenceEvaluator` accepts `rewriting=` to select a named model variant before optimization and exposes the available names through `rewriting_names`. The source model is unchanged ([#6240](https://github.com/xadupre/onnx-light/pull/6240)).
+- `GraphGraph.optimize` and `ModelOptimizationOptions` accept `keep_names` to retain named intermediate values through optimization without making them graph outputs ([#6250](https://github.com/xadupre/onnx-light/pull/6250)).
+- Added `onnx_light.onnx.helper.append_model_lineage` and `get_model_lineage` for optional model lineage metadata ([#6199](https://github.com/xadupre/onnx-light/pull/6199)).
+
+### Improvements
+
+- The optimizer fuses eligible tiled Qwen2 grouped-query attention into a single ONNX `Attention` node at opset 23 or later, preserving the additive mask, softmax precision, and KV cache layout ([#6237](https://github.com/xadupre/onnx-light/pull/6237)).
+- Python wheels include a versioned CycloneDX software bill of materials ([#6234](https://github.com/xadupre/onnx-light/pull/6234)).
+
+### Bug Fixes
+
+- `onnx.load` resolves external weights for all `PipelineProto` stages relative to the pipeline file when external data loading is enabled ([#6246](https://github.com/xadupre/onnx-light/pull/6246)).
+- Graph import ignores stale `value_info` annotations for undefined values while keeping annotations for defined and inherited values. The tanh GELU matcher safely skips producers that lack the expected inputs ([#6245](https://github.com/xadupre/onnx-light/pull/6245), [#6225](https://github.com/xadupre/onnx-light/pull/6225)).
+- The ONNX text printer emits parseable literals for complex and sub-byte tensors instead of eliding their values ([#6206](https://github.com/xadupre/onnx-light/pull/6206)).
+
+### Documentation & CI
+
+- Reduced C++ rebuild work by trimming transitive header dependencies and splitting large binding and test translation units. Release C++ test optimization is configurable through `ONNX_LIGHT_TEST_OPTIMIZATION`, without changing library optimization ([#6211](https://github.com/xadupre/onnx-light/pull/6211), [#6224](https://github.com/xadupre/onnx-light/pull/6224), [#6229](https://github.com/xadupre/onnx-light/pull/6229), [#6230](https://github.com/xadupre/onnx-light/pull/6230)).
+- Reused C++ compilations across Linux wheel builds and expanded structured fuzz coverage for native ONNX kernels ([#6201](https://github.com/xadupre/onnx-light/pull/6201), [#6248](https://github.com/xadupre/onnx-light/pull/6248)).
 
 ## [0.2.15] – Unreleased
+
+### New Features
+
+- C++ runtime sessions support opt-in custom execution planners and per-session executors for prepared kernels ([#6158](https://github.com/xadupre/onnx-light/pull/6158), [#6169](https://github.com/xadupre/onnx-light/pull/6169)).
+- `GraphBuilder` exposes exact local function lookup by domain, name, and overload. Device annotations are stored separately from active execution placement ([#6188](https://github.com/xadupre/onnx-light/pull/6188), [#6168](https://github.com/xadupre/onnx-light/pull/6168)).
+- The version converter supports `TopK` downgrades from opset 10 to 9 and `NonMaxSuppression` downgrades from opset 11 to 10 when the inputs are representable in the older schemas ([#6174](https://github.com/xadupre/onnx-light/pull/6174), [#6170](https://github.com/xadupre/onnx-light/pull/6170)).
 
 ### Improvements
 
 - Opset 30 admits `FLOAT6E2M3` and `FLOAT6E3M2` in 16 non-compute operator schemas, including sequence and optional types in `If` and `Loop`. The version converter rejects downgrades to opset 29 when one of these operators uses FP6 ([#6162](https://github.com/xadupre/onnx-light/issues/6162)).
+- `RuntimeSession` prepares eligible literal `Constant` nodes as initializers. Generation reduces overhead from logits and output arena handling ([#6186](https://github.com/xadupre/onnx-light/pull/6186), [#6172](https://github.com/xadupre/onnx-light/pull/6172)).
+
+### Bug Fixes
+
+- Shape inference leaves the transformed axis unknown for `DFT-20` with a dynamic length, guards `TfIdfVectorizer` output dimensions against overflow, and rejects nondivisible dimensions in legacy `DepthToSpace` and `SpaceToDepth` schemas ([#6173](https://github.com/xadupre/onnx-light/pull/6173), [#6175](https://github.com/xadupre/onnx-light/pull/6175), [#6171](https://github.com/xadupre/onnx-light/pull/6171)).
+- Fixed slow repeated parallel saves of models with a separate external data file on Linux ([#6155](https://github.com/xadupre/onnx-light/pull/6155)).
 
 ### Documentation & CI
 
 - Updated the README with current Python and C++ build requirements, documented the exported C++ libraries and reduced build option, and fixed the CMake install example ([#6196](https://github.com/xadupre/onnx-light/pull/6196)).
+- Reduced unnecessary work in local Python and C++ builds and sped up uncached C++ core builds with precompiled headers ([#6192](https://github.com/xadupre/onnx-light/pull/6192), [#6194](https://github.com/xadupre/onnx-light/pull/6194)).
 
 ## [0.2.14] – Unreleased
 

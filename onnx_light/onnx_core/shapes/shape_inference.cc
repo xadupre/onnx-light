@@ -78,10 +78,15 @@ TypeProto ShapesContext::SequenceTypeFromDescriptor(const SymSequence &sequence)
   const auto &shapes = sequence.ElemShapes();
   if (sequence.HasElemShapes() && !shapes.empty() &&
       std::all_of(shapes.begin(), shapes.end(),
-                  [&](const SymShape &shape) { return shape == shapes.front(); })) {
+                  [&](const SymShape &shape) { return shape.Rank() == shapes.front().Rank(); })) {
     auto *shape = tensor->mutable_shape();
-    for (const auto &dimension : shapes.front().Dims()) {
+    for (std::size_t axis = 0; axis < shapes.front().Rank(); ++axis) {
       auto *dim = shape->add_dim();
+      const auto &dimension = shapes.front()[axis];
+      if (!std::all_of(shapes.begin(), shapes.end(),
+                       [&](const SymShape &element) { return element[axis] == dimension; })) {
+        continue;
+      }
       if (dimension.IsInt()) {
         dim->set_dim_value(dimension.AsInt());
       } else if (dimension.IsExpr()) {

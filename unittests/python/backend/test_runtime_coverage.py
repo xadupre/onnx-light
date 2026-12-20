@@ -225,6 +225,8 @@ class TestRuntimeCoverageOnnxruntime(ExtTestCase):
         )
         tc = self.ALL_TESTS[name]
         tc.model.ir_version = ort_max_ir_version()
+        # Identity's latest schema may be newer than the installed ORT.
+        tc.model.opset_import[0].version = 13
         return tc
 
     def test_unsupported_ir_version_is_frozen(self):

@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/cmake.txt
       - name: Build and consume the independent threading project
         shell: bash
         run: |
@@ -101,7 +101,7 @@ jobs:
       - name: Install compiler
         run: sudo apt-get update && sudo apt-get install -y g++-13
       - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/cmake.txt
       - name: Build, install and consume the isolated proto project
         run: |
           cp -r onnx_proto "$RUNNER_TEMP/onnx_proto"
@@ -169,7 +169,7 @@ jobs:
         run: |
           sudo apt-get install -y libssl-dev
           cmake --version | grep -Fx "cmake version ${{ matrix.cmake }}"
-          python -m pip install setuptools "nanobind>=3.0.1" "numpy>=2.2"
+          python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/free-threaded.txt
 
       - name: Set up sccache
         id: sccache
@@ -263,13 +263,13 @@ jobs:
       # sccache caches compiled objects in the GitHub Actions cache so repeated
       # runs that do not touch C++ sources are near-instant, matching the
       # macOS/Windows core builds that already use sccache.
-      - name: Install CMake and build dependencies
-        run: python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" "nanobind>=3.0.1" "numpy>=2.2"
+      - name: Install locked CI dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/dev.txt
 
       - name: Build and Install package without kernels/backend
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.define.ONNX_LIGHT_BUILD_KERNELS=OFF -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.define.ONNX_LIGHT_BUILD_KERNELS=OFF -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: pip freeze
         run: pip freeze
@@ -325,13 +325,13 @@ jobs:
       # sccache caches compiled objects in the GitHub Actions cache so repeated
       # runs that do not touch C++ sources are near-instant, matching the
       # macOS/Windows core builds that already use sccache.
-      - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+      - name: Install locked CI dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/dev.txt
 
       - name: Build and Install package
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install -Cbuild-dir=build -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -Cbuild-dir=build -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
 
       - name: pip freeze
@@ -379,13 +379,13 @@ jobs:
       # sccache caches compiled objects in the GitHub Actions cache so repeated
       # runs that do not touch C++ sources are near-instant, matching the
       # macOS/Windows core builds that already use sccache.
-      - name: Install CMake and build dependencies
-        run: python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" "nanobind>=3.0.1" "numpy>=2.2"
+      - name: Install locked CI dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/dev.txt
 
       - name: Build and Install package (Linux)
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: Report installed lib_onnx_proto size
         # Includes the native ORT codec and persistent-binding allowances documented in
@@ -551,13 +551,13 @@ jobs:
       # that repeated runs that do not touch C++ source are near-instant on both
       # Windows and macOS. This is especially effective for Windows where each
       # cold compilation takes ~24 minutes.
-      - name: Install CMake and build dependencies
-        run: python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" "nanobind>=3.0.1" "numpy>=2.2"
+      - name: Install locked CI dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/dev.txt
 
       - name: Install Ninja (Windows)
         if: runner.os == 'Windows'
         run: |
-          python -m pip install ninja
+          python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/ninja.txt
           ninja --version
 
       - name: Build and Install package (Windows)
@@ -565,7 +565,7 @@ jobs:
         env:
           CMAKE_GENERATOR: Ninja
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: Diagnose Windows sccache errors
         if: always() && runner.os == 'Windows' && steps.sccache.outcome == 'success'
@@ -587,7 +587,7 @@ jobs:
         if: runner.os == 'macOS'
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
 
       - name: pip freeze
@@ -647,7 +647,7 @@ jobs:
 
       - name: Install CMake and Ninja
         run: |
-          python -m pip install "cmake>=4.0" ninja
+          python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/cmake.txt -r .github/requirements/ninja.txt
           ninja --version
 
       - name: Configure 32-bit CMake build

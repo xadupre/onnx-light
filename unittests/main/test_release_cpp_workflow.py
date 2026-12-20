@@ -18,6 +18,11 @@ class TestReleaseCppWorkflow(unittest.TestCase):
         self.assertIn("\npermissions:\n  contents: read\n", self.workflow)
         self.assertNotIn("contents: write", self.build_job)
 
+    def test_cmake_is_installed_before_checking_out_a_release_ref(self):
+        lock = self.build_job.index("-r .github/requirements/cmake.txt")
+        requested_ref = self.build_job.index("ref: ${{ inputs.tag }}")
+        self.assertLess(lock, requested_ref, "Older tags may not contain the CMake lock.")
+
     def test_release_publication_uses_a_separate_write_scoped_job(self):
         self.assertIn("needs: build_cpp_artifacts", self.publish_job)
         self.assertIn("if: ${{ github.event_name == 'release' }}", self.publish_job)

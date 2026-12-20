@@ -55,11 +55,15 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.tag }}
 
       - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/cmake.txt
+
+      - name: Check out the requested source ref
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
 
       - name: Detect CPU count
         id: cpu_count

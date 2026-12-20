@@ -110,7 +110,11 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
                 setup_marker = f"- name: {setup_name}\n"
                 self.assertIn(setup_marker, job)
                 setup = job.split(setup_marker, 1)[1].split("\n      - ", 1)[0]
-                self.assertRegex(setup, r"python -m pip install[^\n]*\bninja\b")
+                self.assertRegex(
+                    setup,
+                    r"python -m pip install --require-hashes[^\n]*"
+                    r"-r \.github/requirements/ninja\.txt",
+                )
                 self.assertIn("ninja --version", setup)
                 self.assertLess(
                     setup.index("python -m pip install"), setup.index("ninja --version")

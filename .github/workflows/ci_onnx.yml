@@ -62,13 +62,13 @@ jobs:
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}"
 
-      - name: Install CMake and build dependencies
-        run: python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" "nanobind>=3.0.1" "numpy>=2.2"
+      - name: Install locked CI dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/dev.txt
 
       - name: Build and Install package
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: Install ONNX weekly
         run: pip install --upgrade onnx-weekly

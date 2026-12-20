@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install clang-format
-        run: pip install clang-format==22.1.8
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/clang-format.txt
       - name: Check C++ formatting
         run: |
           find . \( -name "*.cc" -o -name "*.h" -o -name "*.hpp" \) \

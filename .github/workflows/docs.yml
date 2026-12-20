@@ -34,8 +34,10 @@ jobs:
           CMAKE_BUILD_PARALLEL_LEVEL=$(python -c 'import os; print(os.cpu_count() or 1)')
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}"
-      - name: Install dependencies
-        run: pip install -e ".[docs]" -v
+      - name: Install locked documentation dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/docs.txt
+      - name: Build and install the local package
+        run: pip install --no-build-isolation --no-deps -e . -v
       - name: Install ONNX weekly
         run: pip uninstall -y onnx && pip install --upgrade onnx-weekly
       - name: pip freeze

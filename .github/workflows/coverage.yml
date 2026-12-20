@@ -71,18 +71,14 @@ jobs:
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}"
 
-      - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+      - name: Install locked CI and coverage dependencies
+        run: python -m pip install --require-hashes "--only-binary=:all:" -r .github/requirements/dev.txt -r .github/requirements/coverage.txt
 
       - name: Build and Install package (Linux with coverage)
         env:
           CXXFLAGS: --coverage -O0
           LDFLAGS: --coverage
-        run: pip install -C build-dir=build -C cmake.build-type=Debug -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -e .[dev] -v
-
-
-      - name: Install gcovr
-        run: pip install gcovr
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Debug -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -e . -v
 
       - name: pip freeze
         run: pip freeze

@@ -82,13 +82,13 @@ jobs:
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}" >> "$GITHUB_ENV"
 
       - name: Build and install package in pixi environment
-        run: pixi run -e ${{ matrix.environment }} pip install --no-build-isolation -e . -v
+        run: pixi run --locked -e ${{ matrix.environment }} pip install --no-build-isolation --no-deps -e . -v
 
       - name: pip freeze
-        run: pixi run -e ${{ matrix.environment }} pip freeze
+        run: pixi run --locked -e ${{ matrix.environment }} pip freeze
 
       - name: Run Python unit tests
         env:
           UNITTEST_GOING: "1"
         run: |
-          pixi run -e ${{ matrix.environment }} pytest --durations=10 unittests --ignore=unittests/onnxl_vs_onnx --ignore=unittests/onnxl_vs_ort
+          pixi run --locked -e ${{ matrix.environment }} pytest --durations=10 unittests --ignore=unittests/onnxl_vs_onnx --ignore=unittests/onnxl_vs_ort

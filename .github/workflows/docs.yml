@@ -22,10 +22,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: "3.12"
+          environment: ci-docs
       - name: Install doxygen
         run: sudo apt-get install -y doxygen
       - name: Set parallel build level
@@ -34,8 +33,8 @@ jobs:
           CMAKE_BUILD_PARALLEL_LEVEL=$(python -c 'import os; print(os.cpu_count() or 1)')
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}" >> "$GITHUB_ENV"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL}"
-      - name: Install dependencies
-        run: pip install -e ".[docs]" -v
+      - name: Build and install the local package
+        run: pip install --no-build-isolation --no-deps -e . -v
       - name: Install ONNX weekly
         run: pip uninstall -y onnx && pip install --upgrade onnx-weekly
       - name: pip freeze

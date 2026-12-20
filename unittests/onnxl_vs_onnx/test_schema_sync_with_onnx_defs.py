@@ -41,6 +41,27 @@ class TestSchemaSyncWithOnnxDefs(ExtTestCase):
     SCATTER_ELEMENTS_29_KEY = ("", "ScatterElements", 29)
     ND_29_KEYS = {("", "GatherND", 29), ("", "ScatterND", 29)}
     PACKING_29_KEYS = {("", "Pack", 29), ("", "Unpack", 29)}
+    RECENT_30_KEYS = {
+        ("", name, 30)
+        for name in (
+            "BitCast",
+            "CastLike",
+            "Constant",
+            "ConstantOfShape",
+            "Flatten",
+            "Identity",
+            "If",
+            "Loop",
+            "Pad",
+            "Reshape",
+            "Scan",
+            "Shape",
+            "Size",
+            "Squeeze",
+            "Transpose",
+            "Unsqueeze",
+        )
+    }
     STFT_KEY = ("", "STFT", 17)
     STFT_DOC_MARKER = "frames = floor((signal_length - frame_length) / frame_step) + 1"
 
@@ -74,6 +95,7 @@ class TestSchemaSyncWithOnnxDefs(ExtTestCase):
             }
             | cls.ND_29_KEYS
             | cls.PACKING_29_KEYS
+            | cls.RECENT_30_KEYS
         )
         for key in recent_keys - set(onnx_dict):
             if isinstance(light_dict, set):
@@ -313,6 +335,17 @@ class TestSchemaSyncWithOnnxDefs(ExtTestCase):
                     light = set(keys) if use_set else dict.fromkeys(keys)
                     upstream = available | historical
                     self._remove_recent_schemas_if_onnx_is_outdated(light, upstream)
+                    self.assertEqual(set(light), available | historical | unrelated)
+
+    def test_recent_30_schemas_are_compared_when_available(self):
+        historical = {("", "Identity", 21)}
+        unrelated = {("custom", "Identity", 30), ("", "Add", 30)}
+        for use_set in (False, True):
+            for available in (set(), {("", "Identity", 30)}, self.RECENT_30_KEYS):
+                with self.subTest(use_set=use_set, available=available):
+                    keys = self.RECENT_30_KEYS | historical | unrelated
+                    light = set(keys) if use_set else dict.fromkeys(keys)
+                    self._remove_recent_schemas_if_onnx_is_outdated(light, available | historical)
                     self.assertEqual(set(light), available | historical | unrelated)
 
     def test_recent_causal_conv_and_scatter_schemas_are_compared_when_available(self):

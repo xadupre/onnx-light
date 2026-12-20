@@ -28,44 +28,48 @@ class TestCMakeVersion(unittest.TestCase):
         self.assertIn("cmake>=4.0", project["project"]["optional-dependencies"]["dev"])
         pixi = tomllib.loads((self.root / "pixi.toml").read_text(encoding="utf-8"))
         self.assertEqual(pixi["dependencies"]["cmake"], ">=4.0")
+        self.assertEqual(pixi["feature"]["ci-cmake"]["dependencies"]["cmake"], ">=4.0")
 
     def test_ci_only_builds_with_cmake_4_or_newer(self):
         workflows = self.root / ".github/workflows"
-        core = (workflows / "ci_core.yml").read_text(encoding="utf-8")
-        matrix = re.search(r"cmake: \[([^\]]+)\]", core)
-        self.assertIsNotNone(matrix)
-        versions = re.findall(r'"(\d+)\.\d+\.\d+"', matrix[1])
-        self.assertTrue(versions)
-        self.assertTrue(all(int(major) >= 4 for major in versions))
-        for name in (
-            "ci_core.yml",
-            "build_release_cpp.yml",
-            "clang_tidy.yml",
-            "cq_fuzz.yml",
-            "kernel_reports.yml",
+        pixi = tomllib.loads((self.root / "pixi.toml").read_text(encoding="utf-8"))
+        for name, environment in (("ci_core.yml", "ci-cmake"), ("clang_tidy.yml", "ci-build")):
+            with self.subTest(workflow=name):
+                self.assertIn(
+                    f"environment: {environment}", (workflows / name).read_text(encoding="utf-8")
+                )
+        for name, environment, source in (
+            ("ci_core.yml", "ci-free-threaded", "dependencies"),
+            ("build_release_cpp.yml", "ci-release", "dependencies"),
+            ("kernel_reports.yml", "ci-kernel-reports", "pypi-dependencies"),
         ):
             with self.subTest(workflow=name):
-                self.assertIn('"cmake>=4.0"', (workflows / name).read_text(encoding="utf-8"))
+                self.assertIn(
+                    f"environment: {environment}", (workflows / name).read_text(encoding="utf-8")
+                )
+                version = re.fullmatch(
+                    r"==(\d+)\.\d+\.\d+", pixi["feature"][environment][source]["cmake"]
+                )
+                self.assertIsNotNone(version)
+                self.assertGreaterEqual(int(version[1]), 4)
+        self.assertIn('"cmake>=4.0"', (workflows / "cq_fuzz.yml").read_text(encoding="utf-8"))
 
     def test_ci_installs_persistent_cmake_before_package_builds(self):
         workflows = self.root / ".github/workflows"
-        for name, count in (("ci_core.yml", 4),):
-            content = (workflows / name).read_text(encoding="utf-8")
-            test_builds = re.findall(
-                r"^\s+run: pip install ([^\n]*ONNX_LIGHT_BUILD_TESTS=ON[^\n]*)$",
-                content,
-                flags=re.MULTILINE,
-            )
-            self.assertEqual(len(test_builds), count, name)
-            for command in test_builds:
-                with self.subTest(workflow=name, command=command):
-                    self.assertIn("--no-build-isolation", command)
-            self.assertIn(
-                'python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" '
-                '"nanobind>=3.0.1" "numpy>=2.2"',
-                content,
-            )
-        for name in ("ci_core.yml", "coverage.yml", "cq_asan_ubsan.yml", "cq_hardening.yml"):
+        action = (workflows.parent / "actions/setup-ci-pixi/action.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("locked: true", action)
+        self.assertIn("activate-environment: true", action)
+        for name, environment, expected_builds in (
+            ("ci_core.yml", "ci-dev", 5),
+            ("ci_onnx.yml", "ci-dev", 1),
+            ("ci_onnxruntime.yml", "ci-dev", 1),
+            ("coverage.yml", "ci-coverage", 1),
+            ("cq_asan_ubsan.yml", "ci-dev", 1),
+            ("cq_hardening.yml", "ci-dev", 1),
+            ("docs.yml", "ci-docs", 1),
+        ):
             content = (workflows / name).read_text(encoding="utf-8")
             jobs = re.split(r"^  [\w-]+:\s*$", content, flags=re.MULTILINE)[1:]
             builds_checked = 0
@@ -73,16 +77,21 @@ class TestCMakeVersion(unittest.TestCase):
                 steps = re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
                 cmake_installed = False
                 for step in steps:
-                    if 'run: python -m pip install "cmake>=4.0"' in step:
+                    if (
+                        "uses: ./.github/actions/setup-ci-pixi" in step
+                        and f"environment: {environment}" in step
+                    ):
                         cmake_installed = True
-                    if "pip install" in step and "-e .[dev]" in step:
+                    if "pip install" in step and re.search(r'(?<!\S)-e +"?\.', step):
                         with self.subTest(workflow=name, step=step.splitlines()[0]):
                             self.assertTrue(
                                 cmake_installed,
                                 "CTest discovery must not depend on pip's temporary CMake.",
                             )
+                            self.assertIn("--no-deps", step)
+                            self.assertIn("--no-build-isolation", step)
                         builds_checked += 1
-            self.assertGreater(builds_checked, 0, name)
+            self.assertEqual(builds_checked, expected_builds, name)
 
 
 if __name__ == "__main__":

@@ -7,9 +7,15 @@ on:
   push:
     paths:
       - .github/workflows/copilot-setup-steps.yml
+      - .github/actions/setup-ci-pixi/action.yml
+      - pixi.toml
+      - pixi.lock
   pull_request:
     paths:
       - .github/workflows/copilot-setup-steps.yml
+      - .github/actions/setup-ci-pixi/action.yml
+      - pixi.toml
+      - pixi.lock
 
 permissions:
   contents: read
@@ -26,13 +32,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: "3.13"
+          environment: ci-copilot
 
-      - name: Install style tools
-        run: pip install black==26.5.1 clang-format==22.1.8 ruff==0.16.4
-
-      - name: Install build dependencies (nanobind)
-        run: pip install nanobind
+      - name: Check nanobind installation
+        run: python -m nanobind --cmake_dir

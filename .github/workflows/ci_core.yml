@@ -72,8 +72,9 @@ jobs:
         shared: ["OFF", "ON"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+      - uses: ./.github/actions/setup-ci-pixi
+        with:
+          environment: ci-cmake
       - name: Build and consume the independent threading project
         shell: bash
         run: |
@@ -100,8 +101,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install compiler
         run: sudo apt-get update && sudo apt-get install -y g++-13
-      - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+      - uses: ./.github/actions/setup-ci-pixi
+        with:
+          environment: ci-cmake
       - name: Build, install and consume the isolated proto project
         run: |
           cp -r onnx_proto "$RUNNER_TEMP/onnx_proto"
@@ -138,38 +140,23 @@ jobs:
           done
 
   free_threaded:
-    name: free-threaded build (CMake ${{ matrix.cmake }}, Python 3.13t)
+    name: free-threaded build (Python 3.13t)
     needs: [reduced_tests_ubuntu, no_onnx_tests_ubuntu, changes]
     if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        cmake: ["4.3.3"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up locked CMake
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+      - name: Set up locked free-threaded Python and build tools
+        uses: ./.github/actions/setup-ci-pixi
         with:
-          pixi-version: latest
-          environments: dev
-          activate-environment: dev
-          cache: true
+          environment: ci-free-threaded
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.13t"
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get install -y libssl-dev
-          cmake --version | grep -Fx "cmake version ${{ matrix.cmake }}"
-          python -m pip install setuptools "nanobind>=3.0.1" "numpy>=2.2"
+      - name: Install OpenSSL (Linux)
+        run: sudo apt-get install -y libssl-dev
 
       - name: Set up sccache
         id: sccache
@@ -235,10 +222,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: "3.13"
+          environment: ci-dev
 
       - name: Install OpenSSL (Linux)
         run: sudo apt-get install -y libssl-dev
@@ -263,13 +249,10 @@ jobs:
       # sccache caches compiled objects in the GitHub Actions cache so repeated
       # runs that do not touch C++ sources are near-instant, matching the
       # macOS/Windows core builds that already use sccache.
-      - name: Install CMake and build dependencies
-        run: python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" "nanobind>=3.0.1" "numpy>=2.2"
-
       - name: Build and Install package without kernels/backend
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.define.ONNX_LIGHT_BUILD_KERNELS=OFF -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.define.ONNX_LIGHT_BUILD_KERNELS=OFF -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: pip freeze
         run: pip freeze
@@ -297,10 +280,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: "3.13"
+          environment: ci-dev
 
       - name: Install OpenSSL (Linux)
         run: sudo apt-get install -y libssl-dev
@@ -325,13 +307,10 @@ jobs:
       # sccache caches compiled objects in the GitHub Actions cache so repeated
       # runs that do not touch C++ sources are near-instant, matching the
       # macOS/Windows core builds that already use sccache.
-      - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
-
       - name: Build and Install package
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install -Cbuild-dir=build -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -Cbuild-dir=build -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
 
       - name: pip freeze
@@ -351,10 +330,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Set up Python 3.13
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: "3.13"
+          environment: ci-dev
 
       - name: Install OpenSSL (Linux)
         run: sudo apt-get install -y libssl-dev
@@ -379,13 +357,10 @@ jobs:
       # sccache caches compiled objects in the GitHub Actions cache so repeated
       # runs that do not touch C++ sources are near-instant, matching the
       # macOS/Windows core builds that already use sccache.
-      - name: Install CMake and build dependencies
-        run: python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" "nanobind>=3.0.1" "numpy>=2.2"
-
       - name: Build and Install package (Linux)
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: Report installed lib_onnx_proto size
         # Includes the native ORT codec and persistent-binding allowances documented in
@@ -488,7 +463,7 @@ jobs:
           UNITTEST_GOING=1 pytest --durations=10 unittests --ignore=unittests/onnxl_vs_onnx --ignore=unittests/onnxl_vs_ort
 
   core_tests:
-    name: core (${{ matrix.os }}, py${{ matrix.python-version }})
+    name: core (${{ matrix.os }}, py3.13)
     # Gated on both fast preflights (reduced + no-onnx) so the slow
     # Windows/macOS builds run in parallel with core_tests_ubuntu instead of
     # waiting for it. This avoids serializing the long Windows job behind the
@@ -507,13 +482,11 @@ jobs:
       fail-fast: false
       matrix:
         os: ["windows-latest", "macos-latest"]
-        python-version: ["3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: ./.github/actions/setup-ci-pixi
         with:
-          python-version: ${{ matrix.python-version }}
+          environment: ci-dev
 
       - name: Set up sccache
         id: sccache
@@ -553,21 +526,16 @@ jobs:
       # that repeated runs that do not touch C++ source are near-instant on both
       # Windows and macOS. This is especially effective for Windows where each
       # cold compilation takes ~24 minutes.
-      - name: Install CMake and build dependencies
-        run: python -m pip install "cmake>=4.0" "scikit-build-core>=0.8" "nanobind>=3.0.1" "numpy>=2.2"
-
-      - name: Install Ninja (Windows)
+      - name: Verify Ninja (Windows)
         if: runner.os == 'Windows'
-        run: |
-          python -m pip install ninja
-          ninja --version
+        run: ninja --version
 
       - name: Build and Install package (Windows)
         if: runner.os == 'Windows'
         env:
           CMAKE_GENERATOR: Ninja
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: Diagnose Windows sccache errors
         if: always() && runner.os == 'Windows' && steps.sccache.outcome == 'success'
@@ -589,7 +557,7 @@ jobs:
         if: runner.os == 'macOS'
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e .[dev] -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
 
       - name: pip freeze
@@ -642,15 +610,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - uses: ./.github/actions/setup-ci-pixi
+        with:
+          environment: ci-cmake
+
       - name: Set up x86 MSVC for Ninja
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x86
 
-      - name: Install CMake and Ninja
-        run: |
-          python -m pip install "cmake>=4.0" ninja
-          ninja --version
+      - name: Verify Ninja
+        run: ninja --version
 
       - name: Configure 32-bit CMake build
         run: |

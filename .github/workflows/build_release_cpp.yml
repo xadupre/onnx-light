@@ -24,6 +24,8 @@ jobs:
   build_cpp_artifacts:
     name: cpp (${{ matrix.artifact_suffix }})
     runs-on: ${{ matrix.runs-on }}
+    env:
+      SOURCE_DIR: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && 'release-source' || '.' }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,11 +57,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up locked CMake
+        uses: ./.github/actions/setup-ci-pixi
+        with:
+          environment: ci-release
+
+      # Keep the workflow checkout and its installed toolchain intact.
+      - name: Check out the requested source ref
+        if: env.SOURCE_DIR != '.'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag }}
-
-      - name: Install CMake
-        run: python -m pip install "cmake>=4.0"
+          path: ${{ env.SOURCE_DIR }}
 
       - name: Detect CPU count
         id: cpu_count
@@ -69,7 +79,7 @@ jobs:
           echo "count=${count}" >> "$GITHUB_OUTPUT"
           echo "CPU count: ${count}"
 
-      # ── Configure ──────────────────────────────────────────────────────────
+      # Use Pixi's CMake without linking the SDK against its bundled libraries.
       - name: Configure CMake (Linux / macOS)
         if: runner.os != 'Windows'
         shell: bash
@@ -84,7 +94,8 @@ jobs:
           if [ -n "${MACOSX_ARCHITECTURES}" ]; then
             extra_args="${extra_args} -DCMAKE_OSX_ARCHITECTURES=${MACOSX_ARCHITECTURES}"
           fi
-          cmake -S . -B build/cpp \
+          cmake -S "$SOURCE_DIR" -B build/cpp \
+            "-DCMAKE_IGNORE_PATH=$CONDA_PREFIX/include;$CONDA_PREFIX/lib;$CONDA_PREFIX/lib64" \
             -DCMAKE_BUILD_TYPE=Release \
             -DONNX_LIGHT_BUILD_PYTHON=OFF \
             -DONNX_LIGHT_BUILD_TESTS=OFF \
@@ -96,7 +107,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          cmake -S . -B build/cpp `
+          cmake -S "$env:SOURCE_DIR" -B build/cpp `
+            "-DCMAKE_IGNORE_PATH=$env:CONDA_PREFIX/Library/include;$env:CONDA_PREFIX/Library/lib;$env:CONDA_PREFIX/Library/bin" `
             -DCMAKE_BUILD_TYPE=Release `
             -DONNX_LIGHT_BUILD_PYTHON=OFF `
             -DONNX_LIGHT_BUILD_TESTS=OFF `

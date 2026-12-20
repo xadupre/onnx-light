@@ -1,0 +1,16 @@
+name: Set up locked Pixi environment
+description: Install and activate a CI environment from the checked-in pixi.lock.
+inputs:
+  environment:
+    description: Pixi environment to activate.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+      with:
+        pixi-version: v0.87.0
+        environments: ${{ inputs.environment }}
+        locked: true
+        activate-environment: true
+        cache: true

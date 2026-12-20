@@ -1482,20 +1482,27 @@ void GraphBuilder::RefreshInferredOutputTypes(
     const std::unordered_set<std::string> &changed_values) {
   for (auto &output : outputs_) {
     const std::string name = output.name().value();
+    if (!changed_values.contains(name) || !output.has_type()) {
+      continue;
+    }
+    if (!output.type().has_tensor_type()) {
+      if ((Shapes().HasType(name) || Shapes().HasSequence(name)) &&
+          UsesDimRange(output.type(), Shapes().DeclaredDimRanges())) {
+        Shapes().ApplyInferredShape(output);
+      }
+      continue;
+    }
     const auto update_type = [&](const TypeProto &inferred) {
       TypeProto updated = inferred;
-      core::shapes::PreserveRangeDimensions(updated, output.type(), Shapes().DeclaredDimRanges());
+      Shapes().PreserveRangeDimensions(updated, output.type());
       *output.mutable_type() = std::move(updated);
     };
-    if (changed_values.contains(name) && output.has_type() && output.type().has_tensor_type() &&
-        Shapes().Has(name)) {
+    if (Shapes().Has(name)) {
       ValueInfoProto inferred;
       if (SymTensorToValueInfo(Shapes().Get(name), inferred)) {
         update_type(inferred.type());
       }
-    } else if (changed_values.contains(name) && output.has_type() &&
-               output.type().has_tensor_type() && Shapes().HasType(name) &&
-               Shapes().GetType(name).has_tensor_type()) {
+    } else if (Shapes().HasType(name) && Shapes().GetType(name).has_tensor_type()) {
       update_type(Shapes().GetType(name));
     }
   }
@@ -2227,7 +2234,7 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
         dim->set_dim_param(dimension.AsExpr());
       }
     }
-    core::shapes::PreserveRangeDimensions(updated, value_info.type(), Shapes().DeclaredDimRanges());
+    Shapes().PreserveRangeDimensions(updated, value_info.type());
     *output.mutable_type() = std::move(updated);
   } else if (has_type && value_info.type().has_tensor_type() && Shapes().HasType(name) &&
              Shapes().GetType(name).has_tensor_type()) {
@@ -2255,8 +2262,12 @@ void GraphBuilder::MakeOutput(const ValueInfoProto &value_info) {
   }
   if (has_type && !value_info.type().has_tensor_type() &&
       !Shapes().HasEncodedValue(value_info.name().value())) {
-    compute_.Shapes().SetType(value_info.name().value(), value_info.type());
-    declaration_added = true;
+    if (!((Shapes().HasType(name) || Shapes().HasSequence(name)) &&
+          UsesDimRange(value_info.type(), Shapes().DeclaredDimRanges()) &&
+          Shapes().ApplyInferredShape(output))) {
+      compute_.Shapes().SetType(name, value_info.type());
+      declaration_added = true;
+    }
   }
   if (tensor_refined) {
     SeedShape(name, std::move(refined));
@@ -5393,7 +5404,7 @@ template <typename Proto> void GraphBuilder::Finalize(Proto &graph) {
       const auto found = declared.find(value.name().value());
       if (found != declared.end()) {
         if (value.has_type())
-          core::shapes::PreserveRangeDimensions(value.ref_type(), *found->second, ranges);
+          Shapes().PreserveRangeDimensions(value.ref_type(), *found->second);
         else
           value.ref_type() = *found->second;
       }

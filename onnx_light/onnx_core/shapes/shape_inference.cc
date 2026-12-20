@@ -22,8 +22,8 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
 
-void PreserveRangeDimensions(TypeProto &inferred, const TypeProto &declared,
-                             const DimRanges &ranges) {
+void ShapesContext::PreserveRangeDimensions(TypeProto &inferred, const TypeProto &declared) const {
+  const auto &ranges = DeclaredDimRanges();
   if (!UsesDimRange(declared, ranges)) {
     return;
   }
@@ -71,30 +71,69 @@ void PreserveRangeDimensions(TypeProto &inferred, const TypeProto &declared,
   *target = *source;
 }
 
-namespace {
-
-void ApplyInferredType(const TypeProto &type, ValueInfoProto &value, const DimRanges &ranges) {
-  TypeProto inferred = type;
-  if (value.has_type() && value.type().has_denotation()) {
-    inferred.set_denotation(value.type().denotation());
+TypeProto ShapesContext::SequenceTypeFromDescriptor(const SymSequence &sequence) {
+  TypeProto type;
+  auto *tensor = type.mutable_sequence_type()->mutable_elem_type()->mutable_tensor_type();
+  tensor->set_elem_type(TensorTypeToDataType(sequence.ElemDtype()));
+  const auto &shapes = sequence.ElemShapes();
+  if (sequence.HasElemShapes() && !shapes.empty() &&
+      std::all_of(shapes.begin(), shapes.end(),
+                  [&](const SymShape &shape) { return shape.Rank() == shapes.front().Rank(); })) {
+    auto *shape = tensor->mutable_shape();
+    for (std::size_t axis = 0; axis < shapes.front().Rank(); ++axis) {
+      auto *dim = shape->add_dim();
+      const auto &dimension = shapes.front()[axis];
+      if (!std::all_of(shapes.begin(), shapes.end(),
+                       [&](const SymShape &element) { return element[axis] == dimension; })) {
+        continue;
+      }
+      if (dimension.IsInt()) {
+        dim->set_dim_value(dimension.AsInt());
+      } else if (dimension.IsExpr()) {
+        dim->set_dim_param(dimension.AsExpr());
+      }
+    }
   }
-  if (value.has_type()) {
-    PreserveRangeDimensions(inferred, value.type(), ranges);
-  }
-  value.ref_type() = std::move(inferred);
+  return type;
 }
 
-void ApplyInferredTensor(const SymTensor &tensor, ValueInfoProto &value, const DimRanges &ranges) {
-  if (!value.has_type() || !UsesDimRange(value.type(), ranges)) {
-    SymTensorToValueInfo(tensor, value);
-    return;
+bool ShapesContext::ApplyInferredShape(ValueInfoProto &value) const {
+  const std::string &name = value.name().value();
+  if (name.empty()) {
+    return false;
+  }
+  const bool typed = HasType(name);
+  const bool ranged = value.has_type() && UsesDimRange(value.type(), DeclaredDimRanges());
+  const bool ranged_sequence = !typed && ranged && value.type().has_sequence_type() &&
+                               HasSequence(name) && GetSequence(name).HasElemDtype();
+  if (typed || ranged_sequence) {
+    TypeProto inferred = typed ? GetType(name) : SequenceTypeFromDescriptor(GetSequence(name));
+    if (value.has_type() && value.type().has_denotation()) {
+      inferred.set_denotation(value.type().denotation());
+    }
+    if (ranged) {
+      PreserveRangeDimensions(inferred, value.type());
+    }
+    value.ref_type() = std::move(inferred);
+    return true;
+  }
+  if (!Has(name)) {
+    return false;
+  }
+  const auto &tensor = Get(name);
+  if (!ranged) {
+    return SymTensorToValueInfo(tensor, value);
   }
   ValueInfoProto inferred = value;
-  if (SymTensorToValueInfo(tensor, inferred)) {
-    PreserveRangeDimensions(inferred.ref_type(), value.type(), ranges);
-    value = std::move(inferred);
+  if (!SymTensorToValueInfo(tensor, inferred)) {
+    return false;
   }
+  PreserveRangeDimensions(inferred.ref_type(), value.type());
+  value = std::move(inferred);
+  return true;
 }
+
+namespace {
 
 // Recognizes domains supported by the built-in shape dispatcher.
 bool IsSupportedDomain(const NodeProto &node) {
@@ -1567,13 +1606,8 @@ void ApplyInferredShapesToValueInfo(const ShapesContext &ctx, GraphOrFunction &g
   std::unordered_set<std::string> existing_value_info;
   for (int i = 0; i < graph.value_info_size(); ++i) {
     ValueInfoProto &vi = *graph.mutable_value_info(i);
-    const std::string name = vi.name();
-    existing_value_info.insert(name);
-    if (!name.empty() && ctx.HasType(name)) {
-      ApplyInferredType(ctx.GetType(name), vi, ctx.DeclaredDimRanges());
-    } else if (!name.empty() && ctx.Has(name)) {
-      ApplyInferredTensor(ctx.Get(name), vi, ctx.DeclaredDimRanges());
-    }
+    existing_value_info.insert(vi.name());
+    ctx.ApplyInferredShape(vi);
   }
   // Append a new value_info entry for every other inferred tensor.
   // Iteration order over the unordered map is not specified, so the
@@ -1635,13 +1669,8 @@ void ShapesContext::ApplyInferredShapesToGraph(GraphProto &graph) const {
   std::unordered_set<std::string> output_names;
   for (int i = 0; i < graph.output_size(); ++i) {
     ValueInfoProto &vi = *graph.mutable_output(i);
-    const std::string name = vi.name();
-    output_names.insert(name);
-    if (!name.empty() && HasType(name)) {
-      ApplyInferredType(GetType(name), vi, DeclaredDimRanges());
-    } else if (!name.empty() && Has(name)) {
-      ApplyInferredTensor(Get(name), vi, DeclaredDimRanges());
-    }
+    output_names.insert(vi.name());
+    ApplyInferredShape(vi);
   }
   ApplyInferredShapesToValueInfo(*this, graph, seeded, output_names);
 }

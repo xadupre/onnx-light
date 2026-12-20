@@ -346,15 +346,20 @@ class TestDimRanges(ExtTestCase):
         self.assertNotIn("max", metadata)
         self.assertEqual(metadata["custom"], "kept")
 
-        for op_type, input_info in (
-            ("Identity", oh.make_tensor_sequence_value_info),
-            ("SequenceConstruct", oh.make_tensor_value_info),
+        for op_type, input_info, shapes in (
+            ("Identity", oh.make_tensor_sequence_value_info, [["M", 4]]),
+            ("SequenceConstruct", oh.make_tensor_value_info, [["M", 4]]),
+            ("SequenceConstruct", oh.make_tensor_value_info, [[2, 4], [3, 4]]),
         ):
-            with self.subTest(op_type=op_type):
+            with self.subTest(op_type=op_type, shapes=shapes):
+                names = [f"X{i}" for i in range(len(shapes))]
                 sequence = oh.make_graph(
-                    [oh.make_node(op_type, ["X"], ["Y"])],
+                    [oh.make_node(op_type, names, ["Y"])],
                     "sequence",
-                    [input_info("X", TensorProto.DOUBLE, ["M", 4])],
+                    [
+                        input_info(name, TensorProto.DOUBLE, shape)
+                        for name, shape in zip(names, shapes)
+                    ],
                     [oh.make_tensor_sequence_value_info("Y", TensorProto.FLOAT, ["N", 3])],
                 )
                 oh.set_dim_range(sequence, "N", max=64)

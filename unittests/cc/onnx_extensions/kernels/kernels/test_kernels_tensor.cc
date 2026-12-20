@@ -1246,6 +1246,64 @@ TEST(KernelClass, CastClassInt64ToFloat) {
   EXPECT_FLOAT_EQ(py[3], 42.0f);
 }
 
+TEST(KernelClass, CastClassWideIntegersRoundDirectlyToFloat) {
+  using core::runtime::DataType;
+  const KernelContext ctx{DefaultOpset(13)};
+  const Cast cast{ctx};
+  const Tensor signed_input = Tensor::FromInt64("", {1}, {-2314884430767849473LL});
+  const Tensor signed_output = cast(signed_input, DataType::FLOAT);
+  EXPECT_EQ(signed_output.AsFloat()[0], -0x1.0100fap61f);
+
+  constexpr uint64_t midpoint = (uint64_t{1} << 63) + (uint64_t{1} << 39);
+  const Tensor unsigned_input = Tensor::FromUint64("", {3}, {midpoint - 1, midpoint, midpoint + 1});
+  const Tensor unsigned_output = cast(unsigned_input, DataType::FLOAT);
+  EXPECT_EQ(unsigned_output.AsFloat()[0], 0x1p63f);
+  EXPECT_EQ(unsigned_output.AsFloat()[1], 0x1p63f);
+  EXPECT_EQ(unsigned_output.AsFloat()[2], 0x1.000002p63f);
+  EXPECT_THROW((void)cast(unsigned_input, DataType::INT64), std::invalid_argument);
+}
+
+TEST(KernelClass, CastClassWideIntegersRoundToBfloat16) {
+  using core::runtime::DataType;
+  const KernelContext ctx{DefaultOpset(13)};
+  const Cast cast{ctx};
+  constexpr int64_t signed_midpoint = (int64_t{1} << 32) + (int64_t{1} << 24);
+  const Tensor signed_input = Tensor::FromInt64(
+      "", {4}, {signed_midpoint + 1, -signed_midpoint - 1, std::numeric_limits<int64_t>::min(), 0});
+  const Tensor signed_output = cast(cast(signed_input, DataType::BFLOAT16), DataType::FLOAT);
+  EXPECT_EQ(signed_output.AsFloat()[0], 0x1.02p32f);
+  EXPECT_EQ(signed_output.AsFloat()[1], -0x1.02p32f);
+  EXPECT_EQ(signed_output.AsFloat()[2], -0x1p63f);
+  EXPECT_EQ(signed_output.AsFloat()[3], 0.f);
+
+  constexpr uint64_t midpoint = (uint64_t{1} << 63) + (uint64_t{1} << 55);
+  const Tensor unsigned_input = Tensor::FromUint64(
+      "", {4}, {midpoint - 1, midpoint, midpoint + 1, std::numeric_limits<uint64_t>::max()});
+  const Tensor unsigned_output = cast(cast(unsigned_input, DataType::BFLOAT16), DataType::FLOAT);
+  EXPECT_EQ(unsigned_output.AsFloat()[0], 0x1p63f);
+  EXPECT_EQ(unsigned_output.AsFloat()[1], 0x1p63f);
+  EXPECT_EQ(unsigned_output.AsFloat()[2], 0x1.02p63f);
+  EXPECT_EQ(unsigned_output.AsFloat()[3], 0x1p64f);
+}
+
+TEST(KernelClass, CastClassWideIntegersRoundToFloat16) {
+  using core::runtime::DataType;
+  const KernelContext ctx{DefaultOpset(13)};
+  const Cast cast{ctx};
+  const float infinity = std::numeric_limits<float>::infinity();
+  const Tensor signed_input = Tensor::FromInt64("", {2}, {-2049, -65520});
+  const Tensor signed_output = cast(cast(signed_input, DataType::FLOAT16), DataType::FLOAT);
+  EXPECT_EQ(signed_output.AsFloat()[0], -2048.f);
+  EXPECT_EQ(signed_output.AsFloat()[1], -infinity);
+
+  const Tensor unsigned_input =
+      Tensor::FromUint64("", {3}, {2051, 65519, std::numeric_limits<uint64_t>::max()});
+  const Tensor unsigned_output = cast(cast(unsigned_input, DataType::FLOAT16), DataType::FLOAT);
+  EXPECT_EQ(unsigned_output.AsFloat()[0], 2052.f);
+  EXPECT_EQ(unsigned_output.AsFloat()[1], 65504.f);
+  EXPECT_EQ(unsigned_output.AsFloat()[2], infinity);
+}
+
 TEST(KernelClass, CastClassIntegerConversionsPreserveLowBits) {
   using core::runtime::DataType;
   const KernelContext ctx{DefaultOpset(13)};

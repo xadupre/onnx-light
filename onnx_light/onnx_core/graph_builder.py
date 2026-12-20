@@ -33,9 +33,9 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import Enum
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 import numpy
 
@@ -45,6 +45,9 @@ from ..onnx.defs import onnx_opset_version
 import onnx_light.onnx.numpy_helper as onh
 from ..onnx_op import GetAllOnnxOpSchemasWithHistory, LightOpSchema
 from ..onnx_py._onnxpycore import builder as _C  # type: ignore[attr-defined]
+
+if TYPE_CHECKING:
+    from .optimization import ModelOptimizationOptions
 
 # Reduced builds retain graph authoring without kernels; full builds register
 # constant-folding kernels without depending on an evaluator import.
@@ -312,9 +315,10 @@ class GraphBuilder(_C.GraphBuilder):
         ir_version: int = 0,
         domain: str = "",
         *,
-        optimize: OptimizationMode = OptimizationMode.kNone,
+        optimize: OptimizationMode | ModelOptimizationOptions = OptimizationMode.kNone,
         canonicalize: bool = False,
         move_shape_and_size_nodes: bool = True,
+        keep_names: Sequence[str] = (),
     ) -> ModelProto | GraphProto | FunctionProto:
         """Exports the current graph, an optimized copy, or captured rewritings.
 
@@ -323,6 +327,11 @@ class GraphBuilder(_C.GraphBuilder):
         independent builder using the global and builder-local pattern
         registrations, then exports the result without attached plans.
         Model export requires standard ONNX constructs.
+        A ``ModelOptimizationOptions`` instance selects the same workflow with
+        explicit optimizer settings. It supplies the canonicalization and
+        Shape/Size hoisting settings instead of the corresponding keywords.
+        ``keep_names`` protects values and their producers in the exported
+        graph without adding outputs, and is combined with any names in the options.
 
         With ``OptimizationMode.kRewritings``, returns the finalized reference
         ModelProto and attaches the captured plan as ``rewritings["optimized"]``.
@@ -334,16 +343,17 @@ class GraphBuilder(_C.GraphBuilder):
         changes their reference. Optimization never edits the source builder;
         export never reorders the graph.
         """
-        if not isinstance(optimize, OptimizationMode):
-            raise TypeError("optimize must be an OptimizationMode.")
         if optimize is OptimizationMode.kNone:
             return super().to_onnx(kind, ir_version, domain)
+
+        from .optimization import GraphGraph, ModelOptimizationOptions
+
+        if not isinstance(optimize, (OptimizationMode, ModelOptimizationOptions)):
+            raise TypeError("optimize must be an OptimizationMode or ModelOptimizationOptions.")
         if not isinstance(kind, _C.ProtoKind):
             raise TypeError("kind must be a ProtoKind.")
         if optimize is OptimizationMode.kRewritings and kind != ProtoKind.kModel:
             raise ValueError("Exporting rewritings requires kind=ProtoKind.kModel.")
-
-        from .optimization import GraphGraph
 
         canonical = super().to_model(ir_version)
         if optimize is OptimizationMode.kRewritings and "optimized" in canonical.rewritings:
@@ -355,9 +365,28 @@ class GraphBuilder(_C.GraphBuilder):
         working.copy_device_targets_from(self)
         for pattern in self.registered_patterns():
             working.register_pattern(pattern)
-        plan = GraphGraph(working).optimize(
-            canonicalize=canonicalize, move_shape_and_size_nodes=move_shape_and_size_nodes
-        )
+        if isinstance(optimize, ModelOptimizationOptions):
+            graph = (
+                GraphGraph(working)
+                if optimize.patterns is None
+                else GraphGraph(working, optimize.patterns)
+            )
+            plan = graph.optimize(
+                max_iter=optimize.max_iter,
+                folding_options=optimize.folding_options,
+                remove_unused=optimize.remove_unused,
+                callback=optimize.callback,
+                parallel=optimize.parallel,
+                canonicalize=optimize.canonicalize,
+                move_shape_and_size_nodes=optimize.move_shape_and_size_nodes,
+                keep_names=(*optimize.keep_names, *keep_names),
+            )
+        else:
+            plan = GraphGraph(working).optimize(
+                canonicalize=canonicalize,
+                move_shape_and_size_nodes=move_shape_and_size_nodes,
+                keep_names=keep_names,
+            )
         if optimize is OptimizationMode.kRewritings:
             restored = working.undo_rewritings(plan)
             restored.add_rewriting("optimized", plan)

@@ -935,14 +935,17 @@ private:
 
   // Clears removed_nodes and records local pre-pruning indices in ascending order.
   std::size_t RemoveUnusedNodesImpl(bool recursive,
-                                    std::vector<std::size_t> *removed_nodes = nullptr);
+                                    std::vector<std::size_t> *removed_nodes = nullptr,
+                                    const std::unordered_set<std::string> &keep_names = {});
   void PruneValueInfos();
   std::size_t
   RemoveIdentityNodesImpl(bool recursive,
-                          std::unordered_map<std::string, std::string> *applied_renames = nullptr);
+                          std::unordered_map<std::string, std::string> *applied_renames = nullptr,
+                          const std::unordered_set<std::string> &keep_names = {});
   std::size_t
   RemoveDuplicateNodesImpl(bool recursive,
-                           std::unordered_map<std::string, std::string> *applied_renames = nullptr);
+                           std::unordered_map<std::string, std::string> *applied_renames = nullptr,
+                           const std::unordered_set<std::string> &keep_names = {});
 
   static bool IsShapeOrSizeNode(const NodeProto &node);
   std::size_t MoveShapeAndSizeNodesImpl(bool recursive,
@@ -1036,7 +1039,8 @@ private:
   std::size_t
   DeduplicateInitializers(const InitializerContentIndex &inherited, bool recursive,
                           std::unordered_map<std::string, std::string> *applied_renames = nullptr,
-                          const std::vector<const EncodedValueProto *> &encoded_inherited = {});
+                          const std::vector<const EncodedValueProto *> &encoded_inherited = {},
+                          const std::unordered_set<std::string> &keep_names = {});
 
   // Seeds the incremental annotation state (value tag + in-place-reuse
   // lifetime) for a declared graph input named ``name``.
@@ -1085,7 +1089,8 @@ private:
                             bool share_initializers = false) const;
   void ValidateSubgraphOutput(const std::string &name) const;
   std::size_t DeduplicateEncodedInitializers(std::vector<const EncodedValueProto *> &index,
-                                             std::unordered_map<std::string, std::string> &rename);
+                                             std::unordered_map<std::string, std::string> &rename,
+                                             const std::unordered_set<std::string> &keep_names);
 
   // Imports ``graph`` by replaying its inputs, initializers, nodes and outputs.
   void ImportGraph(const GraphProto &graph);

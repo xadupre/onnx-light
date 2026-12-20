@@ -57,7 +57,7 @@ ModelProto OptimizeModel(const ModelProto &model, const ModelOptimizationOptions
   }
   graph->Optimize(options.max_iter, report, options.folding_options, options.remove_unused,
                   options.callback, options.parallel, options.canonicalize,
-                  options.move_shape_and_size_nodes);
+                  options.move_shape_and_size_nodes, options.keep_names);
   return builder.ToModel();
 }
 
@@ -1709,7 +1709,8 @@ std::size_t GraphGraph::Canonicalize(bool move_shape_and_size_nodes) {
   return CanonicalizeImpl(reference_changed, move_shape_and_size_nodes);
 }
 
-std::size_t GraphGraph::CanonicalizeImpl(bool &reference_changed, bool move_shape_and_size_nodes) {
+std::size_t GraphGraph::CanonicalizeImpl(bool &reference_changed, bool move_shape_and_size_nodes,
+                                         const std::unordered_set<std::string> &keep_names) {
   std::size_t removed = 0;
   const auto original_nodes = utils::CopyWithSharedTensorStorage(builder_.nodes_);
   GraphBuilder::InitializerContentIndex inherited;
@@ -1748,12 +1749,15 @@ std::size_t GraphGraph::CanonicalizeImpl(bool &reference_changed, bool move_shap
     return count;
   };
   do {
-    iteration =
-        cleanup([&](auto &renames) { return builder_.RemoveDuplicateNodesImpl(false, &renames); });
-    iteration +=
-        cleanup([&](auto &renames) { return builder_.RemoveIdentityNodesImpl(false, &renames); });
+    iteration = cleanup([&](auto &renames) {
+      return builder_.RemoveDuplicateNodesImpl(false, &renames, keep_names);
+    });
     iteration += cleanup([&](auto &renames) {
-      return builder_.DeduplicateInitializers(inherited, false, &renames, encoded_inherited);
+      return builder_.RemoveIdentityNodesImpl(false, &renames, keep_names);
+    });
+    iteration += cleanup([&](auto &renames) {
+      return builder_.DeduplicateInitializers(inherited, false, &renames, encoded_inherited,
+                                              keep_names);
     });
     local_removed += iteration;
   } while (iteration != 0);
@@ -1822,14 +1826,17 @@ RewritingProto GraphGraph::Optimize(int max_iter, OptimizationReport *report,
                                     const ConstantFoldingOptions &folding_options,
                                     bool remove_unused, const OptimizationCallback &callback,
                                     bool parallel, bool canonicalize,
-                                    bool move_shape_and_size_nodes) {
+                                    bool move_shape_and_size_nodes,
+                                    const std::vector<std::string> &keep_names) {
   if (max_iter < -1)
     throw BuilderError("GraphGraph::Optimize: max_iter must be at least -1.");
+  std::unordered_set<std::string> kept_values(keep_names.begin(), keep_names.end());
+  kept_values.erase("");
   int64_t canonicalization_time_ns = 0;
   if (canonicalize) {
     const auto start = std::chrono::steady_clock::now();
     bool reference_changed = false;
-    CanonicalizeImpl(reference_changed, false);
+    CanonicalizeImpl(reference_changed, false, kept_values);
     canonicalization_time_ns = ElapsedNanoseconds(start);
   }
   GraphBuilder *root = &builder_;
@@ -1924,7 +1931,7 @@ RewritingProto GraphGraph::Optimize(int max_iter, OptimizationReport *report,
   original_functions_ = &original_functions_by_key;
   const auto function_only_callers = FunctionOnlyCallers(*root, original_definitions);
   auto result = OptimizeImpl(max_iter, report, {}, folding_options, remove_unused, collection,
-                             *undo, callback, parallel, function_only_callers, true);
+                             *undo, callback, parallel, function_only_callers, true, kept_values);
   if (report != nullptr)
     report->cleanup_time_ns += canonicalization_time_ns;
   utils::RepeatedProtoField<FunctionProto> optimized_functions;
@@ -2102,11 +2109,19 @@ bool GraphGraph::IsInsideOperatorBody(const std::string &domain, const std::stri
   return false;
 }
 
+static bool ProducesKeptValue(const NodeProto &node,
+                              const std::unordered_set<std::string> &keep_names) {
+  return !keep_names.empty() &&
+         std::any_of(node.output().begin(), node.output().end(),
+                     [&](const auto &name) { return keep_names.contains(name.value()); });
+}
+
 RewritingProto GraphGraph::OptimizeImpl(
     int max_iter, OptimizationReport *report, const std::vector<std::string> &graph_path,
     const ConstantFoldingOptions &folding_options, bool remove_unused, RewritingProto &collection,
     detail::RewritingUndoState &undo, const OptimizationCallback &callback, bool parallel,
-    const std::unordered_set<std::string> &function_only_callers, bool outermost_invocation) {
+    const std::unordered_set<std::string> &function_only_callers, bool outermost_invocation,
+    const std::unordered_set<std::string> &keep_names) {
   if (max_iter < -1) {
     throw BuilderError("GraphGraph::Optimize: max_iter must be at least -1.");
   }
@@ -2326,7 +2341,8 @@ RewritingProto GraphGraph::OptimizeImpl(
           }
           has_node = true;
           Position(*node);
-          if (marked.find(node) != marked.end() || (do_not_remove_ && do_not_remove_(*node))) {
+          if (marked.find(node) != marked.end() || ProducesKeptValue(*node, keep_names) ||
+              (do_not_remove_ && do_not_remove_(*node))) {
             skip = true;
             break;
           }
@@ -2575,7 +2591,7 @@ RewritingProto GraphGraph::OptimizeImpl(
             const std::string output(node.output(static_cast<std::size_t>(o)));
             if (!output.empty()) {
               output_owners.emplace(output, i);
-              if (can_prepare)
+              if (can_prepare && !keep_names.contains(output))
                 replacement_outputs.insert(output);
             }
           }
@@ -2703,7 +2719,7 @@ RewritingProto GraphGraph::OptimizeImpl(
       cleanup_start = std::chrono::steady_clock::now();
     }
     const std::size_t rewrites_before_cleanup = applied.size();
-    const std::size_t cleaned = Cleanup(applied, remove_unused, undo);
+    const std::size_t cleaned = Cleanup(applied, remove_unused, undo, keep_names);
     for (std::size_t i = rewrites_before_cleanup; i < applied.size(); ++i) {
       for (const auto &name : graph_path) {
         applied[i].add_graph_path(name);
@@ -2741,14 +2757,15 @@ RewritingProto GraphGraph::OptimizeImpl(
 }
 
 std::size_t GraphGraph::Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &rewrites,
-                                bool remove_unused, detail::RewritingUndoState &undo) {
+                                bool remove_unused, detail::RewritingUndoState &undo,
+                                const std::unordered_set<std::string> &keep_names) {
   LocalRewritingProto constants;
   constants.set_pattern_name("ConstantToInitializer");
   if (!builder_.is_local_function_ && builder_.SupportsStandaloneInitializers()) {
     for (std::size_t index = 0; index < builder_.nodes_.size(); ++index) {
       const auto &node = builder_.nodes_[index];
       if (node.op_type() != "Constant" || !node.device_configurations().empty() ||
-          (do_not_remove_ && do_not_remove_(node)))
+          ProducesKeptValue(node, keep_names) || (do_not_remove_ && do_not_remove_(node)))
         continue;
       auto tensor = core::compute::ConstantTensor(node);
       if (!tensor)
@@ -2795,7 +2812,7 @@ std::size_t GraphGraph::Cleanup(utils::RepeatedProtoField<LocalRewritingProto> &
     std::vector<std::size_t> removed_nodes;
     const auto original_initializers = initializer_names(builder_.initializers_);
     const auto original_extended = initializer_names(builder_.extended_initializers_);
-    const std::size_t removed = builder_.RemoveUnusedNodesImpl(false, &removed_nodes);
+    const std::size_t removed = builder_.RemoveUnusedNodesImpl(false, &removed_nodes, keep_names);
     const std::size_t removed_initializers =
         original_initializers.size() - builder_.initializers_.size() + original_extended.size() -
         builder_.extended_initializers_.size();

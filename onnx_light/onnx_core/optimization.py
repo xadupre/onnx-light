@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 import re
 from typing import TYPE_CHECKING, Literal, TypeAlias, overload
 
@@ -382,6 +382,7 @@ class GraphGraph(_C.GraphGraph):
             parallel: bool = False,
             canonicalize: bool = False,
             move_shape_and_size_nodes: bool = True,
+            keep_names: Sequence[str] = (),
         ) -> RewritingProto: ...
 
         @overload
@@ -396,6 +397,7 @@ class GraphGraph(_C.GraphGraph):
             parallel: bool = False,
             canonicalize: bool = False,
             move_shape_and_size_nodes: bool = True,
+            keep_names: Sequence[str] = (),
         ) -> tuple[RewritingProto, OptimizationReport]: ...
 
         @overload
@@ -410,6 +412,7 @@ class GraphGraph(_C.GraphGraph):
             parallel: bool = False,
             canonicalize: bool = False,
             move_shape_and_size_nodes: bool = True,
+            keep_names: Sequence[str] = (),
         ) -> RewritingProto | tuple[RewritingProto, OptimizationReport]: ...
 
     def optimize(
@@ -423,6 +426,7 @@ class GraphGraph(_C.GraphGraph):
         parallel: bool = False,
         canonicalize: bool = False,
         move_shape_and_size_nodes: bool = True,
+        keep_names: Sequence[str] = (),
     ) -> RewritingProto | tuple[RewritingProto, OptimizationReport]:
         """Returns sequential proto edits and optionally their optimization report.
 
@@ -432,6 +436,9 @@ class GraphGraph(_C.GraphGraph):
         ``move_shape_and_size_nodes=True`` records Shape/Size hoisting after
         optimization and reports its timing and moved-node count. Disable it
         explicitly to retain the existing metadata-reader placement.
+        ``keep_names`` preserves named values in this graph's scope, even when
+        unused. Their producers are not replaced, fused or folded into initializers.
+        The names are not added to the graph outputs.
 
         Calls ``callback(graph, match)`` for each eligible, disjoint pattern match,
         including matches in nested subgraphs, before reserving its nodes.
@@ -460,6 +467,7 @@ class GraphGraph(_C.GraphGraph):
             parallel=parallel,
             canonicalize=canonicalize,
             move_shape_and_size_nodes=move_shape_and_size_nodes,
+            keep_names=keep_names,
         )
 
 

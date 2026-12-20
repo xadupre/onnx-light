@@ -392,6 +392,80 @@ class TestPatternSelection(ExtTestCase):
 
 
 class TestPatternOptimization(ExtTestCase):
+    def test_keep_names_blocks_fusion_at_boundary(self):
+        builder = optim.GraphBuilder("boundaries", opsets=18)
+        builder.make_input("x", TensorProto.FLOAT, [2])
+        builder.make_node("Neg", ["x"], ["boundary"])
+        builder.make_node("Neg", ["boundary"], ["restored"])
+        builder.make_node("Abs", ["restored"], ["positive"])
+        builder.make_node("Neg", ["positive"], ["inner"])
+        builder.make_node("Neg", ["inner"], ["inner_restored"])
+        builder.make_node("Relu", ["inner_restored"], ["end"])
+        builder.make_output("end")
+        pattern = NegNegPattern()
+        builder.register_pattern(pattern)
+        original = builder.to_onnx()
+        names = ["boundary", "end"]
+        options = optim.ModelOptimizationOptions(patterns=[pattern], keep_names=names)
+        unprotected = optim.optimize_model(
+            original, optim.ModelOptimizationOptions(patterns=[pattern])
+        )
+        self.assertNotIn("boundary", [node.output[0] for node in unprotected.graph.node])
+
+        direct = optim.GraphBuilder(original)
+        plan = optim.GraphGraph(direct, [pattern]).optimize(keep_names=names)
+        replayed = optim.GraphBuilder(original).apply_rewritings(plan).to_onnx()
+        for model in (
+            direct.to_onnx(),
+            replayed,
+            optim.optimize_model(original, options),
+            builder.to_onnx(optimize=options),
+            builder.to_onnx(optimize=OptimizationMode.kOptimize, keep_names=names),
+        ):
+            by_output = {str(node.output[0]): node for node in model.graph.node}
+            self.assertEqual(by_output["boundary"].op_type, "Neg")
+            self.assertEqual(by_output["restored"].input[0], "boundary")
+            self.assertNotIn("inner", by_output)
+            self.assertEqual([output.name for output in model.graph.output], ["end"])
+            instrumented = optim.GraphBuilder(model)
+            instrumented.make_output("boundary")
+            x = numpy.array([-2, 3], dtype=numpy.float32)
+            y, boundary = ReferenceEvaluator(instrumented.to_onnx()).run(None, {"x": x})
+            numpy.testing.assert_array_equal(y, numpy.abs(x))
+            numpy.testing.assert_array_equal(boundary, -x)
+        self.assertEqual(builder.to_onnx().SerializeToString(), original.SerializeToString())
+
+    def test_keep_names_survives_canonicalization_and_unused_cleanup(self):
+        builder = optim.GraphBuilder("cleanup", opsets=18)
+        builder.make_input("x", TensorProto.FLOAT, [])
+        builder.make_node("Neg", ["x"], ["y"])
+        builder.make_node("Neg", ["x"], ["duplicate"])
+        builder.make_node("Abs", ["duplicate"], ["dependency"])
+        builder.make_node("Identity", ["dependency"], ["alias"])
+        builder.make_node("Constant", [], ["kept_constant"], attributes={"value_float": 2.0})
+        builder.make_node("Constant", [], ["unused"], attributes={"value_float": 3.0})
+        builder.make_initializer(onh.from_array(numpy.array(4, dtype=numpy.float32), "first"))
+        builder.make_initializer(onh.from_array(numpy.array(4, dtype=numpy.float32), "weight"))
+        builder.make_output("y")
+        options = optim.ModelOptimizationOptions(
+            patterns=[],
+            canonicalize=True,
+            keep_names=["alias", "duplicate", "kept_constant", "weight"],
+        )
+        model = optim.optimize_model(builder.to_onnx(), options)
+        self.assertEqual(
+            [(node.op_type, node.output[0]) for node in model.graph.node],
+            [
+                ("Neg", "y"),
+                ("Neg", "duplicate"),
+                ("Abs", "dependency"),
+                ("Identity", "alias"),
+                ("Constant", "kept_constant"),
+            ],
+        )
+        self.assertEqual([tensor.name for tensor in model.graph.initializer], ["weight"])
+        self.assertEqual([output.name for output in model.graph.output], ["y"])
+
     def test_constant_identity_folding_shares_raw_storage_and_honors_limit(self):
         values = numpy.array([1, 2], dtype=numpy.float32)
         builder = optim.GraphBuilder("sharing", opsets=18)

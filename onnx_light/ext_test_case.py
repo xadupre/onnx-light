@@ -326,9 +326,9 @@ class ExtTestCase(unittest.TestCase):
             if not value:
                 raise AssertionError(self._msg(msg or f"value is empty: {value!r}."))
 
-    def assertStartsWith(self, prefix: str, full: str):
-        if not full.startswith(prefix):
-            raise AssertionError(f"prefix={prefix!r} does not start string  {full!r}.")
+    def assertStartsWith(self, s: str, prefix: str | tuple[str, ...], msg: Any = None) -> None:
+        if not s.startswith(prefix):
+            raise AssertionError(self._msg(msg or f"{s!r} does not start with {prefix!r}."))
 
     @classmethod
     def tearDownClass(cls):

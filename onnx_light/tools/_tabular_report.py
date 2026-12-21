@@ -33,7 +33,7 @@ def append_excel_rows(sheet: "Worksheet", rows: Iterable[Iterable[CellValue]]) -
     def literal(value: CellValue) -> Cell | CellValue:
         if not isinstance(value, str):
             return value
-        cell = Cell(sheet, value=value)
+        cell = Cell(sheet, row=1, column=1, value=value)
         cell.data_type = "s"
         return cell
 

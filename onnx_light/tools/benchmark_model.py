@@ -16,7 +16,7 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from typing import Literal
+from typing import Literal, TypedDict
 
 from ._benchmark_export import (
     EXAMPLE_MODEL_ID,
@@ -55,6 +55,13 @@ class _Variant:
     @property
     def label(self) -> str:
         return f"{self.backend} [{self.runner}]"
+
+
+class _MeasureResult(TypedDict, total=False):
+    unsupported: str
+    prefill_ms: float
+    decode_ms_per_token: float
+    tokens: list[int]
 
 
 def _progress(verbose, message, *, level=1):
@@ -307,6 +314,7 @@ class _GenerationRunner:
         if (
             self.state is not None
             and steps == self.steps
+            and self.prompt is not None
             and numpy.array_equal(prompt, self.prompt)
         ):
             self.state.reset()
@@ -327,6 +335,7 @@ class _GenerationRunner:
             self.steps = steps
         self.state.prepare()
         timings = []
+        tokens = prompt
         for index in range(steps):
             started = perf_counter()
             tokens = self.state.generate(1)
@@ -705,12 +714,15 @@ def _ort_cuda_transfer_error(runner, prompt, steps):
     return None
 
 
-def _measure_variant(variant, mode, device, model, info, directory, threads, args):
+def _measure_variant(
+    variant, mode, device, model, info, directory, threads, args
+) -> _MeasureResult:
     import numpy
 
     from ..__main__ import _run_registrations
 
     steps = args.new_tokens if mode == "generate" else 2
+    runner: _GenaiRunner | _CudaStepRunner | _GenerationRunner | _StepRunner
     if variant.backend == "onnxruntime-genai":
         try:
             import onnxruntime_genai
@@ -753,8 +765,9 @@ def _measure_variant(variant, mode, device, model, info, directory, threads, arg
     check_transfers = device == "cuda" and variant.backend == "onnxruntime"
     for index in range(args.warmup):
         if check_transfers and index == 0:
-            if error := _ort_cuda_transfer_error(runner, prompt, steps):
-                return {"unsupported": error}
+            transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+            if transfer_error is not None:
+                return {"unsupported": transfer_error}
         else:
             runner.run(prompt, steps, verbose=args.verbose)
     prefill_samples, decode_token_samples = [], []
@@ -772,8 +785,9 @@ def _measure_variant(variant, mode, device, model, info, directory, threads, arg
         decode_token_samples.extend(timings[1:])
     # With no warm-up, audit after measuring to preserve the cold first sample.
     if check_transfers and not args.warmup:
-        if error := _ort_cuda_transfer_error(runner, prompt, steps):
-            return {"unsupported": error}
+        transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+        if transfer_error is not None:
+            return {"unsupported": transfer_error}
     if isinstance(runner, _CudaStepRunner):
         tokens = runner.finish(tokens)
     return {

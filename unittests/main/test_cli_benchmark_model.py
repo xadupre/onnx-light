@@ -385,6 +385,36 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertEqual(gather["output_size"], 48)
                 self.assertIn("max_observed_threads", gather["thread_scheduling_stats"])
 
+    def test_profile_rejects_model_weights_and_directories_before_running(self):
+        _require_native_runtime()
+        trace = "tiny-forward-cpu-onnx-light-cpu-step-t1.json"
+        for weights, directory in ((trace, False), ("weights.bin", True)):
+            with self.subTest(directory=directory), TemporaryDirectory() as workdir:
+                root = Path(workdir)
+                model = root / "model.onnx"
+                _make_model(model, weights=weights)
+                if directory:
+                    (root / trace).mkdir()
+                original = (root / weights).read_bytes()
+                with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
+                    main(
+                        [
+                            "benchmark",
+                            str(model),
+                            "--mode",
+                            "forward",
+                            "--threads",
+                            "1",
+                            "--no-compare",
+                            "--quiet",
+                            "--profile",
+                            str(root / "tiny"),
+                        ]
+                    )
+                expected = "is a directory" if directory else "must not overwrite the model"
+                self.assertIn(expected, stderr.getvalue())
+                self.assertEqual((root / weights).read_bytes(), original)
+
     def test_profile_prefix_must_not_be_a_directory(self):
         with TemporaryDirectory() as workdir:
             for value in (workdir, f"{workdir}/profiles/"):

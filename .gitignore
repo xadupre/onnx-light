@@ -88,6 +88,7 @@ bench*.png
 bench*.xlsx
 benchmarks/*.png
 benchmarks/*.xlsx
+profiles/*.json
 
 # Sphinx documentation
 docs/_build/

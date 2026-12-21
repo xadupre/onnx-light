@@ -77,6 +77,11 @@ def _profile_path(prefix: Path, mode: str, device: str, variant: _Variant, threa
     return prefix.with_name(name)
 
 
+def _staged_profile_path(path: Path) -> Path:
+    """Returns the file written before it replaces the profile ``path``."""
+    return path.with_name(f".{path.name}.partial")
+
+
 class _Profile:
     """Records one experiment, warm-up and timed runs included, into a single trace file.
 
@@ -100,9 +105,14 @@ class _Profile:
         return context
 
     def collect(self):
-        """Moves the events recorded so far out of the watched contexts."""
+        """Moves the node events recorded so far out of the watched contexts."""
+        from ..onnx_py._onnxpykernels import runtime
+
+        run_node = runtime.RuntimeEventAction.kRunNode
         for index, context in enumerate(self.contexts):
-            self.events.extend((index, event) for event in context.events())
+            self.events.extend(
+                (index, event) for event in context.events() if event.action == run_node
+            )
             context.clear_events()
 
     def run(self, label, call):
@@ -120,12 +130,19 @@ class _Profile:
 
     def save(self) -> Path:
         """Writes the trace and returns its path."""
-        if self.finish is not None:
-            produced = self.finish()
-            shutil.move(produced, self.path)
-            return self.path
-        from ..onnx_py._onnxpykernels import runtime
+        return self.publish(self.stage())
 
+    def publish(self, staged: Path) -> Path:
+        """Moves a staged trace to its destination, which must not be a directory."""
+        staged.replace(self.path)
+        return self.path
+
+    def stage(self) -> Path:
+        """Ends profiling and writes the trace beside its destination."""
+        staged = _staged_profile_path(self.path)
+        if self.finish is not None:
+            shutil.move(self.finish(), staged)
+            return staged
         origin = min((started for _, started, _ in self.runs), default=0)
         pid = os.getpid()
 
@@ -146,8 +163,6 @@ class _Profile:
             for label, started, ended in self.runs
         ]
         for context_index, event in self.events:
-            if event.action != runtime.RuntimeEventAction.kRunNode:
-                continue
             args = {
                 "op_name": event.op_type,
                 "domain": event.op_domain,
@@ -180,8 +195,8 @@ class _Profile:
             )
         # One record per line, as ONNX Runtime writes its profiles.
         records = ",\n".join(json.dumps(record) for record in trace)
-        self.path.write_text(f"[\n{records}\n]\n", encoding="utf-8")
-        return self.path
+        staged.write_text(f"[\n{records}\n]\n", encoding="utf-8")
+        return staged
 
 
 def _type_shapes(types, shapes):
@@ -992,11 +1007,14 @@ def _measure_variant(
         prefill_samples.append(timings[0])
         decode_token_samples.extend(timings[1:])
     # With no warm-up, audit after measuring to preserve the cold first sample.
+    # The trace ends before the audit so that it only holds measured runs.
+    staged = None
     if check_transfers and not args.warmup:
-        transfer_error = run(
-            "transfer check", partial(_ort_cuda_transfer_error, runner, prompt, steps)
-        )
+        staged = None if profile is None else profile.stage()
+        transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
         if transfer_error is not None:
+            if staged is not None:
+                staged.unlink()
             return {"unsupported": transfer_error}
     if isinstance(runner, _CudaStepRunner):
         tokens = runner.finish(tokens)
@@ -1006,7 +1024,7 @@ def _measure_variant(
         "tokens": tokens,
     }
     if profile is not None:
-        result["profile"] = str(profile.save())
+        result["profile"] = str(profile.save() if staged is None else profile.publish(staged))
         _progress(args.verbose, f"{variant.label}: saved profile {result['profile']}")
     return result
 
@@ -1179,16 +1197,31 @@ def _run_benchmark(args, parser):
     info = _model_info(model)
     prefill_shapes = _input_shapes(info, args.prompt_length, 0)
     decode_shapes = _input_shapes(info, 1, args.prompt_length)
-    if args.output is not None:
-        input_paths = {model, *((model.parent / name).resolve() for name in info.external_data)}
-        if args.output.resolve() in input_paths:
-            parser.error("--output must not overwrite the model or its external weights")
+    input_paths = {
+        model.resolve(),
+        *((model.parent / name).resolve() for name in info.external_data),
+    }
+    if args.output is not None and args.output.resolve() in input_paths:
+        parser.error("--output must not overwrite the model or its external weights")
     report_rows: list[dict[str, CellValue]] = []
     validation_warnings = []
     worker_args = argparse.Namespace(
         **{name: value for name, value in vars(args).items() if name != "func"}
     )
     cpu_threads = list(dict.fromkeys(args.threads)) if args.threads else [_default_thread_count()]
+    if args.profile is not None:
+        for mode, device in _scenarios(args.mode, args.device):
+            for variant in _variants(mode, device, not args.no_compare):
+                for threads in cpu_threads if device == "cpu" else cpu_threads[:1]:
+                    path = _profile_path(args.profile, mode, device, variant, threads)
+                    staged = _staged_profile_path(path)
+                    if {path.resolve(), staged.resolve()} & input_paths:
+                        parser.error(
+                            f"--profile: {path} must not overwrite the model or its external "
+                            "weights"
+                        )
+                    if path.is_dir():
+                        parser.error(f"--profile: {path} is a directory")
     for mode, device in _scenarios(args.mode, args.device):
         # CUDA uses the first thread count for host-side execution.
         thread_counts = cpu_threads if device == "cpu" else cpu_threads[:1]

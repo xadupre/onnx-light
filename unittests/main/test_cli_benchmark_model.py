@@ -18,7 +18,7 @@ import numpy
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
-from onnx_light.onnx import PipelineProto, TensorProto, load, save
+from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
     _Variant,
@@ -433,6 +433,15 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertNotIn("unsupported", reference)
                 self.assertEqual(native["tokens"], reference["tokens"])
 
+    def _require_torch_cuda(self):
+        if importlib.util.find_spec("torch") is None:
+            self.skipTest("PyTorch is not available")
+        import torch
+
+        if not torch.cuda.is_available():
+            self.skipTest("PyTorch has no CUDA device")
+        return torch
+
     def _require_cuda(self):
         if importlib.util.find_spec("onnx_light_cuda") is None:
             self.skipTest("onnx-light-cuda is not available")
@@ -440,6 +449,7 @@ class TestBenchmarkModel(unittest.TestCase):
 
         if not onnx_light_cuda.device_count():
             self.skipTest("No CUDA device is available")
+        self._require_torch_cuda()
         return onnx_light_cuda
 
     def test_cuda_forward_and_generate(self):
@@ -508,6 +518,8 @@ class TestBenchmarkModel(unittest.TestCase):
 
     def test_cuda_pipeline_uses_its_decode_stage_when_present(self):
         self._require_cuda().register_kernels()
+        import torch
+
         with TemporaryDirectory() as workdir:
             root = Path(workdir)
             prefill, decode = root / "prefill.onnx", root / "decode.onnx"
@@ -519,9 +531,108 @@ class TestBenchmarkModel(unittest.TestCase):
             )
             args = _build_parser().parse_args(["benchmark", str(prefill), "--device", "cuda"])
             runner = _cuda_pipeline_runner(pipeline, root, _model_info(prefill), args)
+            prompt = torch.arange(2, device="cuda:0").reshape(1, 2)
             for _ in range(2):
-                _, tokens = runner.run(numpy.array([[0, 1]], dtype=numpy.int64), 3)
-                self.assertEqual(tokens, [2, 0, 2])
+                timings, tokens = runner.run(prompt, 3)
+                self.assertEqual(len(timings), 3)
+                self.assertTrue(all(token.device == prompt.device for token in tokens))
+                self.assertEqual(runner.finish(tokens), [2, 0, 2])
+            _, tokens = runner.run(torch.full_like(prompt, 4), 2)
+            with self.assertRaisesRegex(ValueError, "Gather index out of bounds"):
+                runner.finish(tokens)
+
+    def test_ort_cuda_distinguishes_shape_metadata_from_host_transfers(self):
+        torch = self._require_torch_cuda()
+        if importlib.util.find_spec("onnxruntime") is None:
+            self.skipTest("ONNX Runtime is not available")
+        import onnxruntime
+
+        if (
+            "CUDAExecutionProvider" not in onnxruntime.get_available_providers()
+            or not hasattr(onnxruntime.OrtValue, "from_dlpack")
+            or not hasattr(onnxruntime.OrtValue, "__dlpack__")
+            or not hasattr(onnxruntime.InferenceSession, "get_input_memory_infos")
+            or not hasattr(onnxruntime.InferenceSession, "get_output_memory_infos")
+        ):
+            self.skipTest("ONNX Runtime with CUDA, DLPack and device placement APIs is required")
+        if torch.profiler.ProfilerActivity.CUDA not in torch.profiler.supported_activities():
+            self.skipTest("PyTorch CUDA profiling is not available")
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            _make_model(model)
+            info = _model_info(model)
+            base = load(model)
+            base.graph.node[1].CopyFrom(
+                oh.make_node("MatMul", ["hidden", "weight"], ["raw_logits"])
+            )
+            shape_model = ModelProto()
+            shape_model.CopyFrom(base)
+            shape_model.graph.initializer.extend(
+                [
+                    oh.make_tensor("axis0", TensorProto.INT64, [1], [0]),
+                    oh.make_tensor("one", TensorProto.INT64, [], [1]),
+                ]
+            )
+            shape_model.graph.node.extend(
+                [
+                    oh.make_node(
+                        "Shape", ["past_key_values.0.key"], ["past_length"], start=2, end=3
+                    ),
+                    oh.make_node("Squeeze", ["past_length", "axis0"], ["start"]),
+                    oh.make_node("Shape", ["attention_mask"], ["total_length"], start=1, end=2),
+                    oh.make_node("Squeeze", ["total_length", "axis0"], ["stop"]),
+                    oh.make_node("Range", ["start", "stop", "one"], ["positions"]),
+                    oh.make_node("Unsqueeze", ["positions", "axes"], ["positions_2d"]),
+                    oh.make_node("Cast", ["positions_2d"], ["bias"], to=TensorProto.FLOAT),
+                    oh.make_node("Add", ["raw_logits", "bias"], ["logits"]),
+                ]
+            )
+            shape_path = root / "shape.onnx"
+            save(shape_model, shape_path)
+            base.graph.node.extend(
+                [
+                    oh.make_node("Cast", ["raw_logits"], ["strings"], to=TensorProto.STRING),
+                    oh.make_node("Cast", ["strings"], ["numeric_logits"], to=TensorProto.FLOAT),
+                    oh.make_node("Relu", ["numeric_logits"], ["logits"]),
+                ]
+            )
+            transfer_path = root / "transfers.onnx"
+            save(base, transfer_path)
+
+            def measure(path, warmup):
+                args = _build_parser().parse_args(
+                    [
+                        "benchmark",
+                        str(path),
+                        "--device",
+                        "cuda",
+                        "--warmup",
+                        str(warmup),
+                        "--repeat",
+                        "1",
+                        "--prefill-length",
+                        "8",
+                        "--new-tokens",
+                        "3",
+                        "--quiet",
+                    ]
+                )
+                return _measure_variant(
+                    _Variant("onnxruntime", "step"), "generate", "cuda", path, info, root, 1, args
+                )
+
+            result = measure(shape_path, 1)
+            self.assertNotIn("unsupported", result)
+            self.assertGreater(result["prefill_ms"], 0)
+            self.assertGreater(result["decode_ms_per_token"], 0)
+            first = result["tokens"][0]
+            self.assertEqual(result["tokens"], [(first + i) % 4 for i in range(3)])
+
+            result = measure(transfer_path, 0)
+            self.assertIn("unsupported", result)
+            self.assertIn("transferred tensors between CPU and CUDA", result["unsupported"])
+            self.assertNotIn("prefill_ms", result)
 
     def test_native_fp16_generation_and_pipeline_restart(self):
         with TemporaryDirectory() as workdir:

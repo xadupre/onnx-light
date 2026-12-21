@@ -37,7 +37,8 @@ mask and KV cache lengths grow as decoding continues.
 
 Try all four scenarios with a two-layer Qwen2 from the yobx tests. These
 examples require PyTorch and yobx, but do not download a model or require
-ONNX Runtime. CUDA examples also require ``onnx-light-cuda`` and a GPU.
+ONNX Runtime. CUDA examples also require ``onnx-light-cuda``, a GPU, and a
+CUDA-enabled build of PyTorch.
 
 .. code-block:: bash
 
@@ -61,13 +62,28 @@ run the full matrix:
 
 ``pipeline`` is a runner, not a backend. CPU generation measures the native
 generation state both directly and with a loaded pipeline. CUDA generation
-measures explicit steps both directly and through the pipeline's stages, using
-a Python loop with CUDA-resident KV caches. A pipeline without a separate
-decode stage reuses its prefill graph. CPU generation uses ONNX Runtime GenAI
-as its baseline; forward and CUDA runs use ONNX Runtime. Remove ``--no-compare``
-to enable the comparison; on CUDA this requires ONNX Runtime's CUDA execution
-provider. ``--register`` loads trusted plugins in the benchmark workers, not
-in the baseline processes.
+measures explicit steps both directly and through the pipeline's stages.
+A pipeline without a separate decode stage reuses its prefill graph.
+
+On CUDA, PyTorch creates prompt tokens, masks, positions and empty KV caches
+on the GPU. The runners share device memory via DLPack and PyTorch selects each
+new token on the GPU. Step times include CUDA synchronization. Model load and
+weight upload happen before timing; only the generated IDs from the final run
+and error status are read back afterward. Model metadata such as shapes and
+axes can stay on the host without moving model data through it. Prompts are
+reproducible across backends on each device.
+
+CPU generation uses ONNX Runtime GenAI as its baseline. CPU forward and both
+CUDA workloads use ONNX Runtime. The CUDA baseline requires the CUDA execution
+provider, DLPack, ONNX Runtime's input/output memory placement APIs, and PyTorch
+CUDA profiling. CPU operations on shape metadata, such as the two ``Squeeze``
+nodes seen in Qwen2, do not disqualify a measurement. The baseline binds model
+inputs and outputs to CUDA and checks for actual CPU-to-GPU and GPU-to-CPU
+copies in an untimed run. It uses the first warm-up for this check, or runs the
+check after timing if ``--warmup 0``. If it detects transfers or cannot verify
+them, it reports ``unsupported`` rather than reporting hybrid timings. Remove
+``--no-compare`` to enable the comparison. ``--register`` loads trusted plugins
+in the benchmark workers, not in the baseline processes.
 
 Save the full report with ``--output`` (``-o``). The file extension selects
 CSV or Excel. Both formats contain one row per mode, device, backend, runner

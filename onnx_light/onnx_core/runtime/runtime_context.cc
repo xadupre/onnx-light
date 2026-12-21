@@ -405,8 +405,12 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_ex
   } else {
     if (execution_arena_owner_ == nullptr || capacity > execution_arena_owner_->capacity()) {
       auto arena = std::make_shared<ExecutionArena>(capacity);
-      if (execution_arena_owner_ != nullptr)
+      if (execution_arena_owner_ != nullptr) {
+        // A larger arena replaces the old one but keeps its retention policy.
+        arena->SetRetentionPolicy(execution_arena_owner_->retention_policy(),
+                                  execution_arena_owner_->retention_cap());
         retired_execution_arena_owners_.push_back(std::move(execution_arena_owner_));
+      }
       execution_arena_owner_ = std::move(arena);
     }
     if (allocator_ == execution_arena_owner_.get())

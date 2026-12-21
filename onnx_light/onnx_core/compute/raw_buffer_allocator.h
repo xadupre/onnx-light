@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "onnx_core/runtime/memory/arena_retention.h"
 #include "onnx_core/runtime/memory/raw_buffer.h"
 
 #include <cstddef>
@@ -70,6 +71,16 @@ public:
    * :cpp:func:`TotalAllocatedSize`.
    */
   virtual void ResetPeak() = 0;
+
+  /**
+   * Marks the start of a run. :cpp:class:`RuntimeSession` calls it around every
+   * run so arenas can apply run-based :cpp:enum:`ArenaRetention` policies. Runs
+   * nest; the default implementation does nothing.
+   */
+  virtual void BeginRun() noexcept {}
+
+  /// Marks the end of a run started by :cpp:func:`BeginRun`; does nothing by default.
+  virtual void EndRun() noexcept {}
 };
 
 /**
@@ -154,7 +165,8 @@ private:
  * A retention cap bounds the total capacity kept on the free lists. When freeing
  * a buffer pushes the retained capacity above the cap, the arena releases the
  * storage of the least-recently-freed buffers until the retained capacity fits
- * again. Live buffers are never evicted. The cap defaults to unbounded.
+ * again. Live buffers are never evicted. The cap defaults to unbounded and
+ * :cpp:enum:`ArenaRetention` selects how it is chosen.
  *
  * @note This class is not thread-safe.
  */
@@ -213,13 +225,32 @@ public:
   size_t retention_cap() const noexcept;
 
   /**
-   * Sets the retention cap and evicts least-recently-freed buffers if needed.
+   * Sets a fixed retention cap and evicts least-recently-freed buffers if needed.
    *
    * Lowering the cap below the current :cpp:func:`RetainedSize` immediately
    * releases the storage of the least-recently-freed buffers until the retained
-   * capacity fits. Live buffers are never evicted.
+   * capacity fits. Live buffers are never evicted. An unbounded cap selects
+   * :cpp:enumerator:`ArenaRetention::kUnbounded`, any other value
+   * :cpp:enumerator:`ArenaRetention::kFixed`.
    */
   void SetRetentionCap(size_t retention_cap) noexcept;
+
+  /// Returns the active retention policy.
+  ArenaRetention retention_policy() const noexcept;
+
+  /**
+   * Selects the retention policy and evicts buffers above the resulting cap.
+   *
+   * @param policy         Retention strategy.
+   * @param retention_cap  Cap in bytes, used only by
+   *                       :cpp:enumerator:`ArenaRetention::kFixed`.
+   */
+  void SetRetentionPolicy(ArenaRetention policy, size_t retention_cap = 0) noexcept;
+
+  void BeginRun() noexcept override;
+
+  /// Ends a run and, after the outermost one, applies the run-based retention policies.
+  void EndRun() noexcept override;
 
   /**
    * Releases the storage retained by every free buffer.
@@ -237,7 +268,9 @@ private:
   void TrackFreeSlot(size_t i);
   /// Removes slot ``i`` from the least-recently-freed tracking.
   void UntrackFreeSlot(size_t i);
-  /// Evicts least-recently-freed buffers until the retention cap is satisfied.
+  /// Evicts least-recently-freed buffers until the retained capacity fits ``cap``.
+  size_t EvictAbove(size_t cap) noexcept;
+  /// Evicts least-recently-freed buffers until the effective retention cap is satisfied.
   size_t EnforceRetentionCap() noexcept;
 
   std::vector<RawBuffer> buffers_;
@@ -248,7 +281,10 @@ private:
   /// Free slots in least-recently-freed order; front is the eviction candidate.
   std::list<size_t> lru_order_;
   std::unordered_map<size_t, std::list<size_t>::iterator> lru_iter_;
-  size_t retention_cap_;
+  /// Retention policy; its live capacity counts the storage of live buffers.
+  ArenaRetentionState retention_;
+  /// Capacity each live slot reported to ``retention_`` when it was allocated.
+  std::vector<size_t> live_capacities_;
   size_t total_allocated_size_ = 0;
   size_t peak_allocated_size_ = 0;
   size_t allocated_count_ = 0;
@@ -423,13 +459,32 @@ public:
   size_t retention_cap() const noexcept;
 
   /**
-   * Sets the retention cap and evicts least-recently-freed buffers if needed.
+   * Sets a fixed retention cap and evicts least-recently-freed buffers if needed.
    *
    * Lowering the cap below the current :cpp:func:`RetainedSize` immediately
    * releases the storage of the least-recently-freed buffers until the retained
-   * capacity fits. Live and leased buffers are never evicted.
+   * capacity fits. Live and leased buffers are never evicted. An unbounded cap selects
+   * :cpp:enumerator:`ArenaRetention::kUnbounded`, any other value
+   * :cpp:enumerator:`ArenaRetention::kFixed`.
    */
   void SetRetentionCap(size_t retention_cap) noexcept;
+
+  /// Returns the active retention policy.
+  ArenaRetention retention_policy() const noexcept;
+
+  /**
+   * Selects the retention policy and evicts buffers above the resulting cap.
+   *
+   * @param policy         Retention strategy.
+   * @param retention_cap  Cap in bytes, used only by
+   *                       :cpp:enumerator:`ArenaRetention::kFixed`.
+   */
+  void SetRetentionPolicy(ArenaRetention policy, size_t retention_cap = 0) noexcept;
+
+  void BeginRun() noexcept override;
+
+  /// Ends a run and, after the outermost one, applies the run-based retention policies.
+  void EndRun() noexcept override;
 
   /**
    * Releases the storage retained by every free buffer.
@@ -455,7 +510,9 @@ private:
   void TrackFreeSlot(size_t i);
   /// Removes slot ``i`` from the least-recently-freed tracking.
   void UntrackFreeSlot(size_t i);
-  /// Evicts least-recently-freed buffers until the retention cap is satisfied.
+  /// Evicts least-recently-freed buffers until the retained capacity fits ``cap``.
+  size_t EvictAbove(size_t cap) noexcept;
+  /// Evicts least-recently-freed buffers until the effective retention cap is satisfied.
   size_t EnforceRetentionCap() noexcept;
 
   std::deque<RawBuffer> buffers_;
@@ -467,7 +524,10 @@ private:
   /// Free slots in least-recently-freed order; front is the eviction candidate.
   std::list<size_t> lru_order_;
   std::unordered_map<size_t, std::list<size_t>::iterator> lru_iter_;
-  size_t retention_cap_;
+  /// Retention policy; its live capacity counts the storage of live buffers.
+  ArenaRetentionState retention_;
+  /// Capacity each live slot reported to ``retention_`` when it was allocated.
+  std::vector<size_t> live_capacities_;
   size_t total_allocated_size_ = 0;
   size_t peak_allocated_size_ = 0;
   size_t allocated_count_ = 0;

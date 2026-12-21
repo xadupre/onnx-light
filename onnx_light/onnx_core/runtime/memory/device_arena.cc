@@ -5,38 +5,11 @@
 #include "onnx_core/runtime/memory/device_arena.h"
 
 #include <algorithm>
-#include <array>
+#include <optional>
 #include <stdexcept>
-#include <string>
 #include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
-
-namespace {
-
-constexpr std::array<std::pair<DeviceArenaRetention, const char *>, 4> kRetentionNames = {{
-    {DeviceArenaRetention::kUnbounded, "unbounded"},
-    {DeviceArenaRetention::kFixed, "fixed"},
-    {DeviceArenaRetention::kShrinkAfterRun, "shrink_after_run"},
-    {DeviceArenaRetention::kRunPeak, "run_peak"},
-}};
-
-} // namespace
-
-const char *DeviceArenaRetentionName(DeviceArenaRetention policy) noexcept {
-  for (const auto &[value, name] : kRetentionNames)
-    if (value == policy)
-      return name;
-  return "unknown";
-}
-
-DeviceArenaRetention ParseDeviceArenaRetention(std::string_view name) {
-  for (const auto &[value, known] : kRetentionNames)
-    if (name == known)
-      return value;
-  throw std::invalid_argument("DeviceArena: unknown retention policy '" + std::string(name) +
-                              "'; expected unbounded, fixed, shrink_after_run or run_peak.");
-}
 
 /// Arena-backed storage; destruction returns its block to the arena.
 class DeviceArena::Storage final : public DeviceStorage {
@@ -74,10 +47,7 @@ private:
 };
 
 DeviceArena::DeviceArena(symbolic::Device device, size_t retention_cap)
-    : device_(device), retention_policy_(retention_cap == std::numeric_limits<size_t>::max()
-                                             ? DeviceArenaRetention::kUnbounded
-                                             : DeviceArenaRetention::kFixed),
-      retention_cap_(retention_cap) {
+    : device_(device), retention_(retention_cap) {
   EXT_ENFORCE_INVALID(symbolic::IsGPU(device_), "DeviceArena: device must be a GPU.");
 }
 
@@ -92,7 +62,7 @@ std::shared_ptr<DeviceStorage> DeviceArena::Allocate(size_t bytes) {
     auto it = free_by_capacity_.lower_bound(bytes);
     if (it != free_by_capacity_.end()) {
       retained_size_ -= it->first;
-      AddLiveCapacityLocked(it->first);
+      retention_.AddLive(it->first);
       storage->slot_.splice(storage->slot_.end(), free_blocks_, it->second);
       storage->index_ = free_by_capacity_.extract(it);
       ++allocated_count_;
@@ -121,7 +91,7 @@ std::shared_ptr<DeviceStorage> DeviceArena::Allocate(size_t bytes) {
   if (!slot.empty()) {
     ++block_allocation_count_;
     reserved_size_ += index.key();
-    AddLiveCapacityLocked(index.key());
+    retention_.AddLive(index.key());
   }
   storage->slot_ = std::move(slot);
   storage->index_ = std::move(index);
@@ -170,15 +140,15 @@ void DeviceArena::Release(FreeList slot, CapacityIndex::node_type index, size_t 
       total_allocated_size_ -= bytes;
       --allocated_count_;
     }
-    cap = EffectiveCapLocked();
     if (!slot.empty()) {
-      live_capacity_ -= index.key();
+      retention_.RemoveLive(index.key());
       auto entry = slot.begin();
       free_blocks_.splice(free_blocks_.end(), slot);
       retained_size_ += index.key();
       index.mapped() = entry;
       entry->by_capacity = free_by_capacity_.insert(std::move(index));
     }
+    cap = retention_.EffectiveCap();
   }
   EvictUntil(cap);
 }
@@ -247,72 +217,47 @@ size_t DeviceArena::block_allocation_count() const noexcept {
 
 size_t DeviceArena::retention_cap() const noexcept {
   const std::lock_guard<std::mutex> lock(mutex_);
-  return retention_cap_;
+  return retention_.cap();
 }
 
 void DeviceArena::SetRetentionCap(size_t retention_cap) noexcept {
-  SetRetentionPolicy(retention_cap == std::numeric_limits<size_t>::max()
-                         ? DeviceArenaRetention::kUnbounded
-                         : DeviceArenaRetention::kFixed,
-                     retention_cap);
-}
-
-DeviceArenaRetention DeviceArena::retention_policy() const noexcept {
-  const std::lock_guard<std::mutex> lock(mutex_);
-  return retention_policy_;
-}
-
-void DeviceArena::SetRetentionPolicy(DeviceArenaRetention policy, size_t retention_cap) noexcept {
   size_t cap = 0;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    retention_policy_ = policy;
-    // A run-peak cap is unknown until a run ends.
-    retention_cap_ =
-        policy == DeviceArenaRetention::kFixed ? retention_cap : std::numeric_limits<size_t>::max();
-    cap = EffectiveCapLocked();
+    retention_.SetCap(retention_cap);
+    cap = retention_.EffectiveCap();
+  }
+  EvictUntil(cap);
+}
+
+ArenaRetention DeviceArena::retention_policy() const noexcept {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return retention_.policy();
+}
+
+void DeviceArena::SetRetentionPolicy(ArenaRetention policy, size_t retention_cap) noexcept {
+  size_t cap = 0;
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    retention_.Set(policy, retention_cap);
+    cap = retention_.EffectiveCap();
   }
   EvictUntil(cap);
 }
 
 void DeviceArena::BeginRun() noexcept {
   const std::lock_guard<std::mutex> lock(mutex_);
-  if (active_runs_++ == 0) {
-    run_start_capacity_ = live_capacity_;
-    run_peak_capacity_ = live_capacity_;
-  }
+  retention_.BeginRun();
 }
 
 void DeviceArena::EndRun() noexcept {
-  size_t cap = 0;
+  std::optional<size_t> cap;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (active_runs_ == 0 || --active_runs_ != 0)
-      return;
-    if (retention_policy_ == DeviceArenaRetention::kRunPeak)
-      retention_cap_ = run_peak_capacity_ - run_start_capacity_;
-    cap = retention_policy_ == DeviceArenaRetention::kShrinkAfterRun ? 0 : EffectiveCapLocked();
+    cap = retention_.EndRun();
   }
-  EvictUntil(cap);
-}
-
-size_t DeviceArena::EffectiveCapLocked() const noexcept {
-  switch (retention_policy_) {
-  case DeviceArenaRetention::kFixed:
-    return retention_cap_;
-  case DeviceArenaRetention::kRunPeak:
-    return active_runs_ != 0 ? std::numeric_limits<size_t>::max() : retention_cap_;
-  case DeviceArenaRetention::kUnbounded:
-  case DeviceArenaRetention::kShrinkAfterRun:
-    break;
-  }
-  return std::numeric_limits<size_t>::max();
-}
-
-void DeviceArena::AddLiveCapacityLocked(size_t capacity) noexcept {
-  live_capacity_ += capacity;
-  if (active_runs_ != 0)
-    run_peak_capacity_ = std::max(run_peak_capacity_, live_capacity_);
+  if (cap)
+    EvictUntil(*cap);
 }
 
 size_t DeviceArena::Trim() noexcept { return EvictUntil(0); }

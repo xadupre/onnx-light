@@ -151,7 +151,7 @@ TEST(RuntimeSession, RunsDriveTheDeviceArenaRetentionPolicy) {
   graph.add_node("Identity", {"x"}, {"y"});
 
   auto arena = std::make_shared<HostArena>();
-  arena->SetRetentionPolicy(core::runtime::DeviceArenaRetention::kShrinkAfterRun);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kShrinkAfterRun);
   RuntimeContext rt(KernelContext(DefaultOpset(26)),
                     core::runtime::RuntimeContextOptions{.device = Device::kGPU8191,
                                                          .device_arena = arena,
@@ -164,6 +164,36 @@ TEST(RuntimeSession, RunsDriveTheDeviceArenaRetentionPolicy) {
   session.Run(rt);
   EXPECT_EQ(arena->RetainedSize(), 0u);
   EXPECT_EQ(rt.Get("y").device(), Device::kGPU8191);
+}
+
+TEST(RuntimeSession, RunsDriveTheExecutionArenaRetentionPolicy) {
+  ModelProto model;
+  model.add_opset("", 26);
+  GraphProto &graph = *model.add_graph();
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Abs", {"x"}, {"t"});
+  graph.add_node("Abs", {"t"}, {"y"});
+  const ExecutionPlan plan(model);
+
+  for (const auto policy : {core::runtime::ArenaRetention::kUnbounded,
+                            core::runtime::ArenaRetention::kShrinkAfterRun}) {
+    SCOPED_TRACE(core::runtime::ArenaRetentionName(policy));
+    RuntimeContext rt(KernelContext(DefaultOpset(26)));
+    rt.set_release_intermediates(true);
+    rt.BindExecutionPlan(plan);
+    auto *arena = dynamic_cast<core::runtime::ExecutionArena *>(rt.execution_allocator());
+    ASSERT_NE(arena, nullptr);
+    arena->SetRetentionPolicy(policy);
+    rt.Set("x", Tensor::FromFloat("x", {256}, std::vector<float>(256, -1.0f)));
+    RuntimeSession session(plan);
+    session.Run(rt);
+    EXPECT_EQ(rt.Get("y").AsFloat()[0], 1.0f);
+    if (policy == core::runtime::ArenaRetention::kShrinkAfterRun)
+      EXPECT_EQ(arena->RetainedSize(), 0u);
+    else
+      EXPECT_GT(arena->RetainedSize(), 0u);
+  }
 }
 
 TEST(RuntimeSession, DevicesDoNotReuseCpuKernelInstances) {

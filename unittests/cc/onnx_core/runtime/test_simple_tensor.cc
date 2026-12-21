@@ -1440,30 +1440,28 @@ TEST(DeviceArena, EvictsLeastRecentlyFreedBlocksAboveTheRetentionCap) {
 }
 
 TEST(DeviceArena, RetentionPoliciesHaveStableNames) {
-  using core::runtime::DeviceArenaRetention;
-  for (DeviceArenaRetention policy :
-       {DeviceArenaRetention::kUnbounded, DeviceArenaRetention::kFixed,
-        DeviceArenaRetention::kShrinkAfterRun, DeviceArenaRetention::kRunPeak})
-    EXPECT_EQ(
-        core::runtime::ParseDeviceArenaRetention(core::runtime::DeviceArenaRetentionName(policy)),
-        policy);
-  EXPECT_THROW(core::runtime::ParseDeviceArenaRetention("auto"), std::invalid_argument);
+  using core::runtime::ArenaRetention;
+  for (ArenaRetention policy : {ArenaRetention::kUnbounded, ArenaRetention::kFixed,
+                                ArenaRetention::kShrinkAfterRun, ArenaRetention::kRunPeak})
+    EXPECT_EQ(core::runtime::ParseArenaRetention(core::runtime::ArenaRetentionName(policy)),
+              policy);
+  EXPECT_THROW(core::runtime::ParseArenaRetention("auto"), std::invalid_argument);
 
   auto arena = std::make_shared<TestDeviceArena>();
-  EXPECT_EQ(arena->retention_policy(), DeviceArenaRetention::kUnbounded);
+  EXPECT_EQ(arena->retention_policy(), ArenaRetention::kUnbounded);
   arena->SetRetentionCap(64);
-  EXPECT_EQ(arena->retention_policy(), DeviceArenaRetention::kFixed);
+  EXPECT_EQ(arena->retention_policy(), ArenaRetention::kFixed);
   arena->SetRetentionCap(std::numeric_limits<size_t>::max());
-  EXPECT_EQ(arena->retention_policy(), DeviceArenaRetention::kUnbounded);
+  EXPECT_EQ(arena->retention_policy(), ArenaRetention::kUnbounded);
 }
 
 TEST(DeviceArena, ShrinkAfterRunTrimsWhenTheOutermostRunEnds) {
   auto arena = std::make_shared<TestDeviceArena>();
-  arena->SetRetentionPolicy(core::runtime::DeviceArenaRetention::kShrinkAfterRun);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kShrinkAfterRun);
   {
-    const core::runtime::DeviceArena::RunScope outer(arena.get());
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> outer(arena.get());
     {
-      const core::runtime::DeviceArena::RunScope inner(arena.get());
+      const core::runtime::ArenaRunScope<core::runtime::DeviceArena> inner(arena.get());
       arena->Allocate(32).reset();
     }
     // The nested run ends inside the outer one, so blocks stay reusable.
@@ -1477,12 +1475,12 @@ TEST(DeviceArena, ShrinkAfterRunTrimsWhenTheOutermostRunEnds) {
 
 TEST(DeviceArena, RunPeakKeepsWhatThePreviousRunAllocated) {
   auto arena = std::make_shared<TestDeviceArena>();
-  arena->SetRetentionPolicy(core::runtime::DeviceArenaRetention::kRunPeak);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kRunPeak);
   EXPECT_EQ(arena->retention_cap(), std::numeric_limits<size_t>::max());
   auto weights = arena->Allocate(100);
   std::shared_ptr<core::runtime::DeviceStorage> output;
   {
-    const core::runtime::DeviceArena::RunScope run(arena.get());
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> run(arena.get());
     auto first = arena->Allocate(32);
     auto second = arena->Allocate(16);
     first.reset();
@@ -1500,13 +1498,13 @@ TEST(DeviceArena, RunPeakKeepsWhatThePreviousRunAllocated) {
 
   // A smaller run lowers the cap and evicts what it no longer needs.
   {
-    const core::runtime::DeviceArena::RunScope run(arena.get());
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> run(arena.get());
     arena->Allocate(4).reset();
   }
   EXPECT_LE(arena->RetainedSize(), arena->retention_cap());
   EXPECT_GE(arena->retention_cap(), 4u);
 
-  arena->SetRetentionPolicy(core::runtime::DeviceArenaRetention::kFixed, 0);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 0);
   EXPECT_EQ(arena->RetainedSize(), 0u);
 }
 

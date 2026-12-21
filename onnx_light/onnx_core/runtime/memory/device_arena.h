@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "onnx_core/runtime/memory/arena_retention.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
 
 #include <cstddef>
@@ -33,33 +34,6 @@ public:
 };
 
 /**
- * Strategy deciding how much freed memory a :cpp:class:`DeviceArena` keeps
- * for reuse instead of returning it to the backend.
- */
-enum class DeviceArenaRetention {
-  /// Keeps every freed block, like onnxruntime's default arena. Memory only
-  /// goes back to the backend through :cpp:func:`DeviceArena::Trim`.
-  kUnbounded,
-  /// Keeps at most a fixed number of bytes; see :cpp:func:`DeviceArena::SetRetentionCap`.
-  kFixed,
-  /// Keeps every block freed during a run, then returns all free blocks to the
-  /// backend when the outermost run ends, like onnxruntime's arena shrinkage.
-  kShrinkAfterRun,
-  /// Keeps every block freed during a run. When the outermost run ends, the
-  /// cap becomes the peak capacity that run allocated beyond what was live
-  /// when it started, which is what the next similar run needs to allocate
-  /// nothing from the backend. Unbounded until a run ends.
-  kRunPeak,
-};
-
-/// Returns the lowercase name of ``policy``, for example ``"run_peak"``.
-const char *DeviceArenaRetentionName(DeviceArenaRetention policy) noexcept;
-
-/// Parses a name returned by :cpp:func:`DeviceArenaRetentionName`.
-/// @throws std::invalid_argument if ``name`` is not a known policy.
-DeviceArenaRetention ParseDeviceArenaRetention(std::string_view name);
-
-/**
  * Reusing arena for the memory of one non-CPU device.
  *
  * Every runtime device allocation goes through :cpp:func:`Allocate`, which
@@ -73,7 +47,7 @@ DeviceArenaRetention ParseDeviceArenaRetention(std::string_view name);
  * A retention cap bounds the total capacity kept on the free lists. When a
  * release pushes the retained capacity above the cap, the least-recently-freed
  * blocks are returned to the backend. Live blocks are never evicted. The cap
- * defaults to unbounded. :cpp:enum:`DeviceArenaRetention` selects how the cap is
+ * defaults to unbounded. :cpp:enum:`ArenaRetention` selects how the cap is
  * chosen; the run-based policies rely on :cpp:func:`BeginRun` and
  * :cpp:func:`EndRun`, which :cpp:class:`RuntimeSession` calls around every run.
  *
@@ -157,21 +131,21 @@ public:
   size_t retention_cap() const noexcept;
 
   /// Sets a fixed retention cap and evicts least-recently-freed blocks if
-  /// needed. An unbounded cap selects :cpp:enumerator:`DeviceArenaRetention::kUnbounded`,
-  /// any other value :cpp:enumerator:`DeviceArenaRetention::kFixed`.
+  /// needed. An unbounded cap selects :cpp:enumerator:`ArenaRetention::kUnbounded`,
+  /// any other value :cpp:enumerator:`ArenaRetention::kFixed`.
   void SetRetentionCap(size_t retention_cap) noexcept;
 
   /// Returns the active retention policy.
-  DeviceArenaRetention retention_policy() const noexcept;
+  ArenaRetention retention_policy() const noexcept;
 
   /**
    * Selects the retention policy and evicts blocks above the resulting cap.
    *
    * @param policy         Retention strategy.
    * @param retention_cap  Cap in bytes, used only by
-   *                       :cpp:enumerator:`DeviceArenaRetention::kFixed`.
+   *                       :cpp:enumerator:`ArenaRetention::kFixed`.
    */
-  void SetRetentionPolicy(DeviceArenaRetention policy, size_t retention_cap = 0) noexcept;
+  void SetRetentionPolicy(ArenaRetention policy, size_t retention_cap = 0) noexcept;
 
   /**
    * Marks the start of a run. Runs nest and may overlap; only the outermost
@@ -189,24 +163,6 @@ public:
    * @returns The number of retained bytes released.
    */
   size_t Trim() noexcept;
-
-  /// Calls :cpp:func:`BeginRun` on construction and :cpp:func:`EndRun` on destruction.
-  class RunScope {
-  public:
-    explicit RunScope(DeviceArena *arena) noexcept : arena_(arena) {
-      if (arena_)
-        arena_->BeginRun();
-    }
-    ~RunScope() {
-      if (arena_)
-        arena_->EndRun();
-    }
-    RunScope(const RunScope &) = delete;
-    RunScope &operator=(const RunScope &) = delete;
-
-  private:
-    DeviceArena *arena_;
-  };
 
 protected:
   /**
@@ -253,24 +209,14 @@ private:
   std::unique_ptr<DeviceBlock> PopEvictable(size_t cap) noexcept;
   /// Evicts least-recently-freed blocks until the retained capacity fits ``cap``.
   size_t EvictUntil(size_t cap) noexcept;
-  /// Returns the cap enforced now; run-based policies defer eviction while a run is active.
-  size_t EffectiveCapLocked() const noexcept;
-  /// Records ``capacity`` more bytes held by live storages.
-  void AddLiveCapacityLocked(size_t capacity) noexcept;
 
   const symbolic::Device device_;
   mutable std::mutex mutex_;
   /// Free blocks in least-recently-freed order; front is the eviction candidate.
   FreeList free_blocks_;
   CapacityIndex free_by_capacity_;
-  DeviceArenaRetention retention_policy_ = DeviceArenaRetention::kUnbounded;
-  size_t retention_cap_;
-  size_t active_runs_ = 0;
-  /// Capacity of the backend blocks held by live storages.
-  size_t live_capacity_ = 0;
-  /// Live capacity when the outermost active run started, and its peak since.
-  size_t run_start_capacity_ = 0;
-  size_t run_peak_capacity_ = 0;
+  /// Retention policy; its live capacity counts the backend blocks held by live storages.
+  ArenaRetentionState retention_;
   size_t total_allocated_size_ = 0;
   size_t peak_allocated_size_ = 0;
   size_t reserved_size_ = 0;

@@ -1420,8 +1420,6 @@ void RuntimeSession::VerifyDeclaredShape(const std::string &name, const RuntimeC
 
 void RuntimeSession::Run(RuntimeContext &rt) {
   CheckKernelDevice(rt.device());
-  // Run-based retention policies measure and trim the device arena per run.
-  const DeviceArena::RunScope arena_run(rt.device_arena().get());
   if (execution_executor_) {
     EXT_ENFORCE_INVALID(rt.persistent_graph_ == nullptr,
                         "RuntimeExecutor: persistent append bindings are not supported.");
@@ -1440,6 +1438,13 @@ void RuntimeSession::Run(RuntimeContext &rt) {
                           "RuntimeExecutor: planned in-place reuse is not supported.");
   }
   rt.BindExecutionPlan(plan_, static_cast<bool>(execution_executor_));
+  // Binding may create the arenas, so run-based retention policies start here.
+  RawBufferAllocator *const execution_allocator = rt.execution_allocator();
+  RawBufferAllocator *const io_allocator = rt.io_allocator();
+  const ArenaRunScope<RawBufferAllocator> execution_run(execution_allocator);
+  const ArenaRunScope<RawBufferAllocator> io_run(io_allocator != execution_allocator ? io_allocator
+                                                                                     : nullptr);
+  const ArenaRunScope<DeviceArena> device_run(rt.device_arena().get());
   const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
   if (resolve_value_slots) {
     action_value_slots_.clear();

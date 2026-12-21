@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the unified LLM benchmark CLI."""
 
+from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
 import csv
 import importlib.util
@@ -409,10 +410,8 @@ class TestBenchmarkModel(unittest.TestCase):
     def test_cuda_options_are_validated_before_loading_model(self):
         for options, message in (
             (["--device", "cpu", "--no-optimize-cuda"], "CUDA options require"),
-            (["--device", "cpu", "--cuda-arena-retention-mib", "0"], "CUDA options require"),
-            (["--device", "cpu", "--cuda-arena-retention", "run_peak"], "CUDA options require"),
             (
-                ["--cuda-arena-retention", "run_peak", "--cuda-arena-retention-mib", "1"],
+                ["--arena-retention", "run_peak", "--arena-retention-mib", "1"],
                 "not allowed with argument",
             ),
             (["--device", "cpu", "--last-token-logits"], "CUDA options require"),
@@ -757,7 +756,13 @@ class TestBenchmarkModel(unittest.TestCase):
             prompt = numpy.array([[0, 1]], dtype=numpy.int64)
             for pipeline in (None, root / "model.pipeline"):
                 with self.subTest(pipeline=pipeline):
-                    runner = _GenerationRunner(model, info, 1, pipeline)
+                    runner = _GenerationRunner(
+                        model,
+                        info,
+                        1,
+                        pipeline,
+                        Namespace(arena_retention="run_peak", arena_retention_mib=None),
+                    )
                     for _ in range(2):
                         timings, tokens = runner.run(prompt, 3)
                         self.assertEqual(tokens, [2, 3, 0])

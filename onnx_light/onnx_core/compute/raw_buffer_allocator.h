@@ -29,9 +29,12 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
  * :cpp:func:`Free`, :cpp:func:`TotalAllocatedSize`,
  * :cpp:func:`PeakAllocatedSize`, and :cpp:func:`ResetPeak`.
  */
-class RawBufferAllocator {
+class RawBufferAllocator : public ArenaCapacity {
 public:
   virtual ~RawBufferAllocator() = default;
+
+  /// Returns the storage held by the allocator; by default the live bytes.
+  size_t HeldSize() const noexcept override { return TotalAllocatedSize(); }
 
   /**
    * Allocates a :cpp:struct:`RawBuffer` of at least ``n_bytes`` bytes.
@@ -225,7 +228,7 @@ public:
    * does not fall when a larger retained buffer serves a smaller request.
    * Maintained on allocation, release, eviction and trimming, so it is O(1).
    */
-  size_t HeldSize() const noexcept;
+  size_t HeldSize() const noexcept override;
 
   /// Returns the number of free retained buffers.
   size_t retained_count() const noexcept;
@@ -473,7 +476,7 @@ public:
    * does not fall when a larger retained buffer serves a smaller request.
    * Maintained on allocation, release, eviction and trimming, so it is O(1).
    */
-  size_t HeldSize() const noexcept;
+  size_t HeldSize() const noexcept override;
 
   /// Returns the number of free retained buffers.
   size_t retained_count() const noexcept;

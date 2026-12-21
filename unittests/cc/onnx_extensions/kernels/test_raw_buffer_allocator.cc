@@ -205,6 +205,15 @@ TEST(ExecutionArena, RetainsAndReusesPayloadStorage) {
   EXPECT_EQ(arena.RetainedSize(), 0u);
 }
 
+TEST(ExecutionArena, HeldSizeIsReadThroughTheArenaInterface) {
+  ExecutionArena arena(1);
+  RawBuffer *buffer = arena.Allocate(64);
+  const RawBufferAllocator &allocator = arena;
+  const core::runtime::ArenaCapacity &capacity = allocator;
+  EXPECT_EQ(capacity.HeldSize(), buffer->capacity());
+  arena.Free(buffer);
+}
+
 TEST(ExecutionArena, HeldSizeKeepsReusedCapacity) {
   ExecutionArena arena(1);
   RawBuffer *buffer = arena.Allocate(64);

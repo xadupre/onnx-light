@@ -56,7 +56,7 @@ public:
  * ``std::shared_ptr``. The arena is thread-safe; backend callbacks run without
  * holding its lock.
  */
-class DeviceArena : public std::enable_shared_from_this<DeviceArena> {
+class DeviceArena : public ArenaCapacity, public std::enable_shared_from_this<DeviceArena> {
 public:
   /**
    * Constructs an arena for ``device``.
@@ -125,7 +125,7 @@ public:
    * :cpp:func:`IOArena::HeldSize`, so the capacity of an arena is read the
    * same way on every device.
    */
-  size_t HeldSize() const noexcept;
+  size_t HeldSize() const noexcept override;
 
   /// Returns the total capacity of free retained blocks.
   size_t RetainedSize() const noexcept;

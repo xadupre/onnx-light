@@ -48,6 +48,22 @@ def iteration_starts(trace: list[dict[str, Any]], steps: int) -> list[float]:
     return model_runs[::steps]
 
 
+def run_end(trace: list[dict[str, Any]]) -> float | None:
+    """Returns the end of the last warm-up or timed run, in microseconds.
+
+    The runs are the labelled ``Session`` spans of onnx-light or the
+    ``model_run`` spans of ONNX Runtime, and the node records otherwise.
+    """
+    runs = [
+        event
+        for event in trace
+        if event.get("cat") == "Session"
+        and (event["name"] == "model_run" or _RUN_LABEL.fullmatch(event["name"]))
+    ]
+    events = runs or [event for event in trace if event.get("cat") == "Node"]
+    return max((event["ts"] + event["dur"] for event in events), default=None)
+
+
 def memory_curve(trace: list[dict[str, Any]], origin: float) -> list[tuple[float, float]]:
     """Returns ``(milliseconds since origin, MiB in use)`` after each node.
 
@@ -110,19 +126,41 @@ def chart_path(prefix: Path, mode: str, device: str, threads: int) -> Path:
     return prefix.with_name(f"{prefix.name}-mem-{mode}-{device}-t{threads}.png")
 
 
-def save_chart(path: Path, title: str, curves: list[tuple[str, list, list[float]]]) -> None:
-    """Saves a PNG image of the memory curves with dashed iteration lines."""
+def save_chart(
+    path: Path, title: str, curves: list[tuple[str, list, list[float], float | None]]
+) -> None:
+    """Saves a PNG image of the memory curves.
+
+    Each curve is ``(label, points, iteration starts, end)``. Dashed lines mark
+    the iterations and a solid line, labelled with its time, the end of the
+    last run.
+    """
     from matplotlib.figure import Figure
 
     figure = Figure(figsize=(16, 7), dpi=100, layout="constrained")
     axes = figure.subplots()
-    for index, (label, points, boundaries) in enumerate(curves):
+    for index, (label, points, boundaries, end) in enumerate(curves):
         color = _COLORS[index % len(_COLORS)]
         axes.plot(
             [time for time, _ in points], [value for _, value in points], color=color, label=label
         )
         for boundary in boundaries:
             axes.axvline(boundary, color=color, linestyle="--", linewidth=0.8)
+        if end is not None:
+            axes.axvline(end, color=color, linewidth=2)
+            axes.annotate(
+                f"{label} ends at {end:.1f} ms",
+                (end, 1),
+                xycoords=("data", "axes fraction"),
+                xytext=(-4, -6),
+                textcoords="offset points",
+                rotation=90,
+                ha="right",
+                va="top",
+                color=color,
+                fontsize=9,
+                bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1},
+            )
     axes.set_title(f"{title}: memory in use")
     axes.set_xlabel("time since the first run (ms)")
     axes.set_ylabel("memory in use (MiB)")
@@ -191,12 +229,14 @@ def write_profile_report(
             starts = iteration_starts(trace, row["new_tokens"])
             origin = starts[0] if starts else 0.0
             points = memory_curve(trace, origin)
+            end = run_end(trace)
             curves.append(
                 (
                     (row["mode"], row["device"], row["threads"]),
                     f"{row['backend']} [{row['runner']}]",
                     points,
                     [(start - origin) / 1000 for start in starts[1:]],
+                    None if end is None else (end - origin) / 1000,
                 )
             )
             report(
@@ -219,8 +259,8 @@ def write_profile_report(
             path,
             f"{mode}-{device}-t{threads}",
             [
-                (label, points, lines)
-                for key, label, points, lines in curves
+                (label, points, lines, end)
+                for key, label, points, lines, end in curves
                 if key == (mode, device, threads)
             ],
         )

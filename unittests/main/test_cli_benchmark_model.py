@@ -21,7 +21,7 @@ import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
 from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
-from onnx_light.tools._profile_report import chart_path, iteration_starts, load_trace
+from onnx_light.tools._profile_report import chart_path, iteration_starts, load_trace, run_end
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
     _Variant,
@@ -381,6 +381,12 @@ class TestBenchmarkModel(unittest.TestCase):
                 # Three runs are separated by two dashed lines.
                 trace = load_trace(Path(row["profile"]))
                 self.assertEqual(len(iteration_starts(trace, int(row["new_tokens"]))), 3)
+                # The end line follows every node of the last run.
+                end = run_end(trace)
+                self.assertIsNotNone(end)
+                for event in trace:
+                    if event["cat"] == "Node":
+                        self.assertLessEqual(event["ts"] + event["dur"], end)
             for row in rows:
                 text = Path(row["profile"]).read_text(encoding="utf-8")
                 trace = json.loads(text)

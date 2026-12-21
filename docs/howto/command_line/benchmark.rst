@@ -121,7 +121,7 @@ then one table per profile with one row per trace record. If matplotlib is
 installed, ``PREFIX-mem-<mode>-<device>-t<threads>.png`` plots, for every
 experiment, the memory in use against the time since the first run for each
 runtime, with a dashed vertical line of the same color at the start of each
-iteration.
+iteration and a solid one, labelled with its time, at the end of the last run.
 
 .. code-block:: bash
 

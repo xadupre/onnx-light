@@ -1415,6 +1415,129 @@ def _run_benchmark(args, parser):
             print(f"benchmark: wrote {path}")
 
 
+def profile_benchmark(
+    prefix: str | os.PathLike,
+    *,
+    test_model: str = "qwen2",
+    num_hidden_layers: int | None = None,
+    model_dtype: str | None = None,
+    prefill_length: int = 256,
+    new_tokens: int = 10,
+    mode: Literal["forward", "generate"] = "generate",
+    threads: int | None = None,
+    warmup: int = 2,
+    repeat: int = 2,
+    compare: bool = True,
+    registrations: tuple[str, ...] = (),
+    model_cache: str | os.PathLike | None = None,
+    verbose: int = 0,
+) -> list[Path]:
+    """Profiles every CPU runtime of an offline test model and reports the profiles.
+
+    This is the Python equivalent of ``python -m onnx_light benchmark --test-model
+    <test_model> --device cpu --profile <prefix>``. Every experiment runs in this
+    process and writes ``<prefix>-<mode>-cpu-<backend>-<runner>-t<threads>.json``.
+    The profiles are then gathered in ``<prefix>.xlsx`` and charted in
+    ``<prefix>-mem-<mode>-cpu-t<threads>.png`` (see
+    :func:`onnx_light.tools._profile_report.write_profile_report`).
+    ONNX Runtime and ONNX Runtime GenAI baselines that are not installed are skipped.
+
+    Arguments:
+        prefix: File name prefix of the outputs, its directory must exist.
+        test_model: Offline model, ``"qwen2"`` or ``"qwen3"``.
+        num_hidden_layers: Overrides the number of decoder layers.
+        model_dtype: ``"float32"`` (default) or ``"float16"``.
+        prefill_length: Number of prompt tokens.
+        new_tokens: Tokens per generation (``generate`` mode).
+        mode: ``"forward"`` or ``"generate"``.
+        threads: Thread count, defaults to the runtime's topology-based count.
+        warmup: Number of warm-up runs.
+        repeat: Number of timed runs.
+        compare: Adds the ONNX Runtime / GenAI baselines when they are installed.
+        registrations: Kernel modules exposing ``register_kernels``, such as
+            ``"onnx_light_cpu"``.
+        model_cache: Directory caching the generated model.
+        verbose: Progress detail on stderr.
+
+    Returns:
+        The files written by :func:`write_profile_report`.
+    """
+    from importlib.util import find_spec
+
+    prefix = Path(prefix).absolute()
+    if not prefix.name or prefix.is_dir():
+        raise ValueError(f"{prefix}: expected a file name prefix, not a directory")
+    for name, value, minimum in (
+        ("prefill_length", prefill_length, 1),
+        ("new_tokens", new_tokens, 2),
+        ("warmup", warmup, 0),
+        ("repeat", repeat, 1),
+        ("verbose", verbose, 0),
+    ):
+        if not isinstance(value, int) or value < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}")
+    if threads is not None and (not isinstance(threads, int) or threads < 1):
+        raise ValueError("threads must be a positive integer or None")
+    if num_hidden_layers is not None and (
+        not isinstance(num_hidden_layers, int) or num_hidden_layers < -1 or num_hidden_layers == 0
+    ):
+        raise ValueError("num_hidden_layers must be a positive integer, -1, or None")
+    args = argparse.Namespace(
+        model=None,
+        model_id=None,
+        test_model=test_model,
+        pretrained=False,
+        model_dtype=model_dtype,
+        num_hidden_layers=num_hidden_layers,
+        model_cache=None if model_cache is None else Path(model_cache),
+        mode=mode,
+        device="cpu",
+        prompt_length=prefill_length,
+        new_tokens=new_tokens,
+        threads=None if threads is None else [threads],
+        warmup=warmup,
+        repeat=repeat,
+        no_compare=not compare,
+        output=None,
+        profile=prefix,
+        optimize_cuda=None,
+        last_token_logits=False,
+        arena_retention=None,
+        arena_retention_mib=None,
+        verbose=verbose,
+        benchmark_registrations=[(name, "register_kernels") for name in registrations],
+    )
+    progress = partial(_progress, verbose)
+    model = resolve_model(args, progress)
+    info = _model_info(model)
+    thread_count = _default_thread_count() if threads is None else threads
+    rows: list[dict[str, CellValue]] = []
+    for variant in _variants(mode, "cpu", compare):
+        if variant.backend == "onnxruntime" and find_spec("onnxruntime") is None:
+            continue
+        with TemporaryDirectory(prefix="onnx-light-benchmark-") as directory:
+            result = _measure_variant(
+                variant, mode, "cpu", model, info, Path(directory), thread_count, args
+            )
+        if "unsupported" in result:
+            progress(f"{variant.label}: skipped, {result['unsupported']}")
+            continue
+        rows.append(
+            {
+                "mode": mode,
+                "device": "cpu",
+                "backend": variant.backend,
+                "runner": variant.runner,
+                "threads": thread_count,
+                "new_tokens": new_tokens if mode == "generate" else 2,
+                "warmup": warmup,
+                "repeat": repeat,
+                "profile": result["profile"],
+            }
+        )
+    return write_profile_report(prefix, rows, progress=progress) if rows else []
+
+
 def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
     parser = subparsers.add_parser(
         "benchmark",

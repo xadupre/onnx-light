@@ -43,6 +43,7 @@ from onnx_light.tools.benchmark_model import (
     _measure_variant,
     _model_info,
     _scenarios,
+    profile_benchmark,
 )
 
 
@@ -92,6 +93,49 @@ def _make_model(path, dtype=numpy.float32, *, weights="weights.bin", token_shift
 
 
 class TestBenchmarkModel(unittest.TestCase):
+    def test_profile_gallery_does_not_run_on_spawn_reimport(self):
+        source = (
+            Path(__file__).resolve().parents[2]
+            / "docs/examples/runtime/plot_benchmark_profile.py"
+        )
+        child = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-c",
+                "import runpy, sys; runpy.run_path(sys.argv[1], run_name='__mp_main__')",
+                str(source),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        self.assertEqual(child.stdout, "")
+        self.assertEqual(child.stderr, "")
+
+    def test_profile_benchmark_rejects_invalid_numbers_before_export(self):
+        with TemporaryDirectory() as directory:
+            cache = Path(directory) / "model-cache"
+            for name, value in (
+                ("prefill_length", 0),
+                ("new_tokens", 1),
+                ("threads", 0),
+                ("warmup", -1),
+                ("repeat", 0),
+                ("repeat", 1.5),
+                ("num_hidden_layers", 0),
+                ("num_hidden_layers", -2),
+                ("verbose", -1),
+            ):
+                with self.subTest(name=name, value=value):
+                    with self.assertRaisesRegex(ValueError, name):
+                        profile_benchmark(
+                            Path(directory) / "profile", model_cache=cache, **{name: value}
+                        )
+                    self.assertFalse(cache.exists())
+
     def test_examples_cover_all_scenarios(self):
         help_text = (
             _build_parser()._subparsers._group_actions[0].choices["benchmark"].format_help()

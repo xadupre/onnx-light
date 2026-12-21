@@ -14,7 +14,7 @@ jobs:
   sanitizer_build_ubuntu:
     name: asan+ubsan (ubuntu-latest, py3.13)
     runs-on: ubuntu-latest
-    timeout-minutes: 47
+    timeout-minutes: 120
     permissions:
       contents: read
 

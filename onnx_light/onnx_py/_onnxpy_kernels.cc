@@ -96,12 +96,13 @@ void AddOnnxPyTuning(nb::module_ &m);
 
 namespace {
 
-constexpr const char *kRetentionPolicyDoc =
-    "Active retention policy: ``unbounded``, ``fixed``, ``shrink_after_run`` or ``run_peak``.";
+constexpr const char *kRetentionPolicyDoc = "Active retention policy: ``unbounded``, ``fixed``, "
+                                            "``shrink_after_run``, ``run_peak`` or ``frozen``.";
 constexpr const char *kSetRetentionPolicyDoc =
     "Selects how much freed memory the arena keeps. ``unbounded`` keeps every freed buffer, "
     "like onnxruntime. ``fixed`` keeps at most ``retention_cap`` bytes. ``shrink_after_run`` "
-    "releases every free buffer when a run ends. ``run_peak`` keeps as much as the previous "
+    "releases every free buffer when a run ends. ``frozen`` keeps every buffer and raises "
+    "instead of allocating or resizing. ``run_peak`` keeps as much as the previous "
     "run held beyond what was live when it started.";
 
 /// Adds the retention-policy accessors shared by every arena binding.

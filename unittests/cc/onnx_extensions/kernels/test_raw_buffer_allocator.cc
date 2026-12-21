@@ -411,6 +411,29 @@ template <typename Arena> void ExpectRunBasedRetentionPolicies(Arena &arena) {
   EXPECT_EQ(arena.retention_policy(), ArenaRetention::kUnbounded);
 }
 
+TEST(ExecutionArena, FrozenRefusesAllocationsNoRetainedBufferServes) {
+  ExecutionArena arena(4);
+  arena.Free(arena.Allocate(64));
+  arena.SetRetentionPolicy(core::runtime::ArenaRetention::kFrozen);
+  const size_t held = arena.HeldSize();
+  arena.Free(arena.Allocate(32));
+  EXPECT_THROW(arena.Allocate(65), std::runtime_error);
+  EXPECT_EQ(arena.HeldSize(), held);
+  EXPECT_EQ(arena.RetainedSize(), held);
+  arena.Free(arena.Allocate(0));
+}
+
+TEST(IOArena, FrozenRefusesNewSlotsAndGrowth) {
+  auto arena = IOArena::Create(1);
+  arena->Free(arena->Allocate(64));
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFrozen);
+  RawBuffer *buffer = arena->Allocate(64);
+  EXPECT_THROW(arena->Allocate(1), std::runtime_error);
+  EXPECT_THROW(arena->Allocate(65), std::runtime_error);
+  arena->Free(buffer);
+  EXPECT_EQ(arena->capacity(), 1u);
+}
+
 TEST(ExecutionArena, AppliesRunBasedRetentionPolicies) {
   ExecutionArena arena(4);
   ExpectRunBasedRetentionPolicies(arena);

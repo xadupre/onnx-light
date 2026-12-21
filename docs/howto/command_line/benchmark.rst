@@ -105,6 +105,9 @@ applies to the CPU execution and I/O arenas and to the CUDA device arena:
 ``run_peak``
   Keeps as much memory as the previous step allocated beyond what was already
   live when it started, the amount a similar next step needs.
+``frozen``
+  Keeps every buffer and raises an error instead of allocating or resizing,
+  so a step whose memory was not warmed up fails.
 
 ``--arena-retention-mib N`` keeps at most ``N`` MiB per arena instead; ``0``
 disables reuse (``--cuda-arena-retention-mib`` remains an alias). These options do not change which CUDA kernels the plugin registers.

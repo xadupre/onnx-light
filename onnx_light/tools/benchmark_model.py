@@ -30,7 +30,7 @@ from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
-_ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak")
+_ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak", "frozen")
 
 
 @dataclass(frozen=True)
@@ -1540,7 +1540,8 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         choices=_ARENA_RETENTION_POLICIES,
         help="How much freed memory the CPU and CUDA arenas keep for reuse: unbounded keeps "
         "every buffer like onnxruntime (default), shrink_after_run frees them when a step "
-        "ends, run_peak keeps what the previous step allocated",
+        "ends, run_peak keeps what the previous step allocated, frozen refuses any new "
+        "allocation (use after a warmup)",
     )
     retention.add_argument(
         "--arena-retention-mib",

@@ -1469,10 +1469,24 @@ TEST(DeviceArena, EvictsLeastRecentlyFreedBlocksAboveTheRetentionCap) {
   EXPECT_EQ(*arena->backend_bytes, 0u);
 }
 
+TEST(DeviceArena, FrozenRefusesNewBlocksWithoutCallingTheBackend) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  arena->Allocate(64).reset();
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFrozen);
+  const size_t blocks = arena->block_allocation_count();
+  arena->Allocate(32).reset();
+  arena->Allocate(0).reset();
+  EXPECT_EQ(arena->block_allocation_count(), blocks);
+  EXPECT_THROW(arena->Allocate(65), std::exception);
+  EXPECT_EQ(arena->block_allocation_count(), blocks);
+  EXPECT_EQ(arena->RetainedSize(), 64u);
+}
+
 TEST(DeviceArena, RetentionPoliciesHaveStableNames) {
   using core::runtime::ArenaRetention;
-  for (ArenaRetention policy : {ArenaRetention::kUnbounded, ArenaRetention::kFixed,
-                                ArenaRetention::kShrinkAfterRun, ArenaRetention::kRunPeak})
+  for (ArenaRetention policy :
+       {ArenaRetention::kUnbounded, ArenaRetention::kFixed, ArenaRetention::kShrinkAfterRun,
+        ArenaRetention::kRunPeak, ArenaRetention::kFrozen})
     EXPECT_EQ(core::runtime::ParseArenaRetention(core::runtime::ArenaRetentionName(policy)),
               policy);
   EXPECT_THROW(core::runtime::ParseArenaRetention("auto"), std::invalid_argument);

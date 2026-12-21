@@ -175,7 +175,10 @@ cap through the shared ``ArenaRetention`` policy: ``kUnbounded`` keeps every
 freed buffer (the default, as in onnxruntime), ``kFixed`` keeps a fixed number
 of bytes, ``kShrinkAfterRun`` releases every free buffer when the outermost run
 ends, and ``kRunPeak`` sets the cap to the capacity the previous run held
-beyond what was live when it started. ``RuntimeSession`` calls ``BeginRun`` and
+beyond what was live when it started. ``kFrozen`` keeps every buffer and
+refuses any new allocation or resize: a request that no retained buffer can
+serve throws, without calling the backend. Use it after a warmup, once the
+arenas hold what the steady state needs. ``RuntimeSession`` calls ``BeginRun`` and
 ``EndRun`` on each arena of the context around every run, and nested runs only
 count once. When a larger plan replaces the execution arena, the new arena keeps
 the policy of the old one.

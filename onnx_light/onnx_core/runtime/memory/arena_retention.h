@@ -33,6 +33,11 @@ enum class ArenaRetention {
   /// started, which is what the next similar run needs to allocate nothing
   /// new. Unbounded until a run ends.
   kRunPeak,
+  /// Keeps every buffer like ``kUnbounded`` and refuses any new allocation or
+  /// resize: a request is served only by a retained buffer of sufficient
+  /// capacity, otherwise the arena throws without calling its backend.
+  /// Zero-byte requests stay allowed. Meant for steady state, after a warmup.
+  kFrozen,
 };
 
 /// Returns the lowercase name of ``policy``, for example ``"run_peak"``.
@@ -59,6 +64,9 @@ public:
 
   /// Returns the active policy.
   ArenaRetention policy() const noexcept { return policy_; }
+
+  /// Returns whether the arena must refuse any allocation a retained buffer cannot serve.
+  bool frozen() const noexcept { return policy_ == ArenaRetention::kFrozen; }
 
   /// Returns the configured or measured cap; unbounded policies report the maximum.
   size_t cap() const noexcept { return cap_; }

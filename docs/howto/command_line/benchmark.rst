@@ -104,7 +104,7 @@ is available.
 ``--profile PREFIX`` writes one profile per experiment, covering its warm-up
 and timed runs, to ``PREFIX-<mode>-<device>-<backend>-<runner>-t<threads>.json``.
 Missing parent directories are created. ONNX Runtime and ONNX Runtime GenAI
-use their own profiler. onnx-light records runtime node events and saves them
+use their own profiler. onnx-light records runtime node events, with the arena memory in use and its peak, and saves them
 in the same Chrome trace format, with one ``Session`` span per run labelled
 ``warmup <i>`` or ``repeat <i>``. On CUDA, node durations measure host-side
 dispatch. Profiling CUDA runs allocates device memory through a Python arena.

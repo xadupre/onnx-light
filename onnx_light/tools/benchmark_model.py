@@ -155,6 +155,8 @@ class _Profile:
                 "node_index": event.node_index,
                 "inputs": list(event.inputs),
                 "threads": event.cpu_effective_threads,
+                "mem_bytes_in_use": event.allocated_bytes,
+                "mem_in_use_peak": event.peak_bytes,
             }
             if event.subgraph_attr_name:
                 args["subgraph"] = f"{event.subgraph_node_index}:{event.subgraph_attr_name}"

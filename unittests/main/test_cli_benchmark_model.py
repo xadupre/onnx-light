@@ -378,6 +378,7 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertEqual(len(nodes), 5 * int(row["new_tokens"]) * 3)
                 self.assertEqual(nodes[0]["args"]["op_name"], "Gather")
                 self.assertEqual(nodes[0]["args"]["provider"], "onnx-light-cpu")
+                self.assertGreater(max(node["args"]["mem_in_use_peak"] for node in nodes), 0)
 
     def test_profile_prefix_must_not_be_a_directory(self):
         with TemporaryDirectory() as workdir:

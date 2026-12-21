@@ -85,6 +85,19 @@ them, it reports ``unsupported`` rather than reporting hybrid timings. Remove
 ``--no-compare`` to enable the comparison. ``--register`` loads trusted plugins
 in the benchmark workers, not in the baseline processes.
 
+The native CUDA runner calls ``onnx_light_cuda.optimize_model_for_cuda`` by
+default. The optimizer replaces eligible constant-weight ``Transpose`` +
+``MatMul`` pairs with a single matrix multiplication using cuBLAS's transpose
+flag, fuses eligible SwiGLU subgraphs, and drops unused optional outputs of
+``SkipSimplifiedLayerNormalization``. The runner also retains up to 32 MiB of
+freed device blocks to reuse temporary buffers. Neither setting changes the
+logits output shape; computing only the last token's logits is a separate
+opt-in (``--last-token-logits``).
+
+Use ``--no-optimize-cuda`` to disable the graph rewrites and
+``--cuda-arena-retention-mib 0`` to disable the free-block cache independently.
+These options do not change which CUDA kernels the plugin registers.
+
 Save the full report with ``--output`` (``-o``). The file extension selects
 CSV or Excel. Relative paths are based on the current working directory,
 and the parent directory must already exist. The report is written at the

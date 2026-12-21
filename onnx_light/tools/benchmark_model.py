@@ -28,6 +28,7 @@ from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
+_DEFAULT_CUDA_ARENA_RETENTION_MIB = 32
 
 
 @dataclass(frozen=True)
@@ -512,18 +513,18 @@ def _cuda_step(model, base_dir, info, threads, args):
     from ..onnx import TensorProto
     from ..onnx_py._onnxpykernels import runtime
 
-    if args.optimize_cuda:
+    if args.optimize_cuda is not False:
         model = onnx_light_cuda.optimize_model_for_cuda(
             model, last_token_logits=args.last_token_logits
         )
     opset = next(
         (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 18
     )
+    retention_mib = args.cuda_arena_retention_mib
+    if retention_mib is None:
+        retention_mib = _DEFAULT_CUDA_ARENA_RETENTION_MIB
     ctx = onnx_light_cuda.make_runtime_context(
-        opset=opset,
-        allow_host_tensors=True,
-        register=False,
-        retention_cap=args.cuda_arena_retention_mib * 2**20,
+        opset=opset, allow_host_tensors=True, register=False, retention_cap=retention_mib * 2**20
     )
     ctx.release_intermediates = True
     gather_indices = {
@@ -946,9 +947,13 @@ def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, valid
 
 def _run_benchmark(args, parser):
     check_model_arguments(args, parser)
-    if args.last_token_logits and not args.optimize_cuda:
-        parser.error("--last-token-logits requires --optimize-cuda")
-    if args.device == "cpu" and (args.optimize_cuda or args.cuda_arena_retention_mib):
+    if args.last_token_logits and args.optimize_cuda is False:
+        parser.error("--last-token-logits cannot be combined with --no-optimize-cuda")
+    if args.device == "cpu" and (
+        args.optimize_cuda is not None
+        or args.cuda_arena_retention_mib is not None
+        or args.last_token_logits
+    ):
         parser.error("CUDA options require --device cuda or all")
     progress = partial(_progress, args.verbose)
     if args.output is not None:
@@ -1170,18 +1175,20 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         help="Save all benchmark results as CSV or Excel, selected by .csv or .xlsx.",
     )
     parser.add_argument(
-        "--optimize-cuda", action="store_true", help="Apply CUDA graph optimizations"
+        "--optimize-cuda",
+        action=argparse.BooleanOptionalAction,
+        help="Apply CUDA graph optimizations (enabled by default on CUDA)",
     )
     parser.add_argument(
         "--last-token-logits",
         action="store_true",
-        help="Compute only the last token's logits on CUDA (requires --optimize-cuda)",
+        help="Compute only the last token's logits on CUDA (requires CUDA optimization)",
     )
     parser.add_argument(
         "--cuda-arena-retention-mib",
         type=nonnegative,
-        default=0,
-        help="CUDA free-block cache limit in MiB (default: 0)",
+        help=f"CUDA free-block cache limit in MiB (default: {_DEFAULT_CUDA_ARENA_RETENTION_MIB}; "
+        "0 disables caching)",
     )
     progress = parser.add_mutually_exclusive_group()
     progress.add_argument(

@@ -406,6 +406,26 @@ class TestBenchmarkModel(unittest.TestCase):
                     self.assertIn(reason, stderr.getvalue())
                     self.assertEqual(stdout.getvalue(), "")
 
+    def test_cuda_options_are_validated_before_loading_model(self):
+        for options, message in (
+            (["--device", "cpu", "--no-optimize-cuda"], "CUDA options require"),
+            (["--device", "cpu", "--cuda-arena-retention-mib", "0"], "CUDA options require"),
+            (["--device", "cpu", "--last-token-logits"], "CUDA options require"),
+            (
+                ["--device", "cuda", "--no-optimize-cuda", "--last-token-logits"],
+                "--last-token-logits cannot be combined with --no-optimize-cuda",
+            ),
+        ):
+            with self.subTest(options=options):
+                with (
+                    redirect_stderr(StringIO()) as stderr,
+                    redirect_stdout(StringIO()),
+                    self.assertRaises(SystemExit) as exc,
+                ):
+                    main(["benchmark", "missing.onnx", "--quiet", *options])
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+
     @unittest.skipUnless(os.name == "posix", "Requires POSIX directory permissions")
     def test_report_write_error_names_destination_and_exits_nonzero(self):
         _require_native_runtime()

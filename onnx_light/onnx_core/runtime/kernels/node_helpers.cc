@@ -130,6 +130,19 @@ void SetOutputSequence(const NodeProto &node, int index, Sequence result, Runtim
   const std::string &name = node.output(index);
   EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' sequence output #",
                       index, " is unset (empty name).");
+  // A sequence produced by a kernel outlives the alias lifetimes the execution
+  // plan tracks for tensors, so an ownerless host view stored in it (a view
+  // operator output, see compute::IsInPlaceViewNode) gets its own buffer.
+  // Initializer views stay borrowed: their storage outlives the run. Scoped
+  // bindings (function or subgraph inputs) keep borrowing their caller's values.
+  for (Tensor &element : result.values) {
+    if (element.is_device_resident() || !element.is_borrowed() || element.is_initializer_view() ||
+        element.borrowed_owner().use_count() != 0 || element.data_type == DataType::STRING)
+      continue;
+    std::string element_name = element.name;
+    element = element.ToOwned();
+    element.name = std::move(element_name);
+  }
   rt.PutSequence(name, std::move(result));
 }
 

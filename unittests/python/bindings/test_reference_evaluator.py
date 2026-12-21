@@ -2056,6 +2056,25 @@ class TestReferenceEvaluatorTensorConversion(ExtTestCase):
         self.assertEqual(out.dtype, ml_dtypes)
         np.testing.assert_array_equal(out, expected)
 
+    def test_requested_view_output_survives_the_next_run(self):
+        model = oh.make_model(
+            oh.make_graph(
+                [
+                    oh.make_node("Abs", ["X"], ["t"]),
+                    oh.make_node("Identity", ["t"], ["a"]),
+                    oh.make_node("Neg", ["a"], ["Y"]),
+                ],
+                "view",
+                [oh.make_tensor_value_info("X", TensorProto.FLOAT, [3])],
+                [oh.make_tensor_value_info("Y", TensorProto.FLOAT, [3])],
+            ),
+            opset_imports=[oh.make_opsetid("", 18)],
+        )
+        session = ReferenceEvaluator(model)
+        (first,) = session.run(["a"], {"X": np.array([-1, -2, -3], dtype=np.float32)})
+        session.run(["a"], {"X": np.array([-7, -8, -9], dtype=np.float32)})
+        self.assertEqualArray(np.array([1, 2, 3], dtype=np.float32), first)
+
 
 class TestReferenceEvaluatorCustomKernels(ExtTestCase):
     """Tests for :meth:`ReferenceEvaluator.register_custom_kernel`."""

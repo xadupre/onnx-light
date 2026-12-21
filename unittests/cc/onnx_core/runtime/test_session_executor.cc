@@ -224,9 +224,10 @@ TEST(ExecutionPlan, ReleasesTheRootOfAViewAfterItsLastView) {
         nodes.push_back(action.node_index());
     return nodes;
   };
-  // T is read last by node 3, but its view B is read by node 4.
+  // T is read last by node 3, but its view B is read by node 4. A kernel for
+  // Identity may copy, so A may own the buffer B reads: A waits for B too.
   EXPECT_EQ(release_node("T"), (std::vector<size_t>{4}));
-  EXPECT_EQ(release_node("A"), (std::vector<size_t>{2}));
+  EXPECT_EQ(release_node("A"), (std::vector<size_t>{4}));
   EXPECT_EQ(release_node("B"), (std::vector<size_t>{4}));
   // A view of a graph input is dropped after its last use, the input is never released.
   EXPECT_EQ(release_node("V"), (std::vector<size_t>{6}));

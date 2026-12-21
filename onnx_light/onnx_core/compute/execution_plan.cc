@@ -553,7 +553,7 @@ void ExecutionPlan::BuildActions() {
   // annotation before a newly added use; such stale annotations are ignored
   // and replaced by a derived unlock at the actual last use.
   std::vector<std::vector<std::string>> topology_releases;
-  std::unordered_set<std::string> deferred_roots;
+  std::unordered_set<std::string> deferred_releases;
   std::vector<std::vector<std::string>> topology_unlocks;
   std::vector<std::vector<std::string>> per_node_inputs;
   std::unordered_map<std::string, size_t> last_use;
@@ -579,13 +579,12 @@ void ExecutionPlan::BuildActions() {
       }
     }
     // A view node (compute::IsInPlaceViewNode) runs in place: its output 0 shares
-    // the buffer of its input 0. Every name sharing one buffer belongs to the
-    // alias group of the value that owns it (the root). Releasing a view only
-    // drops a reference, so views follow the usual schedule, but the root buffer
-    // must outlive every view: its release is deferred to the last use of any
-    // member. No node may reuse a member's buffer in place.
-    std::unordered_map<std::string, std::string> alias_root;
-    std::unordered_map<std::string, std::vector<std::string>> alias_members;
+    // the buffer of its input 0. A kernel registered for a view operator may
+    // still copy, so any name of an alias chain may own the buffer its
+    // descendant views read: every name is released only after the last use of
+    // itself and of all its descendant views (never when it is kept). No node
+    // may reuse a member's buffer in place.
+    std::unordered_map<std::string, std::string> alias_parent;
     std::unordered_map<std::string, size_t> producer_index;
     for (size_t i = 0; i < n; ++i) {
       const NodeProto &node = *nodes_[i];
@@ -601,38 +600,37 @@ void ExecutionPlan::BuildActions() {
       if (keep_.count(output) != 0 || shape_tagged.count(input) != 0 ||
           shape_tagged.count(output) != 0)
         continue;
-      const auto root_it = alias_root.find(input);
-      const std::string root = root_it == alias_root.end() ? input : root_it->second;
-      auto &members = alias_members[root];
-      if (members.empty())
-        members.push_back(root);
-      members.push_back(output);
-      alias_root[output] = root;
+      alias_parent[output] = input;
+      aliased_.insert(input);
+      aliased_.insert(output);
+      alias_views_.insert(output);
+    }
+    std::unordered_map<std::string, size_t> subtree_last;
+    for (const std::string &name : aliased_) {
+      size_t own_last = 0;
+      if (const auto it = last_use.find(name); it != last_use.end())
+        own_last = it->second;
+      else if (const auto produced = producer_index.find(name); produced != producer_index.end())
+        own_last = produced->second;
+      // Walks up to the root: each ancestor may own the buffer ``name`` reads.
+      for (auto current = name;;) {
+        size_t &last = subtree_last[current];
+        last = std::max(last, own_last);
+        const auto parent = alias_parent.find(current);
+        if (parent == alias_parent.end())
+          break;
+        current = parent->second;
+      }
     }
     std::vector<std::vector<std::string>> alias_releases(n);
-    for (const auto &[root, members] : alias_members) {
-      size_t group_last = 0;
-      for (const std::string &member : members) {
-        aliased_.insert(member);
-        if (const auto it = last_use.find(member); it != last_use.end())
-          group_last = std::max(group_last, it->second);
-        else if (const auto produced = producer_index.find(member);
-                 produced != producer_index.end())
-          group_last = std::max(group_last, produced->second);
-      }
-      if (keep_.count(root) == 0) {
-        deferred_roots.insert(root);
-        alias_releases[group_last].push_back(root);
-      }
-      // A view nobody reads is dropped right after its producer, before its root
-      // can be released.
-      for (size_t m = 1; m < members.size(); ++m) {
-        const std::string &view = members[m];
-        alias_views_.insert(view);
-        if (last_use.count(view) == 0 && explicit_releases.count(view) == 0)
-          alias_releases[producer_index.at(view)].push_back(view);
-      }
+    for (const auto &[name, last] : subtree_last) {
+      if (keep_.count(name) != 0)
+        continue;
+      deferred_releases.insert(name);
+      alias_releases[last].push_back(name);
     }
+    for (auto &names : alias_releases)
+      std::sort(names.begin(), names.end());
     topology_releases.assign(n, {});
     topology_unlocks.assign(n, {});
     for (size_t i = 0; i < n; ++i) {
@@ -643,7 +641,7 @@ void ExecutionPlan::BuildActions() {
           continue;
         }
         if (keep_.count(name) == 0 && explicit_releases.count(name) == 0 &&
-            deferred_roots.count(name) == 0) {
+            deferred_releases.count(name) == 0) {
           topology_releases[i].push_back(name);
         }
         if ((input_set.count(name) != 0 || initializer_set.count(name) != 0) &&
@@ -764,8 +762,8 @@ void ExecutionPlan::BuildActions() {
       EXT_ENFORCE_INVALID(last_use_it == last_use.end() || i >= last_use_it->second,
                           "ExecutionPlan: release_after for '", name,
                           "' precedes its last topological use.");
-      // The root of an alias group is released after the last use of its views.
-      if (keep_.count(name) != 0 || deferred_roots.count(name) != 0) {
+      // A name of an alias chain is released after the last use of its views.
+      if (keep_.count(name) != 0 || deferred_releases.count(name) != 0) {
         continue;
       }
       if (shape_tagged.count(name) != 0) {

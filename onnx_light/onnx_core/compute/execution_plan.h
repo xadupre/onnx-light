@@ -109,11 +109,10 @@ public:
   const std::unordered_set<std::string> &keep() const noexcept { return keep_; }
 
   /// Names that share a buffer with another name through a view node
-  /// (:cpp:func:`compute::IsInPlaceViewNode`). A view is released after its own
-  /// last use, the value owning the buffer only after the last use of any of
-  /// its views (never when it is kept), and no node reuses their buffer in
-  /// place. A view node whose output is kept is not included: that output needs
-  /// its own buffer.
+  /// (:cpp:func:`compute::IsInPlaceViewNode`). Each is released only after the
+  /// last use of itself and of every view derived from it (never when it is
+  /// kept), and no node reuses their buffer in place. A view node whose output
+  /// is kept is not included: that output needs its own buffer.
   const std::unordered_set<std::string> &aliased() const noexcept { return aliased_; }
 
   /// Subset of :cpp:func:`aliased` produced by a view node: these names never own

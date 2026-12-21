@@ -6,6 +6,7 @@
 
 #include "onnx_core/backend_test/test_case.h"
 #include "onnx_core/builder/graph_builder.h"
+#include "onnx_core/runtime/kernels/kernel_dispatch_table.h"
 #include "onnx_core/runtime/tuning/kernel_tuning.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_op/operator_sets.h"
@@ -336,6 +337,48 @@ TEST(RuntimeSession, StringViewsKeepTheirStringData) {
   ASSERT_EQ(y.element_count(), 2);
   EXPECT_TRUE(y.AsBool()[0]);
   EXPECT_FALSE(y.AsBool()[1]);
+}
+
+TEST(RuntimeSession, ViewOfACopyingViewKernelKeepsItsOwnerAlive) {
+  struct RestoreReshape {
+    core::runtime::NodeKernelFn original =
+        core::runtime::KernelDispatchTable().at("ai.onnx:Reshape");
+    ~RestoreReshape() {
+      core::runtime::RegisterKernelFn("", "Reshape", core::symbolic::Device::kCPU,
+                                      std::move(original));
+    }
+  } restore;
+  // A registered Reshape that copies: its output owns a buffer Identity views.
+  auto factory =
+      core::runtime::MakeCustomKernelFactory([](const NodeProto &node, RuntimeContext &rt) {
+        const Tensor &input = rt.Get(node.input(0));
+        std::vector<float> values(input.AsFloat(), input.AsFloat() + input.element_count());
+        rt.Put(node.output(0),
+               Tensor::FromFloat(node.output(0), {input.element_count()}, std::move(values)));
+      });
+  core::runtime::RegisterKernelFn("", "Reshape", core::symbolic::Device::kCPU, factory);
+
+  const GraphProto graph =
+      MakeGraph({"x", "shape"}, {"y"},
+                {MakeNode("Abs", {"x"}, {"t"}), MakeNode("Reshape", {"t", "shape"}, {"r"}),
+                 MakeNode("Identity", {"r"}, {"v"}), MakeNode("Neg", {"v"}, {"y"})});
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.set_release_intermediates(true);
+  rt.Set("x", Tensor::FromFloat("x", {2, 2}, {-1.0f, -2.0f, -3.0f, -4.0f}));
+  rt.Set("shape", Tensor::FromInt64("shape", {1}, {4}));
+  const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
+  for (const auto &action : plan.actions()) {
+    if (action.kind() == core::runtime::ExecuteActionKind::kRemoveBuffer && action.name() == "r") {
+      EXPECT_EQ(action.node_index(), 3u);
+    }
+  }
+  RuntimeSession session(plan);
+  session.Run(rt);
+
+  const Tensor &y = rt.Get("y");
+  ASSERT_EQ(y.element_count(), 4);
+  for (int i = 0; i < 4; ++i)
+    EXPECT_FLOAT_EQ(y.AsFloat()[i], -static_cast<float>(i + 1));
 }
 
 TEST(RunNode, ViewOperatorWritingItsInputNameKeepsItsData) {

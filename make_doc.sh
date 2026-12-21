@@ -14,9 +14,9 @@ echo "-- Builds inline (no protobuf in benchmarks)"
 echo "--"
 CMAKE_ARGS="-DONNX_LIGHT_BUILD_TESTS=ON" python setup.py build_ext --inplace || exit 1
 echo "--"
-echo "-- Runs one test."
+echo "-- Runs schema parity tests"
 echo "--"
-ctest --test-dir build/temp/ --output-on-failure -R MatchesOnnxLib || exit 1
+(cd build/temp && ./test_onnx_light --gtest_filter='*.*MatchesOnnxLib*') || exit 1
 echo "--"
 echo "-- Builds the documentation"
 echo "--"

@@ -1632,6 +1632,10 @@ void OpSchema::Finalize() {
   ParseAndSetTypes(&outputs_);
 
   for (auto &[_, func_body] : opset_version_to_function_body_) {
+    // A copy of a registered schema can already carry this signature.
+    func_body->clear_input();
+    func_body->clear_output();
+    func_body->clear_attribute();
     BuildFunction(*func_body);
   }
 }

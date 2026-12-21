@@ -24,6 +24,8 @@ commands. Each page below describes one command, with its arguments and examples
       - Renders a model as text, a diagram, or code that rebuilds it.
     * - :doc:`python -m onnx_light run <run>`
       - Generates random inputs and executes a model with the reference evaluator.
+    * - :doc:`python -m onnx_light benchmark <benchmark>`
+      - Measures LLM forward passes and token generation on CPU or CUDA.
     * - :doc:`python -m onnx_light backend <backend>`
       - Measures selected backend test cases and optionally writes a report.
     * - :doc:`python -m onnx_light kernel <kernel>`
@@ -41,6 +43,7 @@ commands. Each page below describes one command, with its arguments and examples
     partition
     show
     run
+    benchmark
     backend
     kernel
     kernel_reports

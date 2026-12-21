@@ -10,6 +10,7 @@
     command_line/partition
     command_line/show
     command_line/run
+    command_line/benchmark
     command_line/backend
     command_line/kernel
     command_line/tune_kernel_thresholds

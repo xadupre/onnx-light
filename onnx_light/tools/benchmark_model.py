@@ -1,0 +1,1206 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Benchmarks LLM prefill and decode with the native runtime."""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from functools import partial
+from itertools import chain, groupby
+import json
+from multiprocessing import get_context
+import os
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+from time import perf_counter
+from typing import Literal, TypedDict
+
+from ._benchmark_export import (
+    EXAMPLE_MODEL_ID,
+    add_model_arguments,
+    check_model_arguments,
+    resolve_model,
+)
+from ._tabular_report import CellValue, append_excel_rows, write_csv
+
+_CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
+_TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
+
+
+@dataclass(frozen=True)
+class _Cache:
+    output: str
+    shape: tuple[int, int, int, int]
+    dtype: int
+
+
+@dataclass(frozen=True)
+class _ModelInfo:
+    vocab_size: int
+    layers: int
+    caches: dict[str, _Cache]
+    token_inputs: set[str]
+    heads: int
+    external_data: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Variant:
+    backend: str
+    runner: Literal["step", "generation-state", "pipeline", "generator"]
+
+    @property
+    def label(self) -> str:
+        return f"{self.backend} [{self.runner}]"
+
+
+class _MeasureResult(TypedDict, total=False):
+    unsupported: str
+    prefill_ms: float
+    decode_ms_per_token: float
+    tokens: list[int]
+
+
+def _progress(verbose, message, *, level=1):
+    if verbose >= level:
+        print(f"[onnx-light benchmark] {message}", file=sys.stderr, flush=True)
+
+
+def _model_info(path):
+    from ..__main__ import _optimization_tensors
+    from ..onnx import TensorProto, load
+
+    model = load(str(path), load_external_data=False)
+    graph = model.graph
+    inputs = {value.name: value.type for value in graph.input}
+    outputs = {value.name: value.type for value in graph.output}
+    float_types = (TensorProto.FLOAT, TensorProto.FLOAT16, TensorProto.BFLOAT16)
+    if "input_ids" not in inputs or "logits" not in outputs:
+        raise ValueError("Expected input_ids and logits.")
+    token_inputs = _TOKEN_INPUTS.intersection(inputs)
+    for name in token_inputs:
+        tensor = inputs[name].tensor_type
+        if tensor.elem_type != TensorProto.INT64 or len(tensor.shape.dim) != 2:
+            raise ValueError(f"{name} must be a rank-two INT64 tensor.")
+    logits = outputs["logits"].tensor_type
+    dims = logits.shape.dim
+    if logits.elem_type not in float_types or len(dims) not in (2, 3) or dims[-1].dim_value <= 0:
+        raise ValueError("Expected floating-point logits with a static positive vocabulary size.")
+
+    caches = {}
+    layers = {}
+    for name, value in inputs.items():
+        if name in token_inputs:
+            continue
+        match = _CACHE_INPUT.fullmatch(name)
+        if match is None:
+            raise ValueError(f"Unsupported model input: {name}")
+        layer, kind = match.groups()
+        present = f"present.{layer}.{kind}"
+        tensor = value.tensor_type
+        shape = tensor.shape.dim
+        if (
+            tensor.elem_type not in float_types
+            or len(shape) != 4
+            or min(shape[1].dim_value, shape[3].dim_value) <= 0
+            or present not in outputs
+            or outputs[present].tensor_type.elem_type != tensor.elem_type
+        ):
+            raise ValueError(f"Invalid cache input {name} or matching output {present}.")
+        caches[name] = _Cache(
+            present, (1, shape[1].dim_value, 0, shape[3].dim_value), tensor.elem_type
+        )
+        layers.setdefault(layer, set()).add(kind)
+    if not layers or any(kinds != {"key", "value"} for kinds in layers.values()):
+        raise ValueError("Expected past key and value inputs for every cache layer.")
+    heads = next(iter(caches.values())).shape[1]
+    for node in graph.node:
+        if node.op_type in ("Attention", "GroupQueryAttention", "MultiHeadAttention"):
+            for attribute in node.attribute:
+                if attribute.name in ("q_num_heads", "num_heads"):
+                    heads = attribute.i
+            break
+    external_data = {
+        entry.value
+        for tensor in _optimization_tensors(model)
+        for entry in tensor.external_data
+        if entry.key == "location"
+    }
+    return _ModelInfo(
+        dims[-1].dim_value, len(layers), caches, token_inputs, heads, tuple(sorted(external_data))
+    )
+
+
+def _empty_caches(info):
+    import numpy
+    import onnx_light.onnx.helper as oh
+
+    return {
+        name: numpy.empty(cache.shape, dtype=oh.tensor_dtype_to_np_dtype(cache.dtype))
+        for name, cache in info.caches.items()
+    }
+
+
+def _genai_directory(model, folder, info, threads, total_length):
+    """Stages the model and its external data for the GenAI decoder."""
+    model_dir = model.parent.resolve(strict=True)
+    paths = {}
+    for name in (model.name, *info.external_data):
+        relative = Path(name)
+        if (
+            relative.is_absolute()
+            or relative.drive
+            or "\\" in name
+            or ".." in relative.parts
+            or relative in (Path("."), Path("genai_config.json"))
+            or relative in paths
+        ):
+            raise ValueError(f"Invalid or conflicting GenAI model artifact path: {name!r}.")
+        target = (model_dir / relative).resolve(strict=True)
+        if not target.is_relative_to(model_dir) or not target.is_file():
+            raise ValueError(f"GenAI artifact {name!r} must be a file inside {model_dir}.")
+        paths[relative] = target
+    if any(parent in paths for relative in paths for parent in relative.parents):
+        raise ValueError("GenAI model artifact paths overlap.")
+    folder.mkdir()
+    folder = folder.resolve(strict=True)
+    for relative, target in paths.items():
+        link = folder / relative
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link_target = (
+            target if target.drive != link.drive else os.path.relpath(target, link.parent)
+        )
+        link.symlink_to(link_target)
+
+    cache_shapes = {(cache.shape[1], cache.shape[3]) for cache in info.caches.values()}
+    if len(cache_shapes) != 1:
+        raise ValueError("GenAI requires the same cache head count and size in every layer.")
+    kv_heads, head_size = next(iter(cache_shapes))
+    config = {
+        "model": {
+            "bos_token_id": 0,
+            "context_length": total_length,
+            "decoder": {
+                "session_options": {
+                    "log_id": "onnxruntime-genai",
+                    "intra_op_num_threads": threads,
+                    "provider_options": [],
+                },
+                "filename": model.name,
+                "head_size": head_size,
+                "hidden_size": info.heads * head_size,
+                "inputs": {
+                    **{name: name for name in info.token_inputs},
+                    "past_key_names": "past_key_values.%d.key",
+                    "past_value_names": "past_key_values.%d.value",
+                },
+                "outputs": {
+                    "logits": "logits",
+                    "present_key_names": "present.%d.key",
+                    "present_value_names": "present.%d.value",
+                },
+                "num_attention_heads": info.heads,
+                "num_hidden_layers": info.layers,
+                "num_key_value_heads": kv_heads,
+            },
+            "eos_token_id": 0,
+            # Batch-one prompts are unpadded; all vocabulary IDs are real tokens.
+            "pad_token_id": -1,
+            "type": "llama",
+            "vocab_size": info.vocab_size,
+        },
+        "search": {
+            "do_sample": False,
+            "max_length": total_length,
+            "num_beams": 1,
+            "num_return_sequences": 1,
+            "past_present_share_buffer": False,
+            "repetition_penalty": 1.0,
+            "temperature": 1.0,
+            "top_k": 1,
+            "top_p": 1.0,
+        },
+    }
+    (folder / "genai_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+
+class _GenaiRunner:
+    def __init__(self, genai, folder, total_length):
+        self.genai = genai
+        self.model = genai.Model(genai.Config(str(folder)))
+        self.params = genai.GeneratorParams(self.model)
+        self.params.set_search_options(do_sample=False, max_length=total_length)
+
+    def run(self, prompt, steps, *, verbose=0):
+        import numpy
+
+        generator = self.genai.Generator(self.model, self.params)
+        tokens = prompt.astype(numpy.int32, copy=False)
+        timings, generated = [], []
+        # GenAI requires a valid EOS ID. Select from raw logits to bypass EOS handling.
+        for _ in range(steps):
+            started = perf_counter()
+            generator.append_tokens(tokens)
+            logits = generator.get_logits()
+            if not numpy.isfinite(logits).all():
+                raise ValueError("Non-finite logits while selecting the next token.")
+            token = int(logits.argmax())
+            tokens = numpy.array([[token]], dtype=numpy.int32)
+            generated.append(token)
+            timings.append(perf_counter() - started)
+        return timings, generated
+
+
+def _cpu_model(path):
+    from ..onnx import load
+    from ..onnx_core import optimization
+
+    model = load(str(path), load_external_data=True)
+    declared = {value.name: value.type for value in model.graph.output}
+    options = optimization.ModelOptimizationOptions()
+    options.patterns = [
+        pattern.name
+        for pattern in optimization.registered_patterns()
+        if pattern.device == optimization.Device.kUndefined
+    ] + [optimization.TransposeMatMulPattern(allow_reshape=True)]
+    optimized = optimization.optimize_model(model, options)
+    # Keep cache output lengths independent of the current input sequence length.
+    for value in optimized.graph.output:
+        if value.name in declared:
+            value.type.CopyFrom(declared[value.name])
+    return optimized
+
+
+def _cpu_evaluator(model, threads):
+    from ..onnx.reference import ReferenceEvaluator
+
+    return ReferenceEvaluator(
+        model, cpu_execution={"num_threads": threads, "affinity_policy": "none"}
+    )
+
+
+class _GenerationRunner:
+    def __init__(self, model, info, threads, pipeline_path):
+        from ..onnx_py._onnxpykernels import runtime
+
+        model = _cpu_model(model)
+        existing = {
+            binding.input_name: binding.output_name for binding in model.graph.persistent_bindings
+        }
+        for past, cache in info.caches.items():
+            if past in existing:
+                if existing[past] != cache.output:
+                    raise ValueError(
+                        f"{past} is bound to {existing[past]}, expected {cache.output}."
+                    )
+                continue
+            binding = model.graph.persistent_bindings.add()
+            binding.input_name = past
+            binding.output_name = cache.output
+        self.evaluator = _cpu_evaluator(model, threads)
+        self.pipeline = None
+        if pipeline_path is not None:
+            from ..onnx import PipelineProto, save
+
+            save(PipelineProto(prefill=model), str(pipeline_path))
+            self.pipeline = runtime.LoadedRuntimePipeline(
+                str(pipeline_path), self.evaluator._ctx, self.evaluator._session_options
+            )
+        self.runtime = runtime
+        self.caches = _empty_caches(info)
+        self.state = None
+        self.prompt = None
+        self.steps = None
+
+    def run(self, prompt, steps, *, verbose=0):
+        import numpy
+
+        if (
+            self.state is not None
+            and steps == self.steps
+            and self.prompt is not None
+            and numpy.array_equal(prompt, self.prompt)
+        ):
+            self.state.reset()
+        else:
+            evaluator = self.evaluator
+            feeds = {"input_ids": prompt, **self.caches}
+            options = self.runtime.GenerationOptions()
+            options.max_new_tokens = steps
+            if self.pipeline is None:
+                self.state = self.runtime.GenerationState(
+                    evaluator._model, evaluator._ctx, feeds, options, evaluator._session_options
+                )
+            else:
+                self.state = self.runtime.GenerationState(
+                    self.pipeline, evaluator._ctx, feeds, options
+                )
+            self.prompt = prompt.copy()
+            self.steps = steps
+        self.state.prepare()
+        timings = []
+        tokens = prompt
+        for index in range(steps):
+            started = perf_counter()
+            tokens = self.state.generate(1)
+            timings.append(perf_counter() - started)
+            if index == 0:
+                _progress(
+                    verbose,
+                    f"Prefill took {timings[0] * 1000:.1f} ms; decoding {steps - 1} tokens",
+                    level=2,
+                )
+        return timings, numpy.from_dlpack(tokens).reshape(-1)[prompt.shape[1] :].tolist()
+
+
+class _StepRunner:
+    """Runs explicit prefill/decode on CPU."""
+
+    def __init__(self, info, step):
+        self.info = info
+        self.step = step
+        self.caches = _empty_caches(info)
+
+    def run(self, prompt, steps, *, verbose=0):
+        import numpy
+
+        tokens = prompt
+        timings, generated = [], []
+        past = 0
+        device_cache = {}
+        for _ in range(steps):
+            started = perf_counter()
+            length = tokens.shape[1]
+            feeds = {"input_ids": tokens}
+            if "attention_mask" in self.info.token_inputs:
+                feeds["attention_mask"] = numpy.ones((1, past + length), dtype=numpy.int64)
+            if "position_ids" in self.info.token_inputs:
+                feeds["position_ids"] = numpy.arange(past, past + length, dtype=numpy.int64)[
+                    None, :
+                ]
+            if past == 0:
+                feeds.update(self.caches)
+            logits, *values = self.step(feeds, device_cache)
+            last = logits[:, -1, :] if logits.ndim == 3 else logits
+            if not numpy.isfinite(last).all():
+                raise ValueError("Non-finite logits while selecting the next token.")
+            tokens = numpy.argmax(last, axis=-1).astype(numpy.int64).reshape(1, 1)
+            generated.append(tokens.item())
+            device_cache = dict(zip(self.caches, values, strict=True))
+            timings.append(perf_counter() - started)
+            past += length
+        return timings, generated
+
+
+def _cpu_forward(model, info, threads):
+    evaluator = _cpu_evaluator(_cpu_model(model), threads)
+    names = ["logits", *(cache.output for cache in info.caches.values())]
+    return _StepRunner(info, lambda feeds, cache: evaluator.run(names, {**feeds, **cache}))
+
+
+def _cuda_torch():
+    try:
+        import torch
+    except ModuleNotFoundError as error:
+        if error.name != "torch":
+            raise
+        raise RuntimeError("CUDA benchmarks require CUDA-enabled PyTorch.") from error
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA benchmarks require PyTorch with access to a CUDA device.")
+    return torch
+
+
+class _CudaStepRunner:
+    """Runs prefill, decode and greedy selection without reading GPU data on the host."""
+
+    def __init__(self, info, prefill, stream, *, decode=None, check_errors=None):
+        import torch
+
+        from ..onnx import TensorProto
+
+        self.info = info
+        self.prefill = prefill
+        self.decode = prefill if decode is None else decode
+        self.stream = stream
+        self.device = stream.device
+        self.check_errors = check_errors
+        dtypes = {
+            TensorProto.FLOAT: torch.float32,
+            TensorProto.FLOAT16: torch.float16,
+            TensorProto.BFLOAT16: torch.bfloat16,
+        }
+        with torch.cuda.stream(stream):
+            self.caches = {
+                name: torch.empty(cache.shape, dtype=dtypes[cache.dtype], device=self.device)
+                for name, cache in info.caches.items()
+            }
+            self.finite = torch.ones((), dtype=torch.bool, device=self.device)
+
+    def make_prompt(self, length):
+        import torch
+
+        with torch.cuda.stream(self.stream):
+            generator = torch.Generator(device=self.device).manual_seed(42)
+            return torch.randint(
+                self.info.vocab_size,
+                (1, length),
+                dtype=torch.int64,
+                generator=generator,
+                device=self.device,
+            )
+
+    def run(self, prompt, steps, *, verbose=0):
+        import torch
+
+        if prompt.device != self.device:
+            raise ValueError(f"Expected a PyTorch prompt on {self.device}, got {prompt.device}.")
+        dlpack_device = prompt.__dlpack_device__()
+        tokens = prompt
+        timings, generated = [], []
+        past = 0
+        device_cache = {}
+        self.stream.synchronize()
+        with torch.cuda.stream(self.stream):
+            for index in range(steps):
+                step = self.prefill if index == 0 else self.decode
+                started = perf_counter()
+                length = tokens.shape[1]
+                feeds = {"input_ids": tokens}
+                if "attention_mask" in self.info.token_inputs:
+                    feeds["attention_mask"] = torch.ones(
+                        (1, past + length), dtype=torch.int64, device=self.device
+                    )
+                if "position_ids" in self.info.token_inputs:
+                    feeds["position_ids"] = torch.arange(
+                        past, past + length, dtype=torch.int64, device=self.device
+                    )[None, :]
+                if index == 0:
+                    feeds.update(self.caches)
+                outputs = step(feeds, device_cache)
+                if any(value.__dlpack_device__() != dlpack_device for value in outputs):
+                    raise RuntimeError(f"Expected all benchmark outputs to be on {self.device}.")
+                logits, *values = outputs
+                logits = torch.from_dlpack(logits)
+                last = logits[:, -1, :] if logits.ndim == 3 else logits
+                self.finite.logical_and_(torch.isfinite(last).all())
+                tokens = last.argmax(dim=-1).reshape(1, 1)
+                generated.append(tokens)
+                device_cache = dict(zip(self.caches, values, strict=True))
+                self.stream.synchronize()
+                timings.append(perf_counter() - started)
+                past += length
+        return timings, generated
+
+    def finish(self, generated):
+        """Checks device errors and reads the final token IDs after all timing runs."""
+        import torch
+
+        if self.check_errors is not None:
+            self.check_errors()
+        with torch.cuda.stream(self.stream):
+            if not self.finite.item():
+                raise ValueError("Non-finite logits while selecting the next token.")
+            return torch.cat(generated, dim=1).reshape(-1).tolist()
+
+
+def _cuda_step(model, base_dir, info, threads, args):
+    import onnx_light_cuda
+    import onnx_light.onnx.numpy_helper as onh
+    from ..onnx import TensorProto
+    from ..onnx_py._onnxpykernels import runtime
+
+    if args.optimize_cuda:
+        model = onnx_light_cuda.optimize_model_for_cuda(
+            model, last_token_logits=args.last_token_logits
+        )
+    opset = next(
+        (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 18
+    )
+    ctx = onnx_light_cuda.make_runtime_context(
+        opset=opset,
+        allow_host_tensors=True,
+        register=False,
+        retention_cap=args.cuda_arena_retention_mib * 2**20,
+    )
+    ctx.release_intermediates = True
+    gather_indices = {
+        node.input[1]
+        for node in model.graph.node
+        if node.domain in ("", "ai.onnx") and node.op_type == "Gather" and len(node.input) == 2
+    }
+    for initializer in model.graph.initializer:
+        array = onh.to_array(initializer, base_dir=str(base_dir))
+        name = initializer.name
+        # Shape/axes tensors remain on the host; Gather indices are CUDA data.
+        if initializer.data_type == TensorProto.INT64 and name not in gather_indices:
+            tensor = runtime.tensor_from_proto(onh.from_array(array, name=name))
+        else:
+            tensor = onnx_light_cuda.to_device(ctx, array, name)
+        ctx.put(name, tensor, "initializer")
+    policy = runtime.CpuExecutionPolicy()
+    policy.num_threads = threads
+    policy.affinity_policy = runtime.CpuAffinityPolicy.NONE
+    session = runtime.RuntimeSession(model, cpu_execution=policy)
+    names = ["logits", *(cache.output for cache in info.caches.values())]
+
+    def step(feeds, cache):
+        for name, value in cache.items():
+            ctx.put(name, value, "input")
+        for name, tensor in feeds.items():
+            ctx.put(name, runtime.Tensor.from_dlpack(tensor, name=name), "input")
+        session.run(ctx)
+        return [ctx.get(name) for name in names]
+
+    return step
+
+
+def _cuda_pipeline_runner(pipeline, base_dir, info, threads, args):
+    import onnx_light_cuda
+
+    # Native CUDA kernels and their DLPack exports use the legacy default stream.
+    stream = _cuda_torch().cuda.default_stream(0)
+    prefill = _cuda_step(pipeline.prefill, base_dir, info, threads, args)
+    decode = (
+        _cuda_step(pipeline.decode, base_dir, info, threads, args)
+        if pipeline.HasField("decode")
+        else None
+    )
+    return _CudaStepRunner(
+        info, prefill, stream, decode=decode, check_errors=onnx_light_cuda.synchronize
+    )
+
+
+def _cuda_runner(path, info, threads, args, *, use_pipeline):
+    import onnx_light_cuda
+    from ..onnx import PipelineProto, load
+
+    model = load(str(path), load_external_data=False)
+    if use_pipeline:
+        return _cuda_pipeline_runner(
+            PipelineProto(prefill=model), path.parent, info, threads, args
+        )
+    # Native CUDA kernels and their DLPack exports use the legacy default stream.
+    stream = _cuda_torch().cuda.default_stream(0)
+    return _CudaStepRunner(
+        info,
+        _cuda_step(model, path.parent, info, threads, args),
+        stream,
+        check_errors=onnx_light_cuda.synchronize,
+    )
+
+
+class _CudaBaselineUnavailable(RuntimeError):
+    """Indicates that the ONNX Runtime comparison cannot keep inference data on CUDA."""
+
+
+def _graph_references(graph):
+    from ..onnx import AttributeProto
+
+    names = {value.name for value in graph.output}
+    for node in graph.node:
+        names.update(node.input)
+        for attribute in node.attribute:
+            if attribute.type == AttributeProto.GRAPH:
+                names.update(_graph_references(attribute.g))
+            elif attribute.type == AttributeProto.GRAPHS:
+                for subgraph in attribute.graphs:
+                    names.update(_graph_references(subgraph))
+    return names
+
+
+def _ort_cuda_inputs(session, model, outputs):
+    from ..onnx import load
+
+    def cuda_names(values, meminfos):
+        return {
+            value.name
+            for value, mem in zip(values, meminfos, strict=True)
+            if mem.name == "Cuda" and mem.device_id == 0
+        }
+
+    gpu_outputs = cuda_names(session.get_outputs(), session.get_output_memory_infos())
+    if misplaced := set(outputs) - gpu_outputs:
+        raise _CudaBaselineUnavailable(
+            f"ONNX Runtime outputs not on CUDA: {', '.join(sorted(misplaced))}."
+        )
+    inputs = session.get_inputs()
+    gpu_inputs = cuda_names(inputs, session.get_input_memory_infos())
+    if host_inputs := {value.name for value in inputs} - gpu_inputs:
+        graph = load(str(model), load_external_data=False).graph
+        if misplaced := host_inputs & _graph_references(graph):
+            raise _CudaBaselineUnavailable(
+                f"ONNX Runtime requires these inputs on the host: {', '.join(sorted(misplaced))}."
+            )
+    # IOBinding otherwise copies even unused inputs to the CPU.
+    return gpu_inputs
+
+
+def _ort_runner(model, info, device, threads):
+    try:
+        import onnxruntime
+    except ModuleNotFoundError as error:
+        if device != "cuda" or error.name != "onnxruntime":
+            raise
+        raise _CudaBaselineUnavailable("ONNX Runtime is not installed.") from error
+
+    provider = "CPUExecutionProvider" if device == "cpu" else "CUDAExecutionProvider"
+    names = ["logits", *(cache.output for cache in info.caches.values())]
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = threads
+    if device == "cpu":
+        if provider not in onnxruntime.get_available_providers():
+            raise RuntimeError(
+                f"ONNX Runtime does not provide {provider}; use --no-compare to omit it."
+            )
+        session = onnxruntime.InferenceSession(str(model), options, providers=[provider])
+        if session.get_providers()[0] != provider:
+            raise RuntimeError(
+                f"ONNX Runtime failed to initialize {provider}; use --no-compare to omit it."
+            )
+        return _StepRunner(info, lambda feeds, cache: session.run(names, {**feeds, **cache}))
+
+    if provider not in onnxruntime.get_available_providers():
+        raise _CudaBaselineUnavailable(f"ONNX Runtime does not provide {provider}.")
+    if not (
+        hasattr(onnxruntime.OrtValue, "from_dlpack")
+        and hasattr(onnxruntime.OrtValue, "__dlpack__")
+        and hasattr(onnxruntime.InferenceSession, "get_input_memory_infos")
+        and hasattr(onnxruntime.InferenceSession, "get_output_memory_infos")
+    ):
+        raise _CudaBaselineUnavailable(
+            "The ONNX Runtime CUDA baseline requires DLPack and I/O device placement APIs."
+        )
+    torch = _cuda_torch()
+    if torch.profiler.ProfilerActivity.CUDA not in torch.profiler.supported_activities():
+        raise _CudaBaselineUnavailable(
+            "PyTorch CUDA profiling is unavailable; cannot verify host/device transfers."
+        )
+    stream = torch.cuda.Stream(device=0)
+    # Allow CPU shape metadata, but never retry with a CPU session if CUDA fails.
+    session = onnxruntime.InferenceSession(
+        str(model),
+        options,
+        providers=[(provider, {"device_id": 0, "user_compute_stream": stream.cuda_stream})],
+        enable_fallback=False,
+        read_config_from_model=False,
+    )
+    if session.get_providers()[0] != provider:
+        raise _CudaBaselineUnavailable(f"ONNX Runtime failed to initialize {provider}.")
+    gpu_inputs = _ort_cuda_inputs(session, model, names)
+
+    def step(feeds, cache):
+        binding = session.io_binding()
+        for name, value in cache.items():
+            if name in gpu_inputs:
+                binding.bind_ortvalue_input(name, value)
+        inputs = {
+            name: onnxruntime.OrtValue.from_dlpack(tensor)
+            for name, tensor in feeds.items()
+            if name in gpu_inputs
+        }
+        for name, value in inputs.items():
+            binding.bind_ortvalue_input(name, value)
+        for name in names:
+            binding.bind_output(name, "cuda", 0)
+        session.run_with_iobinding(binding)
+        return binding.get_outputs()
+
+    return _CudaStepRunner(info, step, stream)
+
+
+def _ort_cuda_transfer_error(runner, prompt, steps):
+    """Checks the actual CUDA traffic for a deterministic workload outside timing."""
+    from torch.profiler import ProfilerActivity, profile
+
+    with profile(activities=[ProfilerActivity.CUDA]) as trace:
+        runner.run(prompt, steps)
+    events = [event for event in trace.events() if event.device_type.name == "CUDA"]
+    if not events:
+        return "PyTorch did not capture CUDA activity; cannot verify host/device transfers."
+    copies = sorted(
+        {event.name for event in events if event.name.startswith(("Memcpy HtoD", "Memcpy DtoH"))}
+    )
+    if copies:
+        return f"ONNX Runtime transferred tensors between CPU and CUDA: {', '.join(copies)}."
+    return None
+
+
+def _measure_variant(
+    variant, mode, device, model, info, directory, threads, args
+) -> _MeasureResult:
+    import numpy
+
+    from ..__main__ import _run_registrations
+
+    steps = args.new_tokens if mode == "generate" else 2
+    runner: _GenaiRunner | _CudaStepRunner | _GenerationRunner | _StepRunner
+    if variant.backend == "onnxruntime-genai":
+        try:
+            import onnxruntime_genai
+        except ModuleNotFoundError as error:
+            if error.name != "onnxruntime_genai":
+                raise
+            return {"unsupported": str(error).splitlines()[0]}
+        folder = directory / "genai"
+        total_length = args.prompt_length + steps
+        _genai_directory(model, folder, info, threads, total_length)
+        try:
+            runner = _GenaiRunner(onnxruntime_genai, folder, total_length)
+        except RuntimeError as error:
+            return {"unsupported": next(iter(str(error).splitlines()), type(error).__name__)}
+    elif variant.backend == "onnxruntime":
+        try:
+            runner = _ort_runner(model, info, device, threads)
+        except _CudaBaselineUnavailable as error:
+            return {"unsupported": str(error)}
+    else:
+        registrations = args.benchmark_registrations
+        if device == "cuda" and not any(
+            module == "onnx_light_cuda" for module, _ in registrations
+        ):
+            registrations = [("onnx_light_cuda", "register_kernels"), *registrations]
+        _run_registrations(registrations)
+        if device == "cuda":
+            runner = _cuda_runner(
+                model, info, threads, args, use_pipeline=variant.runner == "pipeline"
+            )
+        elif mode == "forward":
+            runner = _cpu_forward(model, info, threads)
+        else:
+            pipeline = directory / "model.pipeline" if variant.runner == "pipeline" else None
+            runner = _GenerationRunner(model, info, threads, pipeline)
+    if isinstance(runner, _CudaStepRunner):
+        prompt = runner.make_prompt(args.prompt_length)
+    else:
+        prompt = numpy.random.default_rng(42).integers(
+            0, info.vocab_size, size=(1, args.prompt_length), dtype=numpy.int64
+        )
+    check_transfers = device == "cuda" and variant.backend == "onnxruntime"
+    for index in range(args.warmup):
+        if check_transfers and index == 0:
+            transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+            if transfer_error is not None:
+                return {"unsupported": transfer_error}
+        else:
+            runner.run(prompt, steps, verbose=args.verbose)
+    prefill_samples, decode_token_samples = [], []
+    for index in range(args.repeat):
+        _progress(
+            args.verbose, f"{variant.label}: timed {mode} {index + 1}/{args.repeat}", level=2
+        )
+        timings, tokens = runner.run(prompt, steps, verbose=args.verbose)
+        if len(tokens) != steps or len(timings) != steps:
+            raise RuntimeError(
+                f"{variant.label} returned {len(tokens)} tokens and {len(timings)} timings; "
+                f"expected {steps} of each for {mode}/{device}."
+            )
+        prefill_samples.append(timings[0])
+        decode_token_samples.extend(timings[1:])
+    # With no warm-up, audit after measuring to preserve the cold first sample.
+    if check_transfers and not args.warmup:
+        transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+        if transfer_error is not None:
+            return {"unsupported": transfer_error}
+    if isinstance(runner, _CudaStepRunner):
+        tokens = runner.finish(tokens)
+    return {
+        "prefill_ms": float(numpy.median(prefill_samples)) * 1000,
+        "decode_ms_per_token": float(numpy.median(decode_token_samples)) * 1000,
+        "tokens": tokens,
+    }
+
+
+def _scenarios(mode, device):
+    modes = ("forward", "generate") if mode == "all" else (mode,)
+    devices = ("cpu", "cuda") if device == "all" else (device,)
+    return [(kind, target) for kind in modes for target in devices]
+
+
+def _variants(mode, device, compare):
+    backend = f"onnx-light-{device}"
+    runner = "generation-state" if mode == "generate" and device == "cpu" else "step"
+    native = (_Variant(backend, runner),)
+    if mode == "generate":
+        native += (_Variant(backend, "pipeline"),)
+    reference = (
+        _Variant("onnxruntime-genai", "generator")
+        if mode == "generate" and device == "cpu"
+        else _Variant("onnxruntime", "step")
+    )
+    return (reference, *native) if compare else native
+
+
+def _default_thread_count() -> int:
+    """Returns the native runtime's topology-based thread count."""
+    from ..onnx_py._onnxpykernels import runtime
+
+    return runtime.resolve_cpu_execution_policy(runtime.CpuExecutionPolicy()).effective_threads
+
+
+def _report_output(value: str) -> Path:
+    path = Path(value)
+    if path.suffix.lower() not in {".csv", ".xlsx"}:
+        raise argparse.ArgumentTypeError("expected an output filename ending in .csv or .xlsx")
+    try:
+        path = path.absolute()
+        if not path.parent.is_dir():
+            raise argparse.ArgumentTypeError(
+                f"{path}: parent directory must exist and be accessible"
+            )
+        if path.is_dir():
+            raise argparse.ArgumentTypeError(f"{path}: destination is a directory")
+    except OSError as error:
+        raise argparse.ArgumentTypeError(f"cannot access output path {path}: {error}") from error
+    return path
+
+
+def _write_report(path: Path, rows: list[dict[str, CellValue]]) -> None:
+    columns = tuple(rows[0])
+    table = chain((columns,), ([row[column] for column in columns] for row in rows))
+    with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-report-") as directory:
+        staged = Path(directory) / path.name
+        if path.suffix.lower() == ".csv":
+            write_csv(staged, table)
+        else:
+            from openpyxl import Workbook
+
+            workbook = Workbook()
+            sheet = workbook.active
+            assert sheet is not None
+            sheet.title = "benchmark"
+            append_excel_rows(sheet, table)
+            workbook.save(staged)
+        staged.replace(path)
+
+
+def _input_shapes(info: _ModelInfo, tokens: int, past: int) -> dict[str, tuple[int, ...]]:
+    shapes: dict[str, tuple[int, ...]] = {
+        name: (1, tokens + past if name == "attention_mask" else tokens)
+        for name in info.token_inputs
+    }
+    for name, cache in info.caches.items():
+        batch, heads, _, width = cache.shape
+        shapes[name] = (batch, heads, past, width)
+    return shapes
+
+
+def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, validation_warnings):
+    print(f"Benchmark summary: {model}")
+    devices = "cpu, cuda" if args.device == "all" else args.device
+    print(f"repeat={args.repeat} warmup={args.warmup} devices={devices}")
+    print("Input shapes (prefill -> first decode; mask and KV cache lengths grow during decode):")
+    for name in sorted(info.token_inputs):
+        print(f"  {name}: {list(prefill_shapes[name])} -> {list(decode_shapes[name])}")
+    cache_shapes = {}
+    for name in info.caches:
+        cache_shapes.setdefault((prefill_shapes[name], decode_shapes[name]), []).append(name)
+    for (prefill, decode), names in cache_shapes.items():
+        label = (
+            names[0] if len(names) == 1 else f"KV cache ({len(names)} inputs, e.g. {names[0]})"
+        )
+        print(f"  {label}: {list(prefill)} -> {list(decode)}")
+    print("Prefill: median latency for the full prompt, including selection of the first token.")
+    print("Decode: median latency per subsequent token across timed steps, not per sequence.")
+
+    def timing(value, suffix=""):
+        return "n/a" if value is None else f"{value:.3f}{suffix}"
+
+    for mode, group in groupby(rows, key=lambda row: row["mode"]):
+        workload = (
+            f"{args.new_tokens} new tokens per run (1 from prefill + "
+            f"{args.new_tokens - 1} from decode)"
+            if mode == "generate"
+            else "full-prompt prefill + one single-token decode pass using the KV cache"
+        )
+        layers = "layer" if info.layers == 1 else "layers"
+        print(f"\n{mode}: {info.layers} decoder {layers}, {workload}")
+        print(
+            f"{'Device':<6} {'Threads':>7} {'Backend':<21} {'Runner':<16}"
+            f" {'Prefill (ms)':>12} {'Decode (ms/token)':>17}"
+        )
+        speedups = []
+        for row in group:
+            device, threads = row["device"], row["threads"]
+            backend, runner = row["backend"], row["runner"]
+            prefill, decode = timing(row["prefill_ms"]), timing(row["decode_ms_per_token"])
+            error = f"  ({row['error']})" if row["error"] is not None else ""
+            print(
+                f"{device:<6} {threads:7} {backend:<21} {runner:<16} "
+                f"{prefill:>12} {decode:>17}{error}"
+            )
+            if row["prefill_speedup"] is not None:
+                speedups.append(
+                    f"Speedup ({row['comparison_backend']} [{row['comparison_runner']}] / "
+                    f"{backend} [{runner}]), {device}, {threads} threads: "
+                    f"prefill {timing(row['prefill_speedup'], 'x')}, "
+                    f"decode {timing(row['decode_speedup'], 'x')}"
+                )
+        for speedup in speedups:
+            print(speedup)
+    for warning in validation_warnings:
+        print(warning)
+
+
+def _run_benchmark(args, parser):
+    check_model_arguments(args, parser)
+    if args.last_token_logits and not args.optimize_cuda:
+        parser.error("--last-token-logits requires --optimize-cuda")
+    if args.device == "cpu" and (args.optimize_cuda or args.cuda_arena_retention_mib):
+        parser.error("CUDA options require --device cuda or all")
+    progress = partial(_progress, args.verbose)
+    if args.output is not None:
+        progress(f"Will write the report to {args.output} after the benchmark")
+    model = resolve_model(args, progress)
+    progress(f"Reading model {model}")
+    info = _model_info(model)
+    prefill_shapes = _input_shapes(info, args.prompt_length, 0)
+    decode_shapes = _input_shapes(info, 1, args.prompt_length)
+    if args.output is not None:
+        input_paths = {model, *((model.parent / name).resolve() for name in info.external_data)}
+        if args.output.resolve() in input_paths:
+            parser.error("--output must not overwrite the model or its external weights")
+    report_rows: list[dict[str, CellValue]] = []
+    validation_warnings = []
+    worker_args = argparse.Namespace(
+        **{name: value for name, value in vars(args).items() if name != "func"}
+    )
+    cpu_threads = list(dict.fromkeys(args.threads)) if args.threads else [_default_thread_count()]
+    for mode, device in _scenarios(args.mode, args.device):
+        # CUDA uses the first thread count for host-side execution.
+        thread_counts = cpu_threads if device == "cpu" else cpu_threads[:1]
+        variants = _variants(mode, device, not args.no_compare)
+        steps = args.new_tokens if mode == "generate" else 2
+        for index, threads in enumerate(thread_counts):
+            results = {}
+            for variant in variants if index % 2 == 0 else reversed(variants):
+                progress(f"Benchmarking {mode}/{device}: {variant.label} ({threads} threads)")
+                with (
+                    TemporaryDirectory(prefix="onnx-light-benchmark-") as directory,
+                    ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool,
+                ):
+                    result = pool.submit(
+                        _measure_variant,
+                        variant,
+                        mode,
+                        device,
+                        model,
+                        info,
+                        Path(directory),
+                        threads,
+                        worker_args,
+                    ).result()
+                results[variant] = result
+            baseline_variant = next(
+                (variant for variant in variants if "unsupported" not in results[variant]),
+                variants[0],
+            )
+            baseline = results[baseline_variant]
+            for variant in variants:
+                result = results[variant]
+                compared = (
+                    variant != baseline_variant
+                    and "unsupported" not in baseline
+                    and "unsupported" not in result
+                )
+                tokens_match = baseline["tokens"] == result["tokens"] if compared else None
+                if tokens_match is False:
+                    validation_warnings.append(
+                        f"Validation warning ({mode}/{device}, {threads} threads): "
+                        f"{baseline_variant.label} generated {baseline['tokens']}; "
+                        f"{variant.label} generated {result['tokens']}."
+                    )
+                prefill_speedup, decode_speedup = None, None
+                if compared and baseline_variant == variants[0] and not args.no_compare:
+                    if result["prefill_ms"] > 0:
+                        prefill_speedup = baseline["prefill_ms"] / result["prefill_ms"]
+                    if result["decode_ms_per_token"] > 0:
+                        decode_speedup = (
+                            baseline["decode_ms_per_token"] / result["decode_ms_per_token"]
+                        )
+                report_rows.append(
+                    {
+                        "mode": mode,
+                        "device": device,
+                        "backend": variant.backend,
+                        "runner": variant.runner,
+                        "threads": threads,
+                        "status": "unsupported" if "unsupported" in result else "completed",
+                        "prefill_ms": result.get("prefill_ms"),
+                        "decode_ms_per_token": result.get("decode_ms_per_token"),
+                        "comparison_backend": baseline_variant.backend if compared else None,
+                        "comparison_runner": baseline_variant.runner if compared else None,
+                        "prefill_speedup": prefill_speedup,
+                        "decode_speedup": decode_speedup,
+                        "tokens_match": tokens_match,
+                        "error": result.get("unsupported"),
+                        "model_path": str(model),
+                        "layers": info.layers,
+                        "prompt_length": args.prompt_length,
+                        "new_tokens": steps,
+                        "warmup": args.warmup,
+                        "repeat": args.repeat,
+                    }
+                )
+    _print_summary(
+        model, info, args, report_rows, prefill_shapes, decode_shapes, validation_warnings
+    )
+    if args.output is not None:
+        prefill_json = json.dumps(prefill_shapes, sort_keys=True)
+        decode_json = json.dumps(decode_shapes, sort_keys=True)
+        for row in report_rows:
+            row["prefill_input_shapes"] = prefill_json
+            row["first_decode_input_shapes"] = decode_json
+        try:
+            _write_report(args.output, report_rows)
+        except (OSError, ImportError) as error:
+            parser.exit(1, f"benchmark: could not write --output {args.output}: {error}\n")
+        print(f"benchmark: wrote {args.output}")
+
+
+def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
+    parser = subparsers.add_parser(
+        "benchmark",
+        prog="python -m onnx_light benchmark",
+        help="Benchmark LLM forward passes or token generation.",
+        description=(
+            "Benchmarks ONNX LLM prefill and decode at the model's native precision.\n"
+            "Reports median decode latency in ms per token, not per sequence.\n"
+            "Generation includes a pipeline runner on both CPU and CUDA.\n"
+            "CUDA uses PyTorch tensors and greedy selection on the GPU.\n"
+            "ONNX Runtime CUDA allows CPU shape metadata, but rejects host tensor transfers."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples (offline Qwen2, two decoder layers; requires torch and yobx):\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode forward"
+            " --device cpu --prefill-length 512 --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode generate"
+            " --device cpu --no-compare\n"
+            "\nWith onnx-light-cuda, CUDA-enabled PyTorch and a compatible GPU:\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode forward"
+            " --device cuda --register onnx_light_cuda --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode generate"
+            " --device cuda --register onnx_light_cuda --new-tokens 16 --no-compare\n"
+            "\nCompare forward on CPU and CUDA in one table:\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode forward --device all"
+            " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
+            "\nAll four scenarios with both optional kernel packages installed:\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode all --device all"
+            " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
+            "\nSave the full report as CSV or Excel (.xlsx):\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode all"
+            " --no-compare --output benchmark.csv\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode all"
+            " --no-compare --output benchmark.xlsx\n"
+            "\nGenerate a four-layer Qwen2 with random weights (requires torch and yobx):\n"
+            f"  python -m onnx_light benchmark --model-id {EXAMPLE_MODEL_ID}"
+            " --no-pretrained --model-dtype float32 --num-hidden-layers 4 --no-compare\n"
+            "\nOr generate the same model explicitly with yobx before benchmarking:\n"
+            f"  python -m yobx model-id -m {EXAMPLE_MODEL_ID}"
+            " --random-weights --num-hidden-layers 4 -o qwen-checkpoint\n"
+            "  python -m yobx export qwen-checkpoint --format transformers --opset 18"
+            " --block-contrib-ops no -o qwen.pipeline\n\n"
+            "  python -m onnx_light pipeline-export qwen.pipeline -o qwen-onnx"
+            " --prefix qwen --external-data\n"
+            "  python -m onnx_light benchmark qwen-onnx/qwen.prefill.onnx "
+            "--mode all --no-compare\n"
+            "\nOther offline model sizes (random weights; no Hub download):\n"
+            "  python -m onnx_light benchmark --test-model qwen3 --no-compare  # 1 layer\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4 "
+            "--no-compare"
+        ),
+    )
+    add_model_arguments(parser)
+    parser.add_argument(
+        "--mode",
+        choices=("forward", "generate", "all"),
+        default="all",
+        help=(
+            "Forward (full-prompt prefill and one single-token decode), "
+            "multi-token generation, or both (default)."
+        ),
+    )
+    parser.add_argument(
+        "--device",
+        choices=("cpu", "cuda", "all"),
+        default="cpu",
+        help=(
+            "Benchmark CPU only (default), CUDA only, or both with --device all. "
+            "CUDA requires onnx-light-cuda, CUDA-enabled PyTorch and a GPU."
+        ),
+    )
+    parser.add_argument(
+        "--prefill-length",
+        "--prompt-length",
+        dest="prompt_length",
+        type=positive,
+        default=256,
+        metavar="TOKENS",
+        help="Number of prompt tokens processed during prefill (default: 256).",
+    )
+    parser.add_argument(
+        "--new-tokens",
+        type=lambda value: _decode_steps(value, positive),
+        default=10,
+        help="New tokens per generation, including the first from prefill (default: 10, min: 2).",
+    )
+    parser.add_argument(
+        "--threads",
+        type=positive,
+        nargs="+",
+        metavar="N",
+        help=(
+            "CPU thread counts to compare; CUDA uses only the first value. Defaults to one "
+            "thread per available physical core, or per available logical CPU if unknown."
+        ),
+    )
+    parser.add_argument("--warmup", type=nonnegative, default=2)
+    parser.add_argument("--repeat", type=positive, default=10)
+    parser.add_argument(
+        "--no-compare", action="store_true", help="Omit ONNX Runtime / GenAI baselines"
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        type=_report_output,
+        metavar="PATH",
+        help="Save all benchmark results as CSV or Excel, selected by .csv or .xlsx.",
+    )
+    parser.add_argument(
+        "--optimize-cuda", action="store_true", help="Apply CUDA graph optimizations"
+    )
+    parser.add_argument(
+        "--last-token-logits",
+        action="store_true",
+        help="Compute only the last token's logits on CUDA (requires --optimize-cuda)",
+    )
+    parser.add_argument(
+        "--cuda-arena-retention-mib",
+        type=nonnegative,
+        default=0,
+        help="CUDA free-block cache limit in MiB (default: 0)",
+    )
+    progress = parser.add_mutually_exclusive_group()
+    progress.add_argument(
+        "-v", "--verbose", action="count", default=1, help="Increase progress detail on stderr"
+    )
+    progress.add_argument(
+        "-q",
+        "--quiet",
+        action="store_const",
+        const=0,
+        dest="verbose",
+        help="Hide progress on stderr",
+    )
+    add_registration(parser, dest="benchmark_registrations")
+    parser.set_defaults(func=lambda args: _run_benchmark(args, parser))
+
+
+def _decode_steps(value, positive):
+    steps = positive(value)
+    if steps < 2:
+        raise argparse.ArgumentTypeError("expected at least 2 tokens to measure decode")
+    return steps

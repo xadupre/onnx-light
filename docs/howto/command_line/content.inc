@@ -51,6 +51,9 @@ Command overview
     * - :ref:`run <l-cli-run>`
       - Generates deterministic inputs and executes a model.
       - Smoke-test a model with the reference runtime.
+    * - :ref:`benchmark <l-cli-benchmark>`
+      - Measures LLM prefill and decode on CPU or CUDA.
+      - Compare forward passes or token generation against ONNX Runtime.
     * - :ref:`backend <l-cli-backend>`
       - Runs and benchmarks selected C++ backend-test cases.
       - Measure kernels or compare explicit tuning parameters.
@@ -62,8 +65,8 @@ Output and automation
 ---------------------
 
 ``show`` writes its rendering to stdout unless ``--output`` is specified.
-``backend`` can write CSV or XLSX reports and both ``backend`` and ``kernel``
-support ``--json`` for machine-readable output. Progress requested with
+``benchmark`` and ``backend`` can write CSV or XLSX reports. Both ``backend``
+and ``kernel`` support ``--json`` for machine-readable output. Progress requested with
 ``--verbose`` is written separately from structured output where applicable.
 
 Shell scripts should select an explicit output format rather than parse the

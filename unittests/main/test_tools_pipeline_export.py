@@ -380,6 +380,59 @@ class TestPipelineExport(ExtTestCase):
                         )
             self.assertEqual(source.read_bytes(), original)
 
+    def test_command_line_loads_pipeline_external_weights(self):
+        from onnx_light.onnx.external_data_helper import set_external_data
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.pipeline"
+            pipeline = _make_pipeline()
+            table = numpy.arange(900, dtype=numpy.float32).reshape(300, 3)
+            tensor = pipeline.embedding.graph.initializer[0]
+            tensor.CopyFrom(onh.from_array(table, name="table"))
+            weights = root / "checkpoint" / "weights.bin"
+            weights.parent.mkdir()
+            header = b"checkpoint header"
+            original_weights = header + table.tobytes()
+            weights.write_bytes(original_weights)
+            set_external_data(
+                tensor, "checkpoint/weights.bin", offset=len(header), length=table.nbytes
+            )
+            tensor.ClearField("raw_data")
+            onnx.save(pipeline, source)
+            original_pipeline = source.read_bytes()
+
+            output = root / "stages"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "onnx_light",
+                    "pipeline-export",
+                    str(source),
+                    "-o",
+                    str(output),
+                    "--prefix",
+                    "exported",
+                    "--external-data",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("embedding:", result.stdout)
+            self.assertIn("prefill:", result.stdout)
+            saved = output / "exported.embedding.onnx"
+            model = onnx.load(saved, load_external_data=False)
+            exported = model.graph.initializer[0]
+            self.assertEqual(
+                {entry.key: entry.value for entry in exported.external_data}["location"],
+                "exported.embedding.onnx.data",
+            )
+            self.assertEqualArray(table, onh.to_array(exported, base_dir=str(output)))
+            self.assertEqual(source.read_bytes(), original_pipeline)
+            self.assertEqual(weights.read_bytes(), original_weights)
+
     def test_command_line_rejects_invalid_input(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

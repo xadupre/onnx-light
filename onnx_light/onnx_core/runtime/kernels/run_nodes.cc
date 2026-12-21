@@ -1690,7 +1690,9 @@ void RunNode(const NodeProto &node, RuntimeContext &rt) {
   }
   resolved->Run(rt);
   // No execution plan keeps the input of a view alive outside a session.
-  if (compute::IsInPlaceViewNode(node))
+  if (domain == kDefaultOnnxDomain &&
+      (op_type == "Identity" || op_type == "Reshape" || op_type == "Flatten" ||
+       op_type == "Squeeze" || op_type == "Unsqueeze"))
     OwnViewOutput(node, rt);
   for (const auto &name : node.output())
     rt.ValidateStoredValueDevices(name);

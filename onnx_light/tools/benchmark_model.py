@@ -1331,8 +1331,9 @@ def _run_benchmark(args, parser):
             parser.exit(1, f"benchmark: could not write --output {args.output}: {error}\n")
         print(f"benchmark: wrote {args.output}")
     profiled = [row for row in report_rows if row["profile"] is not None]
-    if profiled:
+    if args.profile is not None and profiled:
         progress(f"summarizing {len(profiled)} profiles")
+        written: list[Path] = []
         try:
             written = write_profile_report(args.profile, profiled, progress=progress)
         except (OSError, ImportError) as error:

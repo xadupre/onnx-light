@@ -22,8 +22,6 @@ _BACKENDS = {
     "onnxruntime-genai": "genai",
 }
 _RUNNERS = {"generation-state": "state", "generator": "gen"}
-#: Maximum number of points plotted per memory curve; peaks are preserved.
-MAX_CHART_POINTS = 4000
 
 
 def load_trace(path: Path) -> list[dict[str, Any]]:
@@ -65,28 +63,23 @@ def run_end(trace: list[dict[str, Any]]) -> float | None:
 
 
 def memory_curve(trace: list[dict[str, Any]], origin: float) -> list[tuple[float, float]]:
-    """Returns ``(milliseconds since origin, MiB in use)`` after each node.
+    """Returns ``(milliseconds since origin, MiB in use)`` at the start of each node.
 
-    Curves longer than :data:`MAX_CHART_POINTS` keep the largest value of each
-    group of consecutive points.
+    A node allocates its outputs when it starts, so the memory it leaves in
+    use holds from its start to the start of the next node; the curve is a
+    staircase. A last point closes the step of the last node at its end.
     """
-    points = sorted(
-        (
-            (event["ts"] + event["dur"] - origin) / 1000,
-            int(event["args"]["mem_bytes_in_use"]) / 2**20,
-        )
+    nodes = sorted(
+        (event["ts"], event["ts"] + event["dur"], int(event["args"]["mem_bytes_in_use"]))
         for event in trace
         if event.get("cat") == "Node"
         and "mem_bytes_in_use" in event.get("args", {})
-        and event["ts"] + event["dur"] >= origin
+        and event["ts"] >= origin
     )
-    group = -(-len(points) // MAX_CHART_POINTS)
-    if group <= 1:
-        return points
-    return [
-        max(points[start : start + group], key=lambda point: point[1])
-        for start in range(0, len(points), group)
-    ]
+    points = [((start - origin) / 1000, used / 2**20) for start, _, used in nodes]
+    if nodes:
+        points.append(((max(end for _, end, _ in nodes) - origin) / 1000, points[-1][1]))
+    return points
 
 
 def _table(trace: list[dict[str, Any]]) -> list[list[CellValue]]:
@@ -100,7 +93,7 @@ def _table(trace: list[dict[str, Any]]) -> list[list[CellValue]]:
             return int(value)
         return value
 
-    rows: list[list[CellValue]] = [columns + arguments]
+    rows: list[list[CellValue]] = [[*columns, *arguments]]
     for event in trace:
         args = event.get("args", {})
         rows.append(
@@ -170,7 +163,12 @@ def save_chart(
     for index, (label, points, starts, end) in enumerate(curves):
         color = _COLORS[index % len(_COLORS)]
         axes.plot(
-            [time for time, _ in points], [value for _, value in points], color=color, label=label
+            [time for time, _ in points],
+            [value for _, value in points],
+            color=color,
+            label=label,
+            drawstyle="steps-post",
+            linewidth=1,
         )
         for time, kind in starts:
             axes.axvline(time, color=color, linestyle=styles[kind], linewidth=0.9)
@@ -192,7 +190,8 @@ def save_chart(
         if kind in kinds
     ]
     handles.append(Line2D([], [], color="gray", linewidth=2, label="end"))
-    axes.legend(handles=handles)
+    # Outside the axes, the legend hides no curve and no label.
+    axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1))
     with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-chart-") as directory:
         staged = Path(directory) / path.name
         figure.savefig(staged, format="png")

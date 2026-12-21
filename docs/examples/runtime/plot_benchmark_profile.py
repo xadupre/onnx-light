@@ -28,17 +28,6 @@ from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-required = ["torch", "yobx", "matplotlib", "pandas", "openpyxl"]
-missing = [name for name in required if find_spec(name) is None]
-if missing:
-    print(f"Skipped: the example needs {', '.join(missing)}, which are not installed.")
-
-registrations = ("onnx_light_cpu",) if find_spec("onnx_light_cpu") is not None else ()
-if not registrations:
-    print("onnx_light_cpu is not installed, standard ONNX kernels are used.")
-if find_spec("onnxruntime_genai") is None:
-    print("onnxruntime-genai is not installed, only onnx-light is profiled.")
-
 #####################################
 # Profile every runtime
 # =====================
@@ -47,13 +36,24 @@ if find_spec("onnxruntime_genai") is None:
 # and two timed runs on CPU. Every runtime is profiled into the temporary
 # directory.
 
-directory = TemporaryDirectory(prefix="onnx-light-profile-")
-written = []
-if not missing:
+
+def profile_runtimes(directory):
+    required = ["torch", "yobx", "matplotlib", "pandas", "openpyxl"]
+    missing = [name for name in required if find_spec(name) is None]
+    if missing:
+        print(f"Skipped: the example needs {', '.join(missing)}, which are not installed.")
+        return []
+
+    registrations = ("onnx_light_cpu",) if find_spec("onnx_light_cpu") is not None else ()
+    if not registrations:
+        print("onnx_light_cpu is not installed, standard ONNX kernels are used.")
+    if find_spec("onnxruntime_genai") is None:
+        print("onnxruntime-genai is not installed, only onnx-light is profiled.")
+
     from onnx_light.tools.benchmark_model import profile_benchmark
 
     written = profile_benchmark(
-        Path(directory.name) / "qwen2",
+        directory / "qwen2",
         test_model="qwen2",
         num_hidden_layers=4,
         model_dtype="float16",
@@ -64,6 +64,8 @@ if not missing:
     )
     for path in written:
         print(path.name)
+    return written
+
 
 #####################################
 # Memory chart
@@ -75,15 +77,16 @@ if not missing:
 # line the end of the last run. The origin is the first timed run of every
 # runtime.
 
-charts = [path for path in written if path.suffix == ".png"]
-if charts:
+
+def show_chart(path):
     import matplotlib.image as mpimg
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(1, 1, figsize=(10, 6))
-    ax.imshow(mpimg.imread(charts[0]))
+    ax.imshow(mpimg.imread(path))
     ax.axis("off")
     fig.tight_layout()
+
 
 #####################################
 # Per-node fields
@@ -96,11 +99,11 @@ if charts:
 # iterations, requested, admitted and observed threads of the parallel
 # regions of the node).
 
-workbooks = [path for path in written if path.suffix == ".xlsx"]
-if workbooks:
+
+def show_workbook(path):
     import pandas
 
-    sheets = pandas.read_excel(workbooks[0], sheet_name=None)
+    sheets = pandas.read_excel(path, sheet_name=None)
     index = sheets.pop("profiles")
     print(index.drop(columns=["file"]).to_string())
     for name, table in sheets.items():
@@ -119,4 +122,11 @@ if workbooks:
         print(f"\n{name}")
         print(nodes[columns].head(5).to_string())
 
-directory.cleanup()
+
+if __name__ == "__main__":
+    with TemporaryDirectory(prefix="onnx-light-profile-") as directory:
+        for path in profile_runtimes(Path(directory)):
+            if path.suffix == ".png":
+                show_chart(path)
+            elif path.suffix == ".xlsx":
+                show_workbook(path)

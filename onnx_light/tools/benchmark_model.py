@@ -1447,6 +1447,21 @@ def profile_benchmark(
     prefix = Path(prefix).absolute()
     if not prefix.name or prefix.is_dir():
         raise ValueError(f"{prefix}: expected a file name prefix, not a directory")
+    for name, value, minimum in (
+        ("prefill_length", prefill_length, 1),
+        ("new_tokens", new_tokens, 2),
+        ("warmup", warmup, 0),
+        ("repeat", repeat, 1),
+        ("verbose", verbose, 0),
+    ):
+        if not isinstance(value, int) or value < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}")
+    if threads is not None and (not isinstance(threads, int) or threads < 1):
+        raise ValueError("threads must be a positive integer or None")
+    if num_hidden_layers is not None and (
+        not isinstance(num_hidden_layers, int) or num_hidden_layers < -1 or num_hidden_layers == 0
+    ):
+        raise ValueError("num_hidden_layers must be a positive integer, -1, or None")
     args = argparse.Namespace(
         model=None,
         model_id=None,
@@ -1475,7 +1490,7 @@ def profile_benchmark(
     progress = partial(_progress, verbose)
     model = resolve_model(args, progress)
     info = _model_info(model)
-    thread_count = threads or _default_thread_count()
+    thread_count = _default_thread_count() if threads is None else threads
     rows: list[dict[str, CellValue]] = []
     for variant in _variants(mode, "cpu", compare):
         if variant.backend == "onnxruntime" and find_spec("onnxruntime") is None:

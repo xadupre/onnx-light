@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from itertools import groupby, zip_longest
+from itertools import zip_longest
 import json
 from pathlib import Path
 import re
@@ -22,6 +22,8 @@ _BACKENDS = {
     "onnxruntime-genai": "genai",
 }
 _RUNNERS = {"generation-state": "state", "generator": "gen"}
+#: First column of the chart data, which lies to the right of the chart.
+CHART_DATA_COLUMN = 22
 #: Maximum number of points plotted per memory curve; peaks are preserved.
 MAX_CHART_POINTS = 4000
 
@@ -100,11 +102,9 @@ def _sheet_name(row: dict[str, Any]) -> str:
     return f"{row['mode']}-{row['device']}-{backend}-{runner}-t{row['threads']}"[:31]
 
 
-def _add_chart(workbook, title: str, curves: list[tuple[str, list, list[float]]]) -> None:
+def _add_chart(sheet, title: str, curves: list[tuple[str, list, list[float]]]) -> None:
     from openpyxl.chart import Reference, ScatterChart, Series
-    from openpyxl.utils import get_column_letter
 
-    sheet = workbook.create_sheet(title[:31])
     top = max((value for _, points, _ in curves for _, value in points), default=0.0) or 1.0
     columns: list[list[CellValue]] = []
     for label, points, boundaries in curves:
@@ -119,19 +119,21 @@ def _add_chart(workbook, title: str, curves: list[tuple[str, list, list[float]]]
             [f"{label} iteration (ms)", *lines],
             [f"{label} iteration", *heights],
         ]
-    append_excel_rows(sheet, zip_longest(*columns))
+    padding = [None] * (CHART_DATA_COLUMN - 1)
+    append_excel_rows(sheet, (padding + list(row) for row in zip_longest(*columns)))
 
     chart = ScatterChart(scatterStyle="line")
     chart.title = f"{title}: memory in use"
     chart.x_axis.title = "time since the first run (ms)"
     chart.y_axis.title = "memory in use (MiB)"
     chart.x_axis.delete = False
+    chart.x_axis.axPos = "b"
     chart.y_axis.delete = False
     chart.display_blanks = "gap"
     chart.width, chart.height = 32, 14
     for index, (label, points, boundaries) in enumerate(curves):
         color = _COLORS[index % len(_COLORS)]
-        first = 4 * index + 1
+        first = CHART_DATA_COLUMN + 4 * index
         for offset, size, name, dashed in (
             (0, len(points), label, False),
             (2, 3 * len(boundaries), f"{label} iterations", True),
@@ -150,7 +152,7 @@ def _add_chart(workbook, title: str, curves: list[tuple[str, list, list[float]]]
             if dashed:
                 series.graphicalProperties.line.dashStyle = "dash"
             chart.series.append(series)
-    sheet.add_chart(chart, f"{get_column_letter(4 * len(curves) + 2)}2")
+    sheet.add_chart(chart, "A1")
 
 
 def write_profile_workbook(
@@ -193,6 +195,15 @@ def write_profile_workbook(
             ),
         ],
     )
+
+    def experiment(row):
+        return row["mode"], row["device"], row["threads"]
+
+    # Charts come right after the index; they are filled once every trace is read.
+    charts = {
+        key: workbook.create_sheet(f"mem-{key[0]}-{key[1]}-t{key[2]}")
+        for key in sorted({experiment(row) for row in rows})
+    }
     curves = []
     for number, row in enumerate(rows, 1):
         name = _sheet_name(row)
@@ -216,17 +227,16 @@ def write_profile_workbook(
             f"{len(starts)} iterations"
         )
         del trace
-
-    def experiment(item):
-        row = item[0]
-        return row["mode"], row["device"], row["threads"]
-
-    for (mode, device, threads), group in groupby(sorted(curves, key=experiment), experiment):
-        report(f"adding chart mem-{mode}-{device}-t{threads}")
+    for key, sheet in charts.items():
+        report(f"adding chart {sheet.title}")
         _add_chart(
-            workbook,
-            f"mem-{mode}-{device}-t{threads}",
-            [(label, points, boundaries) for _, label, points, boundaries in group],
+            sheet,
+            sheet.title,
+            [
+                (label, points, lines)
+                for row, label, points, lines in curves
+                if experiment(row) == key
+            ],
         )
     with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-profiles-") as directory:
         staged = Path(directory) / path.name

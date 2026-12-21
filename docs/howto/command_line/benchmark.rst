@@ -117,8 +117,8 @@ dispatch. Profiling CUDA runs allocates device memory through a Python arena.
 Reported timings include profiling overhead. The report's ``profile`` column
 lists each file.
 At the end, ``PREFIX.xlsx`` gathers the profiles: a ``profiles`` index sheet,
-one table per profile with one row per trace record, and one ``mem-*`` sheet
-per mode, device and thread count. Each of these sheets charts the memory in
+then one ``mem-*`` chart sheet per mode, device and thread count, then one
+table per profile with one row per trace record. Each chart sheet plots the memory in
 use against the time since the start of the profile for every runtime, with a
 dashed vertical line of the same color at the start of each iteration.
 

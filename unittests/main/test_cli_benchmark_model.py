@@ -21,6 +21,7 @@ import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
 from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
+from onnx_light.tools._profile_report import CHART_DATA_COLUMN
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
     _Variant,
@@ -366,20 +367,31 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertEqual(set(prefix.parent.iterdir()), expected | {workbook_path})
             workbook = load_workbook(workbook_path)
             experiments = {(row["mode"], row["threads"]) for row in rows}
+            # The charts follow the index so that they are the first sheets shown.
             self.assertEqual(
-                [sheet.title for sheet in workbook.worksheets if sheet.title.startswith("mem-")],
-                [f"mem-{mode}-cpu-t{threads}" for mode, threads in sorted(experiments)],
+                [sheet.title for sheet in workbook.worksheets[: 1 + len(experiments)]],
+                ["profiles"]
+                + [f"mem-{mode}-cpu-t{threads}" for mode, threads in sorted(experiments)],
             )
             self.assertEqual(len(workbook.worksheets), 1 + len(rows) + len(experiments))
             for mode, threads in experiments:
                 sheet = workbook[f"mem-{mode}-cpu-t{threads}"]
                 (chart,) = sheet._charts
+                self.assertEqual(chart.anchor._from.col, 0)
+                self.assertEqual(chart.anchor._from.row, 0)
+                self.assertEqual(chart.x_axis.axPos, "b")
                 variants = [row for row in rows if row["mode"] == mode]
                 # One memory curve and one dashed iteration series per variant.
                 self.assertEqual(len(chart.series), 2 * len(variants))
                 columns = list(sheet.iter_cols(values_only=True))
                 for index in range(len(variants)):
-                    boundaries = [value for value in columns[4 * index + 2][1:] if value]
+                    column = CHART_DATA_COLUMN - 1 + 4 * index
+                    self.assertEqual(
+                        columns[column][0],
+                        f"{variants[index]['backend']} "
+                        f"[{variants[index]['runner']}] time (ms)",
+                    )
+                    boundaries = [value for value in columns[column + 2][1:] if value]
                     # Three runs are separated by two lines of two points each.
                     self.assertEqual(len(boundaries), 4)
             for row in rows:

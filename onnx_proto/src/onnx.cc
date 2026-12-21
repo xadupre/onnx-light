@@ -2892,7 +2892,7 @@ public:
   bool operator()(const char *name, bool left_present, bool right_present, const T &left,
                   const T &right) {
     if (left_present != right_present)
-      return Fail(std::string(name) + ": presence differs");
+      return FailPresence(name);
     if (!left_present)
       return true;
     const bool equal = [&] {
@@ -2922,12 +2922,12 @@ public:
   }
 
   template <typename T> bool CompareRepeated(const T &left, const T &right) {
-    if (left.size() != right.size())
-      return Fail(": size differs (" + std::to_string(left.size()) +
-                  " != " + std::to_string(right.size()) + ")");
-    for (size_t i = 0; i < left.size(); ++i) {
+    const size_t size = left.size();
+    if (size != right.size())
+      return FailSize(size, right.size());
+    for (size_t i = 0; i < size; ++i) {
       if (!Compare(left[i], right[i])) {
-        Prefix("[" + std::to_string(i) + "]");
+        PrefixIndex(i);
         return false;
       }
     }
@@ -2956,9 +2956,9 @@ public:
     for (const auto &[key, value] : left) {
       const auto found = right.find(key);
       if (found == right.end())
-        return Fail(": missing key '" + key + "'");
+        return FailMissingKey(key);
       if (!Compare(value, found->second)) {
-        Prefix("[" + key + "]");
+        PrefixKey(key);
         return false;
       }
     }
@@ -2971,21 +2971,60 @@ public:
     return left.Equals(right, difference_);
   }
 
-  bool Fail(const std::string &reason) {
-    if (difference_)
-      *difference_ = reason;
-    return false;
-  }
-
-  void Prefix(const std::string &field) {
-    if (difference_)
-      *difference_ = field +
-                     (difference_->starts_with("[") || difference_->starts_with(":") ? "" : ".") +
-                     *difference_;
-  }
+private:
+  ONNX_LIGHT_NOINLINE bool Fail(const char *reason);
+  ONNX_LIGHT_NOINLINE bool FailPresence(const char *name);
+  ONNX_LIGHT_NOINLINE bool FailSize(size_t left, size_t right);
+  ONNX_LIGHT_NOINLINE bool FailMissingKey(const std::string &key);
+  ONNX_LIGHT_NOINLINE void Prefix(std::string_view field);
+  ONNX_LIGHT_NOINLINE void PrefixIndex(size_t index);
+  ONNX_LIGHT_NOINLINE void PrefixKey(const std::string &key);
 
   std::string *difference_;
 };
+
+bool ProtoComparison::Fail(const char *reason) {
+  if (difference_)
+    *difference_ = reason;
+  return false;
+}
+
+bool ProtoComparison::FailPresence(const char *name) {
+  if (difference_)
+    *difference_ = std::string(name) + ": presence differs";
+  return false;
+}
+
+bool ProtoComparison::FailSize(size_t left, size_t right) {
+  if (difference_)
+    *difference_ = ": size differs (" + std::to_string(left) + " != " + std::to_string(right) + ")";
+  return false;
+}
+
+bool ProtoComparison::FailMissingKey(const std::string &key) {
+  if (difference_)
+    *difference_ = ": missing key '" + key + "'";
+  return false;
+}
+
+void ProtoComparison::Prefix(std::string_view field) {
+  if (!difference_)
+    return;
+  auto &difference = *difference_;
+  if (!difference.starts_with("[") && !difference.starts_with(":"))
+    difference.insert(0, 1, '.');
+  difference.insert(0, field);
+}
+
+void ProtoComparison::PrefixIndex(size_t index) {
+  if (difference_)
+    Prefix("[" + std::to_string(index) + "]");
+}
+
+void ProtoComparison::PrefixKey(const std::string &key) {
+  if (difference_)
+    Prefix("[" + key + "]");
+}
 
 template <typename Right, typename Visitor>
 bool VisitProtoFields(const TypeProto &left, Right &right, Visitor &&visitor) {

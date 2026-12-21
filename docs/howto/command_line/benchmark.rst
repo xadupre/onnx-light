@@ -159,6 +159,9 @@ time, at the end of the last run.
         --model-dtype float16 --device all --register onnx_light_cuda \
         --register onnx_light_cpu --prefill-length 1024 --profile profiles/qwen2
 
+:ref:`l-example-plot-benchmark-profile` renders such a comparative memory
+profile on CPU (``--warmup 2 --repeat 2``) from Python, without the command line.
+
 To export a model instead, install PyTorch and yobx and pass a Hugging Face
 model ID. The exported model is reused on subsequent runs. Exports use
 standard ONNX operators unless a CPU-only run registers ``onnx_light_cpu``:

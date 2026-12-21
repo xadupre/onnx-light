@@ -4,6 +4,7 @@ onnx_light.tools
 .. toctree::
     :maxdepth: 1
 
+    benchmark_model
     dot
     kernel_baseline
     kernel_inventory

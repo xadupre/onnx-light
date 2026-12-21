@@ -18,6 +18,7 @@ import numpy
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
+from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
@@ -28,6 +29,10 @@ from onnx_light.tools.benchmark_model import (
     _model_info,
     _scenarios,
 )
+
+
+def _require_native_runtime():
+    return import_or_skip("onnx_light.onnx_py._onnxpykernels", "runtime")
 
 
 def _make_model(path, dtype=numpy.float32, *, weights="weights.bin", token_shift=1):
@@ -102,6 +107,7 @@ class TestBenchmarkModel(unittest.TestCase):
         "Offline exports require torch, transformers and yobx",
     )
     def test_offline_qwen_exports_report_default_and_overridden_depth(self):
+        _require_native_runtime()
         for model, extra, layers in (
             ("qwen2", [], 2),
             ("qwen3", [], 1),
@@ -164,6 +170,7 @@ class TestBenchmarkModel(unittest.TestCase):
                 )
 
     def test_cpu_modes_cached_model_and_worker_registration(self):
+        _require_native_runtime()
         with TemporaryDirectory() as workdir:
             root = Path(workdir)
             model = root / "Tiny" / "random-4layers-float32-standard" / "model.onnx"
@@ -279,8 +286,7 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertEqual(decode["past_key_values.0.value"], [1, 1, 3, 4])
 
     def test_default_threads_match_runtime_policy(self):
-        from onnx_light.onnx_py._onnxpykernels import runtime
-
+        runtime = _require_native_runtime()
         expected = runtime.resolve_cpu_execution_policy(
             runtime.CpuExecutionPolicy()
         ).effective_threads
@@ -314,6 +320,7 @@ class TestBenchmarkModel(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "onnxruntime is not available")
     def test_excel_report_includes_baseline_and_numeric_speedups(self):
+        _require_native_runtime()
         from openpyxl import load_workbook
 
         with TemporaryDirectory() as workdir:
@@ -401,6 +408,7 @@ class TestBenchmarkModel(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "Requires POSIX directory permissions")
     def test_report_write_error_names_destination_and_exits_nonzero(self):
+        _require_native_runtime()
         with TemporaryDirectory() as workdir:
             root = Path(workdir)
             model = root / "model.onnx"
@@ -463,6 +471,7 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertEqual(weights.read_bytes(), original)
 
     def test_cpu_baselines_generate_the_same_tokens(self):
+        _require_native_runtime()
         for mode, reference_variant, native_runner, package in (
             ("forward", _Variant("onnxruntime", "step"), "step", "onnxruntime"),
             (
@@ -521,6 +530,7 @@ class TestBenchmarkModel(unittest.TestCase):
         return torch
 
     def _require_cuda(self):
+        _require_native_runtime()
         if importlib.util.find_spec("onnx_light_cuda") is None:
             self.skipTest("onnx-light-cuda is not available")
         import onnx_light_cuda
@@ -713,6 +723,7 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertNotIn("prefill_ms", result)
 
     def test_native_fp16_generation_and_pipeline_restart(self):
+        _require_native_runtime()
         with TemporaryDirectory() as workdir:
             root = Path(workdir)
             model = root / "model.onnx"

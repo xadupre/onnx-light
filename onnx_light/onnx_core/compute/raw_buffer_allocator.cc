@@ -392,10 +392,18 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
   } else {
     i = buffers_.size();
     RawBuffer buffer(n_bytes);
-    live_slots_.reserve(i + 1);
-    leased_slots_.reserve(i + 1);
-    slot_capacities_.reserve(i + 1);
-    slot_indices_.reserve(i + 1);
+    // Reserving geometrically keeps growth amortized; reserving before any
+    // mutation keeps the slot structures consistent if an allocation fails.
+    const size_t target = std::max<size_t>(i + 1, 2 * i);
+    if (live_slots_.capacity() <= i)
+      live_slots_.reserve(target);
+    if (leased_slots_.capacity() <= i)
+      leased_slots_.reserve(target);
+    if (slot_capacities_.capacity() <= i)
+      slot_capacities_.reserve(target);
+    if (static_cast<float>(slot_indices_.bucket_count()) * slot_indices_.max_load_factor() <
+        static_cast<float>(i + 1))
+      slot_indices_.reserve(target);
     buffers_.push_back(std::move(buffer));
     slot_indices_.emplace(&buffers_.back(), i);
     live_slots_.push_back(false);

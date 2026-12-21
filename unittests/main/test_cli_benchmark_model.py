@@ -21,15 +21,17 @@ import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
 from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
+import onnx_light.tools._profile_report as profile_report
 from onnx_light.tools._profile_report import (
     chart_path,
     _sheet_name,
-    _table,
+    iter_trace,
     iteration_starts,
     load_trace,
     memory_curve,
     run_end,
     run_kinds,
+    write_profile_report,
 )
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
@@ -425,6 +427,16 @@ class TestBenchmarkModel(unittest.TestCase):
                         for node in nodes
                     )
                 )
+                # The evaluator supplies its own I/O arena; the node writing the
+                # logits must still count them outside the execution allocator.
+                logits = [node["args"] for node in nodes if node["args"]["outputs"] == ["logits"]]
+                self.assertTrue(logits)
+                for args in logits:
+                    self.assertGreaterEqual(
+                        args["mem_bytes_in_use"] - args["mem_allocator_bytes_in_use"],
+                        args["output_size"],
+                    )
+                    self.assertGreaterEqual(args["mem_arena_held"], args["mem_bytes_in_use"])
                 gather = nodes[0]["args"]
                 self.assertEqual(gather["input_type_shape"][1], {"int64": [1, 3]})
                 self.assertEqual(gather["output_type_shape"], [{"float": [1, 3, 4]}])
@@ -487,11 +499,66 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertIn("--output must not overwrite the profile workbook", stderr.getvalue())
             self.assertFalse((root / "tiny.xlsx").exists())
 
-    def test_profile_table_splits_long_profiles(self):
-        trace = [{"cat": "Node", "name": str(i), "ts": i, "dur": 1, "tid": 0} for i in range(5)]
-        rows = list(_table(trace, 3, 6))
-        self.assertEqual(rows[0], ["cat", "name", "ts", "dur", "tid"])
-        self.assertEqual([row[2] for row in rows[1:]], [3, 4])
+    def test_iter_trace_streams_records_across_chunks(self):
+        records = [
+            {"cat": "Node", "name": "n" * 40, "ts": i, "args": {"k": [i, "]"]}} for i in range(5)
+        ]
+        with TemporaryDirectory() as workdir:
+            path = Path(workdir) / "trace.json"
+            path.write_text(
+                "[\n" + ",\n".join(json.dumps(record) for record in records) + "\n]\n",
+                encoding="utf-8",
+            )
+            # Chunks shorter than a record force records to span several reads.
+            self.assertEqual(list(iter_trace(path, chunk_size=7)), records)
+            self.assertEqual(list(iter_trace(path)), records)
+            path.write_text("[]", encoding="utf-8")
+            self.assertEqual(list(iter_trace(path, chunk_size=1)), [])
+            for text in ("[" + json.dumps(records[0]), '{"cat": "Node"}', "[{bad}]"):
+                with self.subTest(text=text):
+                    path.write_text(text, encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        list(iter_trace(path, chunk_size=4))
+
+    def test_profile_report_splits_long_profiles(self):
+        trace = [
+            {"cat": "Node", "name": str(i), "ts": i, "dur": 1, "tid": 0, "args": {"a": i}}
+            for i in range(5)
+        ]
+        row = {
+            "mode": "forward",
+            "device": "cpu",
+            "backend": "onnx-light-cpu",
+            "runner": "step",
+            "threads": 1,
+            "warmup": 0,
+            "repeat": 1,
+            "new_tokens": 1,
+        }
+        limit = profile_report._MAX_SHEET_ROWS
+        with TemporaryDirectory() as workdir:
+            profile = Path(workdir) / "trace.json"
+            profile.write_text(json.dumps(trace), encoding="utf-8")
+            profile_report._MAX_SHEET_ROWS = 2
+            try:
+                written = write_profile_report(
+                    Path(workdir) / "tiny", [{**row, "profile": str(profile)}]
+                )
+            finally:
+                profile_report._MAX_SHEET_ROWS = limit
+            sheets = load_workbook(written[0]).worksheets
+            self.assertEqual(
+                [sheet.title for sheet in sheets],
+                ["profiles", *(f"forward-cpu-ol-step-t1{suffix}" for suffix in ("", "-2", "-3"))],
+            )
+            parts = [list(sheet.values) for sheet in sheets[1:]]
+            for part in parts:
+                self.assertEqual(part[0], ("cat", "name", "ts", "dur", "tid", "a"))
+            self.assertEqual(
+                [values[2] for part in parts for values in part[1:]], [0, 1, 2, 3, 4]
+            )
+
+    def test_profile_sheet_names(self):
         row = {
             "mode": "generate",
             "device": "cuda",

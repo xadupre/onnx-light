@@ -9,7 +9,8 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from typing import Any, Callable, Iterator, Literal
+from itertools import chain, islice
+from typing import Any, Callable, Iterable, Iterator, Literal
 
 from ._tabular_report import CellValue, append_excel_rows
 
@@ -24,9 +25,75 @@ _BACKENDS = {
 _RUNNERS = {"generation-state": "state", "generator": "gen"}
 
 
+_TRACE_CHUNK = 1 << 20
+
+
+def iter_trace(path: Path, chunk_size: int = _TRACE_CHUNK) -> Iterator[dict[str, Any]]:
+    """Yields the records of a Chrome trace one at a time.
+
+    The trace is a JSON array, as written by ONNX Runtime or onnx-light. It is
+    read in chunks of about ``chunk_size`` characters, so only the current
+    chunk and record are held in memory.
+
+    Raises:
+        ValueError: The file is not a JSON array of records or is truncated.
+    """
+    decoder = json.JSONDecoder()
+    with path.open(encoding="utf-8") as stream:
+        buffer = ""
+        position = 0
+        opened = False
+
+        def fill() -> bool:
+            nonlocal buffer, position
+            # Reading at least the pending size keeps the parsing of a record
+            # longer than one chunk linear.
+            chunk = stream.read(max(chunk_size, len(buffer) - position))
+            buffer = buffer[position:] + chunk
+            position = 0
+            return bool(chunk)
+
+        while True:
+            while position < len(buffer) and (
+                buffer[position].isspace() or (opened and buffer[position] == ",")
+            ):
+                position += 1
+            if position == len(buffer):
+                if not fill():
+                    raise ValueError(f"{path}: truncated trace")
+                continue
+            if not opened:
+                if buffer[position] != "[":
+                    raise ValueError(f"{path}: a trace must be a JSON array")
+                opened = True
+                position += 1
+                continue
+            if buffer[position] == "]":
+                return
+            try:
+                record, end = decoder.raw_decode(buffer, position)
+            except json.JSONDecodeError as error:
+                if not fill():
+                    raise ValueError(f"{path}: invalid trace record: {error}") from error
+                continue
+            yield record
+            position = end
+
+
 def load_trace(path: Path) -> list[dict[str, Any]]:
-    """Loads a Chrome trace written by ONNX Runtime or onnx-light."""
-    return json.loads(path.read_text(encoding="utf-8"))
+    """Loads a whole Chrome trace written by ONNX Runtime or onnx-light."""
+    return list(iter_trace(path))
+
+
+def _chart_record(event: dict[str, Any]) -> dict[str, Any] | None:
+    """Returns the part of ``event`` the memory chart needs, ``None`` if it needs none."""
+    if event.get("cat") == "Session":
+        return {key: event[key] for key in ("cat", "name", "ts", "dur") if key in event}
+    args = event.get("args", {})
+    if event.get("cat") != "Node":
+        return None
+    kept = {key: args[key] for key in ("mem_bytes_in_use", "mem_arena_held") if key in args}
+    return {"cat": "Node", "ts": event["ts"], "dur": event["dur"], "args": kept}
 
 
 def iteration_starts(trace: list[dict[str, Any]], steps: int) -> list[float]:
@@ -112,12 +179,11 @@ def memory_curve(
 _MAX_SHEET_ROWS = 1_048_575
 
 
-def _table(
-    trace: list[dict[str, Any]], start: int = 0, stop: int | None = None
-) -> Iterator[list[CellValue]]:
-    """Yields the header then one row per record of ``trace[start:stop]``."""
-    columns = ["cat", "name", "ts", "dur", "tid"]
-    arguments = list(dict.fromkeys(key for event in trace for key in event.get("args", {})))
+_COLUMNS = ["cat", "name", "ts", "dur", "tid"]
+
+
+def _rows(trace: Iterable[dict[str, Any]], arguments: list[str]) -> Iterator[list[CellValue]]:
+    """Yields one row per record of ``trace``, followed by one column per argument."""
 
     def cell(value: Any) -> CellValue:
         if isinstance(value, (dict, list)):
@@ -126,11 +192,9 @@ def _table(
             return int(value)
         return value
 
-    yield [*columns, *arguments]
-    for index in range(start, len(trace) if stop is None else min(stop, len(trace))):
-        event = trace[index]
+    for event in trace:
         args = event.get("args", {})
-        yield [cell(event.get(column)) for column in columns] + [
+        yield [cell(event.get(column)) for column in _COLUMNS] + [
             cell(args.get(argument)) for argument in arguments
         ]
 
@@ -278,16 +342,30 @@ def write_profile_report(
     curves = []
     for number, row in enumerate(rows, 1):
         report(f"profile {number}/{len(rows)}: reading {row['profile']}")
-        trace = load_trace(Path(row["profile"]))
+        profile = Path(row["profile"])
+        # A first pass finds the columns and keeps only what the chart needs,
+        # a second one streams the rows, so no trace is held in memory.
+        arguments: dict[str, None] = {}
+        trace = []
+        count = 0
+        for event in iter_trace(profile):
+            count += 1
+            arguments.update(dict.fromkeys(event.get("args", {})))
+            if charts and (kept := _chart_record(event)) is not None:
+                trace.append(kept)
+        records = _rows(iter_trace(profile), list(arguments))
         # Profiles longer than a sheet continue on numbered sheets.
-        for part, start in enumerate(range(0, max(len(trace), 1), _MAX_SHEET_ROWS), 1):
+        for part, start in enumerate(range(0, max(count, 1), _MAX_SHEET_ROWS), 1):
             name = _sheet_name(row, part)
-            stop = start + _MAX_SHEET_ROWS
+            stop = min(start + _MAX_SHEET_ROWS, count)
             report(
                 f"profile {number}/{len(rows)}: adding sheet {name!r} "
-                f"(records {start}-{min(stop, len(trace))} of {len(trace)})"
+                f"(records {start}-{stop} of {count})"
             )
-            append_excel_rows(workbook.create_sheet(name), _table(trace, start, stop))
+            append_excel_rows(
+                workbook.create_sheet(name),
+                chain([[*_COLUMNS, *arguments]], islice(records, stop - start)),
+            )
             append_excel_rows(
                 index,
                 [

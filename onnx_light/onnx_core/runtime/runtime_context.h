@@ -1276,8 +1276,8 @@ private:
   /// and :cpp:func:`RawBufferAllocator::PeakAllocatedSize`). Leaves both at
   /// ``0`` when no allocator is attached.
   void StampAllocatorMemory(RuntimeEvent &ev) const noexcept;
-  /// Returns the host allocator and the I/O arenas, each once; the other
-  /// entries are null.
+  /// Returns the host allocator, the I/O allocator (owned or caller-supplied)
+  /// and the scheduled I/O arena, each once; the other entries are null.
   std::array<const RawBufferAllocator *, 3> DistinctHostArenas() const noexcept;
   void SynchronizeTensorMap();
 

@@ -259,7 +259,8 @@ std::string RuntimeEvent::summary() const {
 }
 
 std::array<const RawBufferAllocator *, 3> RuntimeContext::DistinctHostArenas() const noexcept {
-  std::array<const RawBufferAllocator *, 3> arenas = {allocator_, io_arena_owner_.get(),
+  // ``io_allocator_`` covers both the owned I/O arena and a caller-supplied one.
+  std::array<const RawBufferAllocator *, 3> arenas = {allocator_, io_allocator_,
                                                       scheduled_arena_owner_.get()};
   for (size_t i = 1; i < arenas.size(); ++i)
     if (std::find(arenas.begin(), arenas.begin() + i, arenas[i]) != arenas.begin() + i)

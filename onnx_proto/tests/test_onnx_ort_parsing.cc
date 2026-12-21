@@ -7,6 +7,13 @@ using namespace ONNX_LIGHT_NAMESPACE;
 
 namespace {
 
+// The ORT writer does not infer types, so intermediate values are declared explicitly.
+void DeclareFloat(GraphProto &graph, const std::string &name) {
+  auto *info = graph.add_value_info();
+  info->set_name(name);
+  info->mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+}
+
 ModelProto OrtInputModel() {
   ModelProto model;
   model.set_ir_version(9);
@@ -33,6 +40,7 @@ ModelProto OrtInputModel() {
   node->add_input("X");
   node->add_input("W");
   node->add_output("A");
+  DeclareFloat(*graph, "A");
   node = graph->add_node();
   node->set_op_type("Relu");
   node->add_input("A");
@@ -54,6 +62,8 @@ ModelProto OrtFanoutModel(size_t consumers) {
     node->set_op_type("Identity");
     node->add_input("A");
     node->add_output(i + 1 == consumers ? "Y" : "Y" + std::to_string(i));
+    if (i + 1 != consumers)
+      DeclareFloat(*graph, "Y" + std::to_string(i));
   }
   return model;
 }

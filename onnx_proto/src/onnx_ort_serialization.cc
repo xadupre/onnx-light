@@ -13,8 +13,6 @@
 namespace ONNX_LIGHT_NAMESPACE {
 namespace {
 
-#include "onnx_ort_input_schemas.inc"
-
 void Require(bool condition, const std::string &message) {
   if (!condition)
     throw std::invalid_argument("ORT serialization: " + message);
@@ -181,8 +179,6 @@ public:
       Require(opset.version() > 0 && opset.version() <= INT32_MAX, "invalid opset version");
       const auto domain = NormalizeDomain(Text(opset.domain()));
       Require(domains.emplace(domain, opset.version()).second, "duplicate opset domain");
-      if (domain.empty())
-        onnx_opset_ = opset.version();
     }
     domains_ = std::move(domains);
     const auto session = buffer_.MakeTable(4);
@@ -215,47 +211,23 @@ public:
   }
 
 private:
-  using Types = std::map<std::string, TypeProto>;
+  // A comparator local to this file keeps the map's template instantiations out of the
+  // shared library's exported symbols; the ordering is the same as std::less.
+  struct NameLess {
+    bool operator()(const std::string &left, const std::string &right) const {
+      return left < right;
+    }
+  };
+  using Types = std::map<std::string, TypeProto, NameLess>;
 
   static std::string NormalizeDomain(const std::string &domain) {
     return domain == "ai.onnx" ? "" : domain;
   }
 
-  std::vector<int32_t> InputArgCounts(const NodeProto &node) const {
-    const auto domain = NormalizeDomain(Text(node.domain()));
-    const auto name = Text(node.op_type());
-    const auto version = domains_.at(domain);
-    const auto key = std::pair{std::string_view(domain), std::string_view(name)};
-    auto it = std::lower_bound(std::begin(kOrtInputSchemas), std::end(kOrtInputSchemas), key,
-                               [](const OrtInputSchema &schema, const auto &value) {
-                                 return std::pair{std::string_view(schema.Domain()),
-                                                  std::string_view(schema.Name())} < value;
-                               });
-    const OrtInputSchema *schema = nullptr;
-    for (; it != std::end(kOrtInputSchemas) && it->Domain() == key.first &&
-           it->Name() == key.second && it->since_version <= version;
-         ++it)
-      schema = it;
-    Require(schema != nullptr, "operator input schema is unavailable for '" + domain + "::" + name +
-                                   "' at opset " + std::to_string(version));
+  // Writes one entry per actual input slot; formal schema inputs are not resolved here.
+  static std::vector<int32_t> InputArgCounts(const NodeProto &node) {
     Require(node.input().size() <= INT32_MAX, "node input count exceeds FlatBuffers limit");
-    Require(node.input().size() >= static_cast<size_t>(schema->min_input) &&
-                node.input().size() <= static_cast<size_t>(schema->max_input),
-            "input count does not match the schema for '" + name + "'");
-    std::vector<int32_t> counts;
-    size_t index = 0;
-    for (const char kind : std::string_view(schema->Inputs())) {
-      const auto count = kind == 'V' ? node.input().size() - index
-                                     : static_cast<size_t>(index < node.input().size());
-      Require(kind != 'S' || (count == 1 && !node.input()[index].empty()),
-              "missing required input for '" + name + "'");
-      Require(kind != 'V' || count >= static_cast<size_t>(schema->min_variadic_arity),
-              "missing variadic inputs for '" + name + "'");
-      counts.push_back(static_cast<int32_t>(count));
-      index += count;
-    }
-    Require(index == node.input().size(), "too many inputs for '" + name + "'");
-    return counts;
+    return std::vector<int32_t>(node.input().size(), 1);
   }
 
   size_t Shape(const TensorShapeProto &shape) {
@@ -317,191 +289,6 @@ private:
     auto *shape = type->mutable_shape();
     for (int64_t dim : tensor.dims())
       shape->add_dim()->set_dim_value(dim);
-    return result;
-  }
-
-  static TypeProto ElementType(int type) {
-    TypeProto result;
-    result.mutable_tensor_type()->set_elem_type(static_cast<TensorProto::DataType>(type));
-    return result;
-  }
-
-  std::vector<TypeProto> OutputTypes(const NodeProto &node, const Types &types) const {
-    std::vector<TypeProto> result(node.output().size());
-    if (!NormalizeDomain(Text(node.domain())).empty())
-      return result;
-    const auto op = Text(node.op_type());
-    const auto input_type = [&](size_t index) {
-      if (index >= node.input().size())
-        return TypeProto();
-      auto it = types.find(Text(node.input()[index]));
-      if (it == types.end())
-        return TypeProto();
-      TypeProto type = it->second;
-      if (type.has_tensor_type())
-        type.mutable_tensor_type()->clear_shape();
-      return type;
-    };
-    const auto attr = [&](const char *name) -> const AttributeProto * {
-      for (const auto &value : node.attribute())
-        if (value.name() == name)
-          return &value;
-      return nullptr;
-    };
-    // These operators have schema-invariant output element types. Shape
-    // inference remains ORT's responsibility. Other operators require explicit
-    // value_info rather than guessing a type and changing executable semantics.
-    static const std::set<std::string> same_type = {"Abs",
-                                                    "Acos",
-                                                    "Acosh",
-                                                    "Add",
-                                                    "Asin",
-                                                    "Asinh",
-                                                    "Atan",
-                                                    "Atanh",
-                                                    "AveragePool",
-                                                    "BitShift",
-                                                    "BitwiseAnd",
-                                                    "BitwiseNot",
-                                                    "BitwiseOr",
-                                                    "BitwiseXor",
-                                                    "Ceil",
-                                                    "Clip",
-                                                    "Compress",
-                                                    "Concat",
-                                                    "Conv",
-                                                    "ConvTranspose",
-                                                    "Cos",
-                                                    "Cosh",
-                                                    "CumSum",
-                                                    "DepthToSpace",
-                                                    "Det",
-                                                    "Div",
-                                                    "Dropout",
-                                                    "Einsum",
-                                                    "Elu",
-                                                    "Erf",
-                                                    "Exp",
-                                                    "Expand",
-                                                    "Flatten",
-                                                    "Floor",
-                                                    "Gather",
-                                                    "GatherElements",
-                                                    "GatherND",
-                                                    "Gemm",
-                                                    "GlobalAveragePool",
-                                                    "GlobalLpPool",
-                                                    "GlobalMaxPool",
-                                                    "HardSigmoid",
-                                                    "HardSwish",
-                                                    "Identity",
-                                                    "InstanceNormalization",
-                                                    "LRN",
-                                                    "LeakyRelu",
-                                                    "Log",
-                                                    "LogSoftmax",
-                                                    "LpNormalization",
-                                                    "LpPool",
-                                                    "MatMul",
-                                                    "Max",
-                                                    "MaxPool",
-                                                    "MaxUnpool",
-                                                    "Mean",
-                                                    "Min",
-                                                    "Mod",
-                                                    "Mul",
-                                                    "Neg",
-                                                    "PRelu",
-                                                    "Pad",
-                                                    "Pow",
-                                                    "Reciprocal",
-                                                    "ReduceL1",
-                                                    "ReduceL2",
-                                                    "ReduceLogSum",
-                                                    "ReduceLogSumExp",
-                                                    "ReduceMax",
-                                                    "ReduceMean",
-                                                    "ReduceMin",
-                                                    "ReduceProd",
-                                                    "ReduceSum",
-                                                    "ReduceSumSquare",
-                                                    "Relu",
-                                                    "Reshape",
-                                                    "Resize",
-                                                    "ReverseSequence",
-                                                    "Round",
-                                                    "Scatter",
-                                                    "ScatterElements",
-                                                    "ScatterND",
-                                                    "Selu",
-                                                    "Shrink",
-                                                    "Sigmoid",
-                                                    "Sign",
-                                                    "Sin",
-                                                    "Sinh",
-                                                    "Slice",
-                                                    "Softmax",
-                                                    "Softplus",
-                                                    "Softsign",
-                                                    "SpaceToDepth",
-                                                    "Split",
-                                                    "Sqrt",
-                                                    "Squeeze",
-                                                    "Sub",
-                                                    "Sum",
-                                                    "Tan",
-                                                    "Tanh",
-                                                    "ThresholdedRelu",
-                                                    "Tile",
-                                                    "TopK",
-                                                    "Transpose",
-                                                    "Trilu",
-                                                    "Unsqueeze",
-                                                    "Upsample"};
-    static const std::set<std::string> boolean = {"And",   "Equal", "Greater", "GreaterOrEqual",
-                                                  "IsInf", "IsNaN", "Less",    "LessOrEqual",
-                                                  "Not",   "Or",    "Xor"};
-    if (same_type.count(op)) {
-      std::fill(result.begin(), result.end(), input_type(0));
-      if (result.size() > 1 && (op == "TopK" || op == "MaxPool"))
-        result[1] = ElementType(TensorProto::INT64);
-      if (result.size() > 1 && op == "Dropout" && onnx_opset_ >= 10)
-        result[1] = ElementType(TensorProto::BOOL);
-    } else if (boolean.count(op)) {
-      std::fill(result.begin(), result.end(), ElementType(TensorProto::BOOL));
-    } else if (op == "Shape" || op == "Size" || op == "NonZero" || op == "ArgMax" ||
-               op == "ArgMin") {
-      std::fill(result.begin(), result.end(), ElementType(TensorProto::INT64));
-    } else if (op == "Cast") {
-      const auto *to = attr("to");
-      Require(to && to->has_i(), "Cast requires its 'to' attribute");
-      std::fill(result.begin(), result.end(), ElementType(static_cast<int>(to->i())));
-    } else if (op == "CastLike" || op == "Where" || op == "OneHot") {
-      std::fill(result.begin(), result.end(), input_type(op == "OneHot" ? 2 : 1));
-    } else if (op == "BatchNormalization") {
-      for (size_t i = 0; i < result.size(); ++i)
-        result[i] = input_type(i == 0 ? 0 : i % 2 ? 3 : 4);
-    } else if (op == "Constant" || op == "ConstantOfShape") {
-      TypeProto type;
-      const auto *value = attr("value");
-      if (value && value->has_t())
-        type = TensorType(value->t());
-      else if (op == "ConstantOfShape" || attr("value_float") || attr("value_floats"))
-        type = ElementType(TensorProto::FLOAT);
-      else if (attr("value_int") || attr("value_ints"))
-        type = ElementType(TensorProto::INT64);
-      else if (attr("value_string") || attr("value_strings"))
-        type = ElementType(TensorProto::STRING);
-      std::fill(result.begin(), result.end(), type);
-    } else if (op == "If" || op == "Loop" || op == "Scan") {
-      const auto *body = attr(op == "If" ? "then_branch" : "body");
-      if (body && body->has_g()) {
-        const size_t offset = op == "Loop" ? 1 : 0;
-        for (size_t i = 0; i < result.size() && i + offset < body->g().output().size(); ++i)
-          if (body->g().output()[i + offset].has_type())
-            result[i] = body->g().output()[i + offset].type();
-      }
-    }
     return result;
   }
 
@@ -686,62 +473,6 @@ private:
     Require(graph.metadata_props().empty(), "graph metadata_props are unsupported");
     for (const auto &node : graph.node())
       Require(node.metadata_props().empty(), "node metadata_props are unsupported");
-    const auto is_constant = [](const NodeProto &node) {
-      return NormalizeDomain(Text(node.domain())).empty() && node.op_type() == "Constant";
-    };
-    if (std::any_of(graph.node().begin(), graph.node().end(), is_constant)) {
-      // ORT has no executable Constant kernel: its ONNX loader lifts these to
-      // initializers before saving ORT format. Reproduces that normalization.
-      GraphProto normalized;
-      normalized.CopyFrom(graph);
-      normalized.clr_node();
-      for (const auto &node : graph.node()) {
-        if (!is_constant(node)) {
-          normalized.add_node()->CopyFrom(node);
-          continue;
-        }
-        Require(node.device_configurations().empty() && node.overload().empty(),
-                "configured or overloaded Constant nodes are unsupported");
-        Require(node.input().empty() && node.output().size() == 1 && node.attribute().size() == 1,
-                "Constant must have one output, one value attribute and no inputs");
-        const auto &attr = node.attribute()[0];
-        Require(attr.ref_attr_name().empty(), "Constant reference attributes are unsupported");
-        TensorProto *tensor = normalized.add_initializer();
-        if (attr.name() == "value" && attr.type() == AttributeProto::TENSOR && attr.has_t()) {
-          tensor->CopyFrom(attr.t());
-        } else if (attr.name() == "value_float" && attr.type() == AttributeProto::FLOAT &&
-                   attr.has_f()) {
-          tensor->set_data_type(TensorProto::FLOAT);
-          tensor->add_float_data(attr.f());
-        } else if (attr.name() == "value_int" && attr.type() == AttributeProto::INT &&
-                   attr.has_i()) {
-          tensor->set_data_type(TensorProto::INT64);
-          tensor->add_int64_data(attr.i());
-        } else if (attr.name() == "value_string" && attr.type() == AttributeProto::STRING) {
-          tensor->set_data_type(TensorProto::STRING);
-          tensor->add_string_data(Text(attr.s()));
-        } else if (attr.name() == "value_floats" && attr.type() == AttributeProto::FLOATS) {
-          tensor->set_data_type(TensorProto::FLOAT);
-          tensor->add_dims(static_cast<int64_t>(attr.floats().size()));
-          for (float value : attr.floats())
-            tensor->add_float_data(value);
-        } else if (attr.name() == "value_ints" && attr.type() == AttributeProto::INTS) {
-          tensor->set_data_type(TensorProto::INT64);
-          tensor->add_dims(static_cast<int64_t>(attr.ints().size()));
-          for (int64_t value : attr.ints())
-            tensor->add_int64_data(value);
-        } else if (attr.name() == "value_strings" && attr.type() == AttributeProto::STRINGS) {
-          tensor->set_data_type(TensorProto::STRING);
-          tensor->add_dims(static_cast<int64_t>(attr.strings().size()));
-          for (const auto &value : attr.strings())
-            tensor->add_string_data(value);
-        } else {
-          Require(false, "unsupported or invalid Constant value attribute");
-        }
-        tensor->set_name(node.output()[0]);
-      }
-      return Graph(normalized, outer, depth);
-    }
     Require(graph.extended_initializer().empty(), "extended initializers are unsupported");
     Require(graph.sparse_initializer().empty(), "sparse initializers are unsupported");
     Require(graph.quantization_annotation().empty(), "quantization annotations are unsupported");
@@ -841,20 +572,14 @@ private:
         }
         ++argument;
       }
-      const auto inferred = OutputTypes(node, types);
       int32_t output = 0;
       for (const auto &value : node.output()) {
         const auto name = Text(value);
         if (!name.empty()) {
           Require(available.insert(name).second, "duplicate node output '" + name + "'");
+          Require(types.count(name), "missing type for '" + name +
+                                         "'; populate graph value_info before serialization");
           producers[name] = {index, output};
-          if (!types.count(name)) {
-            Require(inferred[output].has_tensor_type() || inferred[output].has_sequence_type() ||
-                        inferred[output].has_map_type(),
-                    "cannot infer type for '" + name + "' produced by " + Text(node.op_type()) +
-                        "; populate graph value_info before serialization");
-            types[name] = inferred[output];
-          }
         }
         ++output;
       }
@@ -934,7 +659,6 @@ private:
 
   FlatBuffer buffer_;
   std::map<std::string, int64_t> domains_;
-  int64_t onnx_opset_ = 0;
 };
 
 } // namespace

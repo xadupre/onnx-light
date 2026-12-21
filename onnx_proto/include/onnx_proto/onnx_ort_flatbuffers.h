@@ -21,9 +21,9 @@ class BinaryStream;
  * Aligns numeric tensor payload offsets to at least eight bytes, or to the
  * larger power-of-two alignment requested by the serialization options.
  * Applies serialization callbacks without changing the supplied model.
- * Infers intermediate element types for common standard operators; other
- * operators require explicit graph value_info. Normalizes Constant nodes into
- * initializers, as required by the ORT loader.
+ * Does not interpret operator names: every value type must be declared in the
+ * graph inputs, outputs, value_info, or initializers, and Constant nodes are
+ * written as ordinary nodes.
  *
  * Throws std::invalid_argument for unsupported constructs or invalid input and
  * std::length_error when the output exceeds the configured limit or the
@@ -34,9 +34,8 @@ class BinaryStream;
  * FLOAT4E2M1, FLOAT8E8M0, UINT2, and INT2, are unsupported.
  * Preserves model-level metadata_props but rejects graph, node, tensor, and
  * value-info metadata_props, including in nested graphs and tensor attributes.
- * Resolves formal input counts from an opset-versioned schema snapshot and
- * rejects operators without a matching input schema, including unknown custom
- * operators.
+ * Writes one input_arg_counts entry per actual node-input slot, without
+ * grouping variadic inputs by operator schema.
  *
  * Returns:
  *     The complete FlatBuffer, including its ORTM file identifier.

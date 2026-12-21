@@ -63,114 +63,31 @@ std::vector<int32_t> InputCounts(const ModelProto &model) {
 
 } // namespace
 
-TEST(onnx_ort_serialization, WritesSchemaBasedVariadicInputCounts) {
+TEST(onnx_ort_serialization, WritesOneInputCountPerActualSlot) {
   auto model = OrtModel();
   auto *node = model.mutable_graph()->mutable_node(0);
+  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1}));
   node->set_op_type("Concat");
   node->add_input("X");
   node->add_input("X");
-  auto *axis = node->add_attribute();
-  axis->set_name("axis");
-  axis->set_type(AttributeProto::INT);
-  axis->set_i(0);
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{3}));
-  node->set_domain("ai.onnx");
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{3}));
-  for (const char *op : {"Sum", "Mean", "Min", "Max"}) {
-    node->set_op_type(op);
-    node->clr_attribute();
-    EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{3}));
-  }
-}
-
-TEST(onnx_ort_serialization, ResolvesOptionalInputCountsByImportedOpset) {
-  auto model = OrtModel();
-  auto *node = model.mutable_graph()->mutable_node(0);
-  node->set_op_type("Clip");
-  model.mutable_opset_import(0)->set_version(10);
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1}));
-  model.mutable_opset_import(0)->set_version(11);
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1, 0, 0}));
+  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1, 1, 1}));
+  node->clr_input();
+  node->add_input("X");
   node->add_input("");
   node->add_input("X");
   EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1, 1, 1}));
-  node->add_input("X");
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  node->clr_input();
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
 }
 
-TEST(onnx_ort_serialization, RejectsUnavailableOperatorInputSchemas) {
+TEST(onnx_ort_serialization, AcceptsOperatorsWithoutKnownSchemas) {
   auto model = OrtModel();
   auto *opset = model.add_opset_import();
   opset->set_domain("custom.test");
   opset->set_version(1);
-  model.mutable_graph()->mutable_node(0)->set_domain("custom.test");
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  model.mutable_graph()->mutable_node(0)->set_domain("");
-  model.mutable_graph()->mutable_node(0)->set_op_type("Resize");
-  model.mutable_opset_import(0)->set_version(9);
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-}
-
-TEST(onnx_ort_serialization, Expm1InputSchemaStartsAtOpset29) {
-  auto model = OrtModel();
   auto *node = model.mutable_graph()->mutable_node(0);
-  node->set_op_type("Expm1");
-  model.mutable_opset_import(0)->set_version(28);
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  model.mutable_opset_import(0)->set_version(29);
+  node->set_domain("custom.test");
+  node->set_op_type("Unrecognized");
   EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1}));
-  node->add_input("X");
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  node->clr_input();
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-}
-
-TEST(onnx_ort_serialization, Log1pInputSchemaStartsAtOpset29) {
-  auto model = OrtModel();
-  auto *node = model.mutable_graph()->mutable_node(0);
-  node->set_op_type("Log1p");
-  model.mutable_opset_import(0)->set_version(28);
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  model.mutable_opset_import(0)->set_version(29);
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1}));
-  node->add_input("X");
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  node->clr_input();
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-}
-
-TEST(onnx_ort_serialization, GeGLUInputSchemaStartsAtOpset29) {
-  auto model = OrtModel();
-  auto *node = model.mutable_graph()->mutable_node(0);
-  node->set_op_type("GeGLU");
-  node->add_input("X");
-  model.mutable_opset_import(0)->set_version(28);
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  model.mutable_opset_import(0)->set_version(29);
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1, 1}));
-  node->add_input("X");
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-  node->clr_input();
-  node->add_input("X");
-  EXPECT_THROW(InputCounts(model), std::invalid_argument);
-}
-
-TEST(onnx_ort_serialization, WritesFixedAndVariadicInputCounts) {
-  auto model = OrtModel();
-  auto *node = model.mutable_graph()->mutable_node(0);
-  node->set_op_type("Loop");
-  node->add_input("X");
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1, 1, 0}));
-  node->add_input("X");
-  node->add_input("X");
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1, 1, 2}));
-  node->clr_input();
-  node->add_input("");
-  node->add_input("");
-  EXPECT_EQ(InputCounts(model), (std::vector<int32_t>{1, 1, 0}));
-  model.mutable_opset_import(0)->set_version(1);
+  node->set_domain("missing.domain");
   EXPECT_THROW(InputCounts(model), std::invalid_argument);
 }
 
@@ -403,7 +320,7 @@ TEST(onnx_ort_serialization, RawCallbackInlinesLoadedExternalTensor) {
   EXPECT_EQ(tensor->raw_data()[2], 128);
 }
 
-TEST(onnx_ort_serialization, InfersIntermediateTypesAndWritesEdges) {
+TEST(onnx_ort_serialization, RequiresDeclaredIntermediateTypesAndWritesEdges) {
   auto model = OrtModel();
   auto *graph = model.mutable_graph();
   graph->mutable_node(0)->ref_output()[0] = "intermediate";
@@ -411,6 +328,10 @@ TEST(onnx_ort_serialization, InfersIntermediateTypesAndWritesEdges) {
   node->set_op_type("Identity");
   node->add_input("intermediate");
   node->add_output("Y");
+  EXPECT_THROW(SerializeModelToOrtFlatbuffers(model, {}), std::invalid_argument);
+  auto *info = graph->add_value_info();
+  info->CopyFrom(graph->input(0));
+  info->set_name("intermediate");
   auto bytes = SerializeModelToOrtFlatbuffers(model, {});
   size_t session = Read32(bytes, 0);
   size_t ort_model = Follow(bytes, Field(bytes, session, 1));
@@ -423,11 +344,9 @@ TEST(onnx_ort_serialization, InfersIntermediateTypesAndWritesEdges) {
   EXPECT_EQ(Read32(bytes, outgoing + 4), 1u);
   EXPECT_EQ(Read32(bytes, outgoing + 8), 0u);
   EXPECT_EQ(Read32(bytes, outgoing + 12), 0u);
-  graph->mutable_node(0)->set_op_type("Unrecognized");
-  EXPECT_THROW(SerializeModelToOrtFlatbuffers(model, {}), std::invalid_argument);
 }
 
-TEST(onnx_ort_serialization, LiftsConstantsWithoutMutatingGraph) {
+TEST(onnx_ort_serialization, WritesConstantNodesAsNodes) {
   auto model = OrtModel();
   auto *graph = model.mutable_graph();
   graph->clr_node();
@@ -444,11 +363,9 @@ TEST(onnx_ort_serialization, LiftsConstantsWithoutMutatingGraph) {
   size_t ort_model = Follow(bytes, Field(bytes, session, 1));
   size_t ort_graph = Follow(bytes, Field(bytes, ort_model, 7));
   size_t initializers = Follow(bytes, Field(bytes, ort_graph, 0));
-  EXPECT_EQ(Read32(bytes, initializers), 1u);
+  EXPECT_EQ(Read32(bytes, initializers), 0u);
   size_t nodes = Follow(bytes, Field(bytes, ort_graph, 2));
-  EXPECT_EQ(Read32(bytes, nodes), 0u);
-  EXPECT_TRUE(model.graph().initializer().empty());
-  EXPECT_EQ(model.graph().node().size(), 1u);
+  EXPECT_EQ(Read32(bytes, nodes), 1u);
 }
 
 TEST(onnx_ort_serialization, AlignsRawAndTypedTensorPayloads) {

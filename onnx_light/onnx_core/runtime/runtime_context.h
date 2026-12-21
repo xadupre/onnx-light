@@ -446,9 +446,10 @@ struct RuntimeEvent {
   /// live memory caused by the node.
   int64_t start_allocated_bytes = 0;
   /// Storage capacity the arenas hold, live or retained for reuse, when the
-  /// event was recorded: the device arena's reserved size, or the sum of
-  /// :cpp:func:`ExecutionArena::HeldSize` and :cpp:func:`IOArena::HeldSize`
-  /// over the host allocator and the I/O arenas. Other allocators count ``0``.
+  /// event was recorded: :cpp:func:`DeviceArena::HeldSize` for a device arena,
+  /// or the sum of :cpp:func:`ExecutionArena::HeldSize` and
+  /// :cpp:func:`IOArena::HeldSize` over the host allocator and the I/O arenas.
+  /// Other allocators count ``0``.
   int64_t reserved_bytes = 0;
   /// For ``kRunNode`` events: parallel regions executed by the node.
   RuntimeThreadStatistics thread_statistics{};

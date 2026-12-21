@@ -2847,6 +2847,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                    "Maximum number of simultaneously live buffers.")
       .def_prop_ro("retained_size", &ExecutionArena::RetainedSize,
                    "Total capacity of free retained buffers.")
+      .def_prop_ro("held_size", &ExecutionArena::HeldSize,
+                   "Storage capacity of every buffer, live or retained.")
       .def_prop_ro("retained_count", &ExecutionArena::retained_count,
                    "Number of free retained buffers.")
       .def_prop_rw("retention_cap", &ExecutionArena::retention_cap,
@@ -2882,6 +2884,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                    "Maximum number of simultaneously live or leased buffers.")
       .def_prop_ro("retained_size", &IOArena::RetainedSize,
                    "Total capacity of free retained buffers.")
+      .def_prop_ro("held_size", &IOArena::HeldSize,
+                   "Storage capacity of every buffer, live, leased or retained.")
       .def_prop_ro("retained_count", &IOArena::retained_count, "Number of free retained buffers.")
       .def_prop_rw("retention_cap", &IOArena::retention_cap, &IOArena::SetRetentionCap,
                    "Maximum total capacity kept on the retained free lists. Lowering it "
@@ -2941,6 +2945,13 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                    "Capacity of every block held by the arena, live or retained.")
       .def_prop_ro("retained_size", &PythonDeviceArena::RetainedSize,
                    "Total capacity of free retained blocks.")
+      .def_prop_ro("held_size", &PythonDeviceArena::HeldSize,
+                   "Storage capacity held for the arena: :attr:`reserved_size` plus "
+                   ":meth:`backend_cached_size`.")
+      .def("backend_cached_size", &PythonDeviceArena::backend_cached_size,
+           "Returns the bytes the backend keeps cached for the arena outside its blocks, such "
+           "as a device memory pool. Optionally implemented by subclasses; must not raise. "
+           "The default implementation returns ``0``.")
       .def_prop_ro("retained_count", &PythonDeviceArena::retained_count,
                    "Number of free retained blocks.")
       .def_prop_ro("allocated_count", &PythonDeviceArena::allocated_count,

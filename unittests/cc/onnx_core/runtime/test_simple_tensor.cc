@@ -1416,6 +1416,22 @@ TEST(DeviceArena, ReusesBestFittingRetainedBlocks) {
   EXPECT_EQ(arena->block_allocation_count(), 3u);
 }
 
+class PoolDeviceArena : public TestDeviceArena {
+public:
+  size_t cached = 0;
+
+protected:
+  size_t BackendCachedSize() const noexcept override { return cached; }
+};
+
+TEST(DeviceArena, HeldSizeAddsTheBackendCacheToTheReservedBlocks) {
+  auto arena = std::make_shared<PoolDeviceArena>();
+  auto storage = arena->Allocate(64);
+  EXPECT_EQ(arena->HeldSize(), arena->ReservedSize());
+  arena->cached = 32;
+  EXPECT_EQ(arena->HeldSize(), arena->ReservedSize() + 32);
+}
+
 TEST(DeviceArena, EvictsLeastRecentlyFreedBlocksAboveTheRetentionCap) {
   auto arena = std::make_shared<TestDeviceArena>(core::symbolic::Device::kGPU0, 48);
   auto first = arena->Allocate(32);

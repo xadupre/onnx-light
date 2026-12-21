@@ -262,7 +262,7 @@ void RuntimeContext::StampAllocatorMemory(RuntimeEvent &ev) const noexcept {
   if (device_arena_) {
     ev.allocated_bytes = static_cast<int64_t>(device_arena_->TotalAllocatedSize());
     ev.peak_bytes = static_cast<int64_t>(device_arena_->PeakAllocatedSize());
-    ev.reserved_bytes = static_cast<int64_t>(device_arena_->ReservedSize());
+    ev.reserved_bytes = static_cast<int64_t>(device_arena_->HeldSize());
     return;
   }
   if (allocator_ == nullptr) {

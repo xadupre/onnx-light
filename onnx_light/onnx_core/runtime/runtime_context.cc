@@ -16,8 +16,10 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <span>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
@@ -260,6 +262,7 @@ void RuntimeContext::StampAllocatorMemory(RuntimeEvent &ev) const noexcept {
   if (device_arena_) {
     ev.allocated_bytes = static_cast<int64_t>(device_arena_->TotalAllocatedSize());
     ev.peak_bytes = static_cast<int64_t>(device_arena_->PeakAllocatedSize());
+    ev.reserved_bytes = static_cast<int64_t>(device_arena_->ReservedSize());
     return;
   }
   if (allocator_ == nullptr) {
@@ -267,11 +270,20 @@ void RuntimeContext::StampAllocatorMemory(RuntimeEvent &ev) const noexcept {
   }
   ev.allocated_bytes = static_cast<int64_t>(allocator_->TotalAllocatedSize());
   ev.peak_bytes = static_cast<int64_t>(allocator_->PeakAllocatedSize());
+  if (const auto *arena = dynamic_cast<const ExecutionArena *>(allocator_))
+    ev.reserved_bytes = static_cast<int64_t>(arena->TotalAllocatedSize() + arena->RetainedSize());
+}
+
+int64_t RuntimeContext::EventAllocatedBytes() const noexcept {
+  if (device_arena_)
+    return static_cast<int64_t>(device_arena_->TotalAllocatedSize());
+  return allocator_ == nullptr ? 0 : static_cast<int64_t>(allocator_->TotalAllocatedSize());
 }
 
 void RuntimeContext::RecordRunNodeEvent(const NodeProto &node, const std::string &domain,
                                         const std::string &op_type, int64_t start_time_ns,
-                                        int64_t duration_ns) {
+                                        int64_t duration_ns, int64_t start_allocated_bytes,
+                                        const RuntimeThreadStatistics &thread_statistics) {
   if (!events_enabled_) {
     return;
   }
@@ -291,6 +303,28 @@ void RuntimeContext::RecordRunNodeEvent(const NodeProto &node, const std::string
   for (size_t i = 0; i < input_count; ++i) {
     ev.inputs.push_back(node.input(i));
   }
+  ev.node_name = node.name();
+  ev.outputs.assign(node.output().begin(), node.output().end());
+  const auto describe = [this](const std::vector<std::string> &names, std::vector<int32_t> &types,
+                               std::vector<std::vector<int64_t>> &shapes, int64_t &bytes) {
+    types.reserve(names.size());
+    shapes.reserve(names.size());
+    for (const std::string &name : names) {
+      if (name.empty() || !Has(name)) {
+        types.push_back(0);
+        shapes.emplace_back();
+        continue;
+      }
+      const Tensor &tensor = Get(name);
+      types.push_back(tensor.data_type);
+      shapes.emplace_back(tensor.shape.begin(), tensor.shape.end());
+      bytes += static_cast<int64_t>(tensor.size_bytes());
+    }
+  };
+  describe(ev.inputs, ev.input_types, ev.input_shapes, ev.input_bytes);
+  describe(ev.outputs, ev.output_types, ev.output_shapes, ev.output_bytes);
+  ev.start_allocated_bytes = start_allocated_bytes;
+  ev.thread_statistics = thread_statistics;
   ev.duration_ns = duration_ns;
   if (cpu_executor_ != nullptr) {
     ev.cpu_executor_instance_id = cpu_executor_->instance_id();
@@ -1007,6 +1041,88 @@ void RuntimeContext::ResetInvocation() noexcept {
   maps_.clear();
   shapes_.clear();
   current_node_index_ = -1;
+}
+
+NodeDispatchProfiler::NodeDispatchProfiler(RuntimeContext &rt)
+    : rt_(rt), active_(rt.events_enabled()) {
+  if (!active_)
+    return;
+  start_allocated_bytes_ = rt.EventAllocatedBytes();
+  parent_region_id_ = CurrentParallelRegionId();
+  thread_id_ = std::this_thread::get_id();
+  collector_ = CurrentParallelRegionCollector();
+  if (collector_ == nullptr) {
+    owned_collector_ = std::make_unique<ParallelRegionCollector>(kNodeRegionCapacity);
+    collector_ = owned_collector_.get();
+    scope_.emplace(collector_, CurrentParallelRegionRunId(), parent_region_id_);
+  }
+  first_region_ = collector_->events().size();
+  first_dropped_ = collector_->dropped_events();
+  start_time_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                       .count();
+  start_ = std::chrono::steady_clock::now();
+}
+
+NodeDispatchProfiler::~NodeDispatchProfiler() = default;
+
+RuntimeThreadStatistics NodeDispatchProfiler::ThreadStatistics() const {
+  RuntimeThreadStatistics statistics;
+  statistics.dropped_regions = collector_->dropped_events() - first_dropped_;
+  const std::span<const ParallelRegionEvent> events = collector_->events().subspan(first_region_);
+  // A shared collector may also hold regions of other threads: keep the regions
+  // started by this dispatch and the regions nested in them. A region is
+  // recorded when it ends, so nested regions precede their parent.
+  std::unordered_map<uint64_t, uint64_t> parents;
+  for (const ParallelRegionEvent &event : events)
+    parents.emplace(event.region_id, event.parent_region_id);
+  const auto top_level = [&](const ParallelRegionEvent &event) {
+    return event.parent_region_id == parent_region_id_ && event.calling_thread_id == thread_id_;
+  };
+  std::unordered_set<uint64_t> own;
+  for (const ParallelRegionEvent &event : events)
+    if (top_level(event))
+      own.insert(event.region_id);
+  for (const ParallelRegionEvent &event : events) {
+    bool belongs = own.contains(event.region_id);
+    for (uint64_t parent = event.parent_region_id; !belongs && parent != parent_region_id_;) {
+      if (own.contains(parent)) {
+        belongs = true;
+        break;
+      }
+      const auto found = parents.find(parent);
+      if (found == parents.end())
+        break;
+      parent = found->second;
+    }
+    if (!belongs)
+      continue;
+    ++statistics.regions;
+    statistics.nested_inline_regions += event.nested_inline ? 1 : 0;
+    statistics.max_requested_threads =
+        std::max(statistics.max_requested_threads, event.requested_threads);
+    statistics.max_admitted_threads =
+        std::max(statistics.max_admitted_threads, event.admitted_threads);
+    statistics.max_observed_threads =
+        std::max(statistics.max_observed_threads, event.observed_threads);
+    if (top_level(event)) {
+      statistics.total_iterations += event.total_iterations;
+      statistics.wall_time_ns += event.wall_time_ns.value_or(0);
+      statistics.process_cpu_time_ns += event.process_cpu_time_ns.value_or(0);
+    }
+  }
+  return statistics;
+}
+
+void NodeDispatchProfiler::Record(const NodeProto &node, const std::string &domain,
+                                  const std::string &op_type) {
+  if (!active_)
+    return;
+  const int64_t duration_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now() - start_)
+                                  .count();
+  rt_.RecordRunNodeEvent(node, domain, op_type, start_time_ns_, duration_ns, start_allocated_bytes_,
+                         ThreadStatistics());
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::runtime

@@ -154,16 +154,24 @@ class _Profile:
                 "provider": self.provider,
                 "node_index": event.node_index,
                 "inputs": list(event.inputs),
-                "threads": event.cpu_effective_threads,
+                "outputs": list(event.outputs),
+                "input_type_shape": _type_shapes(event.input_types, event.input_shapes),
+                "output_type_shape": _type_shapes(event.output_types, event.output_shapes),
+                "input_size": event.input_bytes,
+                "output_size": event.output_bytes,
                 "mem_bytes_in_use": event.allocated_bytes,
+                "mem_in_use_delta": event.allocated_bytes - event.start_allocated_bytes,
                 "mem_in_use_peak": event.peak_bytes,
+                "mem_arena_held": event.reserved_bytes,
+                "threads": event.cpu_effective_threads,
+                "thread_scheduling_stats": event.thread_statistics.as_dict(),
             }
             if event.subgraph_attr_name:
                 args["subgraph"] = f"{event.subgraph_node_index}:{event.subgraph_attr_name}"
             trace.append(
                 span(
                     "Node",
-                    f"{event.op_type}_{event.node_index}_kernel_time",
+                    f"{event.node_name or f'{event.op_type}_{event.node_index}'}_kernel_time",
                     event.timestamp_ns,
                     event.duration_ns,
                     context_index,
@@ -174,6 +182,16 @@ class _Profile:
         records = ",\n".join(json.dumps(record) for record in trace)
         self.path.write_text(f"[\n{records}\n]\n", encoding="utf-8")
         return self.path
+
+
+def _type_shapes(types, shapes):
+    """Returns ``[{"float": [1, 4]}, ...]`` as ONNX Runtime profiles do, ``{}`` for no tensor."""
+    from ..onnx import TensorProto
+
+    return [
+        {TensorProto.DataType(dtype).name.lower(): list(shape)} if dtype else {}
+        for dtype, shape in zip(types, shapes, strict=True)
+    ]
 
 
 def _model_info(path):

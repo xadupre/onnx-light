@@ -1113,6 +1113,28 @@ class TestReferenceEvaluator(ExtTestCase):
                 ev.cpu_effective_threads, sess.cpu_execution_resolution.effective_threads
             )
 
+    def test_run_node_events_describe_tensors_memory_and_threads(self):
+        model = parser.parse_model(_ABS_ADD_MODEL_SRC)
+        sess = ReferenceEvaluator(model, events_enabled=True)
+        x = np.array([-1.0, 2.0, -3.5], dtype=np.float32)
+        sess.run(None, {"x": x, "z": x})
+        abs_event, add_event = [
+            ev for ev in sess.events() if ev.action == runtime.RuntimeEventAction.kRunNode
+        ]
+        self.assertEqual(abs_event.outputs, ["t"])
+        self.assertEqual(add_event.input_types, [TensorProto.FLOAT, TensorProto.FLOAT])
+        self.assertEqual(add_event.input_shapes, [[3], [3]])
+        self.assertEqual(add_event.output_shapes, [[3]])
+        self.assertEqual((add_event.input_bytes, add_event.output_bytes), (24, 12))
+        # ``t`` lives in the execution arena, unlike the graph output ``y``.
+        self.assertGreater(abs_event.allocated_bytes, abs_event.start_allocated_bytes)
+        self.assertGreaterEqual(abs_event.reserved_bytes, abs_event.allocated_bytes)
+        record = add_event.as_dict()
+        self.assertEqual(record["output_shapes"], [[3]])
+        self.assertEqual(record["thread_statistics"], add_event.thread_statistics.as_dict())
+        self.assertIn("max_observed_threads", record["thread_statistics"])
+        self.assertNotIn("thread_statistics", sess.events()[0].as_dict())
+
     def test_verbose_prints_node_progress(self):
         code = f"""
 import numpy as np

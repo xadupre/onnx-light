@@ -379,6 +379,11 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertEqual(nodes[0]["args"]["op_name"], "Gather")
                 self.assertEqual(nodes[0]["args"]["provider"], "onnx-light-cpu")
                 self.assertGreater(max(node["args"]["mem_in_use_peak"] for node in nodes), 0)
+                gather = nodes[0]["args"]
+                self.assertEqual(gather["input_type_shape"][1], {"int64": [1, 3]})
+                self.assertEqual(gather["output_type_shape"], [{"float": [1, 3, 4]}])
+                self.assertEqual(gather["output_size"], 48)
+                self.assertIn("max_observed_threads", gather["thread_scheduling_stats"])
 
     def test_profile_prefix_must_not_be_a_directory(self):
         with TemporaryDirectory() as workdir:

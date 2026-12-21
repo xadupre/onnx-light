@@ -1701,6 +1701,48 @@ void AddOnnxPyRuntime(nb::module_ &m) {
   // Mirrors :cpp:class:`core::runtime::RuntimeEvent`; ``values`` / ``string_values``
   // expose the populated prefix of the underlying fixed-size buffer as Python
   // lists of length ``value_count``.
+  nb::class_<core::runtime::RuntimeThreadStatistics>(
+      rt_mod, "RuntimeThreadStatistics",
+      "Parallel regions executed while one node was dispatched. Top-level regions are "
+      "launched by the kernel itself; nested regions run inside one of them.")
+      .def_ro("regions", &core::runtime::RuntimeThreadStatistics::regions,
+              "Number of recorded parallel regions, nested regions included.")
+      .def_ro("nested_inline_regions",
+              &core::runtime::RuntimeThreadStatistics::nested_inline_regions,
+              "Number of nested regions run inline on their calling thread.")
+      .def_ro("dropped_regions", &core::runtime::RuntimeThreadStatistics::dropped_regions,
+              "Number of regions the collector could not store.")
+      .def_ro("total_iterations", &core::runtime::RuntimeThreadStatistics::total_iterations,
+              "Iterations scheduled by top-level regions.")
+      .def_ro("max_requested_threads",
+              &core::runtime::RuntimeThreadStatistics::max_requested_threads,
+              "Largest participant count requested by a region.")
+      .def_ro("max_admitted_threads", &core::runtime::RuntimeThreadStatistics::max_admitted_threads,
+              "Largest participant count admitted by a region.")
+      .def_ro("max_observed_threads", &core::runtime::RuntimeThreadStatistics::max_observed_threads,
+              "Largest number of distinct threads that executed blocks of a region.")
+      .def_ro("wall_time_ns", &core::runtime::RuntimeThreadStatistics::wall_time_ns,
+              "Sum of the wall-clock times of top-level regions, in nanoseconds.")
+      .def_ro("process_cpu_time_ns", &core::runtime::RuntimeThreadStatistics::process_cpu_time_ns,
+              "Sum of the process CPU times of top-level regions, in nanoseconds; zero when "
+              "unavailable.")
+      .def(
+          "as_dict",
+          [](const core::runtime::RuntimeThreadStatistics &statistics) {
+            nb::dict d;
+            d["regions"] = statistics.regions;
+            d["nested_inline_regions"] = statistics.nested_inline_regions;
+            d["dropped_regions"] = statistics.dropped_regions;
+            d["total_iterations"] = statistics.total_iterations;
+            d["max_requested_threads"] = statistics.max_requested_threads;
+            d["max_admitted_threads"] = statistics.max_admitted_threads;
+            d["max_observed_threads"] = statistics.max_observed_threads;
+            d["wall_time_ns"] = statistics.wall_time_ns;
+            d["process_cpu_time_ns"] = statistics.process_cpu_time_ns;
+            return d;
+          },
+          "Returns the statistics as a plain Python ``dict``.");
+
   nb::class_<core::runtime::RuntimeEvent>(
       rt_mod, "RuntimeEvent",
       "One entry of the :meth:`RuntimeContext.events` log describing a tensor map "
@@ -1793,6 +1835,30 @@ void AddOnnxPyRuntime(nb::module_ &m) {
               "Bytes copied from newly appended values.")
       .def_ro("storage_reuse_count", &core::runtime::RuntimeEvent::storage_reuse_count,
               "Number of storage reservations reused without allocation.")
+      .def_ro("node_name", &core::runtime::RuntimeEvent::node_name,
+              "For ``run_node`` events: name of the dispatched node, empty when unnamed.")
+      .def_ro("outputs", &core::runtime::RuntimeEvent::outputs,
+              "For ``run_node`` events: ordered output names of the dispatched node.")
+      .def_ro("input_types", &core::runtime::RuntimeEvent::input_types,
+              "For ``run_node`` events: ``TensorProto.DataType`` of each input, ``0`` for an "
+              "empty optional input, a non-tensor value or a tensor the context does not hold.")
+      .def_ro("input_shapes", &core::runtime::RuntimeEvent::input_shapes,
+              "For ``run_node`` events: untruncated shape of each input.")
+      .def_ro("output_types", &core::runtime::RuntimeEvent::output_types,
+              "For ``run_node`` events: ``TensorProto.DataType`` of each output.")
+      .def_ro("output_shapes", &core::runtime::RuntimeEvent::output_shapes,
+              "For ``run_node`` events: untruncated shape of each output.")
+      .def_ro("input_bytes", &core::runtime::RuntimeEvent::input_bytes,
+              "For ``run_node`` events: total storage bytes of the tensor inputs.")
+      .def_ro("output_bytes", &core::runtime::RuntimeEvent::output_bytes,
+              "For ``run_node`` events: total storage bytes of the tensor outputs.")
+      .def_ro("start_allocated_bytes", &core::runtime::RuntimeEvent::start_allocated_bytes,
+              "For ``run_node`` events: :attr:`allocated_bytes` when the dispatch started.")
+      .def_ro("reserved_bytes", &core::runtime::RuntimeEvent::reserved_bytes,
+              "Bytes held by a device arena or an ``ExecutionArena``, live or retained for "
+              "reuse; ``0`` for other allocators.")
+      .def_ro("thread_statistics", &core::runtime::RuntimeEvent::thread_statistics,
+              "For ``run_node`` events: :class:`RuntimeThreadStatistics` of the dispatch.")
       .def_prop_ro(
           "values",
           [](const core::runtime::RuntimeEvent &ev) {
@@ -1844,6 +1910,19 @@ void AddOnnxPyRuntime(nb::module_ &m) {
             d["subgraph_attr_name"] = ev.subgraph_attr_name;
             d["allocated_bytes"] = ev.allocated_bytes;
             d["peak_bytes"] = ev.peak_bytes;
+            d["reserved_bytes"] = ev.reserved_bytes;
+            if (ev.action == core::runtime::RuntimeEventAction::kRunNode) {
+              d["node_name"] = ev.node_name;
+              d["outputs"] = ev.outputs;
+              d["input_types"] = ev.input_types;
+              d["input_shapes"] = ev.input_shapes;
+              d["output_types"] = ev.output_types;
+              d["output_shapes"] = ev.output_shapes;
+              d["input_bytes"] = ev.input_bytes;
+              d["output_bytes"] = ev.output_bytes;
+              d["start_allocated_bytes"] = ev.start_allocated_bytes;
+              d["thread_statistics"] = nb::cast(ev.thread_statistics).attr("as_dict")();
+            }
             if (ev.action == core::runtime::RuntimeEventAction::kPersistentStorage) {
               d["storage_allocations"] = ev.storage_allocations;
               d["storage_allocated_bytes"] = ev.storage_allocated_bytes;
@@ -1874,7 +1953,10 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "renderable as a table, serialisable, etc.). Only ``kPersistentStorage`` "
           "events include ``storage_allocations``, ``storage_allocated_bytes``, "
           "``storage_prefix_copied_bytes``, ``storage_append_copied_bytes`` and "
-          "``storage_reuse_count`` as top-level integers. "
+          "``storage_reuse_count`` as top-level integers. Only ``run_node`` events "
+          "include ``node_name``, ``outputs``, ``input_types``, ``input_shapes``, "
+          "``output_types``, ``output_shapes``, ``input_bytes``, ``output_bytes``, "
+          "``start_allocated_bytes`` and ``thread_statistics`` (a ``dict``). "
           "``allocated_bytes`` and ``peak_bytes`` remain allocator live/peak bytes.")
       .def("summary", &core::runtime::RuntimeEvent::summary,
            "Returns a concise, human-readable one-line summary of the event: the "

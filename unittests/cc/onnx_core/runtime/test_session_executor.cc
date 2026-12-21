@@ -488,6 +488,66 @@ TEST(SessionExecutor, RunEventsIdentifyTheResolvedExecutor) {
   EXPECT_NE(event->cpu_executor_instance_id, 0u);
 }
 
+TEST(SessionExecutor, RunEventsDescribeTensorsMemoryAndParallelRegions) {
+  GraphProto graph = MakeObserverGraph();
+  graph.mutable_node(0)->set_name("observer");
+  RuntimeContext rt(KernelContext(core::runtime::DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.events_enabled = true});
+  const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
+  RuntimeSession session(plan, RuntimeSessionOptions{.parameters = RuntimeParameters(2)});
+  ExecutorObservation observation;
+
+  RunObserver(session, rt, observation, 8);
+
+  const auto event =
+      std::find_if(rt.events().begin(), rt.events().end(), [](const auto &candidate) {
+        return candidate.action == RuntimeEventAction::kRunNode;
+      });
+  ASSERT_NE(event, rt.events().end());
+  EXPECT_EQ(event->node_name, "observer");
+  EXPECT_EQ(event->outputs, std::vector<std::string>{"y"});
+  const int32_t float_type = static_cast<int32_t>(core::runtime::DataType::FLOAT);
+  EXPECT_EQ(event->input_types, std::vector<int32_t>{float_type});
+  EXPECT_EQ(event->output_types, std::vector<int32_t>{float_type});
+  EXPECT_EQ(event->input_shapes, std::vector<std::vector<int64_t>>{{1}});
+  EXPECT_EQ(event->output_shapes, std::vector<std::vector<int64_t>>{{1}});
+  EXPECT_EQ(event->input_bytes, 4);
+  EXPECT_EQ(event->output_bytes, 4);
+  EXPECT_GE(event->reserved_bytes, event->allocated_bytes);
+  const core::runtime::RuntimeThreadStatistics &threads = event->thread_statistics;
+  EXPECT_EQ(threads.regions, 1u);
+  EXPECT_EQ(threads.dropped_regions, 0u);
+  EXPECT_EQ(threads.total_iterations, 8);
+  EXPECT_EQ(threads.max_requested_threads, 2);
+  EXPECT_EQ(threads.max_observed_threads, static_cast<int32_t>(observation.block_threads.size()));
+  EXPECT_GT(threads.wall_time_ns, 0u);
+  // The node-local collector is uninstalled once the node has been recorded.
+  EXPECT_EQ(CurrentParallelRegionCollector(), nullptr);
+}
+
+TEST(SessionExecutor, RunEventsCountRegionsInTheSessionCollector) {
+  const GraphProto graph = MakeObserverGraph();
+  RuntimeContext rt(KernelContext(core::runtime::DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.events_enabled = true});
+  const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
+  auto collector = std::make_shared<ParallelRegionCollector>(8);
+  RuntimeSession session(plan, RuntimeSessionOptions{.parameters = RuntimeParameters(2),
+                                                     .parallel_region_collector = collector});
+  ExecutorObservation observation;
+
+  RunObserver(session, rt, observation, 8);
+
+  const auto event =
+      std::find_if(rt.events().begin(), rt.events().end(), [](const auto &candidate) {
+        return candidate.action == RuntimeEventAction::kRunNode;
+      });
+  ASSERT_NE(event, rt.events().end());
+  EXPECT_EQ(event->thread_statistics.regions, 1u);
+  EXPECT_EQ(event->thread_statistics.total_iterations, 8);
+  // The session collector still receives every region.
+  EXPECT_EQ(collector->events().size(), 1u);
+}
+
 TEST(SessionExecutor, ObservedParticipantsMatchTheRequestedThreadCount) {
   const GraphProto graph = MakeObserverGraph();
   RuntimeContext rt(KernelContext(core::runtime::DefaultOpset(18)));

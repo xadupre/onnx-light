@@ -1724,16 +1724,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       rt.clear_output_slot_io_roles();
     }
 
-    // Only capture timing when event logging is active.
-    const bool logging = rt.events_enabled();
-    int64_t start_time_ns = 0;
-    std::chrono::steady_clock::time_point t0;
-    if (logging) {
-      start_time_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                          std::chrono::system_clock::now().time_since_epoch())
-                          .count();
-      t0 = std::chrono::steady_clock::now();
-    }
+    // Measures the dispatch only when event logging is active.
+    NodeDispatchProfiler profiler(rt);
 
     if (launch != nullptr) {
       (*launch)([&] {
@@ -1760,12 +1752,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
         QueuePreparationsForSource(output);
       }
 
-    if (logging) {
-      const int64_t duration_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                      std::chrono::steady_clock::now() - t0)
-                                      .count();
-      rt.RecordRunNodeEvent(node, domain, op_type, start_time_ns, duration_ns);
-    }
+    profiler.Record(node, domain, op_type);
     if (!allow_external_output_allocators_ && !defer_verification) {
       VerifyOutputAllocators(*nodes[index], rt);
     }

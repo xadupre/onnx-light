@@ -10,6 +10,7 @@
 #include <new>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
@@ -152,6 +153,15 @@ RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
   size_t i;
   size_t previous_capacity = 0;
   auto bucket = free_buckets_.lower_bound(n_bytes);
+
+  if (retention_.frozen() && n_bytes != 0 && bucket == free_buckets_.end()) {
+    throw std::runtime_error(
+        "ExecutionArena::Allocate: the arena is frozen and cannot serve " +
+        std::to_string(n_bytes) + " bytes; largest free buffer: " +
+        std::to_string(free_buckets_.empty() ? 0 : free_buckets_.rbegin()->first) +
+        " bytes, live: " + std::to_string(retention_.live_capacity()) +
+        " bytes, retained: " + std::to_string(retained_size_) + " bytes.");
+  }
 
   if (bucket != free_buckets_.end()) {
     i = bucket->second.back();
@@ -380,6 +390,15 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
   size_t i;
   size_t previous_capacity = 0;
   auto bucket = free_buckets_.lower_bound(n_bytes);
+
+  if (retention_.frozen() && n_bytes != 0 && bucket == free_buckets_.end()) {
+    throw std::runtime_error(
+        "IOArena::Allocate: the arena is frozen and cannot serve " + std::to_string(n_bytes) +
+        " bytes; largest free buffer: " +
+        std::to_string(free_buckets_.empty() ? 0 : free_buckets_.rbegin()->first) +
+        " bytes, live: " + std::to_string(retention_.live_capacity()) +
+        " bytes, retained: " + std::to_string(retained_size_) + " bytes.");
+  }
 
   if (bucket != free_buckets_.end()) {
     i = bucket->second.back();

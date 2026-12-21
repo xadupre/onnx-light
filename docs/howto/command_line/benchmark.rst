@@ -105,6 +105,10 @@ applies to the CPU execution and I/O arenas and to the CUDA device arena:
 ``run_peak``
   Keeps as much memory as the previous step allocated beyond what was already
   live when it started, the amount a similar next step needs.
+``frozen``
+  Uses unbounded retention for setup and warm-up, then freezes the same
+  arenas for timed runs. Requires ``--warmup`` of at least 1. Timed runs can
+  reuse existing buffers, but any new allocation or resize raises an error.
 
 ``--arena-retention-mib N`` keeps at most ``N`` MiB per arena instead; ``0``
 disables reuse (``--cuda-arena-retention-mib`` remains an alias). These options do not change which CUDA kernels the plugin registers.

@@ -30,7 +30,7 @@ from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
-_ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak")
+_ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak", "frozen")
 
 
 @dataclass(frozen=True)
@@ -455,10 +455,10 @@ def _cpu_model(path):
     return optimized
 
 
-def _arena_retention(args):
+def _setup_arena_retention(args):
     if args.arena_retention_mib is not None:
         return args.arena_retention_mib * 2**20
-    return args.arena_retention or "unbounded"
+    return "unbounded" if args.arena_retention in (None, "frozen") else args.arena_retention
 
 
 def _cpu_evaluator(model, threads, args, profile=None):
@@ -467,7 +467,7 @@ def _cpu_evaluator(model, threads, args, profile=None):
     evaluator = ReferenceEvaluator(
         model,
         cpu_execution={"num_threads": threads, "affinity_policy": "none"},
-        arena_retention=_arena_retention(args),
+        arena_retention=_setup_arena_retention(args),
         events_enabled=profile is not None,
     )
     if profile is not None:
@@ -494,6 +494,7 @@ class _GenerationRunner:
             binding.input_name = past
             binding.output_name = cache.output
         self.evaluator = _cpu_evaluator(model, threads, args, profile)
+        self.arena_contexts = (self.evaluator._ctx,)
         self.pipeline = None
         if pipeline_path is not None:
             from ..onnx import PipelineProto, save
@@ -552,9 +553,10 @@ class _GenerationRunner:
 class _StepRunner:
     """Runs explicit prefill/decode on CPU."""
 
-    def __init__(self, info, step):
+    def __init__(self, info, step, *, arena_contexts=()):
         self.info = info
         self.step = step
+        self.arena_contexts = arena_contexts
         self.caches = _empty_caches(info)
 
     def run(self, prompt, steps, *, verbose=0):
@@ -599,7 +601,7 @@ def _cpu_forward(model, info, threads, args, profile=None):
             profile.collect()
         return outputs
 
-    return _StepRunner(info, step)
+    return _StepRunner(info, step, arena_contexts=(evaluator._ctx,))
 
 
 def _cuda_torch():
@@ -617,7 +619,9 @@ def _cuda_torch():
 class _CudaStepRunner:
     """Runs prefill, decode and greedy selection without reading GPU data on the host."""
 
-    def __init__(self, info, prefill, stream, *, decode=None, check_errors=None):
+    def __init__(
+        self, info, prefill, stream, *, decode=None, check_errors=None, arena_contexts=()
+    ):
         import torch
 
         from ..onnx import TensorProto
@@ -628,6 +632,7 @@ class _CudaStepRunner:
         self.stream = stream
         self.device = stream.device
         self.check_errors = check_errors
+        self.arena_contexts = arena_contexts
         dtypes = {
             TensorProto.FLOAT: torch.float32,
             TensorProto.FLOAT16: torch.float16,
@@ -720,7 +725,7 @@ def _cuda_step(model, base_dir, info, threads, args, profile=None):
     opset = next(
         (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 18
     )
-    retention = _arena_retention(args)
+    retention = _setup_arena_retention(args)
     if profile is None:
         ctx = onnx_light_cuda.make_runtime_context(
             opset=opset, allow_host_tensors=True, register=False
@@ -770,7 +775,7 @@ def _cuda_step(model, base_dir, info, threads, args, profile=None):
         session.run(ctx)
         return [ctx.get(name) for name in names]
 
-    return step
+    return step, ctx
 
 
 def _cuda_pipeline_runner(pipeline, base_dir, info, threads, args, profile=None):
@@ -778,14 +783,19 @@ def _cuda_pipeline_runner(pipeline, base_dir, info, threads, args, profile=None)
 
     # Native CUDA kernels and their DLPack exports use the legacy default stream.
     stream = _cuda_torch().cuda.default_stream(0)
-    prefill = _cuda_step(pipeline.prefill, base_dir, info, threads, args, profile)
-    decode = (
-        _cuda_step(pipeline.decode, base_dir, info, threads, args, profile)
-        if pipeline.HasField("decode")
-        else None
-    )
+    prefill, prefill_ctx = _cuda_step(pipeline.prefill, base_dir, info, threads, args, profile)
+    decode = None
+    contexts = (prefill_ctx,)
+    if pipeline.HasField("decode"):
+        decode, decode_ctx = _cuda_step(pipeline.decode, base_dir, info, threads, args, profile)
+        contexts += (decode_ctx,)
     return _CudaStepRunner(
-        info, prefill, stream, decode=decode, check_errors=onnx_light_cuda.synchronize
+        info,
+        prefill,
+        stream,
+        decode=decode,
+        check_errors=onnx_light_cuda.synchronize,
+        arena_contexts=contexts,
     )
 
 
@@ -800,11 +810,9 @@ def _cuda_runner(path, info, threads, args, *, use_pipeline, profile=None):
         )
     # Native CUDA kernels and their DLPack exports use the legacy default stream.
     stream = _cuda_torch().cuda.default_stream(0)
+    step, ctx = _cuda_step(model, path.parent, info, threads, args, profile)
     return _CudaStepRunner(
-        info,
-        _cuda_step(model, path.parent, info, threads, args, profile),
-        stream,
-        check_errors=onnx_light_cuda.synchronize,
+        info, step, stream, check_errors=onnx_light_cuda.synchronize, arena_contexts=(ctx,)
     )
 
 
@@ -958,6 +966,9 @@ def _measure_variant(
 
     from ..__main__ import _run_registrations
 
+    freeze = args.arena_retention == "frozen"
+    if freeze and not args.warmup:
+        raise ValueError("--arena-retention frozen requires --warmup of at least 1")
     steps = args.new_tokens if mode == "generate" else 2
     profile = None
     if args.profile is not None:
@@ -1037,6 +1048,13 @@ def _measure_variant(
                 return {"unsupported": transfer_error}
         else:
             run(f"warmup {index}", run_once)
+    if freeze and isinstance(runner, (_StepRunner, _CudaStepRunner, _GenerationRunner)):
+        for context in runner.arena_contexts:
+            if device == "cuda":
+                context.set_device_arena_retention("frozen")
+            else:
+                context.execution_allocator.set_retention_policy("frozen")
+                context.io_allocator.set_retention_policy("frozen")
     prefill_samples, decode_token_samples = [], []
     for index in range(args.repeat):
         _progress(
@@ -1239,6 +1257,8 @@ def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, valid
 
 def _run_benchmark(args, parser):
     check_model_arguments(args, parser)
+    if args.arena_retention == "frozen" and not args.warmup:
+        parser.error("--arena-retention frozen requires --warmup of at least 1")
     if args.last_token_logits and args.optimize_cuda is False:
         parser.error("--last-token-logits cannot be combined with --no-optimize-cuda")
     if args.device == "cpu" and (args.optimize_cuda is not None or args.last_token_logits):
@@ -1540,7 +1560,8 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         choices=_ARENA_RETENTION_POLICIES,
         help="How much freed memory the CPU and CUDA arenas keep for reuse: unbounded keeps "
         "every buffer like onnxruntime (default), shrink_after_run frees them when a step "
-        "ends, run_peak keeps what the previous step allocated",
+        "ends, run_peak keeps what the previous step allocated, frozen refuses new "
+        "allocations or resizes after at least one warm-up run",
     )
     retention.add_argument(
         "--arena-retention-mib",

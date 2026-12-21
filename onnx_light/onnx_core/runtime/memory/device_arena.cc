@@ -71,6 +71,13 @@ std::shared_ptr<DeviceStorage> DeviceArena::Allocate(size_t bytes) {
       storage->counted_ = true;
       return storage;
     }
+    EXT_ENFORCE_INVALID(!retention_.frozen(),
+                        "DeviceArena::Allocate: the arena is frozen and "
+                        "cannot serve ",
+                        bytes, " bytes; largest free block: ",
+                        free_by_capacity_.empty() ? 0 : free_by_capacity_.rbegin()->first,
+                        " bytes, live: ", retention_.live_capacity(),
+                        " bytes, retained: ", retained_size_, " bytes.");
   }
   FreeList slot;
   CapacityIndex::node_type index;

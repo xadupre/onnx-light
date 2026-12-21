@@ -378,7 +378,8 @@ class ReferenceEvaluator:
         every freed buffer (the arenas' default, like onnxruntime),
         ``"shrink_after_run"`` releases every free buffer when a run ends,
         ``"run_peak"`` keeps as much as the previous run held beyond what was
-        live when it started, and an integer keeps at most that many bytes.
+        live when it started, ``"frozen"`` keeps every buffer and raises instead of
+        allocating or resizing, and an integer keeps at most that many bytes.
         Both allocators must then be arenas.
     consume_initializers:
         Allows preparations to replace exclusively consumed initializer payloads.

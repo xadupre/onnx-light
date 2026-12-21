@@ -16,11 +16,12 @@ namespace {
 
 constexpr size_t kUnboundedCap = std::numeric_limits<size_t>::max();
 
-constexpr std::array<std::pair<ArenaRetention, const char *>, 4> kRetentionNames = {{
+constexpr std::array<std::pair<ArenaRetention, const char *>, 5> kRetentionNames = {{
     {ArenaRetention::kUnbounded, "unbounded"},
     {ArenaRetention::kFixed, "fixed"},
     {ArenaRetention::kShrinkAfterRun, "shrink_after_run"},
     {ArenaRetention::kRunPeak, "run_peak"},
+    {ArenaRetention::kFrozen, "frozen"},
 }};
 
 } // namespace
@@ -36,8 +37,9 @@ ArenaRetention ParseArenaRetention(std::string_view name) {
   for (const auto &[value, known] : kRetentionNames)
     if (name == known)
       return value;
-  throw std::invalid_argument("Arena: unknown retention policy '" + std::string(name) +
-                              "'; expected unbounded, fixed, shrink_after_run or run_peak.");
+  throw std::invalid_argument(
+      "Arena: unknown retention policy '" + std::string(name) +
+      "'; expected unbounded, fixed, shrink_after_run, run_peak or frozen.");
 }
 
 ArenaRetentionState::ArenaRetentionState(size_t cap) noexcept
@@ -63,6 +65,7 @@ size_t ArenaRetentionState::EffectiveCap() const noexcept {
     return active_runs_ != 0 ? kUnboundedCap : cap_;
   case ArenaRetention::kUnbounded:
   case ArenaRetention::kShrinkAfterRun:
+  case ArenaRetention::kFrozen:
     break;
   }
   return kUnboundedCap;

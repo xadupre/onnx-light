@@ -331,6 +331,10 @@ class TestSerializeFormat(ExtTestCase):
                 "chain",
                 [oh.make_tensor_value_info("X", TensorProto.FLOAT, [2])],
                 [oh.make_tensor_value_info("Y", TensorProto.FLOAT, [6])],
+                value_info=[
+                    oh.make_tensor_value_info("R", TensorProto.FLOAT, [2]),
+                    oh.make_tensor_value_info("C", TensorProto.FLOAT, [6]),
+                ],
             ),
             opset_imports=[oh.make_opsetid("", 18)],
             ir_version=9,
@@ -353,6 +357,10 @@ class TestSerializeFormat(ExtTestCase):
                 [oh.make_tensor_value_info("X", TensorProto.FLOAT, [2, 2])],
                 [oh.make_tensor_value_info("Y", TensorProto.FLOAT, [4, 2])],
                 [onh.from_array(np.array([0, 1, 0, 1], dtype=np.int64), name="pads")],
+                value_info=[
+                    oh.make_tensor_value_info("R", TensorProto.FLOAT, [2, 2]),
+                    oh.make_tensor_value_info("P", TensorProto.FLOAT, [2, 4]),
+                ],
             ),
             opset_imports=[oh.make_opsetid("", 18)],
             ir_version=9,
@@ -363,7 +371,7 @@ class TestSerializeFormat(ExtTestCase):
         sopts.format = onnxl.SerializeFormat.ORT_FLATBUFFERS
         self.assert_ort_model(model.SerializeToString(sopts), x, expected)
 
-    def test_ort_flatbuffers_constant_tensor_attribute(self) -> None:
+    def test_ort_flatbuffers_writes_constant_node_unchanged(self) -> None:
         values = np.array([-1, 2], dtype=np.float32)
         model = oh.make_model(
             oh.make_graph(
@@ -378,10 +386,17 @@ class TestSerializeFormat(ExtTestCase):
             opset_imports=[oh.make_opsetid("", 18)],
             ir_version=9,
         )
-        x = np.array([3, 5], dtype=np.float32)
         sopts = onnxl.SerializeOptions()
         sopts.format = onnxl.SerializeFormat.ORT_FLATBUFFERS
-        self.assert_ort_model(model.SerializeToString(sopts), x, x + values)
+        with self.assertRaisesRegex((ValueError, RuntimeError), "missing type for 'C'"):
+            model.SerializeToString(sopts)
+        model.graph.value_info.append(oh.make_tensor_value_info("C", TensorProto.FLOAT, [2]))
+        popts = onnxl.ParseOptions()
+        popts.format = onnxl.SerializeFormat.ORT_FLATBUFFERS
+        parsed = onnxl.ModelProto()
+        parsed.ParseFromString(model.SerializeToString(sopts), popts)
+        self.assertEqual([node.op_type for node in parsed.graph.node], ["Constant", "Add"])
+        self.assertEqual(len(parsed.graph.initializer), 0)
 
     def test_ort_flatbuffers_subgraph_capture(self) -> None:
         then_branch = oh.make_graph(

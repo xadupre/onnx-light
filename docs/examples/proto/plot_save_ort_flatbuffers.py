@@ -54,6 +54,11 @@ def build_model(num_nodes: int, dim: int = DIM) -> onnxl.ModelProto:
     ]
     initializers = []
     nodes = []
+    # The ORT writer does not infer types: intermediate results are declared.
+    value_info = [
+        oh.make_tensor_value_info(f"Y{i}", onnxl.TensorProto.FLOAT, [None, dim])
+        for i in range(num_nodes - 1)
+    ]
     prev = "X"
     for i in range(num_nodes):
         w = rng.standard_normal((dim, dim)).astype(np.float32)
@@ -62,7 +67,9 @@ def build_model(num_nodes: int, dim: int = DIM) -> onnxl.ModelProto:
         initializers.append(onh.from_array(w, name=w_name))
         nodes.append(oh.make_node("Gemm", [prev, w_name], [out_name], transB=1))
         prev = out_name
-    graph = oh.make_graph(nodes, "demo_graph", inputs, outputs, initializer=initializers)
+    graph = oh.make_graph(
+        nodes, "demo_graph", inputs, outputs, initializer=initializers, value_info=value_info
+    )
     return oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)], ir_version=9)
 
 

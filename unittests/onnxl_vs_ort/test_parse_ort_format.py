@@ -24,6 +24,7 @@ def make_model():
             [oh.make_tensor_value_info("X", onnxl.TensorProto.FLOAT, [None, 2])],
             [oh.make_tensor_value_info("Y", onnxl.TensorProto.FLOAT, [None, 3])],
             [onh.from_array(np.arange(6, dtype=np.float32).reshape(2, 3), name="W")],
+            value_info=[oh.make_tensor_value_info("M", onnxl.TensorProto.FLOAT, [None, 3])],
         ),
         opset_imports=[oh.make_opsetid("", 18)],
         ir_version=9,

@@ -119,8 +119,9 @@ lists each file.
 At the end, ``PREFIX.xlsx`` gathers the profiles: a ``profiles`` index sheet,
 then one table per profile with one row per trace record. If matplotlib is
 installed, ``PREFIX-mem-<mode>-<device>-t<threads>.png`` plots, for every
-experiment, the memory in use of each runtime against the time since its first
-timed run, so warm-ups have negative times and every runtime starts its timed
+experiment, the memory in use of each runtime, as a line, and the capacity its
+arena holds, live or retained (``mem_arena_held``), as a shaded area of the
+same color, against the time since its first timed run, so warm-ups have negative times and every runtime starts its timed
 runs at 0. Vertical lines of the same color mark each run: dotted at the start
 of a warm-up, dashed at the start of a timed run, and solid, labelled with its
 time, at the end of the last run.

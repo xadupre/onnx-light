@@ -64,25 +64,40 @@ def run_end(trace: list[dict[str, Any]]) -> float | None:
 
 def memory_curve(
     trace: list[dict[str, Any]], origin: float, since: float | None = None
-) -> list[tuple[float, float]]:
-    """Returns ``(milliseconds since origin, MiB in use)`` at the start of each node.
+) -> list[tuple[float, float, float | None]]:
+    """Returns ``(milliseconds since origin, MiB in use, MiB held)`` at the start of each node.
 
-    Nodes starting before ``since``, ``origin`` by default, are ignored.
+    The memory in use is what the live tensors take in the arena; the memory
+    held is the arena capacity, live or retained for reuse
+    (``mem_arena_held``, reported by onnx-light and ONNX Runtime), or ``None``
+    when the profile does not report it. Nodes starting before ``since``,
+    ``origin`` by default, are ignored.
 
     A node allocates its outputs when it starts, so the memory it leaves in
     use holds from its start to the start of the next node; the curve is a
     staircase. A last point closes the step of the last node at its end.
     """
+
+    def held(args: dict[str, Any]) -> float | None:
+        value = args.get("mem_arena_held")
+        return None if value is None else int(value) / 2**20
+
     nodes = sorted(
-        (event["ts"], event["ts"] + event["dur"], int(event["args"]["mem_bytes_in_use"]))
+        (
+            event["ts"],
+            event["ts"] + event["dur"],
+            int(event["args"]["mem_bytes_in_use"]) / 2**20,
+            held(event["args"]),
+        )
         for event in trace
         if event.get("cat") == "Node"
         and "mem_bytes_in_use" in event.get("args", {})
         and event["ts"] >= (origin if since is None else since)
     )
-    points = [((start - origin) / 1000, used / 2**20) for start, _, used in nodes]
+    points = [((start - origin) / 1000, used, kept) for start, _, used, kept in nodes]
     if nodes:
-        points.append(((max(end for _, end, _ in nodes) - origin) / 1000, points[-1][1]))
+        last = max(end for _, end, _, _ in nodes)
+        points.append(((last - origin) / 1000, points[-1][1], points[-1][2]))
     return points
 
 
@@ -144,6 +159,7 @@ def save_chart(
     """
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
 
     figure = Figure(figsize=(16, 7), dpi=100, layout="constrained")
     axes = figure.subplots()
@@ -164,16 +180,25 @@ def save_chart(
             bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1},
         )
 
+    held = False
     for index, (label, points, starts, end) in enumerate(curves):
         color = _COLORS[index % len(_COLORS)]
+        times = [time for time, _, _ in points]
         axes.plot(
-            [time for time, _ in points],
-            [value for _, value in points],
+            times,
+            [used for _, used, _ in points],
             color=color,
             label=label,
             drawstyle="steps-post",
             linewidth=1,
         )
+        if points and all(kept is not None for _, _, kept in points):
+            capacity = [kept for _, _, kept in points]
+            axes.fill_between(times, capacity, step="post", color=color, alpha=0.12, linewidth=0)
+            axes.plot(
+                times, capacity, color=color, drawstyle="steps-post", linewidth=0.6, alpha=0.6
+            )
+            held = True
         for time, kind in starts:
             axes.axvline(time, color=color, linestyle=styles[kind], linewidth=0.9)
         if end is not None:
@@ -181,7 +206,7 @@ def save_chart(
             mark(end, color, f"{label} ends")
     axes.set_title(f"{title}: memory in use")
     axes.set_xlabel("time since the first timed run (ms), warm-ups are negative")
-    axes.set_ylabel("memory in use (MiB)")
+    axes.set_ylabel("memory in use, arena capacity shaded (MiB)")
     axes.grid(alpha=0.3)
     handles, _ = axes.get_legend_handles_labels()
     kinds = {kind for _, _, starts, _ in curves for _, kind in starts}
@@ -191,6 +216,8 @@ def save_chart(
         if kind in kinds
     ]
     handles.append(Line2D([], [], color="gray", linewidth=2, label="end"))
+    if held:
+        handles.append(Patch(color="gray", alpha=0.25, label="arena capacity (held)"))
     # Outside the axes, the legend hides no curve and no label.
     axes.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1))
     with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-chart-") as directory:

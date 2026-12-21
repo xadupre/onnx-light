@@ -9,6 +9,7 @@
 
 #include "../defs/operator_sets.h"
 #include "../defs/schema.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -108,11 +109,17 @@ TEST_F(SchemaRegistrationTest, DisabledOnnxStaticRegistrationAPICall) {
 TEST_F(SchemaRegistrationTest, ReregisteringSchemaPreservesFunctionSignature) {
   constexpr int opset = 29;
   constexpr char op_type[] = "HammingWindow";
+  const auto serialize = [](FunctionProto function) {
+    // Schema attributes are keyed by name, unlike positional inputs and outputs.
+    auto &attributes = *function.mutable_attribute();
+    std::sort(attributes.begin(), attributes.end());
+    return function.SerializeAsString();
+  };
   const auto *schema = OpSchemaRegistry::Schema(op_type, opset, ONNX_DOMAIN);
   ASSERT_NE(schema, nullptr);
   const auto *function = schema->GetFunction(opset);
   ASSERT_NE(function, nullptr);
-  const auto signature_and_body = function->SerializeAsString();
+  const auto signature_and_body = serialize(*function);
   OpSchema snapshot = *schema;
 
   DeregisterSchema(op_type, opset, ONNX_DOMAIN);
@@ -122,7 +129,7 @@ TEST_F(SchemaRegistrationTest, ReregisteringSchemaPreservesFunctionSignature) {
   ASSERT_NE(schema, nullptr);
   function = schema->GetFunction(opset);
   ASSERT_NE(function, nullptr);
-  EXPECT_EQ(function->SerializeAsString(), signature_and_body);
+  EXPECT_EQ(serialize(*function), signature_and_body);
 }
 
 TEST_F(SchemaRegistrationTest, RegisterAllByDefaultAndManipulateSchema) {

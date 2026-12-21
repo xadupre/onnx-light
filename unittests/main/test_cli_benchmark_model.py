@@ -21,7 +21,13 @@ import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
 from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
-from onnx_light.tools._profile_report import chart_path, iteration_starts, load_trace, run_end
+from onnx_light.tools._profile_report import (
+    chart_path,
+    iteration_starts,
+    load_trace,
+    run_end,
+    run_kinds,
+)
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
     _Variant,
@@ -378,9 +384,10 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertEqual(len(sheets), 1 + len(rows))
             self.assertFalse(any(sheet._charts or sheet._images for sheet in sheets))
             for row in rows:
-                # Three runs are separated by two dashed lines.
                 trace = load_trace(Path(row["profile"]))
-                self.assertEqual(len(iteration_starts(trace, int(row["new_tokens"]))), 3)
+                starts = iteration_starts(trace, int(row["new_tokens"]))
+                kinds = run_kinds(starts, int(row["warmup"]), int(row["repeat"]))
+                self.assertEqual([kind for _, kind in kinds], ["warmup", "repeat", "repeat"])
                 # The end line follows every node of the last run.
                 end = run_end(trace)
                 self.assertIsNotNone(end)

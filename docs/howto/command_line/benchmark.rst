@@ -120,8 +120,9 @@ At the end, ``PREFIX.xlsx`` gathers the profiles: a ``profiles`` index sheet,
 then one table per profile with one row per trace record. If matplotlib is
 installed, ``PREFIX-mem-<mode>-<device>-t<threads>.png`` plots, for every
 experiment, the memory in use against the time since the first run for each
-runtime, with a dashed vertical line of the same color at the start of each
-iteration and a solid one, labelled with its time, at the end of the last run.
+runtime. Vertical lines of the same color mark each run: dotted at the start
+of a warm-up, dashed at the start of a timed run, and solid at the end of the
+last run. The first timed run and the end are labelled with their time.
 
 .. code-block:: bash
 

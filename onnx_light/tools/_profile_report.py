@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from ._tabular_report import CellValue, append_excel_rows
 
@@ -126,46 +126,73 @@ def chart_path(prefix: Path, mode: str, device: str, threads: int) -> Path:
     return prefix.with_name(f"{prefix.name}-mem-{mode}-{device}-t{threads}.png")
 
 
+def run_kinds(starts: list[float], warmup: int, repeat: int) -> list[tuple[float, str]]:
+    """Tags every run start with ``warmup`` or ``repeat``, or ``run`` when the count differs."""
+    if len(starts) != warmup + repeat:
+        return [(start, "run") for start in starts]
+    return [
+        (start, "warmup" if index < warmup else "repeat") for index, start in enumerate(starts)
+    ]
+
+
 def save_chart(
-    path: Path, title: str, curves: list[tuple[str, list, list[float], float | None]]
+    path: Path, title: str, curves: list[tuple[str, list, list[tuple[float, str]], float | None]]
 ) -> None:
     """Saves a PNG image of the memory curves.
 
-    Each curve is ``(label, points, iteration starts, end)``. Dashed lines mark
-    the iterations and a solid line, labelled with its time, the end of the
-    last run.
+    Each curve is ``(label, points, run starts, end)``, a run start being
+    ``(time, kind)`` from :func:`run_kinds`. Dotted lines mark warm-up starts,
+    dashed lines timed-run starts, and a solid line the end of the last run.
+    The first timed run and the end are labelled with their time.
     """
     from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
 
     figure = Figure(figsize=(16, 7), dpi=100, layout="constrained")
     axes = figure.subplots()
-    for index, (label, points, boundaries, end) in enumerate(curves):
+    styles: dict[str, Literal[":", "--", "-."]] = {"warmup": ":", "repeat": "--", "run": "-."}
+
+    def mark(time: float, color: str, text: str) -> None:
+        axes.annotate(
+            f"{text} at {time:.1f} ms",
+            (time, 1),
+            xycoords=("data", "axes fraction"),
+            xytext=(-4, -6),
+            textcoords="offset points",
+            rotation=90,
+            ha="right",
+            va="top",
+            color=color,
+            fontsize=9,
+            bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1},
+        )
+
+    for index, (label, points, starts, end) in enumerate(curves):
         color = _COLORS[index % len(_COLORS)]
         axes.plot(
             [time for time, _ in points], [value for _, value in points], color=color, label=label
         )
-        for boundary in boundaries:
-            axes.axvline(boundary, color=color, linestyle="--", linewidth=0.8)
+        for time, kind in starts:
+            axes.axvline(time, color=color, linestyle=styles[kind], linewidth=0.9)
+        first_repeat = next((time for time, kind in starts if kind == "repeat"), None)
+        if first_repeat is not None and first_repeat > 0:
+            mark(first_repeat, color, f"{label} repeat starts")
         if end is not None:
             axes.axvline(end, color=color, linewidth=2)
-            axes.annotate(
-                f"{label} ends at {end:.1f} ms",
-                (end, 1),
-                xycoords=("data", "axes fraction"),
-                xytext=(-4, -6),
-                textcoords="offset points",
-                rotation=90,
-                ha="right",
-                va="top",
-                color=color,
-                fontsize=9,
-                bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.8, "pad": 1},
-            )
+            mark(end, color, f"{label} ends")
     axes.set_title(f"{title}: memory in use")
     axes.set_xlabel("time since the first run (ms)")
     axes.set_ylabel("memory in use (MiB)")
     axes.grid(alpha=0.3)
-    axes.legend()
+    handles, _ = axes.get_legend_handles_labels()
+    kinds = {kind for _, _, starts, _ in curves for _, kind in starts}
+    handles += [
+        Line2D([], [], color="gray", linestyle=styles[kind], label=f"{kind} start")
+        for kind in styles
+        if kind in kinds
+    ]
+    handles.append(Line2D([], [], color="gray", linewidth=2, label="end"))
+    axes.legend(handles=handles)
     with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-chart-") as directory:
         staged = Path(directory) / path.name
         figure.savefig(staged, format="png")
@@ -235,7 +262,11 @@ def write_profile_report(
                     (row["mode"], row["device"], row["threads"]),
                     f"{row['backend']} [{row['runner']}]",
                     points,
-                    [(start - origin) / 1000 for start in starts[1:]],
+                    run_kinds(
+                        [(start - origin) / 1000 for start in starts],
+                        row["warmup"],
+                        row["repeat"],
+                    ),
                     None if end is None else (end - origin) / 1000,
                 )
             )
@@ -259,8 +290,8 @@ def write_profile_report(
             path,
             f"{mode}-{device}-t{threads}",
             [
-                (label, points, lines, end)
-                for key, label, points, lines, end in curves
+                (label, points, starts, end)
+                for key, label, points, starts, end in curves
                 if key == (mode, device, threads)
             ],
         )

@@ -211,7 +211,14 @@ public:
   }
 
 private:
-  using Types = std::map<std::string, TypeProto>;
+  // A comparator local to this file keeps the map's template instantiations out of the
+  // shared library's exported symbols; the ordering is the same as std::less.
+  struct NameLess {
+    bool operator()(const std::string &left, const std::string &right) const {
+      return left < right;
+    }
+  };
+  using Types = std::map<std::string, TypeProto, NameLess>;
 
   static std::string NormalizeDomain(const std::string &domain) {
     return domain == "ai.onnx" ? "" : domain;

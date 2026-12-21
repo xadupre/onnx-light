@@ -2867,6 +2867,25 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                    &PythonDeviceArena::SetRetentionCap,
                    "Maximum total capacity kept on the retained free lists. Lowering it "
                    "evicts the least-recently-freed blocks until the retained capacity fits.")
+      .def_prop_ro(
+          "retention_policy",
+          [](const PythonDeviceArena &arena) {
+            return std::string(core::runtime::DeviceArenaRetentionName(arena.retention_policy()));
+          },
+          "Active retention policy: ``unbounded``, ``fixed``, ``shrink_after_run`` or "
+          "``run_peak``.")
+      .def(
+          "set_retention_policy",
+          [](PythonDeviceArena &arena, const std::string &policy, size_t retention_cap) {
+            arena.SetRetentionPolicy(core::runtime::ParseDeviceArenaRetention(policy),
+                                     retention_cap);
+          },
+          nb::arg("policy"), nb::arg("retention_cap") = 0,
+          "Selects how much freed memory the arena keeps. ``unbounded`` keeps every freed "
+          "block, like onnxruntime. ``fixed`` keeps at most ``retention_cap`` bytes. "
+          "``shrink_after_run`` returns every free block to the backend when a run ends. "
+          "``run_peak`` keeps as much as the previous run allocated beyond what was live "
+          "when it started.")
       .def("reset_peak", &PythonDeviceArena::ResetPeak,
            "Resets the memory peak to the current :attr:`total_allocated_size`.")
       .def("trim", &PythonDeviceArena::Trim,
@@ -2938,6 +2957,30 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::arg("data_type"), nb::arg("shape"),
           "Allocates an uninitialized tensor from the context's device arena. Export it "
           "with ``torch.from_dlpack`` to write a kernel result in place.")
+      .def_prop_ro(
+          "device_arena_retention",
+          [](const RuntimeContext &rt) {
+            EXT_ENFORCE_INVALID(rt.device_arena() != nullptr,
+                                "RuntimeContext.device_arena_retention requires a device arena.");
+            const auto &arena = *rt.device_arena();
+            return nb::make_tuple(
+                std::string(core::runtime::DeviceArenaRetentionName(arena.retention_policy())),
+                arena.retention_cap());
+          },
+          "``(policy, retention_cap)`` of the context's device arena, including a native "
+          "arena created outside Python. See :meth:`DeviceArena.set_retention_policy`.")
+      .def(
+          "set_device_arena_retention",
+          [](RuntimeContext &rt, const std::string &policy, size_t retention_cap) {
+            EXT_ENFORCE_INVALID(rt.device_arena() != nullptr,
+                                "RuntimeContext.set_device_arena_retention requires a device "
+                                "arena.");
+            rt.device_arena()->SetRetentionPolicy(core::runtime::ParseDeviceArenaRetention(policy),
+                                                  retention_cap);
+          },
+          nb::arg("policy"), nb::arg("retention_cap") = 0,
+          "Selects the retention policy of the context's device arena, including a native "
+          "arena created outside Python. See :meth:`DeviceArena.set_retention_policy`.")
       .def_prop_ro(
           "execution_allocator",
           [](RuntimeContext &rt) -> RawBufferAllocator * { return rt.execution_allocator(); },

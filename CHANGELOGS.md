@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
-- `python -m onnx_light benchmark` applies `onnx_light_cuda.optimize_model_for_cuda` and retains up to 32 MiB of freed CUDA blocks by default; `--no-optimize-cuda` and `--cuda-arena-retention-mib 0` disable them ([#6280](https://github.com/xadupre/onnx-light/pull/6280)).
+- `DeviceArena` selects its retention with `DeviceArenaRetention`: `kUnbounded` (default, like onnxruntime), `kFixed`, `kShrinkAfterRun` (frees every free block when a run ends) or `kRunPeak` (keeps what the previous run allocated). `RuntimeSession` brackets each run with `BeginRun`/`EndRun`; Python exposes `DeviceArena.set_retention_policy` and `RuntimeContext.set_device_arena_retention`. `python -m onnx_light benchmark` applies `onnx_light_cuda.optimize_model_for_cuda` by default and selects the CUDA arena strategy with `--cuda-arena-retention` (default `unbounded`) or a fixed `--cuda-arena-retention-mib` ([#6280](https://github.com/xadupre/onnx-light/pull/6280)).
 - Models can declare hard bounds and advisory maxima for symbolic dimensions. The runtime enforces hard bounds and uses advisory maxima to size CPU arena buffers; valid inputs above a hint still run ([#6247](https://github.com/xadupre/onnx-light/pull/6247)).
 
 ### Bug Fixes

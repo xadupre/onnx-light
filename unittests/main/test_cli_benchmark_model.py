@@ -410,6 +410,11 @@ class TestBenchmarkModel(unittest.TestCase):
         for options, message in (
             (["--device", "cpu", "--no-optimize-cuda"], "CUDA options require"),
             (["--device", "cpu", "--cuda-arena-retention-mib", "0"], "CUDA options require"),
+            (["--device", "cpu", "--cuda-arena-retention", "run_peak"], "CUDA options require"),
+            (
+                ["--cuda-arena-retention", "run_peak", "--cuda-arena-retention-mib", "1"],
+                "not allowed with argument",
+            ),
             (["--device", "cpu", "--last-token-logits"], "CUDA options require"),
             (
                 ["--device", "cuda", "--no-optimize-cuda", "--last-token-logits"],

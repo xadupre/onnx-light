@@ -28,7 +28,7 @@ from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
-_DEFAULT_CUDA_ARENA_RETENTION_MIB = 32
+_CUDA_ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak")
 
 
 @dataclass(frozen=True)
@@ -520,12 +520,13 @@ def _cuda_step(model, base_dir, info, threads, args):
     opset = next(
         (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 18
     )
-    retention_mib = args.cuda_arena_retention_mib
-    if retention_mib is None:
-        retention_mib = _DEFAULT_CUDA_ARENA_RETENTION_MIB
     ctx = onnx_light_cuda.make_runtime_context(
-        opset=opset, allow_host_tensors=True, register=False, retention_cap=retention_mib * 2**20
+        opset=opset, allow_host_tensors=True, register=False
     )
+    if args.cuda_arena_retention_mib is not None:
+        ctx.set_device_arena_retention("fixed", args.cuda_arena_retention_mib * 2**20)
+    else:
+        ctx.set_device_arena_retention(args.cuda_arena_retention or "unbounded")
     ctx.release_intermediates = True
     gather_indices = {
         node.input[1]
@@ -951,6 +952,7 @@ def _run_benchmark(args, parser):
         parser.error("--last-token-logits cannot be combined with --no-optimize-cuda")
     if args.device == "cpu" and (
         args.optimize_cuda is not None
+        or args.cuda_arena_retention is not None
         or args.cuda_arena_retention_mib is not None
         or args.last_token_logits
     ):
@@ -1184,11 +1186,18 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         action="store_true",
         help="Compute only the last token's logits on CUDA (requires CUDA optimization)",
     )
-    parser.add_argument(
+    retention = parser.add_mutually_exclusive_group()
+    retention.add_argument(
+        "--cuda-arena-retention",
+        choices=_CUDA_ARENA_RETENTION_POLICIES,
+        help="How much freed CUDA memory the arena keeps for reuse: unbounded keeps every "
+        "block like onnxruntime (default), shrink_after_run frees them when a step ends, "
+        "run_peak keeps what the previous step allocated",
+    )
+    retention.add_argument(
         "--cuda-arena-retention-mib",
         type=nonnegative,
-        help=f"CUDA free-block cache limit in MiB (default: {_DEFAULT_CUDA_ARENA_RETENTION_MIB}; "
-        "0 disables caching)",
+        help="Keep at most this many MiB of freed CUDA memory (0 disables reuse)",
     )
     progress = parser.add_mutually_exclusive_group()
     progress.add_argument(

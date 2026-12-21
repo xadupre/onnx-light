@@ -22,6 +22,7 @@
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
 #include "onnx_core/runtime/kernels/value_store.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/shapes/shapes_context.h"
 #include "onnx_proto/onnx_helper.h"
 
@@ -1419,6 +1420,8 @@ void RuntimeSession::VerifyDeclaredShape(const std::string &name, const RuntimeC
 
 void RuntimeSession::Run(RuntimeContext &rt) {
   CheckKernelDevice(rt.device());
+  // Run-based retention policies measure and trim the device arena per run.
+  const DeviceArena::RunScope arena_run(rt.device_arena().get());
   if (execution_executor_) {
     EXT_ENFORCE_INVALID(rt.persistent_graph_ == nullptr,
                         "RuntimeExecutor: persistent append bindings are not supported.");

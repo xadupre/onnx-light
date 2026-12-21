@@ -210,6 +210,48 @@ class TestDeviceTensorTorch(ExtTestCase):
         self.assertEqual(arena.trim(), 16)
         self.assertEqual(arena.reserved_size, 0)
 
+    def test_arena_retention_policies(self):
+        arena = TorchArena()
+        context = self.context(arena)
+        unbounded = 2**64 - 1
+        self.assertEqual(arena.retention_policy, "unbounded")
+        self.assertEqual(context.device_arena_retention, ("unbounded", unbounded))
+        context.set_device_arena_retention("fixed", 64)
+        self.assertEqual(arena.retention_policy, "fixed")
+        self.assertEqual(arena.retention_cap, 64)
+        arena.set_retention_policy("run_peak")
+        self.assertEqual(context.device_arena_retention, ("run_peak", unbounded))
+        with self.assertRaises(ValueError):
+            arena.set_retention_policy("auto")
+        with self.assertRaises(ValueError):
+            runtime.RuntimeContext().set_device_arena_retention("unbounded")
+
+    def test_shrink_after_run_releases_free_blocks(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>'
+            "agraph (float[N] x) => (float[N] y) { t = Neg(x) y = Neg(t) }"
+        )
+        arena = TorchArena()
+        context = self.context(arena)
+
+        def neg(node, rt):
+            source = rt.get(str(node.input[0]))
+            output = rt.allocate_device_tensor(source.data_type, source.shape)
+            torch.neg(torch.from_dlpack(source), out=torch.from_dlpack(output))
+            rt.put(str(node.output[0]), output)
+
+        context.register_custom_kernel("", "Neg", neg)
+        context.release_intermediates = True
+        x = torch.linspace(-1, 1, 5, device=self.device)
+        for policy, retained in (("unbounded", 20), ("shrink_after_run", 0)):
+            with self.subTest(policy=policy):
+                arena.set_retention_policy(policy)
+                context.put("x", backend_test.Tensor.from_dlpack(x), "input")
+                runtime.RuntimeSession(model).run(context)
+                gc.collect()
+                self.assertEqual(arena.retained_size, retained)
+                self.assertTrue(torch.equal(torch.from_dlpack(context.get("y")), x))
+
     def test_arena_rejects_invalid_blocks(self):
         class SmallArena(TorchArena):
             def allocate_block(self, nbytes):

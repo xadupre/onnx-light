@@ -78,7 +78,7 @@ jobs:
             > "$RUNNER_TEMP/kernel-reports/thread-environment.txt"
       - name: Validate native kernels, schemas, cache compatibility and resource policies
         run: |
-          ctest --test-dir build/temp --output-on-failure \
+          ctest --test-dir build/temp --verbose \
             2>&1 | tee "$RUNNER_TEMP/kernel-reports/ctest.log"
           python -m pytest -q unittests/python/backend/test_kernel_tuning_bindings.py \
             unittests/python/backend/test_kernel_baseline.py \

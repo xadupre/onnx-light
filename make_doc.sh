@@ -16,7 +16,7 @@ CMAKE_ARGS="-DONNX_LIGHT_BUILD_TESTS=ON" python setup.py build_ext --inplace || 
 echo "--"
 echo "-- Runs schema parity tests"
 echo "--"
-(cd build/temp && ./test_onnx_light --gtest_filter='*.*MatchesOnnxLib*') || exit 1
+ctest --test-dir build/temp/ --verbose -R MatchesOnnxLib || exit 1
 echo "--"
 echo "-- Builds the documentation"
 echo "--"

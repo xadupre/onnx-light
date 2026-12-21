@@ -29,7 +29,7 @@ It does not provide the ONNX operator schemas or schema-based checker.
 Vendored BLAKE3 sources remain exempt from warnings-as-errors.
 
 Configure with ``-DONNX_PROTO_BUILD_TESTS=ON`` and run
-``ctest --test-dir build-proto --output-on-failure`` to run the native proto
+``ctest --test-dir build-proto --verbose`` to run the native proto
 suites, including serialization, structural validation, external data,
 threading, cryptography, DLPack, and common helpers. Test sources, fixtures,
 and test utilities live in ``onnx_proto/tests/``. Tests require GoogleTest,

@@ -91,9 +91,26 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
                 r"cmake\.define\.ONNX_LIGHT_BUILD_TESTS=ON.*?"
                 r"- name: Run C\+\+ unit tests \(Windows\)\s+"
                 r"if: runner\.os == 'Windows'\s+"
-                r"run: ctest --test-dir build --output-on-failure -C Release --timeout 240"
+                r"run: ctest --test-dir build --verbose -C Release --timeout 240"
             ),
         )
+
+    def test_ctest_steps_show_output_for_passing_suites(self):
+        """Verifies that CTest steps display successful test output in every workflow."""
+        workflows = self.root / ".github" / "workflows"
+        commands = [
+            (workflow.name, command)
+            for workflow in sorted(workflows.iterdir())
+            if workflow.suffix in {".yaml", ".yml"}
+            for command in re.findall(
+                r"(?m)^[ \t]*(?:run:[ \t]+)?(ctest\b[^\n]*)",
+                workflow.read_text(encoding="utf-8").replace("\\\n", " "),
+            )
+        ]
+        self.assertTrue(commands)
+        for workflow, command in commands:
+            with self.subTest(workflow=workflow, command=command):
+                self.assertIn("--verbose", command.split())
 
     def test_windows_ninja_is_installed_and_verified_before_configuration(self):
         """Ensures both Windows builds provide their selected generator explicitly."""

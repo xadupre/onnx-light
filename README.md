@@ -171,7 +171,7 @@ be removed.
 default (unless `CMAKE_ARGS` already sets `CMAKE_BUILD_TYPE`).
 By default, it builds the Python extensions and their native libraries,
 without rebuilding C++ test executables from the same CMake tree.
-``--cpp-tests`` builds the C++ unit tests and runs them with ``ctest``.
+``--cpp-tests`` builds the C++ unit tests and runs them with ``ctest --verbose``.
 
 To speed up compilation with multiple threads, pass `--parallel` (or `-j`) with
 the number of jobs:
@@ -209,11 +209,12 @@ With `pip install`:
 
 ```bash
 pip install -C build-dir=build -C cmake.build-type=Debug -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -e .[dev] -v
-ctest --test-dir build --output-on-failure
+ctest --test-dir build --verbose
 ```
 
 With `setup.py`, `--cpp-tests` builds the C++ unit tests and runs them with
-`ctest` in one step:
+`ctest --verbose` in one step, showing output even for passing tests and
+reporting the total number of skipped GoogleTest cases:
 
 ```bash
 python setup.py build_ext --inplace --build-temp build --cpp-tests

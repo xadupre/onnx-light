@@ -79,6 +79,18 @@ const Tensor *GetOptionalInput(const NodeProto &node, int index, const RuntimeCo
 // map mutation is recorded in the context's event log.
 void SetOutput(const NodeProto &node, int index, Tensor result, RuntimeContext &rt);
 
+/// Publishes output ``index`` of a view node (:cpp:func:`compute::IsInPlaceViewNode`)
+/// as a view of ``input`` with ``shape``, without allocating or copying. The
+/// execution plan keeps the shared buffer alive (:cpp:func:`ExecutionPlan::aliased`)
+/// and :cpp:class:`RuntimeSession` copies a kept output into its own buffer.
+void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape shape,
+                   RuntimeContext &rt);
+
+/// Stores output 0 of a view node like any node output when no execution plan
+/// keeps its input alive: a view with an owner goes through the regular
+/// allocator migration, a view without an owner is copied into its own buffer.
+void OwnViewOutput(const NodeProto &node, RuntimeContext &rt);
+
 // Looks up the sequence-typed input at slot ``index`` in
 // ``rt.sequences()``. Throws when the input name is empty (unset
 // optional sequence input) or when no sequence with that name has been

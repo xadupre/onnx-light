@@ -27,6 +27,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -193,6 +195,146 @@ TEST(ExecutionPlan, PreservesExplicitReleaseAndDerivesMissingRelease) {
                                    action.name() == "B" && action.node_index() == 2;
                           }),
             1);
+}
+
+TEST(ExecutionPlan, ReleasesTheRootOfAViewAfterItsLastView) {
+  GraphProto graph;
+  graph.add_input()->set_name("X");
+  graph.add_output()->set_name("Y");
+  graph.add_output()->set_name("Z");
+  graph.add_output()->set_name("W");
+  const auto add_node = [&graph](const char *op, const char *input, const char *output) {
+    NodeProto *node = graph.add_node();
+    node->set_op_type(op);
+    node->add_input(input);
+    node->add_output(output);
+  };
+  add_node("Abs", "X", "T");
+  add_node("Identity", "T", "A");
+  add_node("Identity", "A", "B");
+  add_node("Neg", "T", "Y");
+  add_node("Neg", "B", "Z");
+  add_node("Identity", "X", "V");
+  add_node("Neg", "V", "W");
+
+  const ExecutionPlan plan(graph);
+  EXPECT_EQ(plan.aliased(), (std::unordered_set<std::string>{"T", "A", "B", "X", "V"}));
+  const auto release_node = [&plan](const std::string &name) {
+    std::vector<size_t> nodes;
+    for (const auto &action : plan.actions())
+      if (action.kind() == ExecuteActionKind::kRemoveBuffer && action.name() == name)
+        nodes.push_back(action.node_index());
+    return nodes;
+  };
+  // T is read last by node 3, but its view B is read by node 4. A kernel for
+  // Identity may copy, so A may own the buffer B reads: A waits for B too.
+  EXPECT_EQ(release_node("T"), (std::vector<size_t>{4}));
+  EXPECT_EQ(release_node("A"), (std::vector<size_t>{4}));
+  EXPECT_EQ(release_node("B"), (std::vector<size_t>{4}));
+  // A view of a graph input is dropped after its last use, the input is never released.
+  EXPECT_EQ(release_node("V"), (std::vector<size_t>{6}));
+  EXPECT_TRUE(release_node("X").empty());
+}
+
+TEST(ExecutionPlan, ReleasesAnUnreadViewAtItsProducer) {
+  GraphProto graph;
+  graph.add_input()->set_name("X");
+  graph.add_output()->set_name("Y");
+  const auto add_node = [&graph](const char *op, const char *input, const char *output,
+                                 const char *domain = "") {
+    NodeProto *node = graph.add_node();
+    node->set_op_type(op);
+    node->set_domain(domain);
+    node->add_input(input);
+    node->add_output(output);
+  };
+  add_node("Abs", "X", "T");
+  add_node("Identity", "T", "U", "onnx.ai");
+  add_node("Neg", "T", "Y");
+
+  const ExecutionPlan plan(graph);
+  EXPECT_EQ(plan.alias_views(), (std::unordered_set<std::string>{"U"}));
+  std::vector<std::pair<std::string, size_t>> releases;
+  for (const auto &action : plan.actions())
+    if (action.kind() == ExecuteActionKind::kRemoveBuffer)
+      releases.emplace_back(action.name(), action.node_index());
+  EXPECT_EQ(releases, (std::vector<std::pair<std::string, size_t>>{{"U", 1}, {"T", 2}}));
+}
+
+TEST(ExecutionPlan, BuildsLongViewChainsInLinearTime) {
+  constexpr int kChain = 20000;
+  GraphProto graph;
+  graph.add_input()->set_name("X");
+  graph.add_output()->set_name("Y");
+  NodeProto *abs = graph.add_node();
+  abs->set_op_type("Abs");
+  abs->add_input("X");
+  abs->add_output("v0");
+  for (int i = 0; i < kChain; ++i) {
+    NodeProto *node = graph.add_node();
+    node->set_op_type("Identity");
+    node->add_input("v" + std::to_string(i));
+    node->add_output("v" + std::to_string(i + 1));
+  }
+  NodeProto *neg = graph.add_node();
+  neg->set_op_type("Neg");
+  neg->add_input("v" + std::to_string(kChain));
+  neg->add_output("Y");
+
+  const auto start = std::chrono::steady_clock::now();
+  const ExecutionPlan plan(graph);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+  // Every name of the chain waits for the last view, read by Neg.
+  for (const auto &action : plan.actions()) {
+    if (action.kind() == ExecuteActionKind::kRemoveBuffer && action.name() == "v0") {
+      EXPECT_EQ(action.node_index(), static_cast<size_t>(kChain + 1));
+    }
+  }
+}
+
+TEST(ExecutionPlan, ViewOfADeclaredOutputOrIntoAnOutputIsNotAliased) {
+  GraphProto graph;
+  graph.add_input()->set_name("X");
+  graph.add_output()->set_name("Y");
+  NodeProto *node = graph.add_node();
+  node->set_op_type("Identity");
+  node->add_input("X");
+  node->add_output("Y");
+
+  const ExecutionPlan plan(graph);
+  EXPECT_TRUE(plan.aliased().empty());
+}
+
+TEST(ExecutionPlan, DropsInPlaceReuseOfAnAliasedBuffer) {
+  GraphProto graph;
+  graph.add_input()->set_name("X");
+  graph.add_output()->set_name("Y");
+  NodeProto *abs = graph.add_node();
+  abs->set_op_type("Abs");
+  abs->add_input("X");
+  abs->add_output("T");
+  NodeProto *view = graph.add_node();
+  view->set_op_type("Identity");
+  view->add_input("T");
+  view->add_output("V");
+  NodeProto *neg = graph.add_node();
+  neg->set_op_type("Neg");
+  neg->add_input("T");
+  neg->add_output("N");
+  neg->add_metadata(core::compute::kInPlaceReuseMetadataKey, "0:0:equal");
+  NodeProto *add = graph.add_node();
+  add->set_op_type("Add");
+  add->add_input("N");
+  add->add_input("V");
+  add->add_output("Y");
+
+  const ExecutionPlan plan(graph);
+  const auto &actions = plan.actions();
+  const auto allocate = std::find_if(actions.begin(), actions.end(), [](const auto &action) {
+    return action.kind() == ExecuteActionKind::kAllocateBuffer && action.name() == "N";
+  });
+  ASSERT_NE(allocate, actions.end());
+  EXPECT_TRUE(allocate->target().empty());
 }
 
 TEST(ExecutionPlan, RejectsReleaseBeforeLastMaskUse) {

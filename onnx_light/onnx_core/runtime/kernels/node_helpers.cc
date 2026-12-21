@@ -4,6 +4,9 @@
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
 
+#include <cstdint>
+#include <cstring>
+
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 const Tensor &GetInput(const NodeProto &node, int index, const TensorMap &tensors) {
@@ -61,6 +64,86 @@ void SetOutput(const NodeProto &node, int index, Tensor result, RuntimeContext &
     rt.Put(rt.CurrentOutputSlot(index), std::move(result), RuntimeEventKind::kIntermediate);
 }
 
+namespace {
+
+// Returns whether storing a view of ``input`` under ``name`` destroys the host
+// storage ``input`` points to: the current value of ``name`` owns a buffer
+// overlapping ``input`` (the same value, or an earlier owner of the bytes).
+bool ReplacesViewSource(const std::string &name, const Tensor &input, const RuntimeContext &rt) {
+  const auto &tensors = rt.tensors();
+  const auto found = tensors.find(name);
+  if (found == tensors.end())
+    return false;
+  const Tensor &current = found->second;
+  if (current.is_device_resident() || current.is_borrowed() || current.size_bytes() == 0 ||
+      input.size_bytes() == 0)
+    return false;
+  const auto begin = reinterpret_cast<std::uintptr_t>(current.bytes());
+  const auto source = reinterpret_cast<std::uintptr_t>(input.bytes());
+  return source - begin < current.size_bytes() || begin - source < input.size_bytes();
+}
+
+} // namespace
+
+void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape shape,
+                   RuntimeContext &rt) {
+  const std::string &name = node.output(index);
+  EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' output #", index,
+                      " is unset (empty name).");
+  // A STRING view only borrows the string vector while some kernels read
+  // ``string_data`` directly, and a host view replacing the value that owns its
+  // buffer would destroy the buffer it points to: both keep an owned output.
+  const bool is_string = input.data_type == DataType::STRING;
+  if (!is_string) {
+    EXT_ENFORCE_INVALID(
+        input.size_bytes() ==
+            PackedByteSize(input.data_type, shape.product(0, shape.size(), "view output")),
+        "RunNode: op '", node.op_type(), "' input byte size does not match output shape.");
+  }
+  if (is_string || (!input.is_device_resident() && ReplacesViewSource(name, input, rt))) {
+    Tensor owned = is_string
+                       ? Tensor::MakeString(name, shape, input.AsStrings())
+                       : rt.MakeHostOutputTensor(index, input.data_type, shape, input.size_bytes());
+    if (!is_string && input.size_bytes() != 0)
+      std::memcpy(owned.mutable_bytes(), input.bytes(), input.size_bytes());
+    owned.shape = std::move(shape);
+    SetOutput(node, index, std::move(owned), rt);
+    return;
+  }
+  Tensor view = input.BorrowView();
+  view.shape = std::move(shape);
+  view.name = name;
+  if (rt.current_output_slots() == nullptr)
+    rt.PutView(name, std::move(view));
+  else
+    rt.PutView(rt.CurrentOutputSlot(index), std::move(view));
+}
+
+void OwnViewOutput(const NodeProto &node, RuntimeContext &rt) {
+  const std::string &name = node.output(0);
+  if (name.empty() || !rt.Has(name))
+    return;
+  const Tensor &view = rt.Get(name);
+  // A kernel registered for a view operator may still publish an owned tensor.
+  if (view.is_device_resident() || !view.is_borrowed())
+    return;
+  if (view.borrowed_owner().use_count() != 0) {
+    Tensor stored = view.BorrowView();
+    stored.name = name;
+    SetOutput(node, 0, std::move(stored), rt);
+    return;
+  }
+  const bool is_string = view.data_type == DataType::STRING;
+  Tensor owned =
+      rt.MakeHostOutputTensor(0, view.data_type, view.shape, is_string ? 0 : view.size_bytes());
+  owned.name = name;
+  if (is_string)
+    owned.string_data = view.AsStrings();
+  else if (view.size_bytes() != 0)
+    std::memcpy(owned.mutable_bytes(), view.bytes(), view.size_bytes());
+  SetOutput(node, 0, std::move(owned), rt);
+}
+
 const Sequence &GetInputSequence(const NodeProto &node, int index, const RuntimeContext &rt) {
   const std::string &name = node.input(index);
   EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' sequence input #", index,
@@ -74,6 +157,19 @@ void SetOutputSequence(const NodeProto &node, int index, Sequence result, Runtim
   const std::string &name = node.output(index);
   EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' sequence output #",
                       index, " is unset (empty name).");
+  // A sequence produced by a kernel outlives the alias lifetimes the execution
+  // plan tracks for tensors, so an ownerless host view stored in it (a view
+  // operator output, see compute::IsInPlaceViewNode) gets its own buffer.
+  // Initializer views stay borrowed: their storage outlives the run. Scoped
+  // bindings (function or subgraph inputs) keep borrowing their caller's values.
+  for (Tensor &element : result.values) {
+    if (element.is_device_resident() || !element.is_borrowed() || element.is_initializer_view() ||
+        element.borrowed_owner().use_count() != 0 || element.data_type == DataType::STRING)
+      continue;
+    std::string element_name = element.name;
+    element = element.ToOwned();
+    element.name = std::move(element_name);
+  }
   rt.PutSequence(name, std::move(result));
 }
 

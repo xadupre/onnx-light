@@ -652,6 +652,13 @@ public:
   /// Publishes a tensor directly to its stable value slot.
   void Put(uint32_t slot, Tensor tensor, RuntimeEventKind kind = RuntimeEventKind::kIntermediate);
 
+  /// Publishes ``view``, a node output sharing the buffer of a node input, without
+  /// copying it into the execution allocator. The execution plan keeps that buffer
+  /// alive until the last use of every name sharing it
+  /// (:cpp:func:`ExecutionPlan::aliased`).
+  void PutView(uint32_t slot, Tensor view);
+  void PutView(const std::string &name, Tensor view);
+
   /** Returns the structured and encoded graph edges used by custom kernels. */
   RuntimeValueMap &values() noexcept { return values_; }
   const RuntimeValueMap &values() const noexcept { return values_; }
@@ -1260,6 +1267,9 @@ public:
 
 private:
   void BindExecutionPlan(const ExecutionPlan &plan, bool custom_execution);
+  /// Stores a tensor; ``migrate`` copies host storage into the execution allocator.
+  void PutTensor(const std::string &name, Tensor tensor, RuntimeEventKind kind, bool migrate);
+  void PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind kind, bool migrate);
   Tensor MakeSubmittedWorkspace(int32_t data_type, const Shape &shape, size_t n_bytes);
   Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
   void ValidateTensorDevice(const Tensor &tensor) const;

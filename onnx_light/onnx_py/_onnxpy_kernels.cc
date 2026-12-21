@@ -946,6 +946,14 @@ nb::object TensorToNumpy(Tensor &tensor, RuntimeContext &rt, nb::handle source =
     owner = nb::capsule(owned, [](void *pointer) noexcept {
       delete static_cast<core::runtime::RawByteBuffer *>(pointer);
     });
+  } else if (tensor.is_borrowed()) {
+    // An ownerless view (a view operator output shares the buffer of an
+    // intermediate) does not outlive the next run: the array gets a copy.
+    nb::object array = NewNumpyArray(NumpyDtype(tensor.data_type), tensor.shape, nullptr);
+    if (tensor.size_bytes() != 0)
+      std::memcpy(OnnxLightNumpyArrayData(OnnxLightNumpyArrayCast(array.ptr())), data,
+                  tensor.size_bytes());
+    return array;
   } else {
     owner = nb::cast(&rt, nb::rv_policy::reference);
   }

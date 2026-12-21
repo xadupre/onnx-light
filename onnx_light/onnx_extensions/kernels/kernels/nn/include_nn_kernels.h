@@ -607,8 +607,8 @@ public:
   Tensor operator()(const Tensor &input, int64_t axis = 1, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &input, int64_t axis, Tensor &output) const;
 
-  /// Output element count equals the input element count, so storage can
-  /// be shared in-place.
+  /// Always runs in place: the runtime path publishes a view of the input
+  /// (compute::IsInPlaceViewNode).
   static constexpr bool CanRunInPlace() noexcept { return true; }
 };
 

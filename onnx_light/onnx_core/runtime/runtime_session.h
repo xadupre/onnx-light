@@ -576,6 +576,11 @@ private:
     size_t preparation_end = 0;
     bool tuning_deferred = false;
     bool constant_initializer = false;
+    /// Output 0 of a view node (compute::IsInPlaceViewNode) shares its input
+    /// buffer, kept alive by the plan (ExecutionPlan::aliased).
+    bool aliased_view_output = false;
+    /// Output 0 of a view node outlives its input and needs its own buffer.
+    bool owned_view_output = false;
   };
 
   /// Resolves and builds the kernel instance for every node the plan executes,
@@ -612,7 +617,8 @@ private:
   /// This is output-slot routing: a node producing both a declared output and
   /// an intermediate keeps each value in its own arena. Called after a node's
   /// kernel has run, once :cpp:member:`session_allocator_` has been captured.
-  void VerifyOutputAllocators(const NodeProto &node, RuntimeContext &rt) const;
+  void VerifyOutputAllocators(const NodeProto &node, const PreparedKernel &prepared,
+                              RuntimeContext &rt) const;
 
   /// Returns whether ``node`` produces at least one declared graph output
   /// (a name present in :cpp:member:`output_names_`). Used by

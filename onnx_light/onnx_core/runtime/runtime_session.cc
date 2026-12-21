@@ -19,7 +19,9 @@
 
 #include "onnx_core/builder/graph_graph.h"
 #include "onnx_core/compute/constant_info.h"
+#include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/graph/graph_manipulations.h"
+#include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
 #include "onnx_core/runtime/kernels/value_store.h"
 #include "onnx_core/runtime/memory/device_arena.h"
@@ -1005,6 +1007,9 @@ void RuntimeSession::ResolveKernelValueSlots(RuntimeContext &rt) {
       prepared.output_slots.push_back(name.empty() ? std::numeric_limits<uint32_t>::max()
                                                    : rt.ResolveValueSlot(name));
     }
+    const bool view_node = compute::IsInPlaceViewNode(node);
+    prepared.aliased_view_output = view_node && plan_.alias_views().count(node.output(0)) != 0;
+    prepared.owned_view_output = view_node && !prepared.aliased_view_output;
   }
 }
 
@@ -1308,7 +1313,8 @@ bool RuntimeSession::ProducesDeclaredOutput(const NodeProto &node) const {
   return false;
 }
 
-void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContext &rt) const {
+void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const PreparedKernel &prepared,
+                                            RuntimeContext &rt) const {
   if (session_allocator_ == nullptr && session_io_allocator_ == nullptr)
     return;
   for (int i = 0; i < node.output_size(); ++i) {
@@ -1330,6 +1336,9 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
         route_declared_outputs_to_io_ && output_names_set_.find(name) != output_names_set_.end();
     const bool slot_to_io = session_io_allocator_ != nullptr && declared_output;
     RawBufferAllocator *expected = slot_to_io ? session_io_allocator_ : session_allocator_;
+    // A view shares a buffer the plan keeps alive; migrating it would copy it.
+    if (i == 0 && prepared.aliased_view_output)
+      continue;
     const bool retained_output = rt.retains_output(name);
     const auto needs_migration = [&](const Tensor &tensor) {
       return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&
@@ -1747,6 +1756,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
         auto *previous = std::exchange(rt.async_workspaces_, workspaces);
         try {
           prepared.instance->Run(rt);
+          if (prepared.owned_view_output)
+            OwnViewOutput(node, rt);
         } catch (...) {
           rt.async_workspaces_ = previous;
           throw;
@@ -1755,6 +1766,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       });
     } else {
       prepared.instance->Run(rt);
+      if (prepared.owned_view_output)
+        OwnViewOutput(node, rt);
     }
     for (const auto &name : node.output())
       rt.ValidateStoredValueDevices(name);
@@ -1769,7 +1782,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
 
     profiler.Record(node, domain, op_type);
     if (!allow_external_output_allocators_ && !defer_verification) {
-      VerifyOutputAllocators(*nodes[index], rt);
+      VerifyOutputAllocators(*nodes[index], kernels_[index], rt);
     }
     if (check_shapes) {
       const NodeProto &executed = *nodes[index];
@@ -1793,7 +1806,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       verify = [&](size_t index) {
         NodeDispatchScope scope(rt);
         rt.set_current_node_index(static_cast<int64_t>(plan_.original_node_index(index)));
-        VerifyOutputAllocators(*nodes[index], rt);
+        VerifyOutputAllocators(*nodes[index], kernels_[index], rt);
       };
     }
     ExecutorDispatch(plan_, dispatch, verify, device_dependencies).Run(plan_, execution_executor_);

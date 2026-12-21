@@ -507,14 +507,15 @@ TEST(RunLoopWithSequenceState, SequenceOnlyStateAllocatorBacksIterAndCondScalars
 
     RunNode(MakeLoopNode({"M", "cond", "seq_init"}, {"seq_out"}, BuildSequenceLoopBody()), rt);
 
-    // The folded axes Constant no longer allocates once per iteration. Three
-    // tensors remain in the returned sequence until the parent context is destroyed.
-    EXPECT_EQ(alloc.allocate_calls(), 21u);
-    EXPECT_EQ(alloc.free_calls(), 18u);
+    // The folded axes Constant no longer allocates once per iteration and the
+    // intermediate iter_1d is a view of iter. Three tensors remain in the
+    // returned sequence until the parent context is destroyed.
+    EXPECT_EQ(alloc.allocate_calls(), 18u);
+    EXPECT_EQ(alloc.free_calls(), 15u);
     EXPECT_EQ(alloc.allocated_count(), 3u);
   }
-  EXPECT_EQ(alloc.allocate_calls(), 21u);
-  EXPECT_EQ(alloc.free_calls(), 21u);
+  EXPECT_EQ(alloc.allocate_calls(), 18u);
+  EXPECT_EQ(alloc.free_calls(), 18u);
   EXPECT_EQ(alloc.allocated_count(), 0u);
 }
 

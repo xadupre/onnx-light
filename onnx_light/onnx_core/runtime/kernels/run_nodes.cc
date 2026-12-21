@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/runtime/kernels/controlflow/include_controlflow_kernels.h"
 #include "onnx_core/runtime/kernels/kernel_dispatch_table.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
@@ -1680,6 +1681,11 @@ void RunNode(const NodeProto &node, RuntimeContext &rt) {
   // Measures the dispatch only when event logging is active.
   NodeDispatchProfiler profiler(rt);
   resolved->Run(rt);
+  // No execution plan keeps the input of a view alive outside a session.
+  if (domain == kDefaultOnnxDomain &&
+      (op_type == "Identity" || op_type == "Reshape" || op_type == "Flatten" ||
+       op_type == "Squeeze" || op_type == "Unsqueeze"))
+    OwnViewOutput(node, rt);
   for (const auto &name : node.output())
     rt.ValidateStoredValueDevices(name);
   profiler.Record(node, domain, op_type);

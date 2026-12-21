@@ -119,8 +119,7 @@ void Reshape::Run(RuntimeContext &rt) {
   const Tensor &data = GetInput(node, 0, rt);
   const Tensor &shape = GetInput(node, 1, rt);
   const int64_t allowzero = GetAttributeIntOrDefault(node, "allowzero", 0);
-  onnx_kernels::kernel::Reshape k(rt.kernel_ctx());
-  SetOutput(node, 0, k(data, shape, allowzero, &rt), rt);
+  SetViewOutput(node, 0, data, ComputeOutputShape(data, ReadShapeTensor(shape), allowzero), rt);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel

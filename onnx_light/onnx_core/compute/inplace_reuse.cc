@@ -10,6 +10,7 @@
 #include "onnx_core/compute/compute_context.h"
 #include "onnx_core/shapes/shape_check.h"
 #include "onnx_core/symbolic/symbolic_helper.h"
+#include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {
 
@@ -217,6 +218,18 @@ GetCachedByteSizeExpr(const ShapesContext &ctx, const std::string &name,
     it->second = ByteSizeExpr(ctx.Get(name), simplification_cache);
   }
   return it->second;
+}
+
+bool IsInPlaceViewNode(const NodeProto &node) {
+  if (::ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node) !=
+      ::ONNX_LIGHT_NAMESPACE::kDefaultOnnxDomain)
+    return false;
+  const std::string &op_type = node.op_type();
+  if (op_type != "Identity" && op_type != "Reshape" && op_type != "Flatten" &&
+      op_type != "Squeeze" && op_type != "Unsqueeze")
+    return false;
+  return node.input_size() >= 1 && !node.input(0).empty() && node.output_size() >= 1 &&
+         !node.output(0).empty() && node.input(0) != node.output(0);
 }
 
 static TensorType ReuseTensorDtype(const ShapesContext &ctx, const std::string &name) {

@@ -664,13 +664,22 @@ void RuntimeContext::Set(const std::string &name, Tensor tensor, RuntimeEventKin
 }
 
 void RuntimeContext::Put(const std::string &value_name, Tensor tensor, RuntimeEventKind kind) {
+  PutTensor(value_name, std::move(tensor), kind, true);
+}
+
+void RuntimeContext::PutView(const std::string &name, Tensor view) {
+  PutTensor(name, std::move(view), RuntimeEventKind::kIntermediate, false);
+}
+
+void RuntimeContext::PutTensor(const std::string &value_name, Tensor tensor, RuntimeEventKind kind,
+                               bool migrate) {
   ValidateTensorDevice(tensor);
   const std::string name = value_name;
   if (!value_slot_names_.empty()) {
-    Put(ResolveValueSlot(name), std::move(tensor), kind);
+    PutTensor(ResolveValueSlot(name), std::move(tensor), kind, migrate);
     return;
   }
-  if (async_workspaces_ == nullptr && !retains_output(name))
+  if (migrate && async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =
@@ -686,9 +695,17 @@ void RuntimeContext::Put(const std::string &value_name, Tensor tensor, RuntimeEv
 }
 
 void RuntimeContext::Put(uint32_t slot, Tensor tensor, RuntimeEventKind kind) {
+  PutTensor(slot, std::move(tensor), kind, true);
+}
+
+void RuntimeContext::PutView(uint32_t slot, Tensor view) {
+  PutTensor(slot, std::move(view), RuntimeEventKind::kIntermediate, false);
+}
+
+void RuntimeContext::PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind kind, bool migrate) {
   ValidateTensorDevice(tensor);
   const std::string &name = ValueName(slot);
-  if (async_workspaces_ == nullptr && !retains_output(name))
+  if (migrate && async_workspaces_ == nullptr && !retains_output(name))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =

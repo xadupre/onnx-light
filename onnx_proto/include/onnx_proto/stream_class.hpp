@@ -123,7 +123,7 @@
     utils::FieldNumber field_number = stream.next_field();                                         \
     DEBUG_PRINT2("  = field number ", field_number.string().c_str())                               \
     if (field_number.field_number == 0) {                                                          \
-      EXT_THROW("unexpected field_number=", field_number.string(), " in class ", #cls);            \
+      utils::ThrowUnexpectedFieldNumber(field_number, #cls);                                       \
     }
 
 #define READ_END(options, stream, cls)                                                             \

@@ -261,4 +261,10 @@ Logger &Logger::Instance(const char *message, const std::source_location loc) {
   return instance;
 }
 
+void ThrowRuntimeError(const std::string &message) { throw std::runtime_error(message); }
+
+void ThrowInvalidArgument(const std::string &message) { throw std::invalid_argument(message); }
+
+void ThrowParseLimitExceeded(const std::string &message) { throw ParseLimitExceeded(message); }
+
 } // namespace onnx_light_helpers

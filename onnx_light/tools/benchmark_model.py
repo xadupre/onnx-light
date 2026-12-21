@@ -78,11 +78,6 @@ def _profile_path(prefix: Path, mode: str, device: str, variant: _Variant, threa
     return prefix.with_name(name)
 
 
-def _staged_profile_path(path: Path) -> Path:
-    """Returns the file written before it replaces the profile ``path``."""
-    return path.with_name(f".{path.name}.partial")
-
-
 class _Profile:
     """Records one experiment, warm-up and timed runs included, into a single trace file.
 
@@ -135,15 +130,39 @@ class _Profile:
 
     def publish(self, staged: Path) -> Path:
         """Moves a staged trace to its destination, which must not be a directory."""
-        staged.replace(self.path)
+        try:
+            staged.replace(self.path)
+        except BaseException:
+            self.discard(staged)
+            raise
+        staged.parent.rmdir()
         return self.path
 
+    @staticmethod
+    def discard(staged: Path) -> None:
+        """Removes a staged trace and its private directory."""
+        shutil.rmtree(staged.parent)
+
     def stage(self) -> Path:
-        """Ends profiling and writes the trace beside its destination."""
-        staged = _staged_profile_path(self.path)
+        """Ends profiling and writes the trace in a private directory beside its destination.
+
+        The directory lives until :meth:`publish` or :meth:`discard`.
+        """
+        staged = (
+            Path(mkdtemp(prefix=".onnx-light-profile-", dir=self.path.parent)) / self.path.name
+        )
+        try:
+            self.write(staged)
+        except BaseException:
+            self.discard(staged)
+            raise
+        return staged
+
+    def write(self, staged: Path) -> None:
+        """Ends profiling and writes the trace into ``staged``."""
         if self.finish is not None:
             shutil.move(self.finish(), staged)
-            return staged
+            return
         origin = min((started for _, started, _ in self.runs), default=0)
         pid = os.getpid()
 
@@ -159,11 +178,13 @@ class _Profile:
                 "args": args,
             }
 
-        trace = [
-            span("Session", label, started, ended - started, 0, {})
-            for label, started, ended in self.runs
-        ]
-        for context_index, event in self.events:
+        def records():
+            for label, started, ended in self.runs:
+                yield span("Session", label, started, ended - started, 0, {})
+            for context_index, event in self.events:
+                yield node(context_index, event)
+
+        def node(context_index, event):
             args = {
                 "op_name": event.op_type,
                 "domain": event.op_domain,
@@ -184,20 +205,26 @@ class _Profile:
             }
             if event.subgraph_attr_name:
                 args["subgraph"] = f"{event.subgraph_node_index}:{event.subgraph_attr_name}"
-            trace.append(
-                span(
-                    "Node",
-                    f"{event.node_name or f'{event.op_type}_{event.node_index}'}_kernel_time",
-                    event.timestamp_ns,
-                    event.duration_ns,
-                    context_index,
-                    args,
-                )
+            return span(
+                "Node",
+                f"{event.node_name or f'{event.op_type}_{event.node_index}'}_kernel_time",
+                event.timestamp_ns,
+                event.duration_ns,
+                context_index,
+                args,
             )
-        # One record per line, as ONNX Runtime writes its profiles.
-        records = ",\n".join(json.dumps(record) for record in trace)
-        staged.write_text(f"[\n{records}\n]\n", encoding="utf-8")
-        return staged
+
+        # One record per line, as ONNX Runtime writes its profiles, streamed
+        # so that the serialized trace is never held in memory.
+        with staged.open("w", encoding="utf-8") as stream:
+            stream.write("[")
+            separator = "\n"
+            for record in records():
+                stream.write(separator)
+                stream.write(json.dumps(record))
+                separator = ",\n"
+            stream.write("\n]\n")
+        self.events.clear()
 
 
 def _type_shapes(types, shapes):
@@ -1012,10 +1039,15 @@ def _measure_variant(
     staged = None
     if check_transfers and not args.warmup:
         staged = None if profile is None else profile.stage()
-        transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+        try:
+            transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+        except BaseException:
+            if staged is not None:
+                _Profile.discard(staged)
+            raise
         if transfer_error is not None:
             if staged is not None:
-                staged.unlink()
+                _Profile.discard(staged)
             return {"unsupported": transfer_error}
     if isinstance(runner, _CudaStepRunner):
         tokens = runner.finish(tokens)
@@ -1225,8 +1257,7 @@ def _run_benchmark(args, parser):
             for variant in _variants(mode, device, not args.no_compare):
                 for threads in cpu_threads if device == "cpu" else cpu_threads[:1]:
                     path = _profile_path(args.profile, mode, device, variant, threads)
-                    staged = _staged_profile_path(path)
-                    if {path.resolve(), staged.resolve()} & input_paths:
+                    if path.resolve() in input_paths:
                         parser.error(
                             f"--profile: {path} must not overwrite the model or its external "
                             "weights"

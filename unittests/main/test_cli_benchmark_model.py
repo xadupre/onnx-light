@@ -30,6 +30,7 @@ from onnx_light.tools._profile_report import (
 )
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
+    _Profile,
     _Variant,
     _cuda_pipeline_runner,
     _genai_directory,
@@ -454,6 +455,18 @@ class TestBenchmarkModel(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         _build_parser().parse_args(["benchmark", "--profile", value])
                     self.assertIn("expected a file name prefix", stderr.getvalue())
+
+    def test_profile_staging_leaves_no_directory_behind(self):
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            path = root / "trace.json"
+            self.assertEqual(json.loads(_Profile(path, root, "cpu").save().read_text()), [])
+            path.unlink()
+            # A destination turned into a directory makes the publication fail.
+            path.mkdir()
+            with self.assertRaises(OSError):
+                _Profile(path, root, "cpu").save()
+            self.assertEqual(list(root.iterdir()), [path])
 
     @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "onnxruntime is not available")
     def test_excel_report_includes_baseline_and_numeric_speedups(self):

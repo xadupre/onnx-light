@@ -146,6 +146,16 @@ class ONNX_THREADS_API ParallelRegionCollector {
 public:
   /// Allocates storage and optionally enables Linux grouped hardware counters.
   explicit ParallelRegionCollector(size_t capacity, bool hardware_counters = false);
+
+  /**
+   * Allocates storage for a collector that also forwards to ``forward_to``.
+   *
+   * Every event is recorded here and in ``forward_to``, even when this
+   * collector is full, and hardware counters are measured by ``forward_to``.
+   * A caller can then read its own events while other writers keep using
+   * ``forward_to``. ``forward_to`` may be null and must outlive this collector.
+   */
+  ParallelRegionCollector(size_t capacity, ParallelRegionCollector *forward_to);
   ~ParallelRegionCollector();
 
   ParallelRegionCollector(const ParallelRegionCollector &) = delete;
@@ -181,6 +191,7 @@ private:
   std::atomic<size_t> next_event_{0};
   std::atomic<uint64_t> dropped_events_{0};
   std::unique_ptr<HardwareCounterBackend> hardware_counter_backend_;
+  ParallelRegionCollector *forward_to_ = nullptr;
 };
 
 /// Returns the non-owning collector installed on the calling thread.

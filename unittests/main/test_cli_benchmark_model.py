@@ -15,14 +15,28 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import numpy
+from openpyxl import load_workbook
 
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
 from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
+import onnx_light.tools._profile_report as profile_report
+from onnx_light.tools._profile_report import (
+    chart_path,
+    _sheet_name,
+    iter_trace,
+    iteration_starts,
+    load_trace,
+    memory_curve,
+    run_end,
+    run_kinds,
+    write_profile_report,
+)
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
+    _Profile,
     _Variant,
     _cuda_pipeline_runner,
     _genai_directory,
@@ -102,6 +116,7 @@ class TestBenchmarkModel(unittest.TestCase):
         self.assertIn("python -m onnx_light pipeline-export qwen.pipeline", help_text)
         self.assertIn("offline Qwen2, two decoder layers", help_text)
         self.assertIn("--test-model qwen3 --no-compare  # 1 layer", help_text)
+        self.assertIn("--prefill-length 1024 --profile profiles/qwen2", examples)
 
     @unittest.skipUnless(
         all(importlib.util.find_spec(name) for name in ("torch", "transformers", "yobx")),
@@ -319,10 +334,281 @@ class TestBenchmarkModel(unittest.TestCase):
                 rows = list(csv.DictReader(stream))
             self.assertEqual([row["threads"] for row in rows], [str(expected)])
 
+    def test_profile_writes_one_trace_per_experiment(self):
+        _require_native_runtime()
+        compare = importlib.util.find_spec("onnxruntime") is not None
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            report = root / "benchmark.csv"
+            _make_model(model)
+            prefix = root / "profiles" / "tiny"
+            with redirect_stdout(StringIO()):
+                main(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--prefill-length",
+                        "3",
+                        "--new-tokens",
+                        "3",
+                        "--threads",
+                        "1",
+                        "--repeat",
+                        "2",
+                        "--warmup",
+                        "1",
+                        "--quiet",
+                        "--profile",
+                        str(prefix),
+                        "--output",
+                        str(report),
+                        *([] if compare else ["--no-compare"]),
+                    ]
+                )
+            with report.open(encoding="utf-8", newline="") as stream:
+                rows = [row for row in csv.DictReader(stream) if row["status"] == "completed"]
+            self.assertGreaterEqual(len(rows), 3)
+            expected = {
+                prefix.with_name(
+                    f"tiny-{row['mode']}-cpu-{row['backend']}-{row['runner']}-t1.json"
+                )
+                for row in rows
+            }
+            self.assertEqual({Path(row["profile"]) for row in rows}, expected)
+            experiments = sorted({(row["mode"], row["threads"]) for row in rows})
+            charts = (
+                {chart_path(prefix, mode, "cpu", threads) for mode, threads in experiments}
+                if importlib.util.find_spec("matplotlib")
+                else set()
+            )
+            workbook = prefix.with_name("tiny.xlsx")
+            self.assertEqual(set(prefix.parent.iterdir()), expected | {workbook} | charts)
+            for chart in charts:
+                self.assertEqual(chart.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+            sheets = load_workbook(workbook).worksheets
+            self.assertEqual([sheet.title for sheet in sheets[:1]], ["profiles"])
+            self.assertEqual(len(sheets), 1 + len(rows))
+            self.assertFalse(any(sheet._charts or sheet._images for sheet in sheets))
+            for row in rows:
+                trace = load_trace(Path(row["profile"]))
+                starts = iteration_starts(trace, int(row["new_tokens"]))
+                kinds = run_kinds(starts, int(row["warmup"]), int(row["repeat"]))
+                self.assertEqual([kind for _, kind in kinds], ["warmup", "repeat", "repeat"])
+                # The end line follows every node of the last run.
+                end = run_end(trace)
+                self.assertIsNotNone(end)
+                for event in trace:
+                    if event["cat"] == "Node":
+                        self.assertLessEqual(event["ts"] + event["dur"], end)
+            for row in rows:
+                text = Path(row["profile"]).read_text(encoding="utf-8")
+                trace = json.loads(text)
+                lines = text.strip().splitlines()
+                self.assertEqual((lines[0], lines[-1], len(lines)), ("[", "]", len(trace) + 2))
+                nodes = [event for event in trace if event["cat"] == "Node"]
+                self.assertTrue(nodes)
+                self.assertTrue(all(event["ph"] == "X" for event in trace))
+                if row["backend"].startswith("onnxruntime"):
+                    continue
+                runs = [event["name"] for event in trace if event["cat"] == "Session"]
+                self.assertEqual(runs, ["warmup 0", "repeat 0", "repeat 1"])
+                # 5 nodes per step, 2 or 3 steps per run and 3 runs.
+                self.assertEqual(len(nodes), 5 * int(row["new_tokens"]) * 3)
+                self.assertEqual(nodes[0]["args"]["op_name"], "Gather")
+                self.assertEqual(nodes[0]["args"]["provider"], "onnx-light-cpu")
+                self.assertGreater(
+                    max(node["args"]["mem_allocator_in_use_peak"] for node in nodes), 0
+                )
+                # Graph outputs live in the I/O arena, counted by the arena-wide total.
+                self.assertTrue(
+                    all(
+                        node["args"]["mem_bytes_in_use"]
+                        >= node["args"]["mem_allocator_bytes_in_use"]
+                        for node in nodes
+                    )
+                )
+                # The evaluator supplies its own I/O arena; the node writing the
+                # logits must still count them outside the execution allocator.
+                logits = [node["args"] for node in nodes if node["args"]["outputs"] == ["logits"]]
+                self.assertTrue(logits)
+                for args in logits:
+                    self.assertGreaterEqual(
+                        args["mem_bytes_in_use"] - args["mem_allocator_bytes_in_use"],
+                        args["output_size"],
+                    )
+                    self.assertGreaterEqual(args["mem_arena_held"], args["mem_bytes_in_use"])
+                gather = nodes[0]["args"]
+                self.assertEqual(gather["input_type_shape"][1], {"int64": [1, 3]})
+                self.assertEqual(gather["output_type_shape"], [{"float": [1, 3, 4]}])
+                self.assertEqual(gather["output_size"], 48)
+                self.assertIn("max_observed_threads", gather["thread_scheduling_stats"])
+
+    def test_profile_rejects_model_weights_and_directories_before_running(self):
+        _require_native_runtime()
+        trace = "tiny-forward-cpu-onnx-light-cpu-step-t1.json"
+        for weights, directory in ((trace, False), ("weights.bin", True)):
+            with self.subTest(directory=directory), TemporaryDirectory() as workdir:
+                root = Path(workdir)
+                model = root / "model.onnx"
+                _make_model(model, weights=weights)
+                if directory:
+                    (root / trace).mkdir()
+                original = (root / weights).read_bytes()
+                with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
+                    main(
+                        [
+                            "benchmark",
+                            str(model),
+                            "--mode",
+                            "forward",
+                            "--threads",
+                            "1",
+                            "--no-compare",
+                            "--quiet",
+                            "--profile",
+                            str(root / "tiny"),
+                        ]
+                    )
+                expected = "is a directory" if directory else "must not overwrite the model"
+                self.assertIn(expected, stderr.getvalue())
+                self.assertEqual((root / weights).read_bytes(), original)
+
+    def test_output_must_not_overwrite_the_profile_workbook(self):
+        _require_native_runtime()
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            _make_model(model)
+            with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
+                main(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--mode",
+                        "forward",
+                        "--threads",
+                        "1",
+                        "--no-compare",
+                        "--quiet",
+                        "--profile",
+                        str(root / "tiny"),
+                        "--output",
+                        str(root / "tiny.xlsx"),
+                    ]
+                )
+            self.assertIn("--output must not overwrite the profile workbook", stderr.getvalue())
+            self.assertFalse((root / "tiny.xlsx").exists())
+
+    def test_iter_trace_streams_records_across_chunks(self):
+        records = [
+            {"cat": "Node", "name": "n" * 40, "ts": i, "args": {"k": [i, "]"]}} for i in range(5)
+        ]
+        with TemporaryDirectory() as workdir:
+            path = Path(workdir) / "trace.json"
+            path.write_text(
+                "[\n" + ",\n".join(json.dumps(record) for record in records) + "\n]\n",
+                encoding="utf-8",
+            )
+            # Chunks shorter than a record force records to span several reads.
+            self.assertEqual(list(iter_trace(path, chunk_size=7)), records)
+            self.assertEqual(list(iter_trace(path)), records)
+            path.write_text("[]", encoding="utf-8")
+            self.assertEqual(list(iter_trace(path, chunk_size=1)), [])
+            for text in ("[" + json.dumps(records[0]), '{"cat": "Node"}', "[{bad}]"):
+                with self.subTest(text=text):
+                    path.write_text(text, encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        list(iter_trace(path, chunk_size=4))
+
+    def test_profile_report_splits_long_profiles(self):
+        trace = [
+            {"cat": "Node", "name": str(i), "ts": i, "dur": 1, "tid": 0, "args": {"a": i}}
+            for i in range(5)
+        ]
+        row = {
+            "mode": "forward",
+            "device": "cpu",
+            "backend": "onnx-light-cpu",
+            "runner": "step",
+            "threads": 1,
+            "warmup": 0,
+            "repeat": 1,
+            "new_tokens": 1,
+        }
+        limit = profile_report._MAX_SHEET_ROWS
+        with TemporaryDirectory() as workdir:
+            profile = Path(workdir) / "trace.json"
+            profile.write_text(json.dumps(trace), encoding="utf-8")
+            profile_report._MAX_SHEET_ROWS = 2
+            try:
+                written = write_profile_report(
+                    Path(workdir) / "tiny", [{**row, "profile": str(profile)}]
+                )
+            finally:
+                profile_report._MAX_SHEET_ROWS = limit
+            sheets = load_workbook(written[0]).worksheets
+            self.assertEqual(
+                [sheet.title for sheet in sheets],
+                ["profiles", *(f"forward-cpu-ol-step-t1{suffix}" for suffix in ("", "-2", "-3"))],
+            )
+            parts = [list(sheet.values) for sheet in sheets[1:]]
+            for part in parts:
+                self.assertEqual(part[0], ("cat", "name", "ts", "dur", "tid", "a"))
+            self.assertEqual(
+                [values[2] for part in parts for values in part[1:]], [0, 1, 2, 3, 4]
+            )
+
+    def test_profile_sheet_names(self):
+        row = {
+            "mode": "generate",
+            "device": "cuda",
+            "backend": "onnxruntime-genai",
+            "runner": "generation-state",
+            "threads": 128,
+        }
+        self.assertEqual(_sheet_name(row), "generate-cuda-genai-state-t128")
+        self.assertEqual(_sheet_name(row, 12), "generate-cuda-genai-state-t1-12")
+
+    def test_memory_curve_places_onnx_light_samples_at_node_end(self):
+        def node(ts, dur, used):
+            return {"cat": "Node", "ts": ts, "dur": dur, "args": {"mem_bytes_in_use": used}}
+
+        # A Loop node ends after its body node, which recorded memory first.
+        nodes = [node(0, 10, 3 * 2**20), node(2, 3, 2**20)]
+        session = {"cat": "Session", "name": "repeat 0", "ts": 0, "dur": 10}
+        self.assertEqual(
+            [point[:2] for point in memory_curve([session, *nodes], 0)],
+            [(0.005, 1.0), (0.01, 3.0)],
+        )
+        self.assertEqual(
+            [point[:2] for point in memory_curve(nodes, 0)],
+            [(0.0, 3.0), (0.002, 1.0), (0.01, 1.0)],
+        )
+
+    def test_profile_prefix_must_not_be_a_directory(self):
+        with TemporaryDirectory() as workdir:
+            for value in (workdir, f"{workdir}/profiles/"):
+                with self.subTest(value=value), redirect_stderr(StringIO()) as stderr:
+                    with self.assertRaises(SystemExit):
+                        _build_parser().parse_args(["benchmark", "--profile", value])
+                    self.assertIn("expected a file name prefix", stderr.getvalue())
+
+    def test_profile_staging_leaves_no_directory_behind(self):
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            path = root / "trace.json"
+            self.assertEqual(json.loads(_Profile(path, root, "cpu").save().read_text()), [])
+            path.unlink()
+            # A destination turned into a directory makes the publication fail.
+            path.mkdir()
+            with self.assertRaises(OSError):
+                _Profile(path, root, "cpu").save()
+            self.assertEqual(list(root.iterdir()), [path])
+
     @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "onnxruntime is not available")
     def test_excel_report_includes_baseline_and_numeric_speedups(self):
         _require_native_runtime()
-        from openpyxl import load_workbook
 
         with TemporaryDirectory() as workdir:
             root = Path(workdir).resolve()

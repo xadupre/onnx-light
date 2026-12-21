@@ -12,17 +12,20 @@
 #include "onnx_core/runtime/memory/simple_tensor.h"
 #include "onnx_core/runtime/persistent_value.h"
 #include "onnx_core/runtime/runtime_value.h"
+#include "onnx_core/runtime/tuning/parallel_region_collector.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_light_helpers.h"
 #include "onnx_proto/onnx.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -166,6 +169,36 @@ using CustomKernelMap = std::unordered_map<std::string, NodeKernelFn>;
  * large activations.
  */
 inline constexpr int64_t kRuntimeEventValueLimit = 8;
+
+/**
+ * Parallel regions executed while one node was dispatched.
+ *
+ * Collected for :cpp:enumerator:`RuntimeEventAction::kRunNode` events only.
+ * Region times come from the portable ``ParallelFor`` collector; top-level
+ * regions are the ones the kernel launched directly, nested regions run inside
+ * another region of the same node.
+ */
+struct RuntimeThreadStatistics {
+  /// Number of recorded parallel regions, nested regions included.
+  uint32_t regions = 0;
+  /// Number of nested regions run inline on their calling thread.
+  uint32_t nested_inline_regions = 0;
+  /// Number of regions the collector could not store.
+  uint64_t dropped_regions = 0;
+  /// Iterations scheduled by top-level regions.
+  int64_t total_iterations = 0;
+  /// Largest participant count requested by a region.
+  int32_t max_requested_threads = 0;
+  /// Largest participant count admitted by a region.
+  int32_t max_admitted_threads = 0;
+  /// Largest number of distinct threads that executed blocks of a region.
+  int32_t max_observed_threads = 0;
+  /// Sum of the wall-clock times of top-level regions, in nanoseconds.
+  uint64_t wall_time_ns = 0;
+  /// Sum of the process CPU times of top-level regions, in nanoseconds.
+  /// Zero when the platform cannot measure process CPU time.
+  uint64_t process_cpu_time_ns = 0;
+};
 
 /**
  * Kind of tensor map mutation recorded in the :cpp:class:`RuntimeContext`
@@ -386,6 +419,49 @@ struct RuntimeEvent {
   uint64_t storage_append_copied_bytes = 0;
   /// Number of storage reservations reused without allocation.
   uint64_t storage_reuse_count = 0;
+  /// For ``kRunNode`` events: name of the dispatched node, empty when unnamed.
+  std::string node_name{};
+  /// For ``kRunNode`` events: ordered output names of the dispatched node.
+  std::vector<std::string> outputs{};
+  /// For ``kRunNode`` events: element type of each input when the node
+  /// finished, as a ``TensorProto::DataType`` integer. ``0`` for an empty
+  /// optional input, a non-tensor value, or a tensor the context does not hold.
+  std::vector<int32_t> input_types{};
+  /// For ``kRunNode`` events: shape of each input, empty when
+  /// :cpp:var:`input_types` holds ``0``. Shapes are never truncated.
+  std::vector<std::vector<int64_t>> input_shapes{};
+  /// For ``kRunNode`` events: element type of each output, encoded as
+  /// :cpp:var:`input_types`.
+  std::vector<int32_t> output_types{};
+  /// For ``kRunNode`` events: shape of each output.
+  std::vector<std::vector<int64_t>> output_shapes{};
+  /// For ``kRunNode`` events: total storage bytes of the tensor inputs,
+  /// string payloads included.
+  int64_t input_bytes = 0;
+  /// For ``kRunNode`` events: total storage bytes of the tensor outputs,
+  /// string payloads included.
+  int64_t output_bytes = 0;
+  /// For ``kRunNode`` events: :cpp:var:`allocated_bytes` when the dispatch
+  /// started; ``allocated_bytes - start_allocated_bytes`` is the change in
+  /// live memory caused by the node.
+  int64_t start_allocated_bytes = 0;
+  /// Live bytes across the arenas when the event was recorded: the device
+  /// arena, or the host allocator plus the I/O arenas, which hold graph
+  /// outputs and scheduled intermediates, each counted once. Unlike
+  /// :cpp:var:`allocated_bytes`, it includes outputs a node writes to an I/O
+  /// arena; it covers the same arenas as :cpp:var:`reserved_bytes`.
+  int64_t arena_allocated_bytes = 0;
+  /// For ``kRunNode`` events: :cpp:var:`arena_allocated_bytes` when the
+  /// dispatch started.
+  int64_t start_arena_allocated_bytes = 0;
+  /// Storage capacity the arenas hold, live or retained for reuse, when the
+  /// event was recorded: :cpp:func:`DeviceArena::HeldSize` for a device arena,
+  /// or the sum of :cpp:func:`ExecutionArena::HeldSize` and
+  /// :cpp:func:`IOArena::HeldSize` over the host allocator and the I/O arenas.
+  /// Other allocators count ``0``.
+  int64_t reserved_bytes = 0;
+  /// For ``kRunNode`` events: parallel regions executed by the node.
+  RuntimeThreadStatistics thread_statistics{};
 
   /// Returns a concise, human-readable one-line summary of the event: the
   /// action / kind, the tensor name (or ``op_type(inputs)`` for ``kRunNode``
@@ -1045,9 +1121,23 @@ public:
   /// dispatched op and the node's input names are copied into the event. The
   /// invoke logic itself is inlined in :cpp:func:`RunNode` and
   /// :cpp:class:`RuntimeSession` so both the resolve-on-demand and the
-  /// resolve-once execution paths log identically.
+  /// resolve-once execution paths log identically. The event also describes
+  /// the node's output names, the types, shapes and sizes of its tensor inputs
+  /// and outputs, ``start_allocated_bytes`` and ``thread_statistics``.
+  /// :cpp:class:`NodeDispatchProfiler` measures the last two.
   void RecordRunNodeEvent(const NodeProto &node, const std::string &domain,
-                          const std::string &op_type, int64_t start_time_ns, int64_t duration_ns);
+                          const std::string &op_type, int64_t start_time_ns, int64_t duration_ns,
+                          int64_t start_allocated_bytes = 0,
+                          const RuntimeThreadStatistics &thread_statistics = {},
+                          int64_t start_arena_allocated_bytes = 0);
+
+  /// Returns the live bytes that events report for this context's allocator
+  /// (:cpp:var:`RuntimeEvent::allocated_bytes`), ``0`` without an allocator.
+  int64_t EventAllocatedBytes() const noexcept;
+
+  /// Returns the live bytes across the arenas that events report
+  /// (:cpp:var:`RuntimeEvent::arena_allocated_bytes`).
+  int64_t EventArenaAllocatedBytes() const noexcept;
 
   /// Returns the cached default :cpp:class:`ExecutionPlan` for ``graph``,
   /// building it on first use. The plan precomputes, for every node in
@@ -1201,6 +1291,9 @@ private:
   /// and :cpp:func:`RawBufferAllocator::PeakAllocatedSize`). Leaves both at
   /// ``0`` when no allocator is attached.
   void StampAllocatorMemory(RuntimeEvent &ev) const noexcept;
+  /// Returns the host allocator, the I/O allocator (owned or caller-supplied)
+  /// and the scheduled I/O arena, each once; the other entries are null.
+  std::array<const RawBufferAllocator *, 3> DistinctHostArenas() const noexcept;
   void SynchronizeTensorMap();
 
   /// Owns the fixed-capacity arena installed from an ExecutionPlan when the
@@ -1280,6 +1373,50 @@ private:
   std::vector<bool> output_slot_io_roles_;
   /// Logical device the graph is evaluated on. See :cpp:func:`device`.
   symbolic::Device device_ = symbolic::Device::kUndefined;
+};
+
+/**
+ * Measures one node dispatch and records its
+ * :cpp:enumerator:`RuntimeEventAction::kRunNode` event.
+ *
+ * Inactive unless :cpp:func:`RuntimeContext::events_enabled` is set. While
+ * active, it captures the dispatch start time and the live allocator bytes, and
+ * installs a node-local collector for the lifetime of the profiler. That
+ * collector gathers the parallel regions of the node and forwards them to the
+ * collector previously installed on the calling thread, if any, so a collector
+ * shared with other sessions is never read. Construct it on the dispatching thread right
+ * before the kernel runs and call :cpp:func:`Record` once the kernel returns.
+ */
+class NodeDispatchProfiler {
+public:
+  explicit NodeDispatchProfiler(RuntimeContext &rt);
+  ~NodeDispatchProfiler();
+
+  NodeDispatchProfiler(const NodeDispatchProfiler &) = delete;
+  NodeDispatchProfiler &operator=(const NodeDispatchProfiler &) = delete;
+
+  /// Returns whether the dispatch is being measured.
+  bool active() const noexcept { return active_; }
+
+  /// Records the ``kRunNode`` event of ``node``; does nothing when inactive.
+  void Record(const NodeProto &node, const std::string &domain, const std::string &op_type);
+
+  /// Number of regions a node-local collector can store; others are counted as dropped.
+  static constexpr size_t kNodeRegionCapacity = 256;
+
+private:
+  RuntimeThreadStatistics ThreadStatistics() const;
+
+  RuntimeContext &rt_;
+  bool active_ = false;
+  int64_t start_time_ns_ = 0;
+  std::chrono::steady_clock::time_point start_{};
+  int64_t start_allocated_bytes_ = 0;
+  int64_t start_arena_allocated_bytes_ = 0;
+  uint64_t parent_region_id_ = 0;
+  std::thread::id thread_id_{};
+  std::unique_ptr<ParallelRegionCollector> collector_;
+  std::optional<ParallelRegionCollectorScope> scope_;
 };
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::runtime

@@ -116,6 +116,17 @@ public:
   /// Returns the capacity of every backend block held, live or retained.
   size_t ReservedSize() const noexcept;
 
+  /**
+   * Returns the storage capacity held for this arena: :cpp:func:`ReservedSize`
+   * plus the memory the backend keeps cached for it
+   * (:cpp:func:`BackendCachedSize`).
+   *
+   * It has the meaning of :cpp:func:`ExecutionArena::HeldSize` and
+   * :cpp:func:`IOArena::HeldSize`, so the capacity of an arena is read the
+   * same way on every device.
+   */
+  size_t HeldSize() const noexcept;
+
   /// Returns the total capacity of free retained blocks.
   size_t RetainedSize() const noexcept;
 
@@ -166,6 +177,13 @@ public:
   size_t Trim() noexcept;
 
 protected:
+  /**
+   * Returns the memory the backend keeps cached for this arena outside its
+   * blocks, such as a device memory pool that keeps freed blocks for reuse.
+   * Must not throw. The default implementation returns ``0``.
+   */
+  virtual size_t BackendCachedSize() const noexcept { return 0; }
+
   /**
    * Allocates a new backend block of at least ``bytes`` bytes on
    * :cpp:func:`device`. Called only by :cpp:func:`Allocate` when no retained

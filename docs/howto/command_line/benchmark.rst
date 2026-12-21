@@ -125,6 +125,40 @@ is available.
     python -m onnx_light benchmark --test-model qwen2 --mode all \
         --no-compare --output benchmark.xlsx
 
+``--profile PREFIX`` writes one profile per experiment, covering its warm-up
+and timed runs, to ``PREFIX-<mode>-<device>-<backend>-<runner>-t<threads>.json``.
+Missing parent directories are created. ONNX Runtime and ONNX Runtime GenAI
+use their own profiler. onnx-light records runtime node events and saves them
+in the same Chrome trace format, with one ``Session`` span per run labelled
+``warmup <i>`` or ``repeat <i>``. Each node record names the node and gives
+input and output types, shapes and sizes, the memory in use across the arenas,
+including the I/O arenas that hold graph outputs, and its change during the
+node (``mem_bytes_in_use``, ``mem_in_use_delta``), the same values and the peak
+for the execution allocator alone (``mem_allocator_bytes_in_use``,
+``mem_allocator_in_use_delta``, ``mem_allocator_in_use_peak``), the storage
+capacity the arenas hold, live or retained (``mem_arena_held``), and
+``thread_scheduling_stats``, which summarizes the
+node's parallel regions: count, iterations, requested, admitted and observed
+threads, wall time and process CPU time. On CUDA, node durations measure host-side
+dispatch. Profiling CUDA runs allocates device memory through a Python arena.
+Reported timings include profiling overhead. The report's ``profile`` column
+lists each file.
+At the end, ``PREFIX.xlsx`` gathers the profiles: a ``profiles`` index sheet,
+then one table per profile with one row per trace record. If matplotlib is
+installed, ``PREFIX-mem-<mode>-<device>-t<threads>.png`` plots, for every
+experiment, the memory in use of each runtime, as a line, and the capacity its
+arena holds, live or retained (``mem_arena_held``), as a shaded area of the
+same color, against the time since its first timed run, so warm-ups have negative times and every runtime starts its timed
+runs at 0. Vertical lines of the same color mark each run: dotted at the start
+of a warm-up, dashed at the start of a timed run, and solid, labelled with its
+time, at the end of the last run.
+
+.. code-block:: bash
+
+    python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4 \
+        --model-dtype float16 --device all --register onnx_light_cuda \
+        --register onnx_light_cpu --prefill-length 1024 --profile profiles/qwen2
+
 To export a model instead, install PyTorch and yobx and pass a Hugging Face
 model ID. The exported model is reused on subsequent runs. Exports use
 standard ONNX operators unless a CPU-only run registers ``onnx_light_cpu``:

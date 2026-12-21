@@ -3,6 +3,7 @@
 import gc
 import os
 import runpy
+import sys
 import unittest
 
 import numpy as np
@@ -66,6 +67,30 @@ class TestDeviceTensorArguments(ExtTestCase):
         self.assertEqual(context.device, "GPU1")
         with self.assertRaises(TypeError):
             context.allocate_device_tensor(1, [1])
+
+    def test_held_size_adds_the_backend_cache(self):
+        class PoolArena(NoneArena):
+            def backend_cached_size(self):
+                return 7
+
+        class FailingArena(NoneArena):
+            def backend_cached_size(self):
+                raise RuntimeError("no pool")
+
+        self.assertEqual(NoneArena("GPU0").held_size, 0)
+        self.assertEqual(PoolArena("GPU0").held_size, 7)
+        with self.assertRaises(RuntimeError):
+            FailingArena("GPU0").backend_cached_size()
+        # held_size never raises: a failing override is reported as unraisable.
+        reported = []
+        previous = sys.unraisablehook
+        sys.unraisablehook = reported.append
+        try:
+            self.assertEqual(FailingArena("GPU0").held_size, 0)
+        finally:
+            sys.unraisablehook = previous
+        self.assertEqual(len(reported), 1)
+        self.assertIsInstance(reported[0].exc_value, RuntimeError)
 
     def test_from_dlpack_rejects_host_memory(self):
         with self.assertRaises(BufferError):

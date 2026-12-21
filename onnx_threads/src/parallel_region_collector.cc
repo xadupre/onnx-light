@@ -216,15 +216,25 @@ ParallelRegionCollector::ParallelRegionCollector(size_t capacity, bool hardware_
     : events_(capacity),
       hardware_counter_backend_(std::make_unique<HardwareCounterBackend>(hardware_counters)) {}
 
+ParallelRegionCollector::ParallelRegionCollector(size_t capacity,
+                                                 ParallelRegionCollector *forward_to)
+    : ParallelRegionCollector(capacity) {
+  forward_to_ = forward_to;
+}
+
 ParallelRegionCollector::~ParallelRegionCollector() = default;
 
 HardwareCounterMeasurement ParallelRegionCollector::BeginHardwareCounters() noexcept {
+  if (forward_to_ != nullptr)
+    return forward_to_->BeginHardwareCounters();
   return hardware_counter_backend_->Begin();
 }
 
 HardwareCounterSample
 ParallelRegionCollector::EndHardwareCounters(HardwareCounterMeasurement measurement,
                                              bool isolated) noexcept {
+  if (forward_to_ != nullptr)
+    return forward_to_->EndHardwareCounters(measurement, isolated);
   HardwareCounterSample sample = hardware_counter_backend_->End(measurement);
   if (!isolated && sample.status == HardwareCounterStatus::kValid) {
     sample.status = HardwareCounterStatus::kMultiplexed;
@@ -237,6 +247,8 @@ ParallelRegionCollector::EndHardwareCounters(HardwareCounterMeasurement measurem
 }
 
 void ParallelRegionCollector::Record(ParallelRegionEvent event) noexcept {
+  if (forward_to_ != nullptr)
+    forward_to_->Record(event);
   size_t index = next_event_.load(std::memory_order_relaxed);
   while (index < events_.size() &&
          !next_event_.compare_exchange_weak(index, index + 1, std::memory_order_relaxed)) {

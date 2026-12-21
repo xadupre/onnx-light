@@ -218,6 +218,15 @@ public:
   /// Returns the total capacity of free retained buffers.
   size_t RetainedSize() const noexcept;
 
+  /**
+   * Returns the storage capacity of every buffer, live or retained.
+   *
+   * Unlike :cpp:func:`TotalAllocatedSize` plus :cpp:func:`RetainedSize`, it
+   * does not fall when a larger retained buffer serves a smaller request.
+   * Maintained on allocation, release, eviction and trimming, so it is O(1).
+   */
+  size_t HeldSize() const noexcept;
+
   /// Returns the number of free retained buffers.
   size_t retained_count() const noexcept;
 
@@ -272,6 +281,8 @@ private:
   size_t EvictAbove(size_t cap) noexcept;
   /// Evicts least-recently-freed buffers until the effective retention cap is satisfied.
   size_t EnforceRetentionCap() noexcept;
+  /// Adds the capacity change of slot ``i`` since its last update to :cpp:func:`HeldSize`.
+  void SyncCapacity(size_t i) noexcept;
 
   std::vector<RawBuffer> buffers_;
   std::vector<size_t> unused_slots_;
@@ -281,6 +292,9 @@ private:
   /// Free slots in least-recently-freed order; front is the eviction candidate.
   std::list<size_t> lru_order_;
   std::unordered_map<size_t, std::list<size_t>::iterator> lru_iter_;
+  /// Capacity of each slot when :cpp:func:`HeldSize` last counted it.
+  std::vector<size_t> slot_capacities_;
+  size_t held_size_ = 0;
   /// Retention policy; its live capacity counts the storage of live buffers.
   ArenaRetentionState retention_;
   /// Capacity each live slot reported to ``retention_`` when it was allocated.
@@ -452,6 +466,15 @@ public:
   /// Returns the total capacity of free retained buffers.
   size_t RetainedSize() const noexcept;
 
+  /**
+   * Returns the storage capacity of every buffer, live or retained.
+   *
+   * Unlike :cpp:func:`TotalAllocatedSize` plus :cpp:func:`RetainedSize`, it
+   * does not fall when a larger retained buffer serves a smaller request.
+   * Maintained on allocation, release, eviction and trimming, so it is O(1).
+   */
+  size_t HeldSize() const noexcept;
+
   /// Returns the number of free retained buffers.
   size_t retained_count() const noexcept;
 
@@ -514,6 +537,8 @@ private:
   size_t EvictAbove(size_t cap) noexcept;
   /// Evicts least-recently-freed buffers until the effective retention cap is satisfied.
   size_t EnforceRetentionCap() noexcept;
+  /// Adds the capacity change of slot ``i`` since its last update to :cpp:func:`HeldSize`.
+  void SyncCapacity(size_t i) noexcept;
 
   std::deque<RawBuffer> buffers_;
   std::vector<size_t> unused_slots_;
@@ -524,6 +549,9 @@ private:
   /// Free slots in least-recently-freed order; front is the eviction candidate.
   std::list<size_t> lru_order_;
   std::unordered_map<size_t, std::list<size_t>::iterator> lru_iter_;
+  /// Capacity of each slot when :cpp:func:`HeldSize` last counted it.
+  std::vector<size_t> slot_capacities_;
+  size_t held_size_ = 0;
   /// Retention policy; its live capacity counts the storage of live buffers.
   ArenaRetentionState retention_;
   /// Capacity each live slot reported to ``retention_`` when it was allocated.

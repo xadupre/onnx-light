@@ -200,6 +200,8 @@ size_t DeviceArena::ReservedSize() const noexcept {
   return reserved_size_;
 }
 
+size_t DeviceArena::HeldSize() const noexcept { return ReservedSize() + BackendCachedSize(); }
+
 size_t DeviceArena::RetainedSize() const noexcept {
   const std::lock_guard<std::mutex> lock(mutex_);
   return retained_size_;

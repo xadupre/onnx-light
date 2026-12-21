@@ -270,6 +270,8 @@ public:
     throw std::invalid_argument(
         "DeviceArena.fill_block is not implemented by this arena, its tensors cannot be filled.");
   }
+  /// Returns the bytes the backend keeps cached for the arena outside its blocks.
+  virtual size_t backend_cached_size() const { return 0; }
 
 protected:
   std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
@@ -288,6 +290,21 @@ protected:
     nanobind::gil_scoped_acquire gil;
     copy_block(nanobind::borrow(static_cast<PythonDeviceBlock &>(destination).producer()),
                nanobind::borrow(static_cast<const PythonDeviceBlock &>(source).producer()), bytes);
+  }
+
+  size_t BackendCachedSize() const noexcept override {
+    nanobind::gil_scoped_acquire gil;
+    // HeldSize must not throw: a failing Python override is reported as
+    // unraisable and the cache is counted as empty.
+    try {
+      return backend_cached_size();
+    } catch (nanobind::python_error &error) {
+      error.discard_as_unraisable("DeviceArena.backend_cached_size");
+    } catch (const std::exception &error) {
+      PyErr_SetString(PyExc_RuntimeError, error.what());
+      PyErr_WriteUnraisable(nullptr);
+    }
+    return 0;
   }
 
   void FillBlock(core::runtime::DeviceBlock &destination, uint8_t value, size_t bytes) override {
@@ -312,6 +329,10 @@ public:
 
   void fill_block(nanobind::object destination, uint8_t value, size_t bytes) override {
     NB_OVERRIDE_NAME("fill_block", fill_block, destination, value, bytes);
+  }
+
+  size_t backend_cached_size() const override {
+    NB_OVERRIDE_NAME("backend_cached_size", backend_cached_size);
   }
 };
 

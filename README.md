@@ -213,7 +213,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 With `setup.py`, `--cpp-tests` builds the C++ unit tests and runs them with
-`ctest` in one step:
+`ctest --verbose` in one step, showing output even for passing tests:
 
 ```bash
 python setup.py build_ext --inplace --build-temp build --cpp-tests

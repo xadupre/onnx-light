@@ -50,7 +50,10 @@ class TestSetupBuildExt(ExtTestCase):
                     )
                     if cpp_tests:
                         self.assertNotIn("--target", lines[build_index])
-                        self.assertTrue(any(line.startswith("ctest ") for line in lines))
+                        ctest_index = self._line_index(
+                            lines, lambda line: line.startswith("ctest "), "ctest"
+                        )
+                        self.assertIn("--verbose", lines[ctest_index].split())
                     else:
                         self.assertIn("--target onnx_light_python", lines[build_index])
                         self.assertFalse(any(line.startswith("ctest ") for line in lines))
@@ -166,7 +169,7 @@ class TestSetupBuildExt(ExtTestCase):
         output = f"{proc.stdout}\n{proc.stderr}"
         self.assertIn("-DONNX_LIGHT_BUILD_TESTS=ON", output)
         self.assertIn("ctest", output)
-        self.assertIn("--output-on-failure", output)
+        self.assertIn("--verbose", output)
 
     @unittest.skipIf(skip_test, "test add by copilot but unused in real life")
     def test_setup_build_ext_cpp_tests_uses_one_build_before_ctest(self):
@@ -278,7 +281,7 @@ class TestSetupBuildExt(ExtTestCase):
         output = f"{proc.stdout}\n{proc.stderr}"
         self.assertIn("-DONNX_LIGHT_BUILD_TESTS=ON", output)
         self.assertIn("ctest", output)
-        self.assertIn("--output-on-failure", output)
+        self.assertIn("--verbose", output)
 
     @unittest.skipIf(skip_test, "test add by copilot but unused in real life")
     def test_setup_build_ext_without_setuptools_uses_one_build_before_ctest(self):

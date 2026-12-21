@@ -146,6 +146,14 @@ def _cmake_build_ext_command(build_temp, parallel, *, build_all):
     return command
 
 
+def _ctest_command(build_temp, parallel):
+    """Returns the CTest command for running C++ tests with verbose output."""
+    command = ["ctest", "--test-dir", str(build_temp), "--build-config", "Release", "--verbose"]
+    if parallel is not None:
+        command += ["--parallel", str(parallel)]
+    return command
+
+
 def _detect_upstream_onnx_prefix():
     """Returns the install prefix of the pip-installed upstream onnx package, if any.
 
@@ -341,17 +349,7 @@ except ModuleNotFoundError:
                     # invocation so progress is reported against one global total.
                     _spawn(build_cmd, dry_run)
                     _spawn(install_cmd, dry_run)
-                    ctest_cmd = [
-                        "ctest",
-                        "--test-dir",
-                        str(build_temp_path),
-                        "--build-config",
-                        "Release",
-                        "--output-on-failure",
-                    ]
-                    if parallel is not None:
-                        ctest_cmd += ["--parallel", str(parallel)]
-                    _spawn(ctest_cmd, dry_run)
+                    _spawn(_ctest_command(build_temp_path, parallel), dry_run)
                 else:
                     _spawn(build_cmd, dry_run)
                     _spawn(install_cmd, dry_run)
@@ -378,7 +376,11 @@ class BuildExt(Command):
         ("inplace", "i", "build extension in the source tree"),
         ("build-temp=", "t", "temporary build directory"),
         ("build-lib=", "b", "build directory for platform-specific files"),
-        ("cpp-tests", None, "build the C++ unit tests and run them with ctest after installing"),
+        (
+            "cpp-tests",
+            None,
+            "build the C++ unit tests and run them with ctest --verbose after installing",
+        ),
         (
             "with-upstream-onnx",
             None,
@@ -477,17 +479,7 @@ class BuildExt(Command):
             # invocation so progress is reported against one global total.
             self.spawn(build_cmd)
             self.spawn(install_cmd)
-            ctest_cmd = [
-                "ctest",
-                "--test-dir",
-                str(build_temp),
-                "--build-config",
-                "Release",
-                "--output-on-failure",
-            ]
-            if self.parallel is not None:
-                ctest_cmd += ["--parallel", str(self.parallel)]
-            self.spawn(ctest_cmd)
+            self.spawn(_ctest_command(build_temp, self.parallel))
         else:
             self.spawn(build_cmd)
             self.spawn(install_cmd)

@@ -207,6 +207,25 @@ template <typename... Args> inline std::string MakeString(const Args &...args) {
 /** Throws ParseLimitExceeded(message); shared out-of-line to keep failure sites small. */
 [[noreturn]] ONNX_LIGHT_PROTO_API void ThrowParseLimitExceeded(const std::string &message);
 
+namespace detail {
+
+// Keep optional arguments separate from the prefix for MSVC's traditional preprocessor.
+struct ThrowMessage {
+  template <typename... Args> std::string operator()(const Args &...args) const {
+    return MakeString("[onnx-light] ", args...);
+  }
+};
+
+struct EnforceMessage {
+  const char *condition;
+
+  template <typename... Args> std::string operator()(const Args &...args) const {
+    return MakeString("`", condition, "` failed. [onnx-light] ", args...);
+  }
+};
+
+} // namespace detail
+
 /**
  * @def EXT_THROW(...)
  * Throws a `std::runtime_error` whose message is built by MakeString from @p __VA_ARGS__,
@@ -214,8 +233,7 @@ template <typename... Args> inline std::string MakeString(const Args &...args) {
  */
 #if !defined(_THROW_DEFINED)
 #define EXT_THROW(...)                                                                             \
-  onnx_light_helpers::ThrowRuntimeError(                                                           \
-      onnx_light_helpers::MakeString("[onnx-light] " __VA_OPT__(, ) __VA_ARGS__));
+  onnx_light_helpers::ThrowRuntimeError(onnx_light_helpers::detail::ThrowMessage{}(__VA_ARGS__));
 #define _THROW_DEFINED
 #endif
 
@@ -228,8 +246,8 @@ template <typename... Args> inline std::string MakeString(const Args &...args) {
 #if !defined(_ENFORCE_DEFINED)
 #define EXT_ENFORCE(cond, ...)                                                                     \
   if (!(cond))                                                                                     \
-    onnx_light_helpers::ThrowRuntimeError(onnx_light_helpers::MakeString(                          \
-        "`", #cond, "` failed. [onnx-light] " __VA_OPT__(, ) __VA_ARGS__));
+    onnx_light_helpers::ThrowRuntimeError(                                                         \
+        onnx_light_helpers::detail::EnforceMessage{#cond}(__VA_ARGS__));
 #define _ENFORCE_DEFINED
 #endif
 
@@ -240,8 +258,7 @@ template <typename... Args> inline std::string MakeString(const Args &...args) {
  */
 #if !defined(_THROW_INVALID_DEFINED)
 #define EXT_THROW_INVALID(...)                                                                     \
-  onnx_light_helpers::ThrowInvalidArgument(                                                        \
-      onnx_light_helpers::MakeString("[onnx-light] " __VA_OPT__(, ) __VA_ARGS__));
+  onnx_light_helpers::ThrowInvalidArgument(onnx_light_helpers::detail::ThrowMessage{}(__VA_ARGS__));
 #define _THROW_INVALID_DEFINED
 #endif
 
@@ -271,7 +288,7 @@ public:
 #if !defined(_THROW_LIMIT_DEFINED)
 #define EXT_THROW_LIMIT(...)                                                                       \
   onnx_light_helpers::ThrowParseLimitExceeded(                                                     \
-      onnx_light_helpers::MakeString("[onnx-light] " __VA_OPT__(, ) __VA_ARGS__));
+      onnx_light_helpers::detail::ThrowMessage{}(__VA_ARGS__));
 #define _THROW_LIMIT_DEFINED
 #endif
 
@@ -284,8 +301,8 @@ public:
 #if !defined(_ENFORCE_LIMIT_DEFINED)
 #define EXT_ENFORCE_LIMIT(cond, ...)                                                               \
   if (!(cond))                                                                                     \
-    onnx_light_helpers::ThrowParseLimitExceeded(onnx_light_helpers::MakeString(                    \
-        "`", #cond, "` failed. [onnx-light] " __VA_OPT__(, ) __VA_ARGS__));
+    onnx_light_helpers::ThrowParseLimitExceeded(                                                   \
+        onnx_light_helpers::detail::EnforceMessage{#cond}(__VA_ARGS__));
 #define _ENFORCE_LIMIT_DEFINED
 #endif
 
@@ -301,8 +318,8 @@ public:
 #if !defined(_ENFORCE_INVALID_DEFINED)
 #define EXT_ENFORCE_INVALID(cond, ...)                                                             \
   if (!(cond))                                                                                     \
-    onnx_light_helpers::ThrowInvalidArgument(onnx_light_helpers::MakeString(                       \
-        "`", #cond, "` failed. [onnx-light] " __VA_OPT__(, ) __VA_ARGS__));
+    onnx_light_helpers::ThrowInvalidArgument(                                                      \
+        onnx_light_helpers::detail::EnforceMessage{#cond}(__VA_ARGS__));
 #define _ENFORCE_INVALID_DEFINED
 #endif
 

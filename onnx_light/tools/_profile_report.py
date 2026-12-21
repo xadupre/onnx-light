@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
-from typing import Any
+from time import perf_counter
+from typing import Any, Callable
 
 from ._tabular_report import CellValue, append_excel_rows
 
@@ -152,15 +153,24 @@ def _add_chart(workbook, title: str, curves: list[tuple[str, list, list[float]]]
     sheet.add_chart(chart, f"{get_column_letter(4 * len(curves) + 2)}2")
 
 
-def write_profile_workbook(path: Path, rows: list[dict[str, Any]]) -> None:
+def write_profile_workbook(
+    path: Path, rows: list[dict[str, Any]], progress: Callable[[str], None] | None = None
+) -> None:
     """Writes one table per profile and one memory chart per experiment.
 
     ``rows`` are benchmark report rows with a ``profile`` file. An experiment
     gathers the backends and runners sharing a mode, device and thread count;
     its chart plots their memory in use over time, with a dashed line at the
-    start of every run after the first.
+    start of every run after the first. ``progress`` receives a message
+    before and after every step.
     """
     from openpyxl import Workbook
+
+    begin = perf_counter()
+
+    def report(message: str) -> None:
+        if progress is not None:
+            progress(f"{message} [{perf_counter() - begin:.1f}s]")
 
     workbook = Workbook(write_only=True)
     index = workbook.create_sheet("profiles")
@@ -184,18 +194,26 @@ def write_profile_workbook(path: Path, rows: list[dict[str, Any]]) -> None:
         ],
     )
     curves = []
-    for row in rows:
+    for number, row in enumerate(rows, 1):
+        name = _sheet_name(row)
+        report(f"profile {number}/{len(rows)}: reading {row['profile']}")
         trace = load_trace(Path(row["profile"]))
-        append_excel_rows(workbook.create_sheet(_sheet_name(row)), _table(trace))
+        report(f"profile {number}/{len(rows)}: adding sheet {name!r} ({len(trace)} records)")
+        append_excel_rows(workbook.create_sheet(name), _table(trace))
         starts = iteration_starts(trace, row["new_tokens"])
         origin = starts[0] if starts else 0.0
+        points = memory_curve(trace, origin)
         curves.append(
             (
                 row,
                 f"{row['backend']} [{row['runner']}]",
-                memory_curve(trace, origin),
+                points,
                 [(start - origin) / 1000 for start in starts[1:]],
             )
+        )
+        report(
+            f"profile {number}/{len(rows)}: {len(points)} memory points, "
+            f"{len(starts)} iterations"
         )
         del trace
 
@@ -204,6 +222,7 @@ def write_profile_workbook(path: Path, rows: list[dict[str, Any]]) -> None:
         return row["mode"], row["device"], row["threads"]
 
     for (mode, device, threads), group in groupby(sorted(curves, key=experiment), experiment):
+        report(f"adding chart mem-{mode}-{device}-t{threads}")
         _add_chart(
             workbook,
             f"mem-{mode}-{device}-t{threads}",
@@ -211,5 +230,7 @@ def write_profile_workbook(path: Path, rows: list[dict[str, Any]]) -> None:
         )
     with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-profiles-") as directory:
         staged = Path(directory) / path.name
+        report(f"saving {path}")
         workbook.save(staged)
         staged.replace(path)
+    report(f"saved {path}")

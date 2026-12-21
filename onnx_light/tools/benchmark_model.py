@@ -1029,8 +1029,18 @@ def _measure_variant(
         "tokens": tokens,
     }
     if profile is not None:
+        _progress(
+            args.verbose,
+            f"{variant.label}: writing profile {profile.path}"
+            + (f" ({len(profile.events)} node events)" if profile.events else ""),
+        )
+        begin = perf_counter()
         result["profile"] = str(profile.save() if staged is None else profile.publish(staged))
-        _progress(args.verbose, f"{variant.label}: saved profile {result['profile']}")
+        _progress(
+            args.verbose,
+            f"{variant.label}: saved profile {result['profile']} "
+            f"in {perf_counter() - begin:.1f}s",
+        )
     return result
 
 
@@ -1326,8 +1336,9 @@ def _run_benchmark(args, parser):
         from ._profile_report import write_profile_workbook
 
         workbook = _profile_workbook_path(args.profile)
+        progress(f"writing {workbook} from {len(profiled)} profiles")
         try:
-            write_profile_workbook(workbook, profiled)
+            write_profile_workbook(workbook, profiled, progress=progress)
         except (OSError, ImportError) as error:
             parser.exit(1, f"benchmark: could not write {workbook}: {error}\n")
         print(f"benchmark: wrote {workbook}")

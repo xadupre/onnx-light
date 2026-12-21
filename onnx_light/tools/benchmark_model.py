@@ -168,7 +168,9 @@ class _Profile:
                     args,
                 )
             )
-        self.path.write_text(json.dumps(trace), encoding="utf-8")
+        # One record per line, as ONNX Runtime writes its profiles.
+        records = ",\n".join(json.dumps(record) for record in trace)
+        self.path.write_text(f"[\n{records}\n]\n", encoding="utf-8")
         return self.path
 
 

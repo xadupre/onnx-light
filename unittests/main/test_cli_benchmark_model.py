@@ -363,7 +363,10 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertEqual({Path(row["profile"]) for row in rows}, expected)
             self.assertEqual(set(prefix.parent.iterdir()), expected)
             for row in rows:
-                trace = json.loads(Path(row["profile"]).read_text(encoding="utf-8"))
+                text = Path(row["profile"]).read_text(encoding="utf-8")
+                trace = json.loads(text)
+                lines = text.strip().splitlines()
+                self.assertEqual((lines[0], lines[-1], len(lines)), ("[", "]", len(trace) + 2))
                 nodes = [event for event in trace if event["cat"] == "Node"]
                 self.assertTrue(nodes)
                 self.assertTrue(all(event["ph"] == "X" for event in trace))

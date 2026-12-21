@@ -286,10 +286,7 @@ void RuntimeContext::StampAllocatorMemory(RuntimeEvent &ev) const noexcept {
     if (arena == nullptr)
       continue;
     live += arena->TotalAllocatedSize();
-    if (const auto *execution = dynamic_cast<const ExecutionArena *>(arena))
-      held += execution->HeldSize();
-    else if (const auto *io = dynamic_cast<const IOArena *>(arena))
-      held += io->HeldSize();
+    held += arena->HeldSize();
   }
   ev.arena_allocated_bytes = static_cast<int64_t>(live);
   ev.reserved_bytes = static_cast<int64_t>(held);

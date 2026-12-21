@@ -15,6 +15,21 @@
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 /**
+ * Interface shared by every arena, host or device, to read the storage it
+ * holds.
+ */
+class ArenaCapacity {
+public:
+  virtual ~ArenaCapacity() = default;
+
+  /**
+   * Returns the storage capacity held by the arena, live or retained,
+   * including the memory its backend keeps cached for it. Must not throw.
+   */
+  virtual size_t HeldSize() const noexcept = 0;
+};
+
+/**
  * Strategy deciding how much freed memory an arena keeps for reuse instead of
  * returning it to its backend. Shared by :cpp:class:`ExecutionArena`,
  * :cpp:class:`IOArena` and :cpp:class:`DeviceArena`.

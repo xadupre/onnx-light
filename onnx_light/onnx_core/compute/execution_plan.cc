@@ -613,7 +613,10 @@ void ExecutionPlan::BuildActions() {
       else if (const auto produced = producer_index.find(name); produced != producer_index.end())
         own_last = produced->second;
       // Walks up to the root: each ancestor may own the buffer ``name`` reads.
+      size_t traversed = 0;
       for (auto current = name;;) {
+        EXT_ENFORCE_INVALID(traversed++ <= alias_parent.size(),
+                            "ExecutionPlan: cycle in view aliases involving '", name, "'.");
         size_t &last = subtree_last[current];
         last = std::max(last, own_last);
         const auto parent = alias_parent.find(current);

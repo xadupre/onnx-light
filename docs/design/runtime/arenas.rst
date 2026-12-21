@@ -170,6 +170,16 @@ Each arena maintains its own retained free lists:
   least-recently-freed buffers when the cap is exceeded;
 * it exposes ``Trim`` to release retained free-buffer storage on demand.
 
+Every arena (``ExecutionArena``, ``IOArena`` and ``DeviceArena``) chooses its
+cap through the shared ``ArenaRetention`` policy: ``kUnbounded`` keeps every
+freed buffer (the default, as in onnxruntime), ``kFixed`` keeps a fixed number
+of bytes, ``kShrinkAfterRun`` releases every free buffer when the outermost run
+ends, and ``kRunPeak`` sets the cap to the capacity the previous run held
+beyond what was live when it started. ``RuntimeSession`` calls ``BeginRun`` and
+``EndRun`` on each arena of the context around every run, and nested runs only
+count once. When a larger plan replaces the execution arena, the new arena keeps
+the policy of the old one.
+
 Separate caps matter: a burst of externally retained outputs must not evict
 useful execution buffers, and a large workspace spike must not consume the
 memory budget intended for repeated outputs. Live and leased buffers are never

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the unified LLM benchmark CLI."""
 
+from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
 import csv
 import importlib.util
@@ -406,6 +407,29 @@ class TestBenchmarkModel(unittest.TestCase):
                     self.assertIn(reason, stderr.getvalue())
                     self.assertEqual(stdout.getvalue(), "")
 
+    def test_cuda_options_are_validated_before_loading_model(self):
+        for options, message in (
+            (["--device", "cpu", "--no-optimize-cuda"], "CUDA options require"),
+            (
+                ["--arena-retention", "run_peak", "--arena-retention-mib", "1"],
+                "not allowed with argument",
+            ),
+            (["--device", "cpu", "--last-token-logits"], "CUDA options require"),
+            (
+                ["--device", "cuda", "--no-optimize-cuda", "--last-token-logits"],
+                "--last-token-logits cannot be combined with --no-optimize-cuda",
+            ),
+        ):
+            with self.subTest(options=options):
+                with (
+                    redirect_stderr(StringIO()) as stderr,
+                    redirect_stdout(StringIO()),
+                    self.assertRaises(SystemExit) as exc,
+                ):
+                    main(["benchmark", "missing.onnx", "--quiet", *options])
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+
     @unittest.skipUnless(os.name == "posix", "Requires POSIX directory permissions")
     def test_report_write_error_names_destination_and_exits_nonzero(self):
         _require_native_runtime()
@@ -732,7 +756,13 @@ class TestBenchmarkModel(unittest.TestCase):
             prompt = numpy.array([[0, 1]], dtype=numpy.int64)
             for pipeline in (None, root / "model.pipeline"):
                 with self.subTest(pipeline=pipeline):
-                    runner = _GenerationRunner(model, info, 1, pipeline)
+                    runner = _GenerationRunner(
+                        model,
+                        info,
+                        1,
+                        pipeline,
+                        Namespace(arena_retention="run_peak", arena_retention_mib=None),
+                    )
                     for _ in range(2):
                         timings, tokens = runner.run(prompt, 3)
                         self.assertEqual(tokens, [2, 3, 0])

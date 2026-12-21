@@ -85,6 +85,30 @@ them, it reports ``unsupported`` rather than reporting hybrid timings. Remove
 ``--no-compare`` to enable the comparison. ``--register`` loads trusted plugins
 in the benchmark workers, not in the baseline processes.
 
+The native CUDA runner calls ``onnx_light_cuda.optimize_model_for_cuda`` by
+default. The optimizer replaces eligible constant-weight ``Transpose`` +
+``MatMul`` pairs with a single matrix multiplication using cuBLAS's transpose
+flag, fuses eligible SwiGLU subgraphs, and drops unused optional outputs of
+``SkipSimplifiedLayerNormalization``. It does not change the logits output
+shape; computing only the last token's logits is a separate opt-in
+(``--last-token-logits``). Use ``--no-optimize-cuda`` to disable the rewrites.
+
+``--arena-retention`` selects how much freed memory the onnx-light arenas keep
+to serve later allocations without calling the system or CUDA allocator. It
+applies to the CPU execution and I/O arenas and to the CUDA device arena:
+
+``unbounded`` (default)
+  Keeps every freed buffer, like onnxruntime's arenas.
+``shrink_after_run``
+  Reuses freed blocks within a step and returns them all when the step ends,
+  like onnxruntime's ``memory.enable_memory_arena_shrinkage``.
+``run_peak``
+  Keeps as much memory as the previous step allocated beyond what was already
+  live when it started, the amount a similar next step needs.
+
+``--arena-retention-mib N`` keeps at most ``N`` MiB per arena instead; ``0``
+disables reuse (``--cuda-arena-retention-mib`` remains an alias). These options do not change which CUDA kernels the plugin registers.
+
 Save the full report with ``--output`` (``-o``). The file extension selects
 CSV or Excel. Relative paths are based on the current working directory,
 and the parent directory must already exist. The report is written at the

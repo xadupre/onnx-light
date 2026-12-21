@@ -122,6 +122,80 @@ TEST(RuntimeSession, DeviceAgnosticKernelsShareGpuStorage) {
   }
 }
 
+TEST(RuntimeSession, RunsDriveTheDeviceArenaRetentionPolicy) {
+  using core::symbolic::Device;
+  class HostBlock : public core::runtime::DeviceBlock {
+  public:
+    explicit HostBlock(size_t bytes) : bytes_(bytes) {}
+    void *data() const noexcept override { return bytes_.data(); }
+    size_t size_bytes() const noexcept override { return bytes_.size(); }
+
+  private:
+    mutable std::vector<uint8_t> bytes_;
+  };
+  class HostArena : public core::runtime::DeviceArena {
+  public:
+    HostArena() : DeviceArena(Device::kGPU8191) {}
+
+  protected:
+    std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+      return std::make_unique<HostBlock>(bytes);
+    }
+  };
+
+  ModelProto model;
+  model.add_opset("", 26);
+  GraphProto &graph = *model.add_graph();
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Identity", {"x"}, {"y"});
+
+  auto arena = std::make_shared<HostArena>();
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kShrinkAfterRun);
+  RuntimeContext rt(KernelContext(DefaultOpset(26)),
+                    core::runtime::RuntimeContextOptions{.device = Device::kGPU8191,
+                                                         .device_arena = arena,
+                                                         .allow_host_tensors = true});
+  rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {4}, arena->Allocate(16)));
+  // Outside a run, the policy keeps freed blocks.
+  arena->Allocate(64).reset();
+  ASSERT_EQ(arena->RetainedSize(), 64u);
+  RuntimeSession session(model);
+  session.Run(rt);
+  EXPECT_EQ(arena->RetainedSize(), 0u);
+  EXPECT_EQ(rt.Get("y").device(), Device::kGPU8191);
+}
+
+TEST(RuntimeSession, RunsDriveTheExecutionArenaRetentionPolicy) {
+  ModelProto model;
+  model.add_opset("", 26);
+  GraphProto &graph = *model.add_graph();
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Abs", {"x"}, {"t"});
+  graph.add_node("Abs", {"t"}, {"y"});
+  const ExecutionPlan plan(model);
+
+  for (const auto policy : {core::runtime::ArenaRetention::kUnbounded,
+                            core::runtime::ArenaRetention::kShrinkAfterRun}) {
+    SCOPED_TRACE(core::runtime::ArenaRetentionName(policy));
+    RuntimeContext rt(KernelContext(DefaultOpset(26)));
+    rt.set_release_intermediates(true);
+    rt.BindExecutionPlan(plan);
+    auto *arena = dynamic_cast<core::runtime::ExecutionArena *>(rt.execution_allocator());
+    ASSERT_NE(arena, nullptr);
+    arena->SetRetentionPolicy(policy);
+    rt.Set("x", Tensor::FromFloat("x", {256}, std::vector<float>(256, -1.0f)));
+    RuntimeSession session(plan);
+    session.Run(rt);
+    EXPECT_EQ(rt.Get("y").AsFloat()[0], 1.0f);
+    if (policy == core::runtime::ArenaRetention::kShrinkAfterRun)
+      EXPECT_EQ(arena->RetainedSize(), 0u);
+    else
+      EXPECT_GT(arena->RetainedSize(), 0u);
+  }
+}
+
 TEST(RuntimeSession, DevicesDoNotReuseCpuKernelInstances) {
   GraphProto graph;
   graph.add_input()->set_name("x");

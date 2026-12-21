@@ -373,6 +373,13 @@ class ReferenceEvaluator:
         arena for the other lifetime domain; pass the same allocator as both
         ``allocator`` and ``io_allocator`` to request single-allocator
         behaviour explicitly.
+    arena_retention:
+        Optional retention policy applied to both arenas: ``"unbounded"`` keeps
+        every freed buffer (the arenas' default, like onnxruntime),
+        ``"shrink_after_run"`` releases every free buffer when a run ends,
+        ``"run_peak"`` keeps as much as the previous run held beyond what was
+        live when it started, and an integer keeps at most that many bytes.
+        Both allocators must then be arenas.
     consume_initializers:
         Allows preparations to replace exclusively consumed initializer payloads.
         Defaults to ``False``. Passing ``True`` transfers the supplied model's
@@ -410,6 +417,7 @@ class ReferenceEvaluator:
         release_intermediates: bool = True,
         allocator: Any = None,
         io_allocator: Any = None,
+        arena_retention: str | int | None = None,
         cpu_execution: Any = None,
         cpu_execution_counters: bool = False,
         consume_initializers: bool = False,
@@ -538,6 +546,22 @@ class ReferenceEvaluator:
                 allocator = _runtime.ExecutionArena(arena_capacity)
             if create_io_arena:
                 io_allocator = _runtime.IOArena(arena_capacity)
+
+        if isinstance(arena_retention, bool):
+            raise TypeError("arena_retention must be a policy name or a number of bytes.")
+        if arena_retention is not None:
+            policy, cap = (
+                ("fixed", arena_retention)
+                if isinstance(arena_retention, int)
+                else (arena_retention, 0)
+            )
+            for arena in {id(allocator): allocator, id(io_allocator): io_allocator}.values():
+                if not hasattr(arena, "set_retention_policy"):
+                    raise TypeError(
+                        "arena_retention requires ExecutionArena or IOArena allocators, "
+                        f"not {type(arena).__name__}."
+                    )
+                arena.set_retention_policy(policy, cap)
 
         context_options = dict(
             verbose=self._verbose,

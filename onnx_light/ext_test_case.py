@@ -8,11 +8,12 @@ import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from importlib import import_module
 from io import StringIO
-from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, TypeVar, Union, cast
 
 import numpy as np
 
 HAS_OPTIM_EXT: bool = importlib.util.find_spec("onnx_light.onnx_py._onnxpycore") is not None
+_StringLike = TypeVar("_StringLike", str, bytes, bytearray)
 
 
 def is_windows() -> bool:
@@ -326,8 +327,10 @@ class ExtTestCase(unittest.TestCase):
             if not value:
                 raise AssertionError(self._msg(msg or f"value is empty: {value!r}."))
 
-    def assertStartsWith(self, s: str, prefix: str | tuple[str, ...], msg: Any = None) -> None:
-        if not s.startswith(prefix):
+    def assertStartsWith(
+        self, s: _StringLike, prefix: _StringLike | tuple[_StringLike, ...], msg: Any = None
+    ) -> None:
+        if not cast(Any, s).startswith(cast(Any, prefix)):
             raise AssertionError(self._msg(msg or f"{s!r} does not start with {prefix!r}."))
 
     @classmethod

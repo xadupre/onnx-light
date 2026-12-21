@@ -1729,9 +1729,8 @@ Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
   RuntimeSession session(model, verbose);
   session.Run(rt);
 
-  // Collect the graph's declared outputs in declaration order. ``Run`` already
-  // detached borrowed graph outputs from the model, so the stored tensors own
-  // their bytes and can be moved out safely.
+  // Collect the graph's declared outputs in declaration order. Retained alias
+  // outputs can escape the invocation without detaching their payloads.
   Tensors outputs;
   const auto &declared_outputs = graph.output();
   outputs.reserve(declared_outputs.size());
@@ -1740,7 +1739,10 @@ Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
     EXT_ENFORCE_INVALID(rt.Has(name), "RunModel: graph output '", name,
                         "' was not produced by the model.");
     Tensor output = std::move(rt.Get(name));
-    outputs.push_back(output.ToOwned());
+    outputs.push_back(output.is_storage_alias() && (output.is_device_resident() ||
+                                                    output.borrowed_owner().use_count() != 0)
+                          ? std::move(output)
+                          : output.ToOwned());
   }
   return outputs;
 }

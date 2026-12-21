@@ -76,6 +76,27 @@ _MODEL_SRC = (
 
 
 class TestRunNodesBindings(ExtTestCase):
+    def test_reference_identity_retains_numpy_input(self):
+        from onnx_light.onnx.reference import ReferenceEvaluator
+
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 18]>'
+            "agraph (float[2] x) => (float[2] y) { y = Identity(x) }"
+        )
+        evaluator = ReferenceEvaluator(model)
+        feed = np.array([3.0, 4.0], dtype=np.float32)
+        owner = weakref.ref(feed)
+        (output,) = evaluator.run(None, {"x": feed})
+        self.assertTrue(np.shares_memory(feed, output))
+        self.assertFalse(output.flags.writeable)
+
+        del feed
+        evaluator.run(None, {"x": np.zeros(2, dtype=np.float32)})
+        del evaluator
+        gc.collect()
+        self.assertIsNotNone(owner())
+        np.testing.assert_array_equal(output, [3.0, 4.0])
+
     def test_model_session_rewriting_rejects_duplicate_opsets(self):
         source = (
             '<ir_version: 10, opset_import: ["" : 18]>'

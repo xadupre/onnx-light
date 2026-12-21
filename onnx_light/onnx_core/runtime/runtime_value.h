@@ -25,6 +25,7 @@ struct RuntimeValue;
  * a mutable reference. Retained payloads follow the usual read-only contract.
  */
 class RuntimeSequence {
+  using OwningTransform = std::function<RuntimeValue(const RuntimeValue &, std::shared_ptr<void>)>;
   struct Node {
     std::shared_ptr<const Node> left, right;
     std::shared_ptr<const RuntimeValue> value;
@@ -41,6 +42,7 @@ class RuntimeSequence {
   static Root RetainNode(const Root &root, const StructTypeCatalogue &catalogue, size_t depth);
   static Root TransformNode(const Root &root,
                             const std::function<RuntimeValue(const RuntimeValue &)> &transform);
+  static Root TransformNodeWithOwner(const Root &root, const OwningTransform &transform);
   static Root TransformOwnedNode(const Root &root, bool shared,
                                  const std::function<void(RuntimeValue &)> &transform);
   static const RuntimeValue &At(const Root &root, size_t index);
@@ -65,6 +67,8 @@ public:
   /** Returns a sequence with independently transformed elements. */
   RuntimeSequence
   Transform(const std::function<RuntimeValue(const RuntimeValue &)> &transform) const;
+  /// Transforms elements with a token retaining each source element.
+  RuntimeSequence TransformWithOwner(const OwningTransform &transform) const;
   /** Updates unpublished elements, consuming unique storage and copying shared snapshots. */
   void TransformInPlace(const std::function<void(RuntimeValue &)> &transform);
 

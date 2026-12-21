@@ -42,7 +42,7 @@ uint64_t NextValueDirectoryIdentity() noexcept {
 
 void EnsureAllocatorBacked(Tensor &tensor, RawBufferAllocator *allocator, RuntimeEventKind kind,
                            symbolic::Device device) {
-  if (tensor.is_device_resident())
+  if (tensor.is_device_resident() || tensor.is_storage_alias())
     return;
   // STRING tensors store their payload in string_data instead of raw bytes.
   if (allocator == nullptr || static_cast<DataType>(tensor.data_type) == DataType::STRING) {
@@ -621,6 +621,35 @@ void RuntimeContext::PutValue(std::string name, RuntimeValue value, RuntimeEvent
     Remove(name);
     values_.emplace(std::move(name), std::move(value));
   }
+}
+
+std::shared_ptr<void> RuntimeContext::AllocationOwner(const Tensor &tensor) const {
+  if (tensor.has_allocation()) {
+    const auto *allocator = tensor.allocation_owner();
+    if (allocator == io_arena_owner_.get())
+      return io_arena_owner_;
+    if (allocator == execution_arena_owner_.get())
+      return execution_arena_owner_;
+    if (allocator == scheduled_arena_owner_.get())
+      return scheduled_arena_owner_;
+    for (const auto &arena : retired_execution_arena_owners_)
+      if (allocator == arena.get())
+        return arena;
+  }
+  return {};
+}
+
+Tensor RuntimeContext::AliasTensor(Tensor &tensor) const {
+  return tensor.AliasView(AllocationOwner(tensor));
+}
+
+Tensor RuntimeContext::AliasTensor(const Tensor &tensor, std::shared_ptr<void> value_owner) const {
+  if (auto arena = AllocationOwner(tensor)) {
+    // Releases the tensor's allocation before destroying its allocator.
+    value_owner = std::make_shared<std::pair<std::shared_ptr<void>, std::shared_ptr<void>>>(
+        std::move(arena), std::move(value_owner));
+  }
+  return tensor.AliasViewFromOwner(std::move(value_owner));
 }
 
 void RuntimeContext::PutSequence(const std::string &name, Sequence sequence) {

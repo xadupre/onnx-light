@@ -642,6 +642,13 @@ public:
            tensor.allocation_owner() == io_arena_owner_.get();
   }
 
+  /// Aliases a tensor while retaining any context-owned allocator that backs it.
+  Tensor AliasTensor(Tensor &tensor) const;
+  Tensor AliasTensor(const Tensor &tensor, std::shared_ptr<void> value_owner) const;
+
+  /// Returns the owner of the context allocator backing a tensor, if any.
+  std::shared_ptr<void> AllocationOwner(const Tensor &tensor) const;
+
   /// Returns the non-null static preparation store visible to kernels.
   /// This is separate from the invocation value directory and dynamic residency.
   ValueStore &value_store() noexcept { return *value_store_; }

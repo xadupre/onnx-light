@@ -117,6 +117,23 @@ RuntimeSequence RuntimeSequence::Transform(
   return result;
 }
 
+RuntimeSequence::Root RuntimeSequence::TransformNodeWithOwner(const Root &root,
+                                                              const OwningTransform &transform) {
+  if (!root)
+    return {};
+  if (root->value)
+    return std::make_shared<Node>(
+        transform(*root->value, std::shared_ptr<void>(root->value, nullptr)), false);
+  return std::make_shared<Node>(TransformNodeWithOwner(root->left, transform),
+                                TransformNodeWithOwner(root->right, transform));
+}
+
+RuntimeSequence RuntimeSequence::TransformWithOwner(const OwningTransform &transform) const {
+  RuntimeSequence result;
+  result.root_ = TransformNodeWithOwner(root_, transform);
+  return result;
+}
+
 RuntimeSequence::Root
 RuntimeSequence::TransformOwnedNode(const Root &root, bool shared,
                                     const std::function<void(RuntimeValue &)> &transform) {
@@ -126,8 +143,9 @@ RuntimeSequence::TransformOwnedNode(const Root &root, bool shared,
   if (root->value) {
     // Node constructs a mutable value, exposed only through const views. Moving
     // unique unpublished storage preserves allocator handles without a second allocation.
-    RuntimeValue value =
-        shared ? *root->value : std::move(*std::const_pointer_cast<RuntimeValue>(root->value));
+    RuntimeValue value = shared || root->value.use_count() != 1
+                             ? *root->value
+                             : std::move(*std::const_pointer_cast<RuntimeValue>(root->value));
     transform(value);
     return std::make_shared<Node>(std::move(value), false);
   }

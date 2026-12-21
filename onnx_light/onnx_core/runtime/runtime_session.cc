@@ -1331,8 +1331,8 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, RuntimeContex
     RawBufferAllocator *expected = slot_to_io ? session_io_allocator_ : session_allocator_;
     const bool retained_output = rt.retains_output(name);
     const auto needs_migration = [&](const Tensor &tensor) {
-      return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&
-             tensor.borrowed_owner().use_count() == 0 &&
+      return !tensor.is_storage_alias() && tensor.data_type != DataType::STRING &&
+             tensor.size_bytes() != 0 && tensor.borrowed_owner().use_count() == 0 &&
              (!retained_output || rt.OwnsExecutionAllocation(tensor));
     };
     auto value = rt.values().find(name);
@@ -1863,6 +1863,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
 
 void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
   const auto materialize_tensor = [&](Tensor &tensor) {
+    if (tensor.is_storage_alias())
+      return;
     // An initializer view may carry a cleanup token that does not own its bytes.
     if (tensor.data_type == DataType::STRING || tensor.is_initializer_view() ||
         (tensor.is_borrowed() && tensor.borrowed_owner().use_count() == 0))

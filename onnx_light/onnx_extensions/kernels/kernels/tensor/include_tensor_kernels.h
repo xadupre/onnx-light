@@ -642,12 +642,13 @@ public:
   static constexpr const char *name = "onnx_kernels:CPU:ai.onnx:Identity";
   void Run(RuntimeContext &rt) override;
   using KernelBase::KernelBase;
-  /// Shares device storage.
+  /// Shares input storage without copying it.
+  Tensor operator()(Tensor &input, RuntimeContext *rt = nullptr) const;
+  /// Borrows a const input; any unshared storage must outlive the returned view.
   Tensor operator()(const Tensor &input, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &input, Tensor &output) const;
 
-  /// Output is a bit-for-bit copy of the input; storage may safely be shared
-  /// when the caller decides so.
+  /// Identity never needs to write to its input.
   static constexpr bool CanRunInPlace() noexcept { return true; }
 };
 /// Reference implementation of the ONNX ``Gather`` operator (since opset 1 in

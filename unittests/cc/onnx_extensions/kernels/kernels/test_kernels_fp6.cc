@@ -23,17 +23,18 @@ TEST(KernelClass, Opset30PassThroughPreservesPackedFp6) {
   for (const auto from : {DataType::FLOAT6E2M3, DataType::FLOAT6E3M2}) {
     SCOPED_TRACE(from);
     const auto to = from == DataType::FLOAT6E2M3 ? DataType::FLOAT6E3M2 : DataType::FLOAT6E2M3;
-    const Tensor input("", from, {5}, bytes);
-    const Tensor copied = identity(input);
-    const Tensor reshaped = reshape(copied, target_shape);
+    Tensor input("", from, {5}, bytes);
+    const Tensor alias = identity(input);
+    const Tensor reshaped = reshape(alias, target_shape);
     const Tensor reinterpreted = bit_cast(reshaped, to);
-    EXPECT_EQ(copied.shape, input.shape);
+    EXPECT_EQ(alias.shape, input.shape);
     EXPECT_EQ(reshaped.shape, (std::vector<int64_t>{1, 5}));
     EXPECT_EQ(reinterpreted.shape, reshaped.shape);
-    EXPECT_EQ(copied.data_type, from);
+    EXPECT_EQ(alias.data_type, from);
     EXPECT_EQ(reshaped.data_type, from);
     EXPECT_EQ(reinterpreted.data_type, to);
-    EXPECT_EQ(copied.data, bytes);
+    EXPECT_EQ(alias.bytes(), input.bytes());
+    EXPECT_EQ(std::vector<uint8_t>(alias.bytes(), alias.bytes() + alias.size_bytes()), bytes);
     EXPECT_EQ(reshaped.data, bytes);
     EXPECT_EQ(reinterpreted.data, bytes);
   }

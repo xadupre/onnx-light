@@ -197,7 +197,9 @@ struct KernelTuningResolutionStatistics {
  * its internal plan/workspace or explicitly rejects an unsupported change.
  * The original graph/model and its nodes and functions must remain alive and
  * unchanged until the session and its kernels are destroyed; adapters do not copy or
- * serialize nodes. Factories must return independent mutable kernel state
+ * serialize nodes. Storage aliases extend the lifetime of retained payloads, but
+ * an ownerless feed or initializer must outlive any output that aliases it.
+ * Factories must return independent mutable kernel state
  * for each resolution. Independent sessions and contexts may run concurrently
  * with thread-safe user callbacks and immutable shared parameters, but runs
  * on the same session/context must be serialized by the caller. Sessions

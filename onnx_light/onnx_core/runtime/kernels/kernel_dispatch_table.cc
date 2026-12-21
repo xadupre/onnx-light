@@ -87,6 +87,11 @@ std::unordered_map<std::string, NodeKernelFn> &DeviceAgnosticKernelTable() {
   return table;
 }
 
+std::unordered_map<std::string, NodeKernelFn> &DeviceIndependentKernelTable() {
+  static std::unordered_map<std::string, NodeKernelFn> table;
+  return table;
+}
+
 // Returns the mutable ``SequenceMap`` output-packing callback singleton.
 SequenceMapPackFn &MutableSequenceMapPackFn() {
   static SequenceMapPackFn fn;
@@ -122,7 +127,18 @@ bool RegisterDeviceAgnosticKernelFn(const std::string &domain, const std::string
       .second;
 }
 
+bool RegisterDeviceIndependentKernelFn(const std::string &domain, const std::string &op_type,
+                                       NodeKernelFn fn) {
+  EXT_ENFORCE_INVALID(fn, "Kernel registration requires a factory.");
+  return DeviceIndependentKernelTable()
+      .try_emplace(DispatchKey(domain, op_type), std::move(fn))
+      .second;
+}
+
 const NodeKernelFn *FindKernelFn(const std::string &key, symbolic::Device device) {
+  const auto &independent = DeviceIndependentKernelTable();
+  if (const auto it = independent.find(key); it != independent.end())
+    return &it->second;
   const auto &table = KernelDispatchTable();
   const auto it = table.find(key + symbolic::DeviceKeySuffix(device));
   if (it != table.end())

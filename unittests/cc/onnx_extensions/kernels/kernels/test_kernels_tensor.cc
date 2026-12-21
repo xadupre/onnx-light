@@ -128,9 +128,7 @@ void CheckStructuredIdentityLifetime(bool retained) {
           const auto &forwarded = rt.values().at(node.input(1));
           const Tensor &inline_source = source.fields.at("inline").tensor;
           const Tensor &inline_result = forwarded.fields.at("inline").tensor;
-          EXPECT_FALSE(inline_source.is_borrowed());
-          EXPECT_FALSE(inline_result.is_borrowed());
-          EXPECT_NE(inline_source.bytes(), inline_result.bytes());
+          EXPECT_EQ(inline_source.bytes(), inline_result.bytes());
           EXPECT_EQ(inline_source.AsFloat()[0], inline_result.AsFloat()[0]);
           EXPECT_EQ(source.fields.at("shared").tensor.bytes(),
                     forwarded.fields.at("shared").tensor.bytes());
@@ -181,6 +179,50 @@ TEST(KernelClass, IdentityPreallocatedReadsOrdinaryStrings) {
   output = Tensor::FromStrings("", {0}, {});
   identity(empty, output);
   EXPECT_TRUE(output.AsStrings().empty());
+}
+
+TEST(KernelClass, IdentityAliasesStringsAndSequencesAfterInputRelease) {
+  const KernelContext ctx{DefaultOpset(18)};
+  RuntimeContext rt(ctx);
+  NodeProto node;
+  node.set_op_type("Identity");
+  node.add_input("input");
+  node.add_output("output");
+  core::runtime::Tensors elements;
+  elements.push_back(Tensor::FromStrings("", {1}, {"東京"}));
+  const auto *strings = elements.front().AsStrings().data();
+  rt.PutSequence("input",
+                 core::runtime::Sequence("input", TensorProto::STRING, std::move(elements)));
+
+  onnx_kernels::kernel::Identity identity(ctx);
+  identity.set_node(node);
+  identity.Run(rt);
+  rt.Remove("input");
+  const auto &result = std::as_const(rt).GetSequence("output").values.front();
+  EXPECT_EQ(result.AsStrings().data(), strings);
+  EXPECT_EQ(result.AsStrings().front(), "東京");
+}
+
+TEST(KernelClass, IdentityAliasesStructuredSequenceElementsAfterInputRelease) {
+  using core::runtime::RuntimeValue;
+  const KernelContext ctx{DefaultOpset(18)};
+  RuntimeContext rt(ctx);
+  NodeProto node;
+  node.set_op_type("Identity");
+  node.add_input("input");
+  node.add_output("output");
+  std::vector<RuntimeValue> elements;
+  elements.emplace_back(Tensor::FromFloat("", {1}, {2.0f}));
+  const auto *bytes = elements.front().tensor.bytes();
+  rt.PutValue("input", RuntimeValue(std::move(elements)));
+
+  onnx_kernels::kernel::Identity identity(ctx);
+  identity.set_node(node);
+  identity.Run(rt);
+  rt.Remove("input");
+  const auto &result = rt.values().at("output").elements.front().tensor;
+  EXPECT_EQ(result.bytes(), bytes);
+  EXPECT_FLOAT_EQ(result.AsFloat()[0], 2.0f);
 }
 
 TEST(KernelClass, UnsqueezePreallocatedReadsOrdinaryStrings) {
@@ -670,35 +712,155 @@ TEST(KernelClass, DeviceDropoutInferenceSharesStorage) {
   EXPECT_THROW(dropout(rt.Get("x"), 0.5f, true), std::invalid_argument);
 }
 
+namespace {
+
+class SyntheticDeviceArena : public core::runtime::DeviceArena {
+public:
+  explicit SyntheticDeviceArena(core::symbolic::Device device) : DeviceArena(device) {}
+
+  size_t fill_calls = 0;
+
+protected:
+  class Block : public core::runtime::DeviceBlock {
+  public:
+    explicit Block(size_t bytes) : values(bytes) {}
+    void *data() const noexcept override { return const_cast<uint8_t *>(values.data()); }
+    size_t size_bytes() const noexcept override { return values.size(); }
+    std::vector<uint8_t> values;
+  };
+
+  std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+    return std::make_unique<Block>(bytes);
+  }
+
+  void FillBlock(core::runtime::DeviceBlock &destination, uint8_t value, size_t bytes) override {
+    auto *block = static_cast<Block *>(&destination);
+    std::fill_n(block->values.begin(), bytes, value);
+    ++fill_calls;
+  }
+};
+
+} // namespace
+
+TEST(KernelClass, IdentityAliasesGraphValuesAndPreventsArenaReuse) {
+  using namespace core::runtime;
+  using core::symbolic::Device;
+  for (const auto device : {Device::kCPU, Device::kGPU8191}) {
+    for (const bool device_storage : {false, true}) {
+      if (device == Device::kCPU && device_storage)
+        continue;
+      SCOPED_TRACE(device_storage);
+      auto arena = device_storage ? std::make_shared<SyntheticDeviceArena>(device) : nullptr;
+      const auto address = [](const Tensor &tensor) -> const void * {
+        return tensor.is_device_resident() ? tensor.device_data() : tensor.bytes();
+      };
+      const auto read = [&](const Tensor &tensor) {
+        float result;
+        std::memcpy(&result, address(tensor), sizeof(result));
+        return result;
+      };
+      Tensor result;
+      Tensor initializer_result;
+      const void *mid_address = nullptr;
+      {
+        ModelProto model;
+        model.set_ir_version(10);
+        model.add_opset_import()->set_version(18);
+        auto *custom_opset = model.add_opset_import();
+        custom_opset->set_domain("test.alias");
+        custom_opset->set_version(1);
+        auto &graph = *model.mutable_graph();
+        const auto typed = [](ValueInfoProto &value, const char *name) {
+          value.set_name(name);
+          auto *type = value.mutable_type()->mutable_tensor_type();
+          type->set_elem_type(TensorProto::FLOAT);
+          type->mutable_shape()->add_dim()->set_dim_value(1);
+        };
+        typed(*graph.add_input(), "x");
+        auto *weight = graph.add_initializer();
+        weight->set_name("weight");
+        weight->set_data_type(TensorProto::FLOAT);
+        weight->add_dims(1);
+        const float initial_weight = 2.0f;
+        weight->set_raw_data(&initial_weight, sizeof(initial_weight));
+        const auto add_node = [&](const char *op, const char *input, const char *output,
+                                  const char *domain = "") {
+          auto *node = graph.add_node();
+          node->set_domain(domain);
+          node->set_op_type(op);
+          node->add_input(input);
+          node->add_output(output);
+        };
+        add_node("Identity", "x", "x_view");
+        add_node("Identity", "weight", "weight_view");
+        add_node("Write", "x", "mid", "test.alias");
+        add_node("Identity", "mid", "mid_view");
+        add_node("Write", "mid", "updated", "test.alias");
+        add_node("Write", "mid_view", "later", "test.alias");
+        for (const char *name : {"x_view", "weight_view", "mid_view", "updated", "later"})
+          typed(*graph.add_output(), name);
+
+        RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                          RuntimeContextOptions{.release_intermediates = true,
+                                                .device = device,
+                                                .device_arena = arena,
+                                                .allow_host_tensors = true});
+        Tensor input = device_storage ? rt.MakeOutputTensor(0, DataType::FLOAT, {1}, sizeof(float))
+                                      : Tensor::FromFloat("x", {1}, {1.0f});
+        if (device_storage)
+          *static_cast<float *>(input.device_data()) = 1.0f;
+        rt.Set("x", std::move(input), RuntimeEventKind::kInput);
+        const void *x_address = address(rt.Get("x"));
+        rt.RegisterCustomKernel(
+            "test.alias", "Write", [&](const NodeProto &node, RuntimeContext &r) {
+              const bool first = node.output(0) == "mid";
+              if (node.output(0) == "updated") {
+                const auto &mid = r.Get("mid");
+                EXPECT_EQ(address(mid), mid_address);
+                if (device_storage) {
+                  EXPECT_GT(mid.device_storage().use_count(), 1);
+                } else {
+                  EXPECT_FALSE(mid.has_allocation());
+                }
+              }
+              // A same-size allocation from the same arena would recycle the released mid buffer
+              // unless the live view still pins it.
+              auto tensor = r.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
+              if (first) {
+                mid_address = address(tensor);
+              } else {
+                if (node.output(0) == "later") {
+                  EXPECT_FALSE(r.Has("mid"));
+                }
+                EXPECT_EQ(address(r.Get("mid_view")), mid_address);
+                EXPECT_NE(address(tensor), mid_address);
+              }
+              const float value = first ? 3.0f : 4.0f;
+              auto *dest = device_storage ? tensor.device_data() : tensor.mutable_bytes();
+              std::memcpy(dest, &value, sizeof(value));
+              r.Put(node.output(0), std::move(tensor));
+            });
+        RuntimeSession session(model);
+        session.Run(rt);
+        EXPECT_EQ(address(rt.Get("x_view")), x_address);
+        EXPECT_EQ(address(rt.Get("weight_view")), address(rt.Get("weight")));
+        EXPECT_EQ(address(rt.Get("mid_view")), mid_address);
+        EXPECT_FLOAT_EQ(read(rt.Get("x_view")), 1.0f);
+        EXPECT_FLOAT_EQ(read(rt.Get("weight_view")), 2.0f);
+        EXPECT_FLOAT_EQ(read(rt.Get("later")), 4.0f);
+        result = std::move(rt.Get("mid_view"));
+        initializer_result = std::move(rt.Get("weight_view"));
+      }
+      EXPECT_EQ(address(result), mid_address);
+      EXPECT_FLOAT_EQ(read(result), 3.0f);
+      EXPECT_FLOAT_EQ(read(initializer_result), 2.0f);
+    }
+  }
+}
+
 TEST(KernelClass, DeviceDropoutRunFillsRequestedMaskWithArena) {
   using core::runtime::DataType;
   using core::symbolic::Device;
-  class SyntheticDeviceArena : public core::runtime::DeviceArena {
-  public:
-    explicit SyntheticDeviceArena(Device device) : DeviceArena(device) {}
-
-    size_t fill_calls = 0;
-
-  protected:
-    class Block : public core::runtime::DeviceBlock {
-    public:
-      explicit Block(size_t bytes) : values(bytes) {}
-      void *data() const noexcept override { return const_cast<uint8_t *>(values.data()); }
-      size_t size_bytes() const noexcept override { return values.size(); }
-      std::vector<uint8_t> values;
-    };
-
-    std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
-      return std::make_unique<Block>(bytes);
-    }
-
-    void FillBlock(core::runtime::DeviceBlock &destination, uint8_t value, size_t bytes) override {
-      auto *block = static_cast<Block *>(&destination);
-      std::fill_n(block->values.begin(), bytes, value);
-      ++fill_calls;
-    }
-  };
-
   const KernelContext ctx{DefaultOpset(18)};
   const auto arena = std::make_shared<SyntheticDeviceArena>(Device::kGPU8191);
   RuntimeContext rt(

@@ -54,46 +54,26 @@ TEST(OnnxKernelsDispatchTable, RegisterKernelFunctionsPopulatesCoreDispatchTable
   EXPECT_NE(table.find("ai.onnx.ml:Binarizer"), table.end());
 }
 
-TEST(OnnxKernelsDispatchTable, ConstantFoldingRunsCpuIdentityFactoryForGpuTarget) {
-  struct IdentityState {
-    int factory_calls = 0;
-    int runs = 0;
-  };
+TEST(OnnxKernelsDispatchTable, ExactDeviceRegistrationsCannotReplaceIdentity) {
+  using core::symbolic::Device;
   struct RestoreIdentityFactory {
-    core::runtime::NodeKernelFn original =
-        core::runtime::KernelDispatchTable().at("ai.onnx:Identity");
+    Device device;
+    core::runtime::NodeKernelFn original;
     ~RestoreIdentityFactory() {
-      core::runtime::RegisterKernelFn("", "Identity", core::symbolic::Device::kCPU,
-                                      std::move(original));
+      core::runtime::RegisterKernelFn("", "Identity", device, std::move(original));
     }
   };
 
-  for (const std::string mode : {"transform", "copy", "forward"}) {
-    SCOPED_TRACE(mode);
-    RestoreIdentityFactory restore;
-    const auto state = std::make_shared<IdentityState>();
+  for (const auto device : {Device::kCPU, Device::kGPU8191}) {
+    const auto *canonical = core::runtime::FindKernelFn("ai.onnx:Identity", device);
+    ASSERT_NE(canonical, nullptr);
+    RestoreIdentityFactory restore{device, *canonical};
     auto factory = core::runtime::MakeCustomKernelFactory(
-        [state, mode](const NodeProto &node, core::runtime::RuntimeContext &rt) {
-          ++state->runs;
-          const auto &input = rt.Get(node.input(0));
-          EXPECT_NE(input.borrowed_owner().use_count(), 0);
-          if (mode == "forward") {
-            rt.Put(node.output(0), input.BorrowView());
-          } else {
-            const float offset = mode == "transform" ? 10.0f : 0.0f;
-            rt.Put(node.output(0), core::runtime::Tensor::FromFloat(
-                                       node.output(0), input.shape,
-                                       {input.AsFloat()[0] + offset, input.AsFloat()[1] + offset}));
-          }
+        [](const NodeProto &, core::runtime::RuntimeContext &) {
+          ADD_FAILURE() << "The device-specific Identity must not run.";
         });
-    core::runtime::RegisterKernelFn("", "Identity", core::symbolic::Device::kCPU,
-                                    [state, factory](const NodeProto &node,
-                                                     core::runtime::RuntimeContext &rt,
-                                                     const core::runtime::KernelContext &ctx) {
-                                      ++state->factory_calls;
-                                      EXPECT_EQ(rt.device(), core::symbolic::Device::kCPU);
-                                      return factory(node, rt, ctx);
-                                    });
+    core::runtime::RegisterKernelFn("", "Identity", device, std::move(factory));
+    EXPECT_EQ(core::runtime::FindKernelFn("ai.onnx:Identity", device), canonical);
 
     core::builder::GraphBuilder builder(
         "identity_factory",
@@ -114,14 +94,12 @@ TEST(OnnxKernelsDispatchTable, ConstantFoldingRunsCpuIdentityFactoryForGpuTarget
     ASSERT_EQ(builder.ConstantFold(), 1u);
     EXPECT_EQ(builder.device(), core::symbolic::Device::kGPU0);
     EXPECT_EQ(builder.Nodes().size(), 0u);
-    EXPECT_EQ(state->factory_calls, 1);
-    EXPECT_EQ(state->runs, 1);
     ASSERT_EQ(builder.Initializers().size(), 2u);
     const auto &folded = builder.Initializers()[1];
     const auto actual = core::runtime::TensorFromProto(folded);
-    EXPECT_FLOAT_EQ(actual.AsFloat()[0], mode == "transform" ? 11.0f : 1.0f);
-    EXPECT_FLOAT_EQ(actual.AsFloat()[1], mode == "transform" ? 12.0f : 2.0f);
-    EXPECT_EQ(folded.ref_raw_data().data() == original_bytes, mode == "forward");
+    EXPECT_FLOAT_EQ(actual.AsFloat()[0], 1.0f);
+    EXPECT_FLOAT_EQ(actual.AsFloat()[1], 2.0f);
+    EXPECT_EQ(folded.ref_raw_data().data(), original_bytes);
   }
 }
 

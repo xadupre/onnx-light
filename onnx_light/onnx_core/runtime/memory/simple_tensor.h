@@ -441,7 +441,7 @@ struct Tensor {
   static Tensor Borrow(std::string name, int32_t dtype, Shape shape, const uint8_t *ptr, size_t sz,
                        std::shared_ptr<void> owner = {});
 
-  /** Borrows immutable initializer storage; the proto must outlive all returned views. */
+  /** Borrows immutable initializer storage with its owner when available. */
   static Tensor BorrowInitializer(const TensorProto &proto);
 
   /// Creates a non-owning (borrowed) ``STRING`` tensor that references an
@@ -449,7 +449,8 @@ struct Tensor {
   ///
   /// The referenced string vector **MUST** outlive this ``Tensor``.
   static Tensor BorrowStrings(std::string name, Shape shape,
-                              const std::vector<std::string> &strings);
+                              const std::vector<std::string> &strings,
+                              std::shared_ptr<void> owner = {});
 
   /// Returns a pointer to the raw element bytes.
   /// Works for both owned (``data``) and borrowed (non-owning view) tensors.
@@ -506,6 +507,7 @@ struct Tensor {
     borrow_string_data_ = nullptr;
     borrow_owner_.reset();
     initializer_view_ = false;
+    storage_alias_ = false;
   }
 
   bool has_allocation() const noexcept { return static_cast<bool>(allocation_); }
@@ -530,6 +532,17 @@ struct Tensor {
   /// retained; host views without an owner token require this tensor to outlive
   /// the returned view.
   Tensor BorrowView() const;
+
+  /// Shares this tensor's storage without copying it, including inline and arena storage.
+  /// Ownerless external borrows still require the caller to keep their backing memory alive.
+  /// When supplied, allocator_owner keeps the allocator alive until all views are released.
+  Tensor AliasView(std::shared_ptr<void> allocator_owner = {});
+
+  /// Aliases storage retained by an immutable containing value.
+  Tensor AliasViewFromOwner(std::shared_ptr<void> value_owner) const;
+
+  /// Returns whether this tensor deliberately shares another runtime value's storage.
+  bool is_storage_alias() const noexcept { return storage_alias_; }
 
   /**
    * Transfers storage into a read-only owner-retaining view without copying it.
@@ -695,6 +708,7 @@ private:
   const std::vector<std::string> *borrow_string_data_ = nullptr;
   std::shared_ptr<void> borrow_owner_;
   bool initializer_view_ = false;
+  bool storage_alias_ = false;
 };
 
 /// ``Tensors`` — the runtime value produced by kernels that emit more than one

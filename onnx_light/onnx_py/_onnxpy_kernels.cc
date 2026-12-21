@@ -254,7 +254,9 @@ std::string StringFromNumpyElement(OnnxLightNumpyArray *array, char *pointer) {
   throw nb::type_error("String tensors require NumPy string, bytes, or object arrays of strings.");
 }
 
-Tensor TensorFromNumpy(const std::string &name, nb::handle value, std::vector<nb::object> &owners) {
+std::shared_ptr<void> RetainFeedbackOwner(nb::handle value);
+
+Tensor TensorFromNumpy(const std::string &name, nb::handle value) {
   PyObject *array_pointer = OnnxLightNumpyFromAny(value.ptr());
   if (array_pointer == nullptr)
     throw nb::python_error();
@@ -312,27 +314,26 @@ Tensor TensorFromNumpy(const std::string &name, nb::handle value, std::vector<nb
     core::runtime::RawByteBuffer owned(data, data + byte_count);
     return Tensor::FromRawBytes(name, data_type, std::move(shape), std::move(owned));
   }
-  owners.push_back(std::move(array_owner));
-  return Tensor::Borrow(name, data_type, std::move(shape), data, byte_count);
+  return Tensor::Borrow(name, data_type, std::move(shape), data, byte_count,
+                        RetainFeedbackOwner(array_owner));
 }
 
-Tensor TensorFromPythonInput(const std::string &name, nb::handle value,
-                             std::vector<nb::object> &owners, int32_t declared_type) {
+Tensor TensorFromPythonInput(const std::string &name, nb::handle value, int32_t declared_type) {
   Tensor input;
   if (!nb::isinstance<Tensor>(value)) {
-    input = TensorFromNumpy(name, value, owners);
+    input = TensorFromNumpy(name, value);
   } else {
     const Tensor &source = nb::cast<const Tensor &>(value);
     if (static_cast<TensorProto::DataType>(source.data_type) == TensorProto::STRING) {
-      input = Tensor::BorrowStrings(name, source.shape, source.AsStrings());
+      input =
+          Tensor::BorrowStrings(name, source.shape, source.AsStrings(), RetainFeedbackOwner(value));
     } else if (source.shape.empty()) {
       input = source.ToOwned();
       input.name = name;
     } else {
-      input =
-          Tensor::Borrow(name, source.data_type, source.shape, source.bytes(), source.size_bytes());
+      input = Tensor::Borrow(name, source.data_type, source.shape, source.bytes(),
+                             source.size_bytes(), RetainFeedbackOwner(value));
     }
-    owners.emplace_back(nb::borrow<nb::object>(value));
   }
   if (declared_type == TensorProto::TIMESTAMP || declared_type == TensorProto::DURATION) {
     EXT_ENFORCE_INVALID(input.data_type == TensorProto::INT64 || input.data_type == declared_type,
@@ -853,7 +854,7 @@ nb::object TensorToNumpy(Tensor &tensor, RuntimeContext &rt, nb::handle source =
       throw nb::python_error();
     nb::object array = NewNumpyArray(object_dtype, tensor.shape, nullptr);
     auto *numpy_array = OnnxLightNumpyArrayCast(array.ptr());
-    const std::vector<std::string> values = tensor.AsStrings();
+    const auto &values = std::as_const(tensor).AsStrings();
     for (size_t index = 0; index < values.size(); ++index) {
       PyObject *value = PyUnicode_DecodeUTF8(
           values[index].data(), static_cast<Py_ssize_t>(values[index].size()), "surrogateescape");
@@ -925,7 +926,10 @@ nb::object TensorToNumpy(Tensor &tensor, RuntimeContext &rt, nb::handle source =
     owner = nb::cast(&rt, nb::rv_policy::reference);
   }
 
-  return NewNumpyArray(NumpyDtype(tensor.data_type), tensor.shape, data, std::move(owner));
+  auto array = NewNumpyArray(NumpyDtype(tensor.data_type), tensor.shape, data, std::move(owner));
+  if (tensor.is_storage_alias())
+    array.attr("setflags")(false);
+  return array;
 }
 
 std::vector<core::schema::LightOpSchema> LookupRuntimeModelSchemas(const std::string &op_type) {
@@ -1050,7 +1054,6 @@ public:
         std::all_of(outputs.begin(), outputs.end(),
                     [this](const std::string &name) { return output_names_set_.contains(name); });
     rt.Clear();
-    input_owners_.clear();
     rt.set_release_intermediates(release_intermediates && outputs_are_declared);
 
     for (auto [key, value] : feeds) {
@@ -1069,14 +1072,13 @@ public:
           throw nb::type_error(("Sequence input '" + name + "' must be a list or tuple.").c_str());
         Tensors tensors;
         for (nb::handle element : nb::borrow<nb::sequence>(value))
-          tensors.push_back(
-              TensorFromPythonInput(name, element, input_owners_, DeclaredTensorInputType(name)));
+          tensors.push_back(TensorFromPythonInput(name, element, DeclaredTensorInputType(name)));
         int32_t element_type =
             tensors.empty() ? 0 : static_cast<int32_t>(tensors.front().data_type);
         rt.PutSequence(name, Sequence(name, element_type, std::move(tensors)));
       } else {
-        rt.Set(name,
-               TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name)));
+        rt.Set(name, TensorFromPythonInput(name, value, DeclaredTensorInputType(name)),
+               core::runtime::RuntimeEventKind::kInput);
       }
     }
 
@@ -1149,7 +1151,6 @@ private:
   RuntimeSessionOptions options_;
   // Keeps borrowed NumPy buffers alive while the persistent RuntimeContext may
   // still expose its input tensors after Run returns.
-  std::vector<nb::object> input_owners_;
   std::unique_ptr<ExecutionPlan> plan_;
   std::unique_ptr<RuntimeSession> session_;
 };
@@ -1297,10 +1298,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           return core::runtime::ComputeTensorStatistics(nb::cast<const Tensor &>(value), bins,
                                                         quantiles, median, rectangle_shape,
                                                         max_output_bytes);
-        std::vector<nb::object> owners;
-        return core::runtime::ComputeTensorStatistics(TensorFromNumpy("", value, owners), bins,
-                                                      quantiles, median, rectangle_shape,
-                                                      max_output_bytes);
+        return core::runtime::ComputeTensorStatistics(TensorFromNumpy("", value), bins, quantiles,
+                                                      median, rectangle_shape, max_output_bytes);
       },
       nb::arg("value"), nb::kw_only(), nb::arg("bins") = 0,
       nb::arg("quantiles") = std::vector<double>{}, nb::arg("median") = false,

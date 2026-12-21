@@ -498,11 +498,13 @@ void RegisterKernelFunctions() {
                                                     ::onnx_light::core::symbolic::Device::kCPU,
                                                     entry.second, /*overwrite=*/false);
     }
+    core::runtime::RegisterDeviceIndependentKernelFn(
+        "", "Identity", BuiltinKernelFunctions().at("ai.onnx:Identity"));
     // SequenceMap is dispatched by the runtime; its body resolves on the same device.
     for (const char *op :
-         {"Identity", "Reshape", "Flatten", "Squeeze", "Unsqueeze", "Dropout", "Cast", "BitCast",
-          "Expand", "Transpose", "SequenceConstruct", "SequenceAt", "SequenceInsert",
-          "SequenceErase", "Optional", "OptionalGetElement", "Shape", "Size"}) {
+         {"Reshape", "Flatten", "Squeeze", "Unsqueeze", "Dropout", "Cast", "BitCast", "Expand",
+          "Transpose", "SequenceConstruct", "SequenceAt", "SequenceInsert", "SequenceErase",
+          "Optional", "OptionalGetElement", "Shape", "Size"}) {
       core::runtime::RegisterDeviceAgnosticKernelFn(
           "", op, BuiltinKernelFunctions().at(std::string("ai.onnx:") + op));
     }

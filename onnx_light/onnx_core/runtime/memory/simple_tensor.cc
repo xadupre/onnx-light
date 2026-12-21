@@ -17,7 +17,8 @@ Tensor::Tensor(const Tensor &other)
     : name(other.name), data_type(other.data_type), shape(other.shape), data(other.data),
       string_data(other.string_data), borrow_ptr_(other.borrow_ptr_),
       borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
-      borrow_owner_(other.borrow_owner_), initializer_view_(other.initializer_view_) {
+      borrow_owner_(other.borrow_owner_), initializer_view_(other.initializer_view_),
+      storage_alias_(other.storage_alias_) {
   if (other.device_storage_) {
     if (other.device_view_) {
       device_storage_ = other.device_storage_;
@@ -67,6 +68,7 @@ Tensor &Tensor::operator=(const Tensor &other) {
   borrow_string_data_ = other.borrow_string_data_;
   borrow_owner_ = other.borrow_owner_;
   initializer_view_ = other.initializer_view_;
+  storage_alias_ = other.storage_alias_;
   if (other.allocation_) {
     RawBuffer *allocated = other.allocation_.owner()->Allocate(other.allocation_.logical_size());
     EXT_ENFORCE(allocated != nullptr,
@@ -84,7 +86,8 @@ Tensor::Tensor(Tensor &&other) noexcept
       device_storage_(std::move(other.device_storage_)), device_view_(other.device_view_),
       allocation_(std::move(other.allocation_)), borrow_ptr_(other.borrow_ptr_),
       borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
-      borrow_owner_(std::move(other.borrow_owner_)), initializer_view_(other.initializer_view_) {
+      borrow_owner_(std::move(other.borrow_owner_)), initializer_view_(other.initializer_view_),
+      storage_alias_(std::exchange(other.storage_alias_, false)) {
   other.borrow_ptr_ = nullptr;
   other.borrow_size_ = 0;
   other.borrow_string_data_ = nullptr;
@@ -109,6 +112,7 @@ Tensor &Tensor::operator=(Tensor &&other) noexcept {
   borrow_string_data_ = other.borrow_string_data_;
   borrow_owner_ = std::move(other.borrow_owner_);
   initializer_view_ = other.initializer_view_;
+  storage_alias_ = std::exchange(other.storage_alias_, false);
   other.borrow_ptr_ = nullptr;
   other.borrow_size_ = 0;
   other.borrow_string_data_ = nullptr;
@@ -346,13 +350,14 @@ Tensor Tensor::Borrow(std::string name, int32_t dtype, Shape shape, const uint8_
   return t;
 }
 
-Tensor Tensor::BorrowStrings(std::string name, Shape shape,
-                             const std::vector<std::string> &strings) {
+Tensor Tensor::BorrowStrings(std::string name, Shape shape, const std::vector<std::string> &strings,
+                             std::shared_ptr<void> owner) {
   Tensor t;
   t.name = std::move(name);
   t.data_type = static_cast<int32_t>(DataType::STRING);
   t.shape = std::move(shape);
   t.borrow_string_data_ = &strings;
+  t.borrow_owner_ = std::move(owner);
   return t;
 }
 
@@ -364,8 +369,9 @@ Tensor Tensor::BorrowInitializer(const TensorProto &proto) {
     shape.push_back(static_cast<int64_t>(dimension));
   if (proto.is_raw_data()) {
     const auto &raw = proto.raw_data();
-    auto tensor = Borrow(proto.name(), proto.data_type(), std::move(shape), raw.data(), raw.size(),
-                         proto.HasDeferredWeight() ? raw.acquire_export_guard() : raw.owner());
+    auto tensor =
+        Borrow(proto.name(), proto.data_type(), std::move(shape), raw.data(), raw.size(),
+               proto.HasDeferredWeight() ? raw.acquire_export_guard() : raw.share_storage());
     tensor.initializer_view_ = !raw.is_borrowed();
     return tensor;
   }
@@ -419,14 +425,57 @@ Tensor Tensor::BorrowView() const {
   if (device_storage_) {
     Tensor view = FromDeviceStorage(name, data_type, shape, device_storage_);
     view.device_view_ = true;
+    view.storage_alias_ = storage_alias_;
     return view;
   }
-  if (static_cast<DataType>(data_type) == DataType::STRING) {
-    return Tensor::BorrowStrings(name, shape, AsStrings());
-  }
-  std::shared_ptr<void> owner = allocation_.lease_ ? allocation_.lease_ : borrow_owner_;
-  auto view = Tensor::Borrow(name, data_type, shape, bytes(), size_bytes(), std::move(owner));
+  auto view = data_type == DataType::STRING ? BorrowStrings(name, shape, AsStrings())
+                                            : Borrow(name, data_type, shape, bytes(), size_bytes());
+  view.borrow_owner_ = allocation_.lease_ ? allocation_.lease_ : borrow_owner_;
   view.initializer_view_ = initializer_view_;
+  view.storage_alias_ = storage_alias_;
+  return view;
+}
+
+Tensor Tensor::AliasView(std::shared_ptr<void> allocator_owner) {
+  if (!device_storage_ && !is_borrowed()) {
+    if (data_type == DataType::STRING) {
+      auto owner = std::make_shared<std::vector<std::string>>(std::move(string_data));
+      borrow_string_data_ = owner.get();
+      borrow_owner_ = std::move(owner);
+    } else if (allocation_) {
+      if (allocation_.holds_lease()) {
+        borrow_owner_ = allocation_.lease_;
+        borrow_ptr_ = allocation_.buffer()->data();
+        borrow_size_ = allocation_.logical_size();
+        allocation_.Reset();
+      } else {
+        struct Storage {
+          std::shared_ptr<void> allocator_owner;
+          AllocationHandle allocation;
+        };
+        auto owner = std::make_shared<Storage>();
+        owner->allocator_owner = std::move(allocator_owner);
+        owner->allocation = std::move(allocation_);
+        borrow_ptr_ = owner->allocation.buffer()->data();
+        borrow_size_ = owner->allocation.logical_size();
+        borrow_owner_ = std::move(owner);
+      }
+    } else if (bytes() != nullptr) {
+      auto owner = std::make_shared<RawBuffer>(std::move(data));
+      borrow_ptr_ = owner->data();
+      borrow_size_ = owner->size();
+      borrow_owner_ = std::move(owner);
+    }
+  }
+  storage_alias_ = true;
+  return AliasViewFromOwner({});
+}
+
+Tensor Tensor::AliasViewFromOwner(std::shared_ptr<void> value_owner) const {
+  auto view = BorrowView();
+  if (!view.is_device_resident() && view.borrow_owner_.use_count() == 0)
+    view.borrow_owner_ = std::move(value_owner);
+  view.storage_alias_ = true;
   return view;
 }
 

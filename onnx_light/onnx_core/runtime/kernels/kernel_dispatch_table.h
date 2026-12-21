@@ -111,6 +111,10 @@ const std::unordered_map<std::string, NodeKernelFn> &KernelDispatchTable();
 bool RegisterDeviceAgnosticKernelFn(const std::string &domain, const std::string &op_type,
                                     NodeKernelFn fn);
 
+/// Registers a canonical metadata-only factory that takes precedence on every device.
+bool RegisterDeviceIndependentKernelFn(const std::string &domain, const std::string &op_type,
+                                       NodeKernelFn fn);
+
 /// Finds the factory for a normalized dispatch key and execution device.
 const NodeKernelFn *FindKernelFn(const std::string &key, symbolic::Device device);
 

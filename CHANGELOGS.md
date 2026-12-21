@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Bug Fixes
 
+- `EXT_THROW`/`EXT_ENFORCE` families and the generated parsers' invalid-field-number error now build the message once and throw through shared out-of-line `[[noreturn]]` helpers, shrinking `lib_onnx_proto` `.text` by about 274 KiB (1.97 MB to 1.69 MB, static archive) without changing exception types or messages (#6289).
+
 - Shape inference preserves declared symbolic ranges on sequence outputs while updating other inferred dimensions, including shared dimensions when `SequenceConstruct` combines tensors of different shapes ([#6264](https://github.com/xadupre/onnx-light/pull/6264), [#6267](https://github.com/xadupre/onnx-light/pull/6267)).
 - `Cast` avoids double rounding from 64-bit integers to `FLOAT` and `BFLOAT16` and accepts `UINT64` inputs for `FLOAT`, `FLOAT16`, and `BFLOAT16` ([#6263](https://github.com/xadupre/onnx-light/pull/6263)).
 - `Split-18` rejects output counts that would produce a negative final chunk, while still allowing a zero-length final chunk ([#6260](https://github.com/xadupre/onnx-light/pull/6260)).

@@ -593,6 +593,10 @@ std::string FieldNumber::string() const {
                                         "]");
 }
 
+void ThrowUnexpectedFieldNumber(const FieldNumber &field_number, const char *cls) {
+  EXT_THROW("unexpected field_number=", field_number.string(), " in class ", cls);
+}
+
 void BinaryStream::_check() {
   EXT_ENFORCE(limits_.empty(), "BinaryStream destructor called with non-empty limits stack.");
 }

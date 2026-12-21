@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 namespace {
@@ -113,6 +114,30 @@ bool TestThrowInvalid() {
     return false;
   }
   return false;
+}
+
+template <typename Exception, typename Action>
+bool ThrowsWithMessage(Action action, const std::string &message) {
+  try {
+    action();
+  } catch (const Exception &e) {
+    return typeid(e) == typeid(Exception) && e.what() == message;
+  }
+  return false;
+}
+
+bool TestErrorMacrosWithoutMessage() {
+  const std::string throw_message = "[onnx-light] ";
+  const std::string enforce_message = "`false` failed. [onnx-light] ";
+  return ThrowsWithMessage<std::runtime_error>([] { EXT_THROW(); }, throw_message) &&
+         ThrowsWithMessage<std::invalid_argument>([] { EXT_THROW_INVALID(); }, throw_message) &&
+         ThrowsWithMessage<onnx_light_helpers::ParseLimitExceeded>([] { EXT_THROW_LIMIT(); },
+                                                                   throw_message) &&
+         ThrowsWithMessage<std::runtime_error>([] { EXT_ENFORCE(false); }, enforce_message) &&
+         ThrowsWithMessage<std::invalid_argument>([] { EXT_ENFORCE_INVALID(false); },
+                                                  enforce_message) &&
+         ThrowsWithMessage<onnx_light_helpers::ParseLimitExceeded>([] { EXT_ENFORCE_LIMIT(false); },
+                                                                   enforce_message);
 }
 
 bool TestLoggerDisabledByDefault() {
@@ -266,6 +291,10 @@ int main() {
   }
   if (!TestThrowInvalid()) {
     std::cerr << "TestThrowInvalid failed." << std::endl;
+    return 1;
+  }
+  if (!TestErrorMacrosWithoutMessage()) {
+    std::cerr << "TestErrorMacrosWithoutMessage failed." << std::endl;
     return 1;
   }
   if (!TestLoggerDisabledByDefault()) {

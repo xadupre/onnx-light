@@ -94,6 +94,11 @@ struct ONNX_LIGHT_PROTO_API FieldNumber {
   std::string string() const;
 };
 
+/** Throws std::runtime_error reporting an invalid (zero) field number read while parsing class
+ * @p cls. Shared out-of-line by every generated parser. */
+[[noreturn]] ONNX_LIGHT_PROTO_API void ThrowUnexpectedFieldNumber(const FieldNumber &field_number,
+                                                                  const char *cls);
+
 /** Descriptor for a block of data that should be processed asynchronously by a thread pool. */
 struct DelayedBlock {
   /** Number of bytes in the block. */

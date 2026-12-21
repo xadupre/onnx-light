@@ -22,6 +22,7 @@
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
 #include "onnx_core/runtime/kernels/value_store.h"
+#include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_core/shapes/shapes_context.h"
 #include "onnx_proto/onnx_helper.h"
 
@@ -1437,6 +1438,20 @@ void RuntimeSession::Run(RuntimeContext &rt) {
                           "RuntimeExecutor: planned in-place reuse is not supported.");
   }
   rt.BindExecutionPlan(plan_, static_cast<bool>(execution_executor_));
+  // Binding may create the arenas, so run-based retention policies start here.
+  RawBufferAllocator *const execution_allocator = rt.execution_allocator();
+  RawBufferAllocator *const io_allocator = rt.io_allocator();
+  const ArenaRunScope<RawBufferAllocator> execution_run(execution_allocator);
+  const ArenaRunScope<RawBufferAllocator> io_run(io_allocator != execution_allocator ? io_allocator
+                                                                                     : nullptr);
+  // Submitted workspaces of a custom executor live in their own arena when the
+  // execution allocator is caller-supplied.
+  RawBufferAllocator *const scheduled_allocator = rt.scheduled_arena();
+  const ArenaRunScope<RawBufferAllocator> scheduled_run(
+      scheduled_allocator != execution_allocator && scheduled_allocator != io_allocator
+          ? scheduled_allocator
+          : nullptr);
+  const ArenaRunScope<DeviceArena> device_run(rt.device_arena().get());
   const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
   if (resolve_value_slots) {
     action_value_slots_.clear();

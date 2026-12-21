@@ -404,6 +404,8 @@ RuntimeContext::RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions o
   allocator_ = options.allocator;
   active_allocator_ = allocator_;
   kernel_ctx_.allocator = active_allocator_;
+  arena_retention_ = options.arena_retention;
+  arena_retention_cap_ = options.arena_retention_cap;
 }
 
 RuntimeContext::RuntimeContext()
@@ -462,13 +464,18 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_ex
   const size_t capacity = plan.arena_capacity();
   if (io_allocator_ == nullptr) {
     io_arena_owner_ = IOArena::Create(capacity);
+    if (arena_retention_)
+      io_arena_owner_->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
     io_allocator_ = io_arena_owner_.get();
   }
   const bool external_allocator = allocator_ != nullptr &&
                                   allocator_ != execution_arena_owner_.get() &&
                                   allocator_ != scheduled_arena_owner_.get();
-  if (custom_execution && scheduled_arena_owner_ == nullptr)
+  if (custom_execution && scheduled_arena_owner_ == nullptr) {
     scheduled_arena_owner_ = IOArena::Create(external_allocator ? 0 : capacity);
+    if (arena_retention_)
+      scheduled_arena_owner_->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
+  }
   if (external_allocator)
     return;
   if (custom_execution) {
@@ -476,8 +483,22 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_ex
   } else {
     if (execution_arena_owner_ == nullptr || capacity > execution_arena_owner_->capacity()) {
       auto arena = std::make_shared<ExecutionArena>(capacity);
-      if (execution_arena_owner_ != nullptr)
+      if (execution_arena_owner_ != nullptr) {
+        // A larger arena replaces the old one but keeps its retention policy.
+        arena->SetRetentionPolicy(execution_arena_owner_->retention_policy(),
+                                  execution_arena_owner_->retention_cap());
+        // Run scopes no longer bracket the retired arena: it caches nothing, so
+        // buffers returned to it after its last run are released immediately.
+        // A function or subgraph context shares it with its parent, where it may
+        // still be current: only the last context holding it disables caching.
+        if (execution_arena_owner_.use_count() == 1) {
+          execution_arena_owner_->SetRetentionPolicy(ArenaRetention::kFixed, 0);
+          execution_arena_owner_->Trim();
+        }
         retired_execution_arena_owners_.push_back(std::move(execution_arena_owner_));
+      } else if (arena_retention_) {
+        arena->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
+      }
       execution_arena_owner_ = std::move(arena);
     }
     if (allocator_ == execution_arena_owner_.get())

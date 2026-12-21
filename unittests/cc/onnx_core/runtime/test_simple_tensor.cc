@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -1106,11 +1107,21 @@ private:
 // Simulates device memory with host blocks so the core-only suite needs no GPU.
 class TestDeviceBlock : public core::runtime::DeviceBlock {
 public:
-  TestDeviceBlock(size_t bytes, std::shared_ptr<size_t> backend_bytes)
-      : values(bytes, 17), backend_bytes_(std::move(backend_bytes)) {
+  TestDeviceBlock(size_t bytes, std::shared_ptr<size_t> backend_bytes,
+                  std::shared_ptr<std::function<void()>> destroy_hook = nullptr)
+      : values(bytes, 17), backend_bytes_(std::move(backend_bytes)),
+        destroy_hook_(std::move(destroy_hook)) {
     *backend_bytes_ += bytes;
   }
-  ~TestDeviceBlock() override { *backend_bytes_ -= values.size(); }
+  ~TestDeviceBlock() override {
+    *backend_bytes_ -= values.size();
+    // Runs once, outside the arena lock, like a backend that reenters the arena.
+    if (destroy_hook_ != nullptr && *destroy_hook_) {
+      const std::function<void()> hook = std::move(*destroy_hook_);
+      *destroy_hook_ = nullptr;
+      hook();
+    }
+  }
   TestDeviceBlock(const TestDeviceBlock &) = delete;
   TestDeviceBlock &operator=(const TestDeviceBlock &) = delete;
 
@@ -1121,6 +1132,7 @@ public:
 
 private:
   std::shared_ptr<size_t> backend_bytes_;
+  std::shared_ptr<std::function<void()>> destroy_hook_;
 };
 
 class TestDeviceArena : public core::runtime::DeviceArena {
@@ -1131,6 +1143,8 @@ public:
 
   /// Bytes currently held by the simulated backend, live or retained.
   std::shared_ptr<size_t> backend_bytes = std::make_shared<size_t>(0);
+  /// Called once when the next backend block is destroyed.
+  std::shared_ptr<std::function<void()>> destroy_hook = std::make_shared<std::function<void()>>();
   /// Overrides the capacity of the next backend block when nonzero.
   size_t next_block_size = 0;
   bool return_null_block = false;
@@ -1142,7 +1156,7 @@ protected:
       return nullptr;
     const size_t size = next_block_size != 0 ? next_block_size : bytes;
     next_block_size = 0;
-    return std::make_unique<TestDeviceBlock>(size, backend_bytes);
+    return std::make_unique<TestDeviceBlock>(size, backend_bytes, destroy_hook);
   }
   void CopyBlock(core::runtime::DeviceBlock &destination, const core::runtime::DeviceBlock &source,
                  size_t bytes) override {
@@ -1453,6 +1467,98 @@ TEST(DeviceArena, EvictsLeastRecentlyFreedBlocksAboveTheRetentionCap) {
   EXPECT_EQ(arena->Trim(), 32u);
   EXPECT_EQ(arena->ReservedSize(), 0u);
   EXPECT_EQ(*arena->backend_bytes, 0u);
+}
+
+TEST(DeviceArena, RetentionPoliciesHaveStableNames) {
+  using core::runtime::ArenaRetention;
+  for (ArenaRetention policy : {ArenaRetention::kUnbounded, ArenaRetention::kFixed,
+                                ArenaRetention::kShrinkAfterRun, ArenaRetention::kRunPeak})
+    EXPECT_EQ(core::runtime::ParseArenaRetention(core::runtime::ArenaRetentionName(policy)),
+              policy);
+  EXPECT_THROW(core::runtime::ParseArenaRetention("auto"), std::invalid_argument);
+
+  auto arena = std::make_shared<TestDeviceArena>();
+  EXPECT_EQ(arena->retention_policy(), ArenaRetention::kUnbounded);
+  arena->SetRetentionCap(64);
+  EXPECT_EQ(arena->retention_policy(), ArenaRetention::kFixed);
+  arena->SetRetentionCap(std::numeric_limits<size_t>::max());
+  EXPECT_EQ(arena->retention_policy(), ArenaRetention::kUnbounded);
+}
+
+TEST(DeviceArena, ShrinkAfterRunTrimsWhenTheOutermostRunEnds) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kShrinkAfterRun);
+  {
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> outer(arena.get());
+    {
+      const core::runtime::ArenaRunScope<core::runtime::DeviceArena> inner(arena.get());
+      arena->Allocate(32).reset();
+    }
+    // The nested run ends inside the outer one, so blocks stay reusable.
+    EXPECT_EQ(arena->RetainedSize(), 32u);
+    auto reused = arena->Allocate(24);
+    EXPECT_EQ(arena->block_allocation_count(), 1u);
+  }
+  EXPECT_EQ(arena->RetainedSize(), 0u);
+  EXPECT_EQ(*arena->backend_bytes, 0u);
+}
+
+TEST(DeviceArena, ShrinkAfterRunKeepsBlocksOfARunStartedDuringEviction) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kShrinkAfterRun);
+  {
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> run(arena.get());
+    auto oldest = arena->Allocate(32);
+    auto newest = arena->Allocate(16);
+    oldest.reset();
+    newest.reset();
+    // Evicting the oldest block lets another run start before the next eviction.
+    *arena->destroy_hook = [&arena] {
+      arena->BeginRun();
+      arena->Allocate(16).reset();
+    };
+  }
+  // The new run keeps the 16-byte block it reused.
+  EXPECT_EQ(arena->RetainedSize(), 16u);
+  EXPECT_EQ(arena->block_allocation_count(), 2u);
+  arena->EndRun();
+  EXPECT_EQ(arena->RetainedSize(), 0u);
+  EXPECT_EQ(*arena->backend_bytes, 0u);
+}
+
+TEST(DeviceArena, RunPeakKeepsWhatThePreviousRunAllocated) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kRunPeak);
+  EXPECT_EQ(arena->retention_cap(), std::numeric_limits<size_t>::max());
+  auto weights = arena->Allocate(100);
+  std::shared_ptr<core::runtime::DeviceStorage> output;
+  {
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> run(arena.get());
+    auto first = arena->Allocate(32);
+    auto second = arena->Allocate(16);
+    first.reset();
+    second.reset();
+    output = arena->Allocate(8);
+  }
+  // The run held at most 48 bytes beyond the weights; the output reuses the 16-byte block.
+  EXPECT_EQ(arena->retention_cap(), 48u);
+  EXPECT_EQ(arena->RetainedSize(), 32u);
+  output.reset();
+  EXPECT_EQ(arena->RetainedSize(), 48u);
+  // Freeing the weights exceeds the measured cap: the oldest free blocks go back.
+  weights.reset();
+  EXPECT_LE(arena->RetainedSize(), 48u);
+
+  // A smaller run lowers the cap and evicts what it no longer needs.
+  {
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> run(arena.get());
+    arena->Allocate(4).reset();
+  }
+  EXPECT_LE(arena->RetainedSize(), arena->retention_cap());
+  EXPECT_GE(arena->retention_cap(), 4u);
+
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 0);
+  EXPECT_EQ(arena->RetainedSize(), 0u);
 }
 
 TEST(DeviceArena, StoragesKeepTheArenaAliveAndRejectInvalidBackends) {

@@ -30,6 +30,7 @@ from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
+_ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak")
 
 
 @dataclass(frozen=True)
@@ -454,12 +455,19 @@ def _cpu_model(path):
     return optimized
 
 
-def _cpu_evaluator(model, threads, profile=None):
+def _arena_retention(args):
+    if args.arena_retention_mib is not None:
+        return args.arena_retention_mib * 2**20
+    return args.arena_retention or "unbounded"
+
+
+def _cpu_evaluator(model, threads, args, profile=None):
     from ..onnx.reference import ReferenceEvaluator
 
     evaluator = ReferenceEvaluator(
         model,
         cpu_execution={"num_threads": threads, "affinity_policy": "none"},
+        arena_retention=_arena_retention(args),
         events_enabled=profile is not None,
     )
     if profile is not None:
@@ -468,7 +476,7 @@ def _cpu_evaluator(model, threads, profile=None):
 
 
 class _GenerationRunner:
-    def __init__(self, model, info, threads, pipeline_path, profile=None):
+    def __init__(self, model, info, threads, pipeline_path, args, profile=None):
         from ..onnx_py._onnxpykernels import runtime
 
         model = _cpu_model(model)
@@ -485,7 +493,7 @@ class _GenerationRunner:
             binding = model.graph.persistent_bindings.add()
             binding.input_name = past
             binding.output_name = cache.output
-        self.evaluator = _cpu_evaluator(model, threads, profile)
+        self.evaluator = _cpu_evaluator(model, threads, args, profile)
         self.pipeline = None
         if pipeline_path is not None:
             from ..onnx import PipelineProto, save
@@ -580,8 +588,8 @@ class _StepRunner:
         return timings, generated
 
 
-def _cpu_forward(model, info, threads, profile=None):
-    evaluator = _cpu_evaluator(_cpu_model(model), threads, profile)
+def _cpu_forward(model, info, threads, args, profile=None):
+    evaluator = _cpu_evaluator(_cpu_model(model), threads, args, profile)
     names = ["logits", *(cache.output for cache in info.caches.values())]
 
     def step(feeds, cache):
@@ -705,19 +713,18 @@ def _cuda_step(model, base_dir, info, threads, args, profile=None):
     from ..onnx import TensorProto
     from ..onnx_py._onnxpykernels import runtime
 
-    if args.optimize_cuda:
+    if args.optimize_cuda is not False:
         model = onnx_light_cuda.optimize_model_for_cuda(
             model, last_token_logits=args.last_token_logits
         )
     opset = next(
         (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 18
     )
-    retention_cap = args.cuda_arena_retention_mib * 2**20
+    retention = _arena_retention(args)
     if profile is None:
         ctx = onnx_light_cuda.make_runtime_context(
-            opset=opset, allow_host_tensors=True, register=False, retention_cap=retention_cap
+            opset=opset, allow_host_tensors=True, register=False
         )
-        ctx.release_intermediates = True
     else:
         # The native arena's context cannot record events; this arena allocates
         # through Python callbacks.
@@ -725,12 +732,16 @@ def _cuda_step(model, base_dir, info, threads, args, profile=None):
             runtime.RuntimeContext(
                 runtime.KernelContext(runtime.default_opset(opset)),
                 events_enabled=True,
-                release_intermediates=True,
                 device="GPU0",
-                device_arena=onnx_light_cuda.CudaArena(0, retention_cap),
+                device_arena=onnx_light_cuda.CudaArena(0),
                 allow_host_tensors=True,
             )
         )
+    if isinstance(retention, int):
+        ctx.set_device_arena_retention("fixed", retention)
+    else:
+        ctx.set_device_arena_retention(retention)
+    ctx.release_intermediates = True
     gather_indices = {
         node.input[1]
         for node in model.graph.node
@@ -1001,10 +1012,10 @@ def _measure_variant(
                 profile=profile,
             )
         elif mode == "forward":
-            runner = _cpu_forward(model, info, threads, profile)
+            runner = _cpu_forward(model, info, threads, args, profile)
         else:
             pipeline = directory / "model.pipeline" if variant.runner == "pipeline" else None
-            runner = _GenerationRunner(model, info, threads, pipeline, profile)
+            runner = _GenerationRunner(model, info, threads, pipeline, args, profile)
     if isinstance(runner, _CudaStepRunner):
         prompt = runner.make_prompt(args.prompt_length)
     else:
@@ -1228,9 +1239,9 @@ def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, valid
 
 def _run_benchmark(args, parser):
     check_model_arguments(args, parser)
-    if args.last_token_logits and not args.optimize_cuda:
-        parser.error("--last-token-logits requires --optimize-cuda")
-    if args.device == "cpu" and (args.optimize_cuda or args.cuda_arena_retention_mib):
+    if args.last_token_logits and args.optimize_cuda is False:
+        parser.error("--last-token-logits cannot be combined with --no-optimize-cuda")
+    if args.device == "cpu" and (args.optimize_cuda is not None or args.last_token_logits):
         parser.error("CUDA options require --device cuda or all")
     progress = partial(_progress, args.verbose)
     if args.output is not None:
@@ -1514,18 +1525,29 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         ),
     )
     parser.add_argument(
-        "--optimize-cuda", action="store_true", help="Apply CUDA graph optimizations"
+        "--optimize-cuda",
+        action=argparse.BooleanOptionalAction,
+        help="Apply CUDA graph optimizations (enabled by default on CUDA)",
     )
     parser.add_argument(
         "--last-token-logits",
         action="store_true",
-        help="Compute only the last token's logits on CUDA (requires --optimize-cuda)",
+        help="Compute only the last token's logits on CUDA (requires CUDA optimization)",
     )
-    parser.add_argument(
+    retention = parser.add_mutually_exclusive_group()
+    retention.add_argument(
+        "--arena-retention",
+        choices=_ARENA_RETENTION_POLICIES,
+        help="How much freed memory the CPU and CUDA arenas keep for reuse: unbounded keeps "
+        "every buffer like onnxruntime (default), shrink_after_run frees them when a step "
+        "ends, run_peak keeps what the previous step allocated",
+    )
+    retention.add_argument(
+        "--arena-retention-mib",
         "--cuda-arena-retention-mib",
+        dest="arena_retention_mib",
         type=nonnegative,
-        default=0,
-        help="CUDA free-block cache limit in MiB (default: 0)",
+        help="Keep at most this many MiB of freed memory per arena (0 disables reuse)",
     )
     progress = parser.add_mutually_exclusive_group()
     progress.add_argument(

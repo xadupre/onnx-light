@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "onnx_core/runtime/memory/arena_retention.h"
 #include "onnx_core/runtime/memory/simple_tensor.h"
 
 #include <cstddef>
@@ -13,6 +14,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string_view>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
@@ -45,7 +48,9 @@ public:
  * A retention cap bounds the total capacity kept on the free lists. When a
  * release pushes the retained capacity above the cap, the least-recently-freed
  * blocks are returned to the backend. Live blocks are never evicted. The cap
- * defaults to unbounded.
+ * defaults to unbounded. :cpp:enum:`ArenaRetention` selects how the cap is
+ * chosen; the run-based policies rely on :cpp:func:`BeginRun` and
+ * :cpp:func:`EndRun`, which :cpp:class:`RuntimeSession` calls around every run.
  *
  * Storages keep their arena alive, so an arena must be owned by
  * ``std::shared_ptr``. The arena is thread-safe; backend callbacks run without
@@ -137,8 +142,32 @@ public:
   /// Returns the maximum total capacity kept on the retained free lists.
   size_t retention_cap() const noexcept;
 
-  /// Sets the retention cap and evicts least-recently-freed blocks if needed.
+  /// Sets a fixed retention cap and evicts least-recently-freed blocks if
+  /// needed. An unbounded cap selects :cpp:enumerator:`ArenaRetention::kUnbounded`,
+  /// any other value :cpp:enumerator:`ArenaRetention::kFixed`.
   void SetRetentionCap(size_t retention_cap) noexcept;
+
+  /// Returns the active retention policy.
+  ArenaRetention retention_policy() const noexcept;
+
+  /**
+   * Selects the retention policy and evicts blocks above the resulting cap.
+   *
+   * @param policy         Retention strategy.
+   * @param retention_cap  Cap in bytes, used only by
+   *                       :cpp:enumerator:`ArenaRetention::kFixed`.
+   */
+  void SetRetentionPolicy(ArenaRetention policy, size_t retention_cap = 0) noexcept;
+
+  /**
+   * Marks the start of a run. Runs nest and may overlap; only the outermost
+   * one is measured. Pair every call with :cpp:func:`EndRun`.
+   */
+  void BeginRun() noexcept;
+
+  /// Marks the end of a run and, after the outermost one, applies the
+  /// run-based retention policies.
+  void EndRun() noexcept;
 
   /**
    * Returns every free retained block to the backend.
@@ -195,17 +224,21 @@ private:
   /// allocates. ``counted`` tells whether the storage was counted as live.
   void Release(FreeList slot, CapacityIndex::node_type index, size_t bytes, bool counted) noexcept;
   /// Removes the least-recently-freed block when the retained capacity exceeds
-  /// ``cap``; returns ``nullptr`` when nothing must be evicted.
-  std::unique_ptr<DeviceBlock> PopEvictable(size_t cap) noexcept;
-  /// Evicts least-recently-freed blocks until the retained capacity fits ``cap``.
-  size_t EvictUntil(size_t cap) noexcept;
+  /// the cap; returns ``nullptr`` when nothing must be evicted. A policy cap
+  /// carries the retention epoch it was computed in: once another thread changes
+  /// the policy or starts or ends a run, the current effective cap replaces it.
+  /// An explicit cap (``epoch`` empty, as in ``Trim``) always applies.
+  std::unique_ptr<DeviceBlock> PopEvictable(size_t cap, std::optional<uint64_t> epoch) noexcept;
+  /// Evicts least-recently-freed blocks until the retained capacity fits the cap.
+  size_t EvictUntil(size_t cap, std::optional<uint64_t> epoch) noexcept;
 
   const symbolic::Device device_;
   mutable std::mutex mutex_;
   /// Free blocks in least-recently-freed order; front is the eviction candidate.
   FreeList free_blocks_;
   CapacityIndex free_by_capacity_;
-  size_t retention_cap_;
+  /// Retention policy; its live capacity counts the backend blocks held by live storages.
+  ArenaRetentionState retention_;
   size_t total_allocated_size_ = 0;
   size_t peak_allocated_size_ = 0;
   size_t reserved_size_ = 0;

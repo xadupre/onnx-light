@@ -96,6 +96,31 @@ void AddOnnxPyTuning(nb::module_ &m);
 
 namespace {
 
+constexpr const char *kRetentionPolicyDoc =
+    "Active retention policy: ``unbounded``, ``fixed``, ``shrink_after_run`` or ``run_peak``.";
+constexpr const char *kSetRetentionPolicyDoc =
+    "Selects how much freed memory the arena keeps. ``unbounded`` keeps every freed buffer, "
+    "like onnxruntime. ``fixed`` keeps at most ``retention_cap`` bytes. ``shrink_after_run`` "
+    "releases every free buffer when a run ends. ``run_peak`` keeps as much as the previous "
+    "run held beyond what was live when it started.";
+
+/// Adds the retention-policy accessors shared by every arena binding.
+template <typename Arena, typename Class> Class &BindArenaRetention(Class &cls) {
+  return cls
+      .def_prop_ro(
+          "retention_policy",
+          [](const Arena &arena) {
+            return std::string(core::runtime::ArenaRetentionName(arena.retention_policy()));
+          },
+          kRetentionPolicyDoc)
+      .def(
+          "set_retention_policy",
+          [](Arena &arena, const std::string &policy, size_t retention_cap) {
+            arena.SetRetentionPolicy(core::runtime::ParseArenaRetention(policy), retention_cap);
+          },
+          nb::arg("policy"), nb::arg("retention_cap") = 0, kSetRetentionPolicyDoc);
+}
+
 struct KeepBorrowedModelAlive {
   static void precall(PyObject **, size_t, nb::detail::cleanup_list *) {}
 
@@ -2652,6 +2677,19 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       [](const ModelProto &model, RuntimeContext &context, ReferenceEvaluatorRunner &runner,
          nb::dict feeds, const core::runtime::GenerationOptions &options,
          RuntimeSessionOptions session_options, nb::object embedding, nb::object encoder) {
+        // The call-local context creates its own arenas: they follow the
+        // retention policy of the caller's execution arena.
+        std::optional<core::runtime::ArenaRetention> arena_retention = context.arena_retention();
+        size_t arena_retention_cap = context.arena_retention_cap();
+        if (const auto *arena = dynamic_cast<const core::runtime::ExecutionArena *>(
+                context.execution_allocator())) {
+          arena_retention = arena->retention_policy();
+          arena_retention_cap = arena->retention_cap();
+        } else if (const auto *io_arena = dynamic_cast<const core::runtime::IOArena *>(
+                       context.execution_allocator())) {
+          arena_retention = io_arena->retention_policy();
+          arena_retention_cap = io_arena->retention_cap();
+        }
         RuntimeContext execution_context(
             context, core::runtime::RuntimeContextOptions{
                          .events_enabled = context.events_enabled(),
@@ -2659,6 +2697,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                          .release_intermediates = context.release_intermediates(),
                          .device = context.device(),
                          .cpu_executor = runner.CpuExecutorLease().get(),
+                         .arena_retention = arena_retention,
+                         .arena_retention_cap = arena_retention_cap,
                      });
         const ModelProto *embedding_model =
             embedding.is_none() ? nullptr : &nb::cast<const ModelProto &>(embedding);
@@ -2839,142 +2879,153 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       .def("reset_peak", &SimpleRawBufferAllocator::ResetPeak,
            "Resets the memory peak to the current :attr:`total_allocated_size`.");
 
-  nb::class_<ExecutionArena, RawBufferAllocator>(
-      rt_mod, "ExecutionArena",
-      "Fixed-slot allocator that retains freed storage and reuses the smallest "
-      "sufficient capacity for execution buffers.")
-      .def(nb::init<size_t, size_t>(), nb::arg("capacity"),
-           nb::arg("retention_cap") = std::numeric_limits<size_t>::max())
-      .def_prop_ro("total_allocated_size", &ExecutionArena::TotalAllocatedSize,
-                   "Logical bytes held by currently live buffers.")
-      .def_prop_ro("peak_allocated_size", &ExecutionArena::PeakAllocatedSize,
-                   "Peak logical live-byte count since construction or reset.")
-      .def_prop_ro("allocated_count", &ExecutionArena::allocated_count,
-                   "Number of currently live buffers.")
-      .def_prop_ro("capacity", &ExecutionArena::capacity,
-                   "Maximum number of simultaneously live buffers.")
-      .def_prop_ro("retained_size", &ExecutionArena::RetainedSize,
-                   "Total capacity of free retained buffers.")
-      .def_prop_ro("held_size", &ExecutionArena::HeldSize,
-                   "Storage capacity of every buffer, live or retained.")
-      .def_prop_ro("retained_count", &ExecutionArena::retained_count,
-                   "Number of free retained buffers.")
-      .def_prop_rw("retention_cap", &ExecutionArena::retention_cap,
-                   &ExecutionArena::SetRetentionCap,
-                   "Maximum total capacity kept on the retained free lists. Lowering it "
-                   "evicts the least-recently-freed buffers until the retained capacity "
-                   "fits; live buffers are never evicted.")
-      .def("reset_peak", &ExecutionArena::ResetPeak,
-           "Resets the memory peak to the current :attr:`total_allocated_size`.")
-      .def("trim", &ExecutionArena::Trim,
-           "Releases the storage retained by every free buffer and returns the "
-           "number of bytes released. Live buffers are left untouched.");
+  auto execution_arena_class =
+      nb::class_<ExecutionArena, RawBufferAllocator>(
+          rt_mod, "ExecutionArena",
+          "Fixed-slot allocator that retains freed storage and reuses the smallest "
+          "sufficient capacity for execution buffers.")
+          .def(nb::init<size_t, size_t>(), nb::arg("capacity"),
+               nb::arg("retention_cap") = std::numeric_limits<size_t>::max())
+          .def_prop_ro("total_allocated_size", &ExecutionArena::TotalAllocatedSize,
+                       "Logical bytes held by currently live buffers.")
+          .def_prop_ro("peak_allocated_size", &ExecutionArena::PeakAllocatedSize,
+                       "Peak logical live-byte count since construction or reset.")
+          .def_prop_ro("allocated_count", &ExecutionArena::allocated_count,
+                       "Number of currently live buffers.")
+          .def_prop_ro("capacity", &ExecutionArena::capacity,
+                       "Maximum number of simultaneously live buffers.")
+          .def_prop_ro("retained_size", &ExecutionArena::RetainedSize,
+                       "Total capacity of free retained buffers.")
+          .def_prop_ro("held_size", &ExecutionArena::HeldSize,
+                       "Storage capacity of every buffer, live or retained.")
+          .def_prop_ro("retained_count", &ExecutionArena::retained_count,
+                       "Number of free retained buffers.")
+          .def_prop_rw("retention_cap", &ExecutionArena::retention_cap,
+                       &ExecutionArena::SetRetentionCap,
+                       "Maximum total capacity kept on the retained free lists. Lowering it "
+                       "evicts the least-recently-freed buffers until the retained capacity "
+                       "fits; live buffers are never evicted.")
+          .def("reset_peak", &ExecutionArena::ResetPeak,
+               "Resets the memory peak to the current :attr:`total_allocated_size`.")
+          .def("trim", &ExecutionArena::Trim,
+               "Releases the storage retained by every free buffer and returns the "
+               "number of bytes released. Live buffers are left untouched.");
+  BindArenaRetention<ExecutionArena>(execution_arena_class);
 
-  nb::class_<IOArena, RawBufferAllocator>(
-      rt_mod, "IOArena",
-      "Fixed-slot allocator for graph outputs and other I/O buffers. It retains "
-      "freed storage like :class:`ExecutionArena` and keeps exported NumPy "
-      "outputs pinned through reference-counted leases.")
-      .def(nb::new_([](size_t capacity, size_t retention_cap) {
-             return IOArena::Create(capacity, retention_cap);
-           }),
-           nb::arg("capacity"), nb::arg("retention_cap") = std::numeric_limits<size_t>::max())
-      .def_prop_ro("total_allocated_size", &IOArena::TotalAllocatedSize,
-                   "Logical bytes held by currently live and leased buffers.")
-      .def_prop_ro("peak_allocated_size", &IOArena::PeakAllocatedSize,
-                   "Peak logical live-byte count since construction or reset.")
-      .def_prop_ro("allocated_count", &IOArena::allocated_count,
-                   "Number of buffers currently live in the arena, excluding buffers "
-                   "pinned by exported leases.")
-      .def_prop_ro("leased_count", &IOArena::leased_count,
-                   "Number of buffers currently pinned by exported owners.")
-      .def_prop_ro("capacity", &IOArena::capacity,
-                   "Maximum number of simultaneously live or leased buffers.")
-      .def_prop_ro("retained_size", &IOArena::RetainedSize,
-                   "Total capacity of free retained buffers.")
-      .def_prop_ro("held_size", &IOArena::HeldSize,
-                   "Storage capacity of every buffer, live, leased or retained.")
-      .def_prop_ro("retained_count", &IOArena::retained_count, "Number of free retained buffers.")
-      .def_prop_rw("retention_cap", &IOArena::retention_cap, &IOArena::SetRetentionCap,
-                   "Maximum total capacity kept on the retained free lists. Lowering it "
-                   "evicts the least-recently-freed buffers until the retained capacity "
-                   "fits; live and leased buffers are never evicted.")
-      .def("reset_peak", &IOArena::ResetPeak,
-           "Resets the memory peak to the current :attr:`total_allocated_size`.")
-      .def("trim", &IOArena::Trim,
-           "Releases the storage retained by every free buffer and returns the "
-           "number of bytes released. Live and leased buffers are left untouched.");
+  auto io_arena_class =
+      nb::class_<IOArena, RawBufferAllocator>(
+          rt_mod, "IOArena",
+          "Fixed-slot allocator for graph outputs and other I/O buffers. It retains "
+          "freed storage like :class:`ExecutionArena` and keeps exported NumPy "
+          "outputs pinned through reference-counted leases.")
+          .def(nb::new_([](size_t capacity, size_t retention_cap) {
+                 return IOArena::Create(capacity, retention_cap);
+               }),
+               nb::arg("capacity"), nb::arg("retention_cap") = std::numeric_limits<size_t>::max())
+          .def_prop_ro("total_allocated_size", &IOArena::TotalAllocatedSize,
+                       "Logical bytes held by currently live and leased buffers.")
+          .def_prop_ro("peak_allocated_size", &IOArena::PeakAllocatedSize,
+                       "Peak logical live-byte count since construction or reset.")
+          .def_prop_ro("allocated_count", &IOArena::allocated_count,
+                       "Number of buffers currently live in the arena, excluding buffers "
+                       "pinned by exported leases.")
+          .def_prop_ro("leased_count", &IOArena::leased_count,
+                       "Number of buffers currently pinned by exported owners.")
+          .def_prop_ro("capacity", &IOArena::capacity,
+                       "Maximum number of simultaneously live or leased buffers.")
+          .def_prop_ro("retained_size", &IOArena::RetainedSize,
+                       "Total capacity of free retained buffers.")
+          .def_prop_ro("held_size", &IOArena::HeldSize,
+                       "Storage capacity of every buffer, live, leased or retained.")
+          .def_prop_ro("retained_count", &IOArena::retained_count,
+                       "Number of free retained buffers.")
+          .def_prop_rw("retention_cap", &IOArena::retention_cap, &IOArena::SetRetentionCap,
+                       "Maximum total capacity kept on the retained free lists. Lowering it "
+                       "evicts the least-recently-freed buffers until the retained capacity "
+                       "fits; live and leased buffers are never evicted.")
+          .def("reset_peak", &IOArena::ResetPeak,
+               "Resets the memory peak to the current :attr:`total_allocated_size`.")
+          .def("trim", &IOArena::Trim,
+               "Releases the storage retained by every free buffer and returns the "
+               "number of bytes released. Live and leased buffers are left untouched.");
+  BindArenaRetention<IOArena>(io_arena_class);
 
-  nb::class_<PythonDeviceArena, PyDeviceArena>(
-      rt_mod, "DeviceArena",
-      "Reusing arena for the memory of one GPU. Subclass it and implement "
-      "``allocate_block(nbytes)``, returning a dense CUDA DLPack object of at least "
-      "``nbytes`` bytes on the arena device. Implement ``copy_block(destination, source, "
-      "nbytes)``, copying the first ``nbytes`` bytes between two objects returned by "
-      "``allocate_block``, only if device tensors must be copied. Implement "
-      "``fill_block(destination, value, nbytes)`` if device tensors must be filled. "
-      "The arena reuses the smallest "
-      "retained block that fits and only "
-      "calls ``allocate_block`` when none does; released tensors return their block to the "
-      "arena. Pass it to :class:`RuntimeContext` as ``device_arena``.")
-      .def(
-          "__init__",
-          [](PythonDeviceArena *self, const std::string &device, size_t retention_cap) {
-            const auto resolved = core::symbolic::DeviceFromName(device);
-            EXT_ENFORCE_INVALID(core::symbolic::IsGPU(resolved), "DeviceArena: '", device,
-                                "' is not a GPU device (expected 'GPU<index>').");
-            new (static_cast<PyDeviceArena *>(self)) PyDeviceArena(resolved, retention_cap);
-          },
-          nb::arg("device"), nb::arg("retention_cap") = std::numeric_limits<size_t>::max(),
-          "Creates an arena for ``device``, for example ``\"GPU0\"``. ``retention_cap`` bounds "
-          "the total capacity kept on the free lists.")
-      .def("allocate_block", &PythonDeviceArena::allocate_block, nb::arg("nbytes"),
-           "Returns a CUDA DLPack object of at least ``nbytes`` bytes. Implemented by "
-           "subclasses and called by the arena only.")
-      .def("copy_block", &PythonDeviceArena::copy_block, nb::arg("destination"), nb::arg("source"),
-           nb::arg("nbytes"),
-           "Copies ``nbytes`` bytes between two blocks returned by :meth:`allocate_block`. "
-           "Optionally implemented by subclasses and called by the arena only when a device "
-           "tensor is copied. The default implementation raises :class:`ValueError`.")
-      .def("fill_block", &PythonDeviceArena::fill_block, nb::arg("destination"), nb::arg("value"),
-           nb::arg("nbytes"),
-           "Fills ``nbytes`` bytes of a block returned by :meth:`allocate_block` with ``value``. "
-           "Optionally implemented by subclasses and called by the arena when a device tensor is "
-           "filled. The default implementation raises :class:`ValueError`.")
-      .def_prop_ro(
-          "device",
-          [](const PythonDeviceArena &arena) { return core::symbolic::DeviceName(arena.device()); },
-          "Device whose memory the arena manages.")
-      .def_prop_ro("total_allocated_size", &PythonDeviceArena::TotalAllocatedSize,
-                   "Logical bytes held by currently live tensors.")
-      .def_prop_ro("peak_allocated_size", &PythonDeviceArena::PeakAllocatedSize,
-                   "Peak logical live-byte count since construction or reset.")
-      .def_prop_ro("reserved_size", &PythonDeviceArena::ReservedSize,
-                   "Capacity of every block held by the arena, live or retained.")
-      .def_prop_ro("retained_size", &PythonDeviceArena::RetainedSize,
-                   "Total capacity of free retained blocks.")
-      .def_prop_ro("held_size", &PythonDeviceArena::HeldSize,
-                   "Storage capacity held for the arena: :attr:`reserved_size` plus "
-                   ":meth:`backend_cached_size`.")
-      .def("backend_cached_size", &PythonDeviceArena::backend_cached_size,
-           "Returns the bytes the backend keeps cached for the arena outside its blocks, such "
-           "as a device memory pool. Optionally implemented by subclasses; must not raise. "
-           "The default implementation returns ``0``.")
-      .def_prop_ro("retained_count", &PythonDeviceArena::retained_count,
-                   "Number of free retained blocks.")
-      .def_prop_ro("allocated_count", &PythonDeviceArena::allocated_count,
-                   "Number of live allocations.")
-      .def_prop_ro("block_allocation_count", &PythonDeviceArena::block_allocation_count,
-                   "Number of calls to :meth:`allocate_block` since construction.")
-      .def_prop_rw("retention_cap", &PythonDeviceArena::retention_cap,
-                   &PythonDeviceArena::SetRetentionCap,
-                   "Maximum total capacity kept on the retained free lists. Lowering it "
-                   "evicts the least-recently-freed blocks until the retained capacity fits.")
-      .def("reset_peak", &PythonDeviceArena::ResetPeak,
-           "Resets the memory peak to the current :attr:`total_allocated_size`.")
-      .def("trim", &PythonDeviceArena::Trim,
-           "Returns every free retained block to the backend and returns the number of "
-           "bytes released.");
+  auto device_arena_class =
+      nb::class_<PythonDeviceArena, PyDeviceArena>(
+          rt_mod, "DeviceArena",
+          "Reusing arena for the memory of one GPU. Subclass it and implement "
+          "``allocate_block(nbytes)``, returning a dense CUDA DLPack object of at least "
+          "``nbytes`` bytes on the arena device. Implement ``copy_block(destination, source, "
+          "nbytes)``, copying the first ``nbytes`` bytes between two objects returned by "
+          "``allocate_block``, only if device tensors must be copied. Implement "
+          "``fill_block(destination, value, nbytes)`` if device tensors must be filled. "
+          "The arena reuses the smallest "
+          "retained block that fits and only "
+          "calls ``allocate_block`` when none does; released tensors return their block to the "
+          "arena. Pass it to :class:`RuntimeContext` as ``device_arena``.")
+          .def(
+              "__init__",
+              [](PythonDeviceArena *self, const std::string &device, size_t retention_cap) {
+                const auto resolved = core::symbolic::DeviceFromName(device);
+                EXT_ENFORCE_INVALID(core::symbolic::IsGPU(resolved), "DeviceArena: '", device,
+                                    "' is not a GPU device (expected 'GPU<index>').");
+                new (static_cast<PyDeviceArena *>(self)) PyDeviceArena(resolved, retention_cap);
+              },
+              nb::arg("device"), nb::arg("retention_cap") = std::numeric_limits<size_t>::max(),
+              "Creates an arena for ``device``, for example ``\"GPU0\"``. ``retention_cap`` bounds "
+              "the total capacity kept on the free lists.")
+          .def("allocate_block", &PythonDeviceArena::allocate_block, nb::arg("nbytes"),
+               "Returns a CUDA DLPack object of at least ``nbytes`` bytes. Implemented by "
+               "subclasses and called by the arena only.")
+          .def("copy_block", &PythonDeviceArena::copy_block, nb::arg("destination"),
+               nb::arg("source"), nb::arg("nbytes"),
+               "Copies ``nbytes`` bytes between two blocks returned by :meth:`allocate_block`. "
+               "Optionally implemented by subclasses and called by the arena only when a device "
+               "tensor is copied. The default implementation raises :class:`ValueError`.")
+          .def("fill_block", &PythonDeviceArena::fill_block, nb::arg("destination"),
+               nb::arg("value"), nb::arg("nbytes"),
+               "Fills ``nbytes`` bytes of a block returned by :meth:`allocate_block` with "
+               "``value``. "
+               "Optionally implemented by subclasses and called by the arena when a device tensor "
+               "is "
+               "filled. The default implementation raises :class:`ValueError`.")
+          .def_prop_ro(
+              "device",
+              [](const PythonDeviceArena &arena) {
+                return core::symbolic::DeviceName(arena.device());
+              },
+              "Device whose memory the arena manages.")
+          .def_prop_ro("total_allocated_size", &PythonDeviceArena::TotalAllocatedSize,
+                       "Logical bytes held by currently live tensors.")
+          .def_prop_ro("peak_allocated_size", &PythonDeviceArena::PeakAllocatedSize,
+                       "Peak logical live-byte count since construction or reset.")
+          .def_prop_ro("reserved_size", &PythonDeviceArena::ReservedSize,
+                       "Capacity of every block held by the arena, live or retained.")
+          .def_prop_ro("retained_size", &PythonDeviceArena::RetainedSize,
+                       "Total capacity of free retained blocks.")
+          .def_prop_ro("held_size", &PythonDeviceArena::HeldSize,
+                       "Storage capacity held for the arena: :attr:`reserved_size` plus "
+                       ":meth:`backend_cached_size`.")
+          .def("backend_cached_size", &PythonDeviceArena::backend_cached_size,
+               "Returns the bytes the backend keeps cached for the arena outside its blocks, such "
+               "as a device memory pool. Optionally implemented by subclasses; must not raise. "
+               "The default implementation returns ``0``.")
+          .def_prop_ro("retained_count", &PythonDeviceArena::retained_count,
+                       "Number of free retained blocks.")
+          .def_prop_ro("allocated_count", &PythonDeviceArena::allocated_count,
+                       "Number of live allocations.")
+          .def_prop_ro("block_allocation_count", &PythonDeviceArena::block_allocation_count,
+                       "Number of calls to :meth:`allocate_block` since construction.")
+          .def_prop_rw("retention_cap", &PythonDeviceArena::retention_cap,
+                       &PythonDeviceArena::SetRetentionCap,
+                       "Maximum total capacity kept on the retained free lists. Lowering it "
+                       "evicts the least-recently-freed blocks until the retained capacity fits.")
+          .def("reset_peak", &PythonDeviceArena::ResetPeak,
+               "Resets the memory peak to the current :attr:`total_allocated_size`.")
+          .def("trim", &PythonDeviceArena::Trim,
+               "Returns every free retained block to the backend and returns the number of "
+               "bytes released.");
+  BindArenaRetention<PythonDeviceArena>(device_arena_class);
 
   // RuntimeContext — name-keyed tensor map + kernel context + function registry.
   nb::class_<RuntimeContext>(
@@ -3041,6 +3092,30 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::arg("data_type"), nb::arg("shape"),
           "Allocates an uninitialized tensor from the context's device arena. Export it "
           "with ``torch.from_dlpack`` to write a kernel result in place.")
+      .def_prop_ro(
+          "device_arena_retention",
+          [](const RuntimeContext &rt) {
+            EXT_ENFORCE_INVALID(rt.device_arena() != nullptr,
+                                "RuntimeContext.device_arena_retention requires a device arena.");
+            const auto &arena = *rt.device_arena();
+            return nb::make_tuple(
+                std::string(core::runtime::ArenaRetentionName(arena.retention_policy())),
+                arena.retention_cap());
+          },
+          "``(policy, retention_cap)`` of the context's device arena, including a native "
+          "arena created outside Python. See :meth:`DeviceArena.set_retention_policy`.")
+      .def(
+          "set_device_arena_retention",
+          [](RuntimeContext &rt, const std::string &policy, size_t retention_cap) {
+            EXT_ENFORCE_INVALID(rt.device_arena() != nullptr,
+                                "RuntimeContext.set_device_arena_retention requires a device "
+                                "arena.");
+            rt.device_arena()->SetRetentionPolicy(core::runtime::ParseArenaRetention(policy),
+                                                  retention_cap);
+          },
+          nb::arg("policy"), nb::arg("retention_cap") = 0,
+          "Selects the retention policy of the context's device arena, including a native "
+          "arena created outside Python. See :meth:`DeviceArena.set_retention_policy`.")
       .def_prop_ro(
           "execution_allocator",
           [](RuntimeContext &rt) -> RawBufferAllocator * { return rt.execution_allocator(); },

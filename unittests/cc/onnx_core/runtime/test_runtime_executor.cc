@@ -247,6 +247,38 @@ TEST(RuntimeExecutor, RetainsPublishedWorkspaceViewWithoutAllocatorVerification)
   EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 3);
 }
 
+TEST(RuntimeExecutor, ShrinksSubmittedWorkspacesWithAnExternalExecutionAllocator) {
+  SimpleRawBufferAllocator external(4);
+  RuntimeContext rt(RuntimeContextOptions{.allocator = &external,
+                                          .arena_retention = ArenaRetention::kShrinkAfterRun});
+  const std::string domain = "test.runtime_executor";
+  GraphProto graph;
+  graph.add_output()->set_name("y");
+  graph.add_node("UseWorkspace", {}, {"y"}, domain);
+  rt.RegisterCustomKernel(domain, "UseWorkspace", [](const NodeProto &, RuntimeContext &ctx) {
+    Tensor scratch = ctx.MakeTemporaryTensor(DataType::FLOAT, {256}, 256 * sizeof(float));
+    scratch.AsFloat()[0] = 5;
+    ctx.Put("y", Tensor::FromFloat("y", {1}, {scratch.AsFloat()[0]}));
+  });
+  RuntimeSession session(graph,
+                         {.allow_external_output_allocators = true,
+                          .execution_executor = [](const auto &plan, RuntimeDispatch &dispatch) {
+                            const RuntimeDispatch::Submit submit =
+                                [](auto, const auto &kernel) -> std::unique_ptr<RuntimeCompletion> {
+                              kernel();
+                              return nullptr;
+                            };
+                            for (size_t i = 0; i < plan.num_nodes(); ++i)
+                              dispatch.Dispatch(i, submit);
+                          }});
+  session.Run(rt);
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 5);
+  ASSERT_NE(rt.scheduled_arena(), nullptr);
+  EXPECT_EQ(rt.scheduled_arena()->retention_policy(), ArenaRetention::kShrinkAfterRun);
+  // The run scope brackets the scheduled arena, so its retained buffers are trimmed.
+  EXPECT_EQ(rt.scheduled_arena()->RetainedSize(), 0u);
+}
+
 TEST(RuntimeExecutor, MaterializesBorrowedOutputBeforeReleasingIntermediate) {
   class ObservedArena final : public ExecutionArena {
   public:

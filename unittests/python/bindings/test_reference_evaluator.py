@@ -729,6 +729,35 @@ class TestReferenceEvaluator(ExtTestCase):
                 self.assertEqual(got.dtype, np.dtype(np.float64))
                 np.testing.assert_allclose(got, expected, rtol=1e-12, atol=0)
 
+    def test_arena_retention_applies_to_both_arenas(self):
+        """Applies the requested retention policy to the execution and I/O arenas."""
+        model = parser.parse_model(_ABS_MODEL_SRC)
+        execution_arena = runtime.ExecutionArena(4)
+        io_arena = runtime.IOArena(4)
+        evaluator = ReferenceEvaluator(
+            model,
+            allocator=execution_arena,
+            io_allocator=io_arena,
+            arena_retention="shrink_after_run",
+        )
+        self.assertEqual(execution_arena.retention_policy, "shrink_after_run")
+        self.assertEqual(io_arena.retention_policy, "shrink_after_run")
+        (output,) = evaluator.run(None, {"x": np.array([-1.0, 2.0], dtype=np.float32)})
+        np.testing.assert_array_equal(output, np.array([1.0, 2.0], dtype=np.float32))
+
+        ReferenceEvaluator(model, allocator=execution_arena, arena_retention=64)
+        self.assertEqual(
+            (execution_arena.retention_policy, execution_arena.retention_cap), ("fixed", 64)
+        )
+        with self.assertRaises(TypeError):
+            ReferenceEvaluator(model, arena_retention=True)
+        with self.assertRaises(TypeError):
+            ReferenceEvaluator(
+                model, allocator=runtime.SimpleRawBufferAllocator(4), arena_retention=0
+            )
+        with self.assertRaises(ValueError):
+            ReferenceEvaluator(model, arena_retention="auto")
+
     def test_numpy_input_remains_zero_copy_and_alive(self):
         """Borrows a NumPy input without consuming an ExecutionArena slot."""
         model = parser.parse_model(_ABS_MODEL_SRC)

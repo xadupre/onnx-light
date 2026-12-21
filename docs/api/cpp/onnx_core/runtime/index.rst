@@ -31,6 +31,7 @@ a dependency from ``onnx_core`` back onto ``onnx_kernels``.
 
     simple_tensor
     raw_buffer
+    arena_retention
     device_arena
     simple_sequence
     simple_map

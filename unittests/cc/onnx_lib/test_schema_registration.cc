@@ -9,6 +9,7 @@
 
 #include "../defs/operator_sets.h"
 #include "../defs/schema.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -69,10 +70,8 @@ void DeregisterOnnxOperatorSetSchema() {
 // Fixture that snapshots the real ai.onnx schema registry before each test and
 // restores it afterwards. These tests deliberately deregister every ai.onnx
 // schema and repopulate the registry with a small set of hand-built stubs; if
-// that state leaked into later tests running in the same process (e.g. a
-// monolithic ``./test_onnx_light`` run rather than the per-test ctest
-// processes), those tests would observe a registry missing the real operator
-// schemas and fail. Restoring the snapshot keeps each test hermetic.
+// that state leaked into later tests running in the same process, those tests
+// would observe a registry missing the real operator schemas and fail.
 class SchemaRegistrationTest : public ::testing::Test {
 protected:
   void SetUp() override {
@@ -105,6 +104,32 @@ TEST_F(SchemaRegistrationTest, DisabledOnnxStaticRegistrationAPICall) {
 #else
   EXPECT_FALSE(IsOnnxStaticRegistrationDisabled());
 #endif
+}
+
+TEST_F(SchemaRegistrationTest, ReregisteringSchemaPreservesFunctionSignature) {
+  constexpr int opset = 29;
+  constexpr char op_type[] = "HammingWindow";
+  const auto serialize = [](FunctionProto function) {
+    // Schema attributes are keyed by name, unlike positional inputs and outputs.
+    auto &attributes = *function.mutable_attribute();
+    std::sort(attributes.begin(), attributes.end());
+    return function.SerializeAsString();
+  };
+  const auto *schema = OpSchemaRegistry::Schema(op_type, opset, ONNX_DOMAIN);
+  ASSERT_NE(schema, nullptr);
+  const auto *function = schema->GetFunction(opset);
+  ASSERT_NE(function, nullptr);
+  const auto signature_and_body = serialize(*function);
+  OpSchema snapshot = *schema;
+
+  DeregisterSchema(op_type, opset, ONNX_DOMAIN);
+  RegisterSchema(std::move(snapshot));
+
+  schema = OpSchemaRegistry::Schema(op_type, opset, ONNX_DOMAIN);
+  ASSERT_NE(schema, nullptr);
+  function = schema->GetFunction(opset);
+  ASSERT_NE(function, nullptr);
+  EXPECT_EQ(serialize(*function), signature_and_body);
 }
 
 TEST_F(SchemaRegistrationTest, RegisterAllByDefaultAndManipulateSchema) {

@@ -8,6 +8,7 @@
 #include <cassert>
 #include <iterator>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -138,7 +139,7 @@ size_t SimpleRawBufferAllocator::allocated_count() const noexcept { return alloc
 
 ExecutionArena::ExecutionArena(size_t capacity, size_t retention_cap)
     : buffers_(capacity), live_slots_(capacity, false), slot_capacities_(capacity, 0),
-      retention_cap_(retention_cap) {
+      retention_(retention_cap), live_capacities_(capacity, 0) {
   unused_slots_.reserve(capacity);
   slot_indices_.reserve(capacity);
   for (size_t i = capacity; i-- > 0;) {
@@ -188,6 +189,8 @@ RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
 
   RawBuffer *buffer = &buffers_[i];
   live_slots_[i] = true;
+  live_capacities_[i] = buffer->capacity();
+  retention_.AddLive(live_capacities_[i]);
   total_allocated_size_ += n_bytes;
   peak_allocated_size_ = std::max(peak_allocated_size_, total_allocated_size_);
   ++allocated_count_;
@@ -211,6 +214,7 @@ void ExecutionArena::Free(RawBuffer *buf) {
   ++retained_count_;
   --allocated_count_;
   live_slots_[i] = false;
+  retention_.RemoveLive(live_capacities_[i]);
   TrackFreeSlot(i);
   EnforceRetentionCap();
 }
@@ -237,11 +241,25 @@ void ExecutionArena::SyncCapacity(size_t i) noexcept {
 
 size_t ExecutionArena::retained_count() const noexcept { return retained_count_; }
 
-size_t ExecutionArena::retention_cap() const noexcept { return retention_cap_; }
+size_t ExecutionArena::retention_cap() const noexcept { return retention_.cap(); }
 
 void ExecutionArena::SetRetentionCap(size_t retention_cap) noexcept {
-  retention_cap_ = retention_cap;
+  retention_.SetCap(retention_cap);
   EnforceRetentionCap();
+}
+
+ArenaRetention ExecutionArena::retention_policy() const noexcept { return retention_.policy(); }
+
+void ExecutionArena::SetRetentionPolicy(ArenaRetention policy, size_t retention_cap) noexcept {
+  retention_.Set(policy, retention_cap);
+  EnforceRetentionCap();
+}
+
+void ExecutionArena::BeginRun() noexcept { retention_.BeginRun(); }
+
+void ExecutionArena::EndRun() noexcept {
+  if (const std::optional<size_t> cap = retention_.EndRun())
+    EvictAbove(*cap);
 }
 
 void ExecutionArena::TrackFreeSlot(size_t i) {
@@ -256,8 +274,12 @@ void ExecutionArena::UntrackFreeSlot(size_t i) {
 }
 
 size_t ExecutionArena::EnforceRetentionCap() noexcept {
+  return EvictAbove(retention_.EffectiveCap());
+}
+
+size_t ExecutionArena::EvictAbove(size_t cap) noexcept {
   size_t evicted = 0;
-  while (retained_size_ > retention_cap_ && !lru_order_.empty()) {
+  while (retained_size_ > cap && !lru_order_.empty()) {
     const size_t i = lru_order_.front();
     const size_t retained_capacity = buffers_[i].capacity();
     const auto bucket = free_buckets_.find(retained_capacity);
@@ -341,7 +363,7 @@ void IOLease::Reset() noexcept {
 
 IOArena::IOArena(size_t capacity, size_t retention_cap)
     : buffers_(capacity), live_slots_(capacity, false), leased_slots_(capacity, false),
-      slot_capacities_(capacity, 0), retention_cap_(retention_cap) {
+      slot_capacities_(capacity, 0), retention_(retention_cap), live_capacities_(capacity, 0) {
   unused_slots_.reserve(capacity);
   slot_indices_.reserve(capacity);
   for (size_t i = capacity; i-- > 0;) {
@@ -401,6 +423,8 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
       leased_slots_.reserve(target);
     if (slot_capacities_.capacity() <= i)
       slot_capacities_.reserve(target);
+    if (live_capacities_.capacity() <= i)
+      live_capacities_.reserve(target);
     if (static_cast<float>(slot_indices_.bucket_count()) * slot_indices_.max_load_factor() <
         static_cast<float>(i + 1))
       slot_indices_.reserve(target);
@@ -409,11 +433,14 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
     live_slots_.push_back(false);
     leased_slots_.push_back(false);
     slot_capacities_.push_back(0);
+    live_capacities_.push_back(0);
     SyncCapacity(i);
   }
 
   RawBuffer *buffer = &buffers_[i];
   live_slots_[i] = true;
+  live_capacities_[i] = buffer->capacity();
+  retention_.AddLive(live_capacities_[i]);
   total_allocated_size_ += n_bytes;
   peak_allocated_size_ = std::max(peak_allocated_size_, total_allocated_size_);
   ++allocated_count_;
@@ -437,6 +464,7 @@ void IOArena::Free(RawBuffer *buf) {
   ++retained_count_;
   --allocated_count_;
   live_slots_[i] = false;
+  retention_.RemoveLive(live_capacities_[i]);
   TrackFreeSlot(i);
   EnforceRetentionCap();
 }
@@ -486,6 +514,7 @@ void IOArena::ReturnLease(RawBuffer *buf) noexcept {
   --leased_count_;
   live_slots_[i] = false;
   leased_slots_[i] = false;
+  retention_.RemoveLive(live_capacities_[i]);
   TrackFreeSlot(i);
   EnforceRetentionCap();
 }
@@ -514,11 +543,25 @@ void IOArena::SyncCapacity(size_t i) noexcept {
 
 size_t IOArena::retained_count() const noexcept { return retained_count_; }
 
-size_t IOArena::retention_cap() const noexcept { return retention_cap_; }
+size_t IOArena::retention_cap() const noexcept { return retention_.cap(); }
 
 void IOArena::SetRetentionCap(size_t retention_cap) noexcept {
-  retention_cap_ = retention_cap;
+  retention_.SetCap(retention_cap);
   EnforceRetentionCap();
+}
+
+ArenaRetention IOArena::retention_policy() const noexcept { return retention_.policy(); }
+
+void IOArena::SetRetentionPolicy(ArenaRetention policy, size_t retention_cap) noexcept {
+  retention_.Set(policy, retention_cap);
+  EnforceRetentionCap();
+}
+
+void IOArena::BeginRun() noexcept { retention_.BeginRun(); }
+
+void IOArena::EndRun() noexcept {
+  if (const std::optional<size_t> cap = retention_.EndRun())
+    EvictAbove(*cap);
 }
 
 void IOArena::TrackFreeSlot(size_t i) {
@@ -532,9 +575,11 @@ void IOArena::UntrackFreeSlot(size_t i) {
   lru_iter_.erase(it);
 }
 
-size_t IOArena::EnforceRetentionCap() noexcept {
+size_t IOArena::EnforceRetentionCap() noexcept { return EvictAbove(retention_.EffectiveCap()); }
+
+size_t IOArena::EvictAbove(size_t cap) noexcept {
   size_t evicted = 0;
-  while (retained_size_ > retention_cap_ && !lru_order_.empty()) {
+  while (retained_size_ > cap && !lru_order_.empty()) {
     const size_t i = lru_order_.front();
     const size_t retained_capacity = buffers_[i].capacity();
     const auto bucket = free_buckets_.find(retained_capacity);

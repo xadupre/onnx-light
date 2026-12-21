@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
+- `ExecutionArena`, `IOArena` and `DeviceArena` share the `ArenaRetention` policy: `kUnbounded` (default, like onnxruntime), `kFixed`, `kShrinkAfterRun` (frees every free buffer when a run ends) or `kRunPeak` (keeps what the previous run allocated). `RuntimeSession` brackets each run with the new `RawBufferAllocator::BeginRun`/`EndRun` hooks and `DeviceArena::BeginRun`/`EndRun`; Python exposes `set_retention_policy` on every arena, `RuntimeContext.set_device_arena_retention` and `ReferenceEvaluator(arena_retention=...)`. `python -m onnx_light benchmark` applies `onnx_light_cuda.optimize_model_for_cuda` by default and selects the CPU and CUDA arena strategy with `--arena-retention` (default `unbounded`) or a fixed `--arena-retention-mib` ([#6280](https://github.com/xadupre/onnx-light/pull/6280)).
 - Models can declare hard bounds and advisory maxima for symbolic dimensions. The runtime enforces hard bounds and uses advisory maxima to size CPU arena buffers; valid inputs above a hint still run ([#6247](https://github.com/xadupre/onnx-light/pull/6247)).
 
 ### Bug Fixes

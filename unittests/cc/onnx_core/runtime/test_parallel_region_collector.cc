@@ -177,6 +177,24 @@ TEST(ParallelRegionCollector, ReportsEventsDroppedBeyondCapacity) {
   EXPECT_EQ(collector.dropped_events(), 2u);
 }
 
+TEST(ParallelRegionCollector, ForwardsEveryEventEvenWhenFull) {
+  CpuExecutorRegistry registry(1);
+  const auto executor = MakeExecutor(registry, 1);
+  ParallelRegionCollector shared(4);
+  ParallelRegionCollector local(1, &shared);
+  ParallelRegionCollectorScope collector_scope(&local);
+  CpuExecutorScope executor_scope(executor.get());
+
+  for (int iteration = 0; iteration < 3; ++iteration) {
+    ParallelFor(1, [](int64_t, int64_t) {});
+  }
+
+  EXPECT_EQ(local.events().size(), 1u);
+  EXPECT_EQ(local.dropped_events(), 2u);
+  EXPECT_EQ(shared.events().size(), 3u);
+  EXPECT_EQ(shared.dropped_events(), 0u);
+}
+
 TEST(ParallelRegionCollector, ReportOwnsAnImmutableSnapshot) {
   ParallelRegionReport first_report;
   {

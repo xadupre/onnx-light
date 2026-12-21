@@ -1135,6 +1135,20 @@ class TestReferenceEvaluator(ExtTestCase):
         self.assertIn("max_observed_threads", record["thread_statistics"])
         self.assertNotIn("thread_statistics", sess.events()[0].as_dict())
 
+    def test_run_node_events_count_string_payloads(self):
+        model = parser.parse_model("""
+            <ir_version: 10, opset_import: ["" : 18]>
+            agraph (string[2] x) => (string[2] y) {
+                y = Identity(x)
+            }
+        """)
+        sess = ReferenceEvaluator(model, events_enabled=True)
+        sess.run(None, {"x": np.array(["abc", "de"], dtype=object)})
+        (event,) = [
+            ev for ev in sess.events() if ev.action == runtime.RuntimeEventAction.kRunNode
+        ]
+        self.assertEqual((event.input_bytes, event.output_bytes), (5, 5))
+
     def test_verbose_prints_node_progress(self):
         code = f"""
 import numpy as np

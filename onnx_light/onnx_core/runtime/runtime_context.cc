@@ -270,8 +270,21 @@ void RuntimeContext::StampAllocatorMemory(RuntimeEvent &ev) const noexcept {
   }
   ev.allocated_bytes = static_cast<int64_t>(allocator_->TotalAllocatedSize());
   ev.peak_bytes = static_cast<int64_t>(allocator_->PeakAllocatedSize());
-  if (const auto *arena = dynamic_cast<const ExecutionArena *>(allocator_))
-    ev.reserved_bytes = static_cast<int64_t>(arena->TotalAllocatedSize() + arena->RetainedSize());
+  // Host arenas: the allocator and the I/O arenas, which hold graph outputs
+  // and scheduled intermediates. Each is counted once.
+  const RawBufferAllocator *arenas[] = {allocator_, io_arena_owner_.get(),
+                                        scheduled_arena_owner_.get()};
+  size_t held = 0;
+  for (size_t i = 0; i < std::size(arenas); ++i) {
+    const RawBufferAllocator *arena = arenas[i];
+    if (arena == nullptr || std::find(arenas, arenas + i, arena) != arenas + i)
+      continue;
+    if (const auto *execution = dynamic_cast<const ExecutionArena *>(arena))
+      held += execution->HeldSize();
+    else if (const auto *io = dynamic_cast<const IOArena *>(arena))
+      held += io->HeldSize();
+  }
+  ev.reserved_bytes = static_cast<int64_t>(held);
 }
 
 int64_t RuntimeContext::EventAllocatedBytes() const noexcept {
@@ -319,6 +332,10 @@ void RuntimeContext::RecordRunNodeEvent(const NodeProto &node, const std::string
       types.push_back(tensor.data_type);
       shapes.emplace_back(tensor.shape.begin(), tensor.shape.end());
       bytes += static_cast<int64_t>(tensor.size_bytes());
+      // String elements live outside the raw storage.
+      if (tensor.data_type == static_cast<int32_t>(DataType::STRING))
+        for (const std::string &value : tensor.AsStrings())
+          bytes += static_cast<int64_t>(value.size());
     }
   };
   describe(ev.inputs, ev.input_types, ev.input_shapes, ev.input_bytes);
@@ -1050,14 +1067,12 @@ NodeDispatchProfiler::NodeDispatchProfiler(RuntimeContext &rt)
   start_allocated_bytes_ = rt.EventAllocatedBytes();
   parent_region_id_ = CurrentParallelRegionId();
   thread_id_ = std::this_thread::get_id();
-  collector_ = CurrentParallelRegionCollector();
-  if (collector_ == nullptr) {
-    owned_collector_ = std::make_unique<ParallelRegionCollector>(kNodeRegionCapacity);
-    collector_ = owned_collector_.get();
-    scope_.emplace(collector_, CurrentParallelRegionRunId(), parent_region_id_);
-  }
-  first_region_ = collector_->events().size();
-  first_dropped_ = collector_->dropped_events();
+  // A node-local collector holds only the regions of this dispatch, so they can
+  // be read while other sessions keep writing to a shared collector, which
+  // still receives every region.
+  collector_ = std::make_unique<ParallelRegionCollector>(kNodeRegionCapacity,
+                                                         CurrentParallelRegionCollector());
+  scope_.emplace(collector_.get(), CurrentParallelRegionRunId(), parent_region_id_);
   start_time_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
                        std::chrono::system_clock::now().time_since_epoch())
                        .count();
@@ -1068,11 +1083,10 @@ NodeDispatchProfiler::~NodeDispatchProfiler() = default;
 
 RuntimeThreadStatistics NodeDispatchProfiler::ThreadStatistics() const {
   RuntimeThreadStatistics statistics;
-  statistics.dropped_regions = collector_->dropped_events() - first_dropped_;
-  const std::span<const ParallelRegionEvent> events = collector_->events().subspan(first_region_);
-  // A shared collector may also hold regions of other threads: keep the regions
-  // started by this dispatch and the regions nested in them. A region is
-  // recorded when it ends, so nested regions precede their parent.
+  statistics.dropped_regions = collector_->dropped_events();
+  const std::span<const ParallelRegionEvent> events = collector_->events();
+  // Keep the regions started by this dispatch and the regions nested in them.
+  // A region is recorded when it ends, so nested regions precede their parent.
   std::unordered_map<uint64_t, uint64_t> parents;
   for (const ParallelRegionEvent &event : events)
     parents.emplace(event.region_id, event.parent_region_id);

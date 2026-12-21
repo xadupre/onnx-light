@@ -206,6 +206,15 @@ public:
   /// Returns the total capacity of free retained buffers.
   size_t RetainedSize() const noexcept;
 
+  /**
+   * Returns the storage capacity of every buffer, live or retained.
+   *
+   * Unlike :cpp:func:`TotalAllocatedSize` plus :cpp:func:`RetainedSize`, it
+   * does not fall when a larger retained buffer serves a smaller request.
+   * Runs in time linear in the number of slots.
+   */
+  size_t HeldSize() const noexcept;
+
   /// Returns the number of free retained buffers.
   size_t retained_count() const noexcept;
 
@@ -415,6 +424,15 @@ public:
 
   /// Returns the total capacity of free retained buffers.
   size_t RetainedSize() const noexcept;
+
+  /**
+   * Returns the storage capacity of every buffer, live or retained.
+   *
+   * Unlike :cpp:func:`TotalAllocatedSize` plus :cpp:func:`RetainedSize`, it
+   * does not fall when a larger retained buffer serves a smaller request.
+   * Runs in time linear in the number of slots.
+   */
+  size_t HeldSize() const noexcept;
 
   /// Returns the number of free retained buffers.
   size_t retained_count() const noexcept;

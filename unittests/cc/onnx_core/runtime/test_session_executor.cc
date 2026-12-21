@@ -38,9 +38,11 @@ using core::runtime::CurrentParallelRegionCollector;
 using core::runtime::ExecuteActionKind;
 using core::runtime::ExecutionPlan;
 using core::runtime::KernelContext;
+using core::runtime::NextParallelRegionId;
 using core::runtime::ParallelFor;
 using core::runtime::ParallelForThreadCount;
 using core::runtime::ParallelRegionCollector;
+using core::runtime::ParallelRegionEvent;
 using core::runtime::RuntimeContext;
 using core::runtime::RuntimeEventAction;
 using core::runtime::RuntimeParameters;
@@ -530,7 +532,11 @@ TEST(SessionExecutor, RunEventsCountRegionsInTheSessionCollector) {
   RuntimeContext rt(KernelContext(core::runtime::DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
-  auto collector = std::make_shared<ParallelRegionCollector>(8);
+  // Another session already filled the shared collector.
+  auto collector = std::make_shared<ParallelRegionCollector>(1);
+  ParallelRegionEvent other;
+  other.region_id = NextParallelRegionId();
+  collector->Record(other);
   RuntimeSession session(plan, RuntimeSessionOptions{.parameters = RuntimeParameters(2),
                                                      .parallel_region_collector = collector});
   ExecutorObservation observation;
@@ -542,10 +548,13 @@ TEST(SessionExecutor, RunEventsCountRegionsInTheSessionCollector) {
         return candidate.action == RuntimeEventAction::kRunNode;
       });
   ASSERT_NE(event, rt.events().end());
+  // The node reads its own regions only, not the other session's nor its drops.
   EXPECT_EQ(event->thread_statistics.regions, 1u);
+  EXPECT_EQ(event->thread_statistics.dropped_regions, 0u);
   EXPECT_EQ(event->thread_statistics.total_iterations, 8);
   // The session collector still receives every region.
   EXPECT_EQ(collector->events().size(), 1u);
+  EXPECT_EQ(collector->dropped_events(), 1u);
 }
 
 TEST(SessionExecutor, ObservedParticipantsMatchTheRequestedThreadCount) {

@@ -204,6 +204,22 @@ TEST(ExecutionArena, RetainsAndReusesPayloadStorage) {
   EXPECT_EQ(arena.RetainedSize(), 0u);
 }
 
+TEST(ExecutionArena, HeldSizeKeepsReusedCapacity) {
+  ExecutionArena arena(1);
+  RawBuffer *buffer = arena.Allocate(64);
+  const size_t capacity = buffer->capacity();
+  EXPECT_EQ(arena.HeldSize(), capacity);
+  arena.Free(buffer);
+  EXPECT_EQ(arena.HeldSize(), capacity);
+
+  // A smaller request reuses the larger buffer: the arena still holds it whole.
+  arena.Allocate(16);
+  EXPECT_LT(arena.TotalAllocatedSize() + arena.RetainedSize(), capacity);
+  EXPECT_EQ(arena.HeldSize(), capacity);
+  arena.Trim();
+  EXPECT_EQ(arena.HeldSize(), capacity);
+}
+
 TEST(ExecutionArena, ChoosesSmallestSufficientCapacity) {
   ExecutionArena arena(2);
   RawBuffer *small = arena.Allocate(64);
@@ -378,6 +394,20 @@ TEST(IOArena, RetainsAndReusesPayloadStorage) {
   EXPECT_EQ(second->data(), payload);
   EXPECT_EQ(second->size(), 32u);
   EXPECT_EQ(arena->RetainedSize(), 0u);
+}
+
+TEST(IOArena, HeldSizeCountsLiveLeasedAndRetainedCapacity) {
+  auto arena = IOArena::Create(2);
+  RawBuffer *live = arena->Allocate(64);
+  RawBuffer *freed = arena->Allocate(32);
+  const size_t capacity = live->capacity() + freed->capacity();
+  arena->Free(freed);
+  IOLease lease = arena->Export(live);
+  EXPECT_EQ(arena->HeldSize(), capacity);
+  lease.Reset();
+  EXPECT_EQ(arena->HeldSize(), capacity);
+  arena->Trim();
+  EXPECT_EQ(arena->HeldSize(), 0u);
 }
 
 TEST(IOArena, ChoosesSmallestSufficientCapacity) {

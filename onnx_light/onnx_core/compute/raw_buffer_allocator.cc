@@ -222,6 +222,13 @@ size_t ExecutionArena::allocated_count() const noexcept { return allocated_count
 
 size_t ExecutionArena::RetainedSize() const noexcept { return retained_size_; }
 
+size_t ExecutionArena::HeldSize() const noexcept {
+  size_t held = 0;
+  for (const RawBuffer &buffer : buffers_)
+    held += buffer.capacity();
+  return held;
+}
+
 size_t ExecutionArena::retained_count() const noexcept { return retained_count_; }
 
 size_t ExecutionArena::retention_cap() const noexcept { return retention_cap_; }
@@ -472,6 +479,13 @@ size_t IOArena::allocated_count() const noexcept { return allocated_count_; }
 size_t IOArena::leased_count() const noexcept { return leased_count_; }
 
 size_t IOArena::RetainedSize() const noexcept { return retained_size_; }
+
+size_t IOArena::HeldSize() const noexcept {
+  size_t held = 0;
+  for (const RawBuffer &buffer : buffers_)
+    held += buffer.capacity();
+  return held;
+}
 
 size_t IOArena::retained_count() const noexcept { return retained_count_; }
 

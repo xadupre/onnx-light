@@ -108,9 +108,9 @@ use their own profiler. onnx-light records runtime node events and saves them
 in the same Chrome trace format, with one ``Session`` span per run labelled
 ``warmup <i>`` or ``repeat <i>``. Each node record names the node and gives
 input and output types, shapes and sizes, the arena memory in use, its change
-during the node, its peak and the bytes the arena holds
-(``mem_bytes_in_use``, ``mem_in_use_delta``, ``mem_in_use_peak``,
-``mem_arena_held``), and ``thread_scheduling_stats``, which summarizes the
+during the node, its peak and the storage capacity the arenas hold, live or
+retained, including the I/O arenas for graph outputs (``mem_bytes_in_use``,
+``mem_in_use_delta``, ``mem_in_use_peak``, ``mem_arena_held``), and ``thread_scheduling_stats``, which summarizes the
 node's parallel regions: count, iterations, requested, admitted and observed
 threads, wall time and process CPU time. On CUDA, node durations measure host-side
 dispatch. Profiling CUDA runs allocates device memory through a Python arena.
@@ -119,10 +119,11 @@ lists each file.
 At the end, ``PREFIX.xlsx`` gathers the profiles: a ``profiles`` index sheet,
 then one table per profile with one row per trace record. If matplotlib is
 installed, ``PREFIX-mem-<mode>-<device>-t<threads>.png`` plots, for every
-experiment, the memory in use against the time since the first run for each
-runtime. Vertical lines of the same color mark each run: dotted at the start
-of a warm-up, dashed at the start of a timed run, and solid at the end of the
-last run. The first timed run and the end are labelled with their time.
+experiment, the memory in use of each runtime against the time since its first
+timed run, so warm-ups have negative times and every runtime starts its timed
+runs at 0. Vertical lines of the same color mark each run: dotted at the start
+of a warm-up, dashed at the start of a timed run, and solid, labelled with its
+time, at the end of the last run.
 
 .. code-block:: bash
 

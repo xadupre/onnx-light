@@ -62,8 +62,12 @@ def run_end(trace: list[dict[str, Any]]) -> float | None:
     return max((event["ts"] + event["dur"] for event in events), default=None)
 
 
-def memory_curve(trace: list[dict[str, Any]], origin: float) -> list[tuple[float, float]]:
+def memory_curve(
+    trace: list[dict[str, Any]], origin: float, since: float | None = None
+) -> list[tuple[float, float]]:
     """Returns ``(milliseconds since origin, MiB in use)`` at the start of each node.
+
+    Nodes starting before ``since``, ``origin`` by default, are ignored.
 
     A node allocates its outputs when it starts, so the memory it leaves in
     use holds from its start to the start of the next node; the curve is a
@@ -74,7 +78,7 @@ def memory_curve(trace: list[dict[str, Any]], origin: float) -> list[tuple[float
         for event in trace
         if event.get("cat") == "Node"
         and "mem_bytes_in_use" in event.get("args", {})
-        and event["ts"] >= origin
+        and event["ts"] >= (origin if since is None else since)
     )
     points = [((start - origin) / 1000, used / 2**20) for start, _, used in nodes]
     if nodes:
@@ -136,7 +140,7 @@ def save_chart(
     Each curve is ``(label, points, run starts, end)``, a run start being
     ``(time, kind)`` from :func:`run_kinds`. Dotted lines mark warm-up starts,
     dashed lines timed-run starts, and a solid line the end of the last run.
-    The first timed run and the end are labelled with their time.
+    The end is labelled with its time.
     """
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
@@ -172,14 +176,11 @@ def save_chart(
         )
         for time, kind in starts:
             axes.axvline(time, color=color, linestyle=styles[kind], linewidth=0.9)
-        first_repeat = next((time for time, kind in starts if kind == "repeat"), None)
-        if first_repeat is not None and first_repeat > 0:
-            mark(first_repeat, color, f"{label} repeat starts")
         if end is not None:
             axes.axvline(end, color=color, linewidth=2)
             mark(end, color, f"{label} ends")
     axes.set_title(f"{title}: memory in use")
-    axes.set_xlabel("time since the first run (ms)")
+    axes.set_xlabel("time since the first timed run (ms), warm-ups are negative")
     axes.set_ylabel("memory in use (MiB)")
     axes.grid(alpha=0.3)
     handles, _ = axes.get_legend_handles_labels()
@@ -253,19 +254,19 @@ def write_profile_report(
         append_excel_rows(workbook.create_sheet(name), _table(trace))
         if charts:
             starts = iteration_starts(trace, row["new_tokens"])
-            origin = starts[0] if starts else 0.0
-            points = memory_curve(trace, origin)
+            kinds = run_kinds(starts, row["warmup"], row["repeat"])
+            # Every profile starts its timed runs at 0; warm-ups are negative.
+            origin = next(
+                (start for start, kind in kinds if kind == "repeat"), starts[0] if starts else 0.0
+            )
+            points = memory_curve(trace, origin, starts[0] if starts else None)
             end = run_end(trace)
             curves.append(
                 (
                     (row["mode"], row["device"], row["threads"]),
                     f"{row['backend']} [{row['runner']}]",
                     points,
-                    run_kinds(
-                        [(start - origin) / 1000 for start in starts],
-                        row["warmup"],
-                        row["repeat"],
-                    ),
+                    [((start - origin) / 1000, kind) for start, kind in kinds],
                     None if end is None else (end - origin) / 1000,
                 )
             )

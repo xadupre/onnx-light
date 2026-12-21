@@ -1849,14 +1849,16 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       .def_ro("output_shapes", &core::runtime::RuntimeEvent::output_shapes,
               "For ``run_node`` events: untruncated shape of each output.")
       .def_ro("input_bytes", &core::runtime::RuntimeEvent::input_bytes,
-              "For ``run_node`` events: total storage bytes of the tensor inputs.")
+              "For ``run_node`` events: total storage bytes of the tensor inputs, string payloads "
+              "included.")
       .def_ro("output_bytes", &core::runtime::RuntimeEvent::output_bytes,
-              "For ``run_node`` events: total storage bytes of the tensor outputs.")
+              "For ``run_node`` events: total storage bytes of the tensor outputs, string payloads "
+              "included.")
       .def_ro("start_allocated_bytes", &core::runtime::RuntimeEvent::start_allocated_bytes,
               "For ``run_node`` events: :attr:`allocated_bytes` when the dispatch started.")
       .def_ro("reserved_bytes", &core::runtime::RuntimeEvent::reserved_bytes,
-              "Bytes held by a device arena or an ``ExecutionArena``, live or retained for "
-              "reuse; ``0`` for other allocators.")
+              "Storage capacity held by the arenas, live or retained for reuse: the device "
+              "arena, or the host allocator and I/O arenas; ``0`` for other allocators.")
       .def_ro("thread_statistics", &core::runtime::RuntimeEvent::thread_statistics,
               "For ``run_node`` events: :class:`RuntimeThreadStatistics` of the dispatch.")
       .def_prop_ro(

@@ -435,17 +435,20 @@ struct RuntimeEvent {
   std::vector<int32_t> output_types{};
   /// For ``kRunNode`` events: shape of each output.
   std::vector<std::vector<int64_t>> output_shapes{};
-  /// For ``kRunNode`` events: total storage bytes of the tensor inputs.
+  /// For ``kRunNode`` events: total storage bytes of the tensor inputs,
+  /// string payloads included.
   int64_t input_bytes = 0;
-  /// For ``kRunNode`` events: total storage bytes of the tensor outputs.
+  /// For ``kRunNode`` events: total storage bytes of the tensor outputs,
+  /// string payloads included.
   int64_t output_bytes = 0;
   /// For ``kRunNode`` events: :cpp:var:`allocated_bytes` when the dispatch
   /// started; ``allocated_bytes - start_allocated_bytes`` is the change in
   /// live memory caused by the node.
   int64_t start_allocated_bytes = 0;
-  /// Bytes the allocator holds, live or retained for reuse, when the event was
-  /// recorded. Reported for a device arena and an :cpp:class:`ExecutionArena`;
-  /// ``0`` for other allocators.
+  /// Storage capacity the arenas hold, live or retained for reuse, when the
+  /// event was recorded: the device arena's reserved size, or the sum of
+  /// :cpp:func:`ExecutionArena::HeldSize` and :cpp:func:`IOArena::HeldSize`
+  /// over the host allocator and the I/O arenas. Other allocators count ``0``.
   int64_t reserved_bytes = 0;
   /// For ``kRunNode`` events: parallel regions executed by the node.
   RuntimeThreadStatistics thread_statistics{};
@@ -1343,9 +1346,10 @@ private:
  *
  * Inactive unless :cpp:func:`RuntimeContext::events_enabled` is set. While
  * active, it captures the dispatch start time and the live allocator bytes, and
- * gathers the parallel regions of the node from the collector installed on the
- * calling thread. Without one, it installs a node-local collector for the
- * lifetime of the profiler. Construct it on the dispatching thread right
+ * installs a node-local collector for the lifetime of the profiler. That
+ * collector gathers the parallel regions of the node and forwards them to the
+ * collector previously installed on the calling thread, if any, so a collector
+ * shared with other sessions is never read. Construct it on the dispatching thread right
  * before the kernel runs and call :cpp:func:`Record` once the kernel returns.
  */
 class NodeDispatchProfiler {
@@ -1375,10 +1379,7 @@ private:
   int64_t start_allocated_bytes_ = 0;
   uint64_t parent_region_id_ = 0;
   std::thread::id thread_id_{};
-  ParallelRegionCollector *collector_ = nullptr;
-  size_t first_region_ = 0;
-  uint64_t first_dropped_ = 0;
-  std::unique_ptr<ParallelRegionCollector> owned_collector_;
+  std::unique_ptr<ParallelRegionCollector> collector_;
   std::optional<ParallelRegionCollectorScope> scope_;
 };
 

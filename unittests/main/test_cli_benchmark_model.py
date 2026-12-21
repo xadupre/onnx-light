@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the unified LLM benchmark CLI."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import csv
 import importlib.util
 from io import StringIO
@@ -317,33 +317,39 @@ class TestBenchmarkModel(unittest.TestCase):
         from openpyxl import load_workbook
 
         with TemporaryDirectory() as workdir:
-            root = Path(workdir)
+            root = Path(workdir).resolve()
             model = root / "model.onnx"
             report = root / "benchmark.xlsx"
             _make_model(model)
-            with redirect_stdout(StringIO()) as stdout:
-                main(
-                    [
-                        "benchmark",
-                        str(model),
-                        "--mode",
-                        "forward",
-                        "--threads",
-                        "1",
-                        "--prompt-length",
-                        "3",
-                        "--repeat",
-                        "1",
-                        "--warmup",
-                        "0",
-                        "--quiet",
-                        "-o",
-                        str(report),
-                    ]
-                )
-            self.assertIn(
-                "Speedup (onnxruntime [step] / onnx-light-cpu [step])", stdout.getvalue()
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "onnx_light",
+                    "benchmark",
+                    model.name,
+                    "--mode",
+                    "forward",
+                    "--threads",
+                    "1",
+                    "--prompt-length",
+                    "3",
+                    "--repeat",
+                    "1",
+                    "--warmup",
+                    "0",
+                    "--quiet",
+                    "--output",
+                    report.name,
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=60,
             )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Speedup (onnxruntime [step] / onnx-light-cpu [step])", result.stdout)
+            self.assertEqual(result.stdout.splitlines()[-1], f"benchmark: wrote {report}")
             workbook = load_workbook(report, read_only=True)
             try:
                 rows = workbook["benchmark"].values
@@ -363,9 +369,80 @@ class TestBenchmarkModel(unittest.TestCase):
                     native[f"{phase}_speedup"], baseline[latency] / native[latency]
                 )
 
-    def test_report_rejects_invalid_extension_and_model_weight_destination(self):
-        from contextlib import redirect_stderr
+    def test_report_rejects_invalid_destination_before_loading_model(self):
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            directory = root / "directory.xlsx"
+            directory.mkdir()
+            for report, reason in (
+                (directory, "destination is a directory"),
+                (root / "missing" / "benchmark.csv", "parent directory must exist"),
+            ):
+                with self.subTest(report=report):
+                    with (
+                        redirect_stderr(StringIO()) as stderr,
+                        redirect_stdout(StringIO()) as stdout,
+                        self.assertRaises(SystemExit) as exc,
+                    ):
+                        main(
+                            [
+                                "benchmark",
+                                str(root / "missing.onnx"),
+                                "--quiet",
+                                "-o",
+                                str(report),
+                            ]
+                        )
+                    self.assertEqual(exc.exception.code, 2)
+                    self.assertIn("--output", stderr.getvalue())
+                    self.assertIn(str(report), stderr.getvalue())
+                    self.assertIn(reason, stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), "")
 
+    @unittest.skipUnless(os.name == "posix", "Requires POSIX directory permissions")
+    def test_report_write_error_names_destination_and_exits_nonzero(self):
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            _make_model(model)
+            output_dir = root / "reports"
+            output_dir.mkdir()
+            report = output_dir / "benchmark.xlsx"
+            output_dir.chmod(0o555)
+            try:
+                if os.access(output_dir, os.W_OK):
+                    self.skipTest("Directory is writable despite its permissions")
+                with (
+                    redirect_stderr(StringIO()) as stderr,
+                    redirect_stdout(StringIO()) as stdout,
+                    self.assertRaises(SystemExit) as exc,
+                ):
+                    main(
+                        [
+                            "benchmark",
+                            str(model),
+                            "--mode",
+                            "forward",
+                            "--threads",
+                            "1",
+                            "--repeat",
+                            "1",
+                            "--warmup",
+                            "0",
+                            "--quiet",
+                            "--no-compare",
+                            "--output",
+                            str(report),
+                        ]
+                    )
+                self.assertEqual(exc.exception.code, 1)
+                self.assertIn(f"could not write --output {report}", stderr.getvalue())
+                self.assertNotIn("benchmark: wrote", stdout.getvalue())
+                self.assertFalse(report.exists())
+            finally:
+                output_dir.chmod(0o755)
+
+    def test_report_rejects_invalid_extension_and_model_weight_destination(self):
         with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
             main(["benchmark", "missing.onnx", "--output", "benchmark.txt"])
         self.assertIn("output filename ending in .csv or .xlsx", stderr.getvalue())
@@ -400,7 +477,7 @@ class TestBenchmarkModel(unittest.TestCase):
             with self.subTest(mode=mode), TemporaryDirectory() as workdir:
                 root = Path(workdir)
                 model = root / "model.onnx"
-                _make_model(model)
+                _make_model(model, token_shift=2)
                 info = _model_info(model)
                 args = _build_parser().parse_args(
                     [
@@ -431,6 +508,7 @@ class TestBenchmarkModel(unittest.TestCase):
                     args,
                 )
                 self.assertNotIn("unsupported", reference)
+                self.assertEqual(native["tokens"], [2, 0, 2] if mode == "generate" else [2, 0])
                 self.assertEqual(native["tokens"], reference["tokens"])
 
     def _require_torch_cuda(self):
@@ -530,7 +608,7 @@ class TestBenchmarkModel(unittest.TestCase):
                 decode=load(str(decode), load_external_data=False),
             )
             args = _build_parser().parse_args(["benchmark", str(prefill), "--device", "cuda"])
-            runner = _cuda_pipeline_runner(pipeline, root, _model_info(prefill), args)
+            runner = _cuda_pipeline_runner(pipeline, root, _model_info(prefill), 1, args)
             prompt = torch.arange(2, device="cuda:0").reshape(1, 2)
             for _ in range(2):
                 timings, tokens = runner.run(prompt, 3)

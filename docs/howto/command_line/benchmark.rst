@@ -7,7 +7,7 @@ Measures prefill and decode latency for a local ONNX language model with
 past/present KV caches. ``forward`` runs two model calls: one for the full
 prompt (prefill), then one for a single token using the KV cache from prefill.
 ``generate`` runs prefill followed by as many greedy decode steps as needed
-to reach ``--new-tokens``.
+to reach ``--new-tokens``, without suppressing or stopping at any token ID.
 
 ``Prefill (ms)`` is the median latency to process the full prompt and select
 the first new token. ``Decode (ms/token)`` is the median latency per subsequent
@@ -86,7 +86,10 @@ them, it reports ``unsupported`` rather than reporting hybrid timings. Remove
 in the benchmark workers, not in the baseline processes.
 
 Save the full report with ``--output`` (``-o``). The file extension selects
-CSV or Excel. Both formats contain one row per mode, device, backend, runner
+CSV or Excel. Relative paths are based on the current working directory,
+and the parent directory must already exist. The report is written at the
+end of the benchmark, and the command prints its absolute path on success.
+Both formats contain one row per mode, device, backend, runner
 and thread count, with median timings in ``prefill_ms`` and
 ``decode_ms_per_token``, benchmark settings, and speedups when a comparison
 is available.

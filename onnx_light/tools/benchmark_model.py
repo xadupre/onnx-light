@@ -205,14 +205,14 @@ def _genai_directory(model, folder, info, threads, total_length):
                 "num_key_value_heads": kv_heads,
             },
             "eos_token_id": 0,
-            "pad_token_id": 0,
+            # Batch-one prompts are unpadded; all vocabulary IDs are real tokens.
+            "pad_token_id": -1,
             "type": "llama",
             "vocab_size": info.vocab_size,
         },
         "search": {
             "do_sample": False,
             "max_length": total_length,
-            "min_length": total_length,
             "num_beams": 1,
             "num_return_sequences": 1,
             "past_present_share_buffer": False,
@@ -230,21 +230,26 @@ class _GenaiRunner:
         self.genai = genai
         self.model = genai.Model(genai.Config(str(folder)))
         self.params = genai.GeneratorParams(self.model)
-        self.params.set_search_options(
-            do_sample=False, max_length=total_length, min_length=total_length
-        )
+        self.params.set_search_options(do_sample=False, max_length=total_length)
 
     def run(self, prompt, steps, *, verbose=0):
+        import numpy
+
         generator = self.genai.Generator(self.model, self.params)
-        started = perf_counter()
-        generator.append_tokens(prompt)
-        generator.generate_next_token()
-        timings = [perf_counter() - started]
-        for _ in range(steps - 1):
+        tokens = prompt.astype(numpy.int32, copy=False)
+        timings, generated = [], []
+        # GenAI requires a valid EOS ID. Select from raw logits to bypass EOS handling.
+        for _ in range(steps):
             started = perf_counter()
-            generator.generate_next_token()
+            generator.append_tokens(tokens)
+            logits = generator.get_logits()
+            if not numpy.isfinite(logits).all():
+                raise ValueError("Non-finite logits while selecting the next token.")
+            token = int(logits.argmax())
+            tokens = numpy.array([[token]], dtype=numpy.int32)
+            generated.append(token)
             timings.append(perf_counter() - started)
-        return timings, generator.get_sequence(0).tolist()[prompt.shape[1] :]
+        return timings, generated
 
 
 def _cpu_model(path):
@@ -499,7 +504,7 @@ class _CudaStepRunner:
             return torch.cat(generated, dim=1).reshape(-1).tolist()
 
 
-def _cuda_step(model, base_dir, info, args):
+def _cuda_step(model, base_dir, info, threads, args):
     import onnx_light_cuda
     import onnx_light.onnx.numpy_helper as onh
     from ..onnx import TensorProto
@@ -533,7 +538,10 @@ def _cuda_step(model, base_dir, info, args):
         else:
             tensor = onnx_light_cuda.to_device(ctx, array, name)
         ctx.put(name, tensor, "initializer")
-    session = runtime.RuntimeSession(model)
+    policy = runtime.CpuExecutionPolicy()
+    policy.num_threads = threads
+    policy.affinity_policy = runtime.CpuAffinityPolicy.NONE
+    session = runtime.RuntimeSession(model, cpu_execution=policy)
     names = ["logits", *(cache.output for cache in info.caches.values())]
 
     def step(feeds, cache):
@@ -547,32 +555,36 @@ def _cuda_step(model, base_dir, info, args):
     return step
 
 
-def _cuda_pipeline_runner(pipeline, base_dir, info, args):
+def _cuda_pipeline_runner(pipeline, base_dir, info, threads, args):
     import onnx_light_cuda
 
     # Native CUDA kernels and their DLPack exports use the legacy default stream.
     stream = _cuda_torch().cuda.default_stream(0)
-    prefill = _cuda_step(pipeline.prefill, base_dir, info, args)
+    prefill = _cuda_step(pipeline.prefill, base_dir, info, threads, args)
     decode = (
-        _cuda_step(pipeline.decode, base_dir, info, args) if pipeline.HasField("decode") else None
+        _cuda_step(pipeline.decode, base_dir, info, threads, args)
+        if pipeline.HasField("decode")
+        else None
     )
     return _CudaStepRunner(
         info, prefill, stream, decode=decode, check_errors=onnx_light_cuda.synchronize
     )
 
 
-def _cuda_runner(path, info, args, *, use_pipeline):
+def _cuda_runner(path, info, threads, args, *, use_pipeline):
     import onnx_light_cuda
     from ..onnx import PipelineProto, load
 
     model = load(str(path), load_external_data=False)
     if use_pipeline:
-        return _cuda_pipeline_runner(PipelineProto(prefill=model), path.parent, info, args)
+        return _cuda_pipeline_runner(
+            PipelineProto(prefill=model), path.parent, info, threads, args
+        )
     # Native CUDA kernels and their DLPack exports use the legacy default stream.
     stream = _cuda_torch().cuda.default_stream(0)
     return _CudaStepRunner(
         info,
-        _cuda_step(model, path.parent, info, args),
+        _cuda_step(model, path.parent, info, threads, args),
         stream,
         check_errors=onnx_light_cuda.synchronize,
     )
@@ -750,7 +762,9 @@ def _measure_variant(
             registrations = [("onnx_light_cuda", "register_kernels"), *registrations]
         _run_registrations(registrations)
         if device == "cuda":
-            runner = _cuda_runner(model, info, args, use_pipeline=variant.runner == "pipeline")
+            runner = _cuda_runner(
+                model, info, threads, args, use_pipeline=variant.runner == "pipeline"
+            )
         elif mode == "forward":
             runner = _cpu_forward(model, info, threads)
         else:
@@ -828,6 +842,16 @@ def _report_output(value: str) -> Path:
     path = Path(value)
     if path.suffix.lower() not in {".csv", ".xlsx"}:
         raise argparse.ArgumentTypeError("expected an output filename ending in .csv or .xlsx")
+    try:
+        path = path.absolute()
+        if not path.parent.is_dir():
+            raise argparse.ArgumentTypeError(
+                f"{path}: parent directory must exist and be accessible"
+            )
+        if path.is_dir():
+            raise argparse.ArgumentTypeError(f"{path}: destination is a directory")
+    except OSError as error:
+        raise argparse.ArgumentTypeError(f"cannot access output path {path}: {error}") from error
     return path
 
 
@@ -925,6 +949,8 @@ def _run_benchmark(args, parser):
     if args.device == "cpu" and (args.optimize_cuda or args.cuda_arena_retention_mib):
         parser.error("CUDA options require --device cuda or all")
     progress = partial(_progress, args.verbose)
+    if args.output is not None:
+        progress(f"Will write the report to {args.output} after the benchmark")
     model = resolve_model(args, progress)
     progress(f"Reading model {model}")
     info = _model_info(model)
@@ -941,7 +967,7 @@ def _run_benchmark(args, parser):
     )
     cpu_threads = list(dict.fromkeys(args.threads)) if args.threads else [_default_thread_count()]
     for mode, device in _scenarios(args.mode, args.device):
-        # CUDA has no CPU worker pool; one thread count suffices.
+        # CUDA uses the first thread count for host-side execution.
         thread_counts = cpu_threads if device == "cpu" else cpu_threads[:1]
         variants = _variants(mode, device, not args.no_compare)
         steps = args.new_tokens if mode == "generate" else 2
@@ -1025,7 +1051,10 @@ def _run_benchmark(args, parser):
         for row in report_rows:
             row["prefill_input_shapes"] = prefill_json
             row["first_decode_input_shapes"] = decode_json
-        _write_report(args.output, report_rows)
+        try:
+            _write_report(args.output, report_rows)
+        except (OSError, ImportError) as error:
+            parser.exit(1, f"benchmark: could not write --output {args.output}: {error}\n")
         print(f"benchmark: wrote {args.output}")
 
 
@@ -1044,36 +1073,36 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples (offline Qwen2, two decoder layers; requires torch and yobx):\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode forward \\\n"
-            "      --device cpu --prefill-length 512 --no-compare\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode generate \\\n"
-            "      --device cpu --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode forward"
+            " --device cpu --prefill-length 512 --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode generate"
+            " --device cpu --no-compare\n"
             "\nWith onnx-light-cuda, CUDA-enabled PyTorch and a compatible GPU:\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode forward \\\n"
-            "      --device cuda --register onnx_light_cuda --no-compare\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode generate \\\n"
-            "      --device cuda --register onnx_light_cuda --new-tokens 16 --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode forward"
+            " --device cuda --register onnx_light_cuda --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode generate"
+            " --device cuda --register onnx_light_cuda --new-tokens 16 --no-compare\n"
             "\nCompare forward on CPU and CUDA in one table:\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode forward --device all \\\n"
-            "      --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode forward --device all"
+            " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
             "\nAll four scenarios with both optional kernel packages installed:\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode all --device all \\\n"
-            "      --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode all --device all"
+            " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
             "\nSave the full report as CSV or Excel (.xlsx):\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode all \\\n"
-            "      --no-compare --output benchmark.csv\n"
-            "  python -m onnx_light benchmark --test-model qwen2 --mode all \\\n"
-            "      --no-compare --output benchmark.xlsx\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode all"
+            " --no-compare --output benchmark.csv\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode all"
+            " --no-compare --output benchmark.xlsx\n"
             "\nGenerate a four-layer Qwen2 with random weights (requires torch and yobx):\n"
-            f"  python -m onnx_light benchmark --model-id {EXAMPLE_MODEL_ID} \\\n"
-            "      --no-pretrained --model-dtype float32 --num-hidden-layers 4 --no-compare\n"
+            f"  python -m onnx_light benchmark --model-id {EXAMPLE_MODEL_ID}"
+            " --no-pretrained --model-dtype float32 --num-hidden-layers 4 --no-compare\n"
             "\nOr generate the same model explicitly with yobx before benchmarking:\n"
-            f"  python -m yobx model-id -m {EXAMPLE_MODEL_ID} \\\n"
-            "      --random-weights --num-hidden-layers 4 -o qwen-checkpoint\n"
-            "  python -m yobx export qwen-checkpoint --format transformers --opset 18 \\\n"
-            "      --block-contrib-ops no -o qwen.pipeline\n"
-            "  python -m onnx_light pipeline-export qwen.pipeline -o qwen-onnx \\\n"
-            "      --prefix qwen --external-data\n"
+            f"  python -m yobx model-id -m {EXAMPLE_MODEL_ID}"
+            " --random-weights --num-hidden-layers 4 -o qwen-checkpoint\n"
+            "  python -m yobx export qwen-checkpoint --format transformers --opset 18"
+            " --block-contrib-ops no -o qwen.pipeline\n\n"
+            "  python -m onnx_light pipeline-export qwen.pipeline -o qwen-onnx"
+            " --prefix qwen --external-data\n"
             "  python -m onnx_light benchmark qwen-onnx/qwen.prefill.onnx "
             "--mode all --no-compare\n"
             "\nOther offline model sizes (random weights; no Hub download):\n"

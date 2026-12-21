@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Summarizes benchmark profiles in one Excel workbook."""
+"""Summarizes benchmark profiles in an Excel workbook and memory charts."""
 
 from __future__ import annotations
 
 from importlib.util import find_spec
-from io import BytesIO
-from itertools import zip_longest
 import json
 from pathlib import Path
 import re
@@ -16,7 +14,7 @@ from typing import Any, Callable
 from ._tabular_report import CellValue, append_excel_rows
 
 _RUN_LABEL = re.compile(r"(warmup|repeat) \d+")
-_COLORS = ("1F77B4", "FF7F0E", "2CA02C", "D62728", "9467BD", "8C564B")
+_COLORS = ("#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD", "#8C564B")
 _BACKENDS = {
     "onnx-light-cpu": "ol",
     "onnx-light-cuda": "ol",
@@ -24,8 +22,6 @@ _BACKENDS = {
     "onnxruntime-genai": "genai",
 }
 _RUNNERS = {"generation-state": "state", "generator": "gen"}
-#: First column of the chart data, which lies to the right of the chart.
-CHART_DATA_COLUMN = 22
 #: Maximum number of points plotted per memory curve; peaks are preserved.
 MAX_CHART_POINTS = 4000
 
@@ -104,14 +100,24 @@ def _sheet_name(row: dict[str, Any]) -> str:
     return f"{row['mode']}-{row['device']}-{backend}-{runner}-t{row['threads']}"[:31]
 
 
-def render_chart(title: str, curves: list[tuple[str, list, list[float]]]) -> BytesIO:
-    """Returns a PNG image of the memory curves with dashed iteration lines."""
+def workbook_path(prefix: Path) -> Path:
+    """Returns the Excel workbook gathering every profile of a benchmark."""
+    return prefix.with_name(f"{prefix.name}.xlsx")
+
+
+def chart_path(prefix: Path, mode: str, device: str, threads: int) -> Path:
+    """Returns the image of the memory chart of one experiment."""
+    return prefix.with_name(f"{prefix.name}-mem-{mode}-{device}-t{threads}.png")
+
+
+def save_chart(path: Path, title: str, curves: list[tuple[str, list, list[float]]]) -> None:
+    """Saves a PNG image of the memory curves with dashed iteration lines."""
     from matplotlib.figure import Figure
 
     figure = Figure(figsize=(16, 7), dpi=100, layout="constrained")
     axes = figure.subplots()
     for index, (label, points, boundaries) in enumerate(curves):
-        color = f"#{_COLORS[index % len(_COLORS)]}"
+        color = _COLORS[index % len(_COLORS)]
         axes.plot(
             [time for time, _ in points], [value for _, value in points], color=color, label=label
         )
@@ -122,81 +128,26 @@ def render_chart(title: str, curves: list[tuple[str, list, list[float]]]) -> Byt
     axes.set_ylabel("memory in use (MiB)")
     axes.grid(alpha=0.3)
     axes.legend()
-    image = BytesIO()
-    figure.savefig(image, format="png")
-    image.seek(0)
-    return image
+    with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-chart-") as directory:
+        staged = Path(directory) / path.name
+        figure.savefig(staged, format="png")
+        staged.replace(path)
 
 
-def _add_chart(sheet, title: str, curves: list[tuple[str, list, list[float]]]) -> None:
-    from openpyxl.chart import Reference, ScatterChart, Series
+def write_profile_report(
+    prefix: Path, rows: list[dict[str, Any]], progress: Callable[[str], None] | None = None
+) -> list[Path]:
+    """Writes one table per profile in a workbook and one memory chart per experiment.
 
-    top = max((value for _, points, _ in curves for _, value in points), default=0.0) or 1.0
-    columns: list[list[CellValue]] = []
-    for label, points, boundaries in curves:
-        lines: list[CellValue] = []
-        heights: list[CellValue] = []
-        for boundary in boundaries:
-            lines += [boundary, boundary, None]
-            heights += [0.0, top, None]
-        columns += [
-            [f"{label} time (ms)", *(time for time, _ in points)],
-            [f"{label} memory (MiB)", *(value for _, value in points)],
-            [f"{label} iteration (ms)", *lines],
-            [f"{label} iteration", *heights],
-        ]
-    padding = [None] * (CHART_DATA_COLUMN - 1)
-    append_excel_rows(sheet, (padding + list(row) for row in zip_longest(*columns)))
+    ``rows`` are benchmark report rows with a ``profile`` file. The workbook
+    is :func:`workbook_path`. An experiment gathers the backends and runners
+    sharing a mode, device and thread count; its image, :func:`chart_path`,
+    plots their memory in use over time, with a dashed line at the start of
+    every run after the first. Charts need matplotlib and are skipped without
+    it. ``progress`` receives a message before and after every step.
 
-    if find_spec("matplotlib") is not None:
-        from openpyxl.drawing.image import Image
-
-        # Some viewers do not render Excel charts; an image shows everywhere.
-        sheet.add_image(Image(render_chart(title, curves)), "A1")
-        return
-    chart = ScatterChart(scatterStyle="line")
-    chart.title = f"{title}: memory in use"
-    chart.x_axis.title = "time since the first run (ms)"
-    chart.y_axis.title = "memory in use (MiB)"
-    chart.x_axis.delete = False
-    chart.x_axis.axPos = "b"
-    chart.y_axis.delete = False
-    chart.display_blanks = "gap"
-    chart.width, chart.height = 32, 14
-    for index, (label, points, boundaries) in enumerate(curves):
-        color = _COLORS[index % len(_COLORS)]
-        first = CHART_DATA_COLUMN + 4 * index
-        for offset, size, name, dashed in (
-            (0, len(points), label, False),
-            (2, 3 * len(boundaries), f"{label} iterations", True),
-        ):
-            if size == 0:
-                continue
-            series = Series(
-                Reference(sheet, min_col=first + offset + 1, min_row=2, max_row=size + 1),
-                Reference(sheet, min_col=first + offset, min_row=2, max_row=size + 1),
-                title=name,
-            )
-            series.marker.symbol = "none"
-            series.smooth = False
-            series.graphicalProperties.line.solidFill = color
-            series.graphicalProperties.line.width = 9525 if dashed else 19050
-            if dashed:
-                series.graphicalProperties.line.dashStyle = "dash"
-            chart.series.append(series)
-    sheet.add_chart(chart, "A1")
-
-
-def write_profile_workbook(
-    path: Path, rows: list[dict[str, Any]], progress: Callable[[str], None] | None = None
-) -> None:
-    """Writes one table per profile and one memory chart per experiment.
-
-    ``rows`` are benchmark report rows with a ``profile`` file. An experiment
-    gathers the backends and runners sharing a mode, device and thread count;
-    its chart plots their memory in use over time, with a dashed line at the
-    start of every run after the first. ``progress`` receives a message
-    before and after every step.
+    Returns:
+        The files written.
     """
     from openpyxl import Workbook
 
@@ -207,9 +158,8 @@ def write_profile_workbook(
             progress(f"{message} [{perf_counter() - begin:.1f}s]")
 
     workbook = Workbook(write_only=True)
-    index = workbook.create_sheet("profiles")
     append_excel_rows(
-        index,
+        workbook.create_sheet("profiles"),
         [
             ["sheet", "mode", "device", "backend", "runner", "threads", "runs", "file"],
             *(
@@ -227,15 +177,9 @@ def write_profile_workbook(
             ),
         ],
     )
-
-    def experiment(row):
-        return row["mode"], row["device"], row["threads"]
-
-    # Charts come right after the index; they are filled once every trace is read.
-    charts = {
-        key: workbook.create_sheet(f"mem-{key[0]}-{key[1]}-t{key[2]}")
-        for key in sorted({experiment(row) for row in rows})
-    }
+    charts = find_spec("matplotlib") is not None
+    if not charts:
+        report("matplotlib is not installed, no memory chart")
     curves = []
     for number, row in enumerate(rows, 1):
         name = _sheet_name(row)
@@ -243,36 +187,43 @@ def write_profile_workbook(
         trace = load_trace(Path(row["profile"]))
         report(f"profile {number}/{len(rows)}: adding sheet {name!r} ({len(trace)} records)")
         append_excel_rows(workbook.create_sheet(name), _table(trace))
-        starts = iteration_starts(trace, row["new_tokens"])
-        origin = starts[0] if starts else 0.0
-        points = memory_curve(trace, origin)
-        curves.append(
-            (
-                row,
-                f"{row['backend']} [{row['runner']}]",
-                points,
-                [(start - origin) / 1000 for start in starts[1:]],
+        if charts:
+            starts = iteration_starts(trace, row["new_tokens"])
+            origin = starts[0] if starts else 0.0
+            points = memory_curve(trace, origin)
+            curves.append(
+                (
+                    (row["mode"], row["device"], row["threads"]),
+                    f"{row['backend']} [{row['runner']}]",
+                    points,
+                    [(start - origin) / 1000 for start in starts[1:]],
+                )
             )
-        )
-        report(
-            f"profile {number}/{len(rows)}: {len(points)} memory points, "
-            f"{len(starts)} iterations"
-        )
+            report(
+                f"profile {number}/{len(rows)}: {len(points)} memory points, "
+                f"{len(starts)} iterations"
+            )
         del trace
-    for key, sheet in charts.items():
-        report(f"adding chart {sheet.title}")
-        _add_chart(
-            sheet,
-            sheet.title,
-            [
-                (label, points, lines)
-                for row, label, points, lines in curves
-                if experiment(row) == key
-            ],
-        )
+    written = []
+    path = workbook_path(prefix)
     with TemporaryDirectory(dir=path.parent, prefix=".onnx-light-profiles-") as directory:
         staged = Path(directory) / path.name
         report(f"saving {path}")
         workbook.save(staged)
         staged.replace(path)
-    report(f"saved {path}")
+    written.append(path)
+    for mode, device, threads in sorted({key for key, *_ in curves}):
+        path = chart_path(prefix, mode, device, threads)
+        report(f"saving {path}")
+        save_chart(
+            path,
+            f"{mode}-{device}-t{threads}",
+            [
+                (label, points, lines)
+                for key, label, points, lines in curves
+                if key == (mode, device, threads)
+            ],
+        )
+        written.append(path)
+    report("done")
+    return written

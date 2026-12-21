@@ -25,6 +25,7 @@ from ._benchmark_export import (
     check_model_arguments,
     resolve_model,
 )
+from ._profile_report import chart_path, workbook_path, write_profile_report
 from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
@@ -75,11 +76,6 @@ def _profile_path(prefix: Path, mode: str, device: str, variant: _Variant, threa
     """Returns the profile file of one experiment, distinguished by all its settings."""
     name = f"{prefix.name}-{mode}-{device}-{variant.backend}-{variant.runner}-t{threads}.json"
     return prefix.with_name(name)
-
-
-def _profile_workbook_path(prefix: Path) -> Path:
-    """Returns the Excel workbook gathering every profile of a benchmark."""
-    return prefix.with_name(f"{prefix.name}.xlsx")
 
 
 def _staged_profile_path(path: Path) -> Path:
@@ -1237,7 +1233,10 @@ def _run_benchmark(args, parser):
                         )
                     if path.is_dir():
                         parser.error(f"--profile: {path} is a directory")
-        workbook = _profile_workbook_path(args.profile)
+                    chart = chart_path(args.profile, mode, device, threads)
+                    if chart.resolve() in input_paths or chart.is_dir():
+                        parser.error(f"--profile: cannot write {chart}")
+        workbook = workbook_path(args.profile)
         if workbook.resolve() in input_paths or workbook.is_dir():
             parser.error(f"--profile: cannot write {workbook}")
     for mode, device in _scenarios(args.mode, args.device):
@@ -1333,15 +1332,13 @@ def _run_benchmark(args, parser):
         print(f"benchmark: wrote {args.output}")
     profiled = [row for row in report_rows if row["profile"] is not None]
     if profiled:
-        from ._profile_report import write_profile_workbook
-
-        workbook = _profile_workbook_path(args.profile)
-        progress(f"writing {workbook} from {len(profiled)} profiles")
+        progress(f"summarizing {len(profiled)} profiles")
         try:
-            write_profile_workbook(workbook, profiled, progress=progress)
+            written = write_profile_report(args.profile, profiled, progress=progress)
         except (OSError, ImportError) as error:
-            parser.exit(1, f"benchmark: could not write {workbook}: {error}\n")
-        print(f"benchmark: wrote {workbook}")
+            parser.exit(1, f"benchmark: could not summarize the profiles: {error}\n")
+        for path in written:
+            print(f"benchmark: wrote {path}")
 
 
 def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
@@ -1375,7 +1372,8 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
             "  python -m onnx_light benchmark --test-model qwen2 --mode all --device all"
             " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
             "\nProfile every experiment into profiles/qwen2-<mode>-<device>-<backend>"
-            "-<runner>-t<threads>.json and summarize them in profiles/qwen2.xlsx:\n"
+            "-<runner>-t<threads>.json, gather them in profiles/qwen2.xlsx and chart the "
+            "memory in profiles/qwen2-mem-<mode>-<device>-t<threads>.png:\n"
             "  python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4"
             " --model-dtype float16 --device all --register onnx_light_cuda"
             " --register onnx_light_cpu --prefill-length 1024 --profile profiles/qwen2\n"
@@ -1466,8 +1464,9 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
             "Profile every experiment, warm-up and timed runs included, into "
             "PREFIX-<mode>-<device>-<backend>-<runner>-t<threads>.json (Chrome trace "
             "format). ONNX Runtime and GenAI use their own profiler; onnx-light records "
-            "runtime node events. PREFIX.xlsx then gathers one table per profile and one "
-            "chart per experiment comparing memory over time, with dashed lines between "
+            "runtime node events. PREFIX.xlsx then gathers one table per profile and, with "
+            "matplotlib, PREFIX-mem-<mode>-<device>-t<threads>.png charts the memory over "
+            "time of every runtime, with dashed lines between "
             "iterations. Reported timings include the profiling overhead."
         ),
     )

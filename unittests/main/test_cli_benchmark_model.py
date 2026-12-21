@@ -21,7 +21,7 @@ import onnx_light.onnx.numpy_helper as onh
 from onnx_light.__main__ import _build_parser, main
 from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
-from onnx_light.tools._profile_report import CHART_DATA_COLUMN
+from onnx_light.tools._profile_report import chart_path, iteration_starts, load_trace
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
     _Variant,
@@ -363,42 +363,24 @@ class TestBenchmarkModel(unittest.TestCase):
                 for row in rows
             }
             self.assertEqual({Path(row["profile"]) for row in rows}, expected)
-            workbook_path = prefix.with_name("tiny.xlsx")
-            self.assertEqual(set(prefix.parent.iterdir()), expected | {workbook_path})
-            workbook = load_workbook(workbook_path)
-            experiments = {(row["mode"], row["threads"]) for row in rows}
-            # The charts follow the index so that they are the first sheets shown.
-            self.assertEqual(
-                [sheet.title for sheet in workbook.worksheets[: 1 + len(experiments)]],
-                ["profiles"]
-                + [f"mem-{mode}-cpu-t{threads}" for mode, threads in sorted(experiments)],
+            experiments = sorted({(row["mode"], row["threads"]) for row in rows})
+            charts = (
+                {chart_path(prefix, mode, "cpu", threads) for mode, threads in experiments}
+                if importlib.util.find_spec("matplotlib")
+                else set()
             )
-            self.assertEqual(len(workbook.worksheets), 1 + len(rows) + len(experiments))
-            for mode, threads in experiments:
-                sheet = workbook[f"mem-{mode}-cpu-t{threads}"]
-                variants = [row for row in rows if row["mode"] == mode]
-                if importlib.util.find_spec("matplotlib") is None:
-                    (chart,) = sheet._charts
-                    self.assertEqual(chart.x_axis.axPos, "b")
-                    # One memory curve and one dashed iteration series per variant.
-                    self.assertEqual(len(chart.series), 2 * len(variants))
-                else:
-                    self.assertEqual(sheet._charts, [])
-                    (chart,) = sheet._images
-                    self.assertEqual(chart.format, "png")
-                self.assertEqual(chart.anchor._from.col, 0)
-                self.assertEqual(chart.anchor._from.row, 0)
-                columns = list(sheet.iter_cols(values_only=True))
-                for index in range(len(variants)):
-                    column = CHART_DATA_COLUMN - 1 + 4 * index
-                    self.assertEqual(
-                        columns[column][0],
-                        f"{variants[index]['backend']} "
-                        f"[{variants[index]['runner']}] time (ms)",
-                    )
-                    boundaries = [value for value in columns[column + 2][1:] if value]
-                    # Three runs are separated by two lines of two points each.
-                    self.assertEqual(len(boundaries), 4)
+            workbook = prefix.with_name("tiny.xlsx")
+            self.assertEqual(set(prefix.parent.iterdir()), expected | {workbook} | charts)
+            for chart in charts:
+                self.assertEqual(chart.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+            sheets = load_workbook(workbook).worksheets
+            self.assertEqual([sheet.title for sheet in sheets[:1]], ["profiles"])
+            self.assertEqual(len(sheets), 1 + len(rows))
+            self.assertFalse(any(sheet._charts or sheet._images for sheet in sheets))
+            for row in rows:
+                # Three runs are separated by two dashed lines.
+                trace = load_trace(Path(row["profile"]))
+                self.assertEqual(len(iteration_starts(trace, int(row["new_tokens"]))), 3)
             for row in rows:
                 text = Path(row["profile"]).read_text(encoding="utf-8")
                 trace = json.loads(text)

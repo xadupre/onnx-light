@@ -979,9 +979,6 @@ if(ONNX_LIGHT_BUILD_TESTS)
   enable_testing()
 
   # The proto and threads test projects provide the GoogleTest targets.
-  include(GoogleTest)
-
-  # gtest
   add_executable(test_onnx_light ${ONNX_CPP_TEST_SOURCES}
       "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_shape_inference.cc")
   target_include_directories(test_onnx_light PRIVATE
@@ -1018,20 +1015,13 @@ if(ONNX_LIGHT_BUILD_TESTS)
       <string>
       <vector>
   )
-  # DISCOVERY_MODE PRE_TEST defers running the freshly-linked binary with
-  # ``--gtest_list_tests`` until ``ctest`` actually executes, instead of
-  # running it as a POST_BUILD step right after linking (the default). On
-  # macOS CI, invoking a shared-library-linked executable immediately after
-  # linking can intermittently fail (the process exits before writing
-  # anything), which CMake then reports as a JSON parse error in
-  # ParseTestList.cmake because the discovery output file is empty.
-  gtest_discover_tests(test_onnx_light DISCOVERY_TIMEOUT 120 DISCOVERY_MODE PRE_TEST)
+  add_test(NAME test_onnx_light COMMAND test_onnx_light)
 
   if(ONNX_LIGHT_BUILD_KERNELS)
     # Isolates first-time lazy registration from the main test binary's environments.
     add_executable(test_kernel_registration ${ONNX_CPP_KERNEL_REGISTRATION_TEST})
     target_link_libraries(test_kernel_registration PRIVATE lib_onnx_kernels GTest::gtest_main)
-    gtest_discover_tests(test_kernel_registration DISCOVERY_TIMEOUT 120 DISCOVERY_MODE PRE_TEST)
+    add_test(NAME test_kernel_registration COMMAND test_kernel_registration)
   endif()
 
   # This executable deliberately links only lib_onnx_core. It verifies that the
@@ -1043,7 +1033,7 @@ if(ONNX_LIGHT_BUILD_TESTS)
     "${ONNX_PROTO_PATH}"
   )
   target_link_libraries(test_pattern_registry_core PRIVATE lib_onnx_core GTest::gtest_main)
-  gtest_discover_tests(test_pattern_registry_core DISCOVERY_TIMEOUT 120 DISCOVERY_MODE PRE_TEST)
+  add_test(NAME test_pattern_registry_core COMMAND test_pattern_registry_core)
 
   if(_onnx_light_test_opt_flags)
     foreach(_test_target IN ITEMS test_onnx_light test_kernel_registration

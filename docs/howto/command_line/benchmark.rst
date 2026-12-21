@@ -101,6 +101,22 @@ is available.
     python -m onnx_light benchmark --test-model qwen2 --mode all \
         --no-compare --output benchmark.xlsx
 
+``--profile PREFIX`` writes one profile per experiment, covering its warm-up
+and timed runs, to ``PREFIX-<mode>-<device>-<backend>-<runner>-t<threads>.json``.
+Missing parent directories are created. ONNX Runtime and ONNX Runtime GenAI
+use their own profiler. onnx-light records runtime node events and saves them
+in the same Chrome trace format, with one ``Session`` span per run labelled
+``warmup <i>`` or ``repeat <i>``. On CUDA, node durations measure host-side
+dispatch. Profiling CUDA runs allocates device memory through a Python arena.
+Reported timings include profiling overhead. The report's ``profile`` column
+lists each file.
+
+.. code-block:: bash
+
+    python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4 \
+        --model-dtype float16 --device all --register onnx_light_cuda \
+        --register onnx_light_cpu --prefill-length 1024 --profile profiles/qwen2
+
 To export a model instead, install PyTorch and yobx and pass a Hugging Face
 model ID. The exported model is reused on subsequent runs. Exports use
 standard ONNX operators unless a CPU-only run registers ``onnx_light_cpu``:

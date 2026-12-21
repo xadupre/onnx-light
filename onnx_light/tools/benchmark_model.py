@@ -13,10 +13,11 @@ from multiprocessing import get_context
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
-from tempfile import TemporaryDirectory
-from time import perf_counter
-from typing import Literal, TypedDict
+from tempfile import TemporaryDirectory, mkdtemp
+from time import perf_counter, time_ns
+from typing import Callable, Literal, TypedDict
 
 from ._benchmark_export import (
     EXAMPLE_MODEL_ID,
@@ -62,11 +63,113 @@ class _MeasureResult(TypedDict, total=False):
     prefill_ms: float
     decode_ms_per_token: float
     tokens: list[int]
+    profile: str
 
 
 def _progress(verbose, message, *, level=1):
     if verbose >= level:
         print(f"[onnx-light benchmark] {message}", file=sys.stderr, flush=True)
+
+
+def _profile_path(prefix: Path, mode: str, device: str, variant: _Variant, threads: int) -> Path:
+    """Returns the profile file of one experiment, distinguished by all its settings."""
+    name = f"{prefix.name}-{mode}-{device}-{variant.backend}-{variant.runner}-t{threads}.json"
+    return prefix.with_name(name)
+
+
+class _Profile:
+    """Records one experiment, warm-up and timed runs included, into a single trace file.
+
+    ONNX Runtime and GenAI write their own profiles into ``staging`` (moved to ``path``
+    by :meth:`save`). onnx-light runtime contexts record node events converted
+    into the same Chrome trace format.
+    """
+
+    def __init__(self, path: Path, staging: Path, provider: str):
+        self.path = path
+        self.staging = staging
+        self.provider = provider
+        self.contexts: list = []
+        self.events: list = []
+        self.runs: list[tuple[str, int, int]] = []
+        self.finish: Callable[[], str | os.PathLike] | None = None
+
+    def watch(self, context):
+        """Records the node events of ``context``."""
+        self.contexts.append(context)
+        return context
+
+    def collect(self):
+        """Moves the events recorded so far out of the watched contexts."""
+        for index, context in enumerate(self.contexts):
+            self.events.extend((index, event) for event in context.events())
+            context.clear_events()
+
+    def run(self, label, call):
+        """Calls ``call`` and records it as one run of the trace."""
+        if not self.runs:
+            # Drops events recorded while loading weights.
+            for context in self.contexts:
+                context.clear_events()
+        started = time_ns()
+        result = call()
+        ended = time_ns()
+        self.collect()
+        self.runs.append((label, started, ended))
+        return result
+
+    def save(self) -> Path:
+        """Writes the trace and returns its path."""
+        if self.finish is not None:
+            produced = self.finish()
+            shutil.move(produced, self.path)
+            return self.path
+        from ..onnx_py._onnxpykernels import runtime
+
+        origin = min((started for _, started, _ in self.runs), default=0)
+        pid = os.getpid()
+
+        def span(category, name, start_ns, duration_ns, tid, args):
+            return {
+                "cat": category,
+                "pid": pid,
+                "tid": tid,
+                "dur": duration_ns / 1000,
+                "ts": (start_ns - origin) / 1000,
+                "ph": "X",
+                "name": name,
+                "args": args,
+            }
+
+        trace = [
+            span("Session", label, started, ended - started, 0, {})
+            for label, started, ended in self.runs
+        ]
+        for context_index, event in self.events:
+            if event.action != runtime.RuntimeEventAction.kRunNode:
+                continue
+            args = {
+                "op_name": event.op_type,
+                "domain": event.op_domain,
+                "provider": self.provider,
+                "node_index": event.node_index,
+                "inputs": list(event.inputs),
+                "threads": event.cpu_effective_threads,
+            }
+            if event.subgraph_attr_name:
+                args["subgraph"] = f"{event.subgraph_node_index}:{event.subgraph_attr_name}"
+            trace.append(
+                span(
+                    "Node",
+                    f"{event.op_type}_{event.node_index}_kernel_time",
+                    event.timestamp_ns,
+                    event.duration_ns,
+                    context_index,
+                    args,
+                )
+            )
+        self.path.write_text(json.dumps(trace), encoding="utf-8")
+        return self.path
 
 
 def _model_info(path):
@@ -144,7 +247,7 @@ def _empty_caches(info):
     }
 
 
-def _genai_directory(model, folder, info, threads, total_length):
+def _genai_directory(model, folder, info, threads, total_length, profile_prefix=None):
     """Stages the model and its external data for the GenAI decoder."""
     model_dir = model.parent.resolve(strict=True)
     paths = {}
@@ -179,16 +282,19 @@ def _genai_directory(model, folder, info, threads, total_length):
     if len(cache_shapes) != 1:
         raise ValueError("GenAI requires the same cache head count and size in every layer.")
     kv_heads, head_size = next(iter(cache_shapes))
+    session_options = {
+        "log_id": "onnxruntime-genai",
+        "intra_op_num_threads": threads,
+        "provider_options": [],
+    }
+    if profile_prefix is not None:
+        session_options["enable_profiling"] = str(profile_prefix)
     config = {
         "model": {
             "bos_token_id": 0,
             "context_length": total_length,
             "decoder": {
-                "session_options": {
-                    "log_id": "onnxruntime-genai",
-                    "intra_op_num_threads": threads,
-                    "provider_options": [],
-                },
+                "session_options": session_options,
                 "filename": model.name,
                 "head_size": head_size,
                 "hidden_size": info.heads * head_size,
@@ -253,6 +359,10 @@ class _GenaiRunner:
             timings.append(perf_counter() - started)
         return timings, generated
 
+    def close(self):
+        """Releases the model so that ONNX Runtime writes its profile."""
+        del self.params, self.model
+
 
 def _cpu_model(path):
     from ..onnx import load
@@ -274,16 +384,21 @@ def _cpu_model(path):
     return optimized
 
 
-def _cpu_evaluator(model, threads):
+def _cpu_evaluator(model, threads, profile=None):
     from ..onnx.reference import ReferenceEvaluator
 
-    return ReferenceEvaluator(
-        model, cpu_execution={"num_threads": threads, "affinity_policy": "none"}
+    evaluator = ReferenceEvaluator(
+        model,
+        cpu_execution={"num_threads": threads, "affinity_policy": "none"},
+        events_enabled=profile is not None,
     )
+    if profile is not None:
+        profile.watch(evaluator._ctx)
+    return evaluator
 
 
 class _GenerationRunner:
-    def __init__(self, model, info, threads, pipeline_path):
+    def __init__(self, model, info, threads, pipeline_path, profile=None):
         from ..onnx_py._onnxpykernels import runtime
 
         model = _cpu_model(model)
@@ -300,7 +415,7 @@ class _GenerationRunner:
             binding = model.graph.persistent_bindings.add()
             binding.input_name = past
             binding.output_name = cache.output
-        self.evaluator = _cpu_evaluator(model, threads)
+        self.evaluator = _cpu_evaluator(model, threads, profile)
         self.pipeline = None
         if pipeline_path is not None:
             from ..onnx import PipelineProto, save
@@ -395,10 +510,18 @@ class _StepRunner:
         return timings, generated
 
 
-def _cpu_forward(model, info, threads):
-    evaluator = _cpu_evaluator(_cpu_model(model), threads)
+def _cpu_forward(model, info, threads, profile=None):
+    evaluator = _cpu_evaluator(_cpu_model(model), threads, profile)
     names = ["logits", *(cache.output for cache in info.caches.values())]
-    return _StepRunner(info, lambda feeds, cache: evaluator.run(names, {**feeds, **cache}))
+
+    def step(feeds, cache):
+        outputs = evaluator.run(names, {**feeds, **cache})
+        if profile is not None:
+            # Every run clears the evaluator's events.
+            profile.collect()
+        return outputs
+
+    return _StepRunner(info, step)
 
 
 def _cuda_torch():
@@ -506,7 +629,7 @@ class _CudaStepRunner:
             return torch.cat(generated, dim=1).reshape(-1).tolist()
 
 
-def _cuda_step(model, base_dir, info, threads, args):
+def _cuda_step(model, base_dir, info, threads, args, profile=None):
     import onnx_light_cuda
     import onnx_light.onnx.numpy_helper as onh
     from ..onnx import TensorProto
@@ -519,13 +642,25 @@ def _cuda_step(model, base_dir, info, threads, args):
     opset = next(
         (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 18
     )
-    ctx = onnx_light_cuda.make_runtime_context(
-        opset=opset,
-        allow_host_tensors=True,
-        register=False,
-        retention_cap=args.cuda_arena_retention_mib * 2**20,
-    )
-    ctx.release_intermediates = True
+    retention_cap = args.cuda_arena_retention_mib * 2**20
+    if profile is None:
+        ctx = onnx_light_cuda.make_runtime_context(
+            opset=opset, allow_host_tensors=True, register=False, retention_cap=retention_cap
+        )
+        ctx.release_intermediates = True
+    else:
+        # The native arena's context cannot record events; this arena allocates
+        # through Python callbacks.
+        ctx = profile.watch(
+            runtime.RuntimeContext(
+                runtime.KernelContext(runtime.default_opset(opset)),
+                events_enabled=True,
+                release_intermediates=True,
+                device="GPU0",
+                device_arena=onnx_light_cuda.CudaArena(0, retention_cap),
+                allow_host_tensors=True,
+            )
+        )
     gather_indices = {
         node.input[1]
         for node in model.graph.node
@@ -557,14 +692,14 @@ def _cuda_step(model, base_dir, info, threads, args):
     return step
 
 
-def _cuda_pipeline_runner(pipeline, base_dir, info, threads, args):
+def _cuda_pipeline_runner(pipeline, base_dir, info, threads, args, profile=None):
     import onnx_light_cuda
 
     # Native CUDA kernels and their DLPack exports use the legacy default stream.
     stream = _cuda_torch().cuda.default_stream(0)
-    prefill = _cuda_step(pipeline.prefill, base_dir, info, threads, args)
+    prefill = _cuda_step(pipeline.prefill, base_dir, info, threads, args, profile)
     decode = (
-        _cuda_step(pipeline.decode, base_dir, info, threads, args)
+        _cuda_step(pipeline.decode, base_dir, info, threads, args, profile)
         if pipeline.HasField("decode")
         else None
     )
@@ -573,20 +708,20 @@ def _cuda_pipeline_runner(pipeline, base_dir, info, threads, args):
     )
 
 
-def _cuda_runner(path, info, threads, args, *, use_pipeline):
+def _cuda_runner(path, info, threads, args, *, use_pipeline, profile=None):
     import onnx_light_cuda
     from ..onnx import PipelineProto, load
 
     model = load(str(path), load_external_data=False)
     if use_pipeline:
         return _cuda_pipeline_runner(
-            PipelineProto(prefill=model), path.parent, info, threads, args
+            PipelineProto(prefill=model), path.parent, info, threads, args, profile
         )
     # Native CUDA kernels and their DLPack exports use the legacy default stream.
     stream = _cuda_torch().cuda.default_stream(0)
     return _CudaStepRunner(
         info,
-        _cuda_step(model, path.parent, info, threads, args),
+        _cuda_step(model, path.parent, info, threads, args, profile),
         stream,
         check_errors=onnx_light_cuda.synchronize,
     )
@@ -638,7 +773,7 @@ def _ort_cuda_inputs(session, model, outputs):
     return gpu_inputs
 
 
-def _ort_runner(model, info, device, threads):
+def _ort_runner(model, info, device, threads, profile=None):
     try:
         import onnxruntime
     except ModuleNotFoundError as error:
@@ -650,6 +785,9 @@ def _ort_runner(model, info, device, threads):
     names = ["logits", *(cache.output for cache in info.caches.values())]
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = threads
+    if profile is not None:
+        options.enable_profiling = True
+        options.profile_file_prefix = str(profile.staging / "onnxruntime")
     if device == "cpu":
         if provider not in onnxruntime.get_available_providers():
             raise RuntimeError(
@@ -660,6 +798,8 @@ def _ort_runner(model, info, device, threads):
             raise RuntimeError(
                 f"ONNX Runtime failed to initialize {provider}; use --no-compare to omit it."
             )
+        if profile is not None:
+            profile.finish = session.end_profiling
         return _StepRunner(info, lambda feeds, cache: session.run(names, {**feeds, **cache}))
 
     if provider not in onnxruntime.get_available_providers():
@@ -690,6 +830,8 @@ def _ort_runner(model, info, device, threads):
     if session.get_providers()[0] != provider:
         raise _CudaBaselineUnavailable(f"ONNX Runtime failed to initialize {provider}.")
     gpu_inputs = _ort_cuda_inputs(session, model, names)
+    if profile is not None:
+        profile.finish = session.end_profiling
 
     def step(feeds, cache):
         binding = session.io_binding()
@@ -736,6 +878,13 @@ def _measure_variant(
     from ..__main__ import _run_registrations
 
     steps = args.new_tokens if mode == "generate" else 2
+    profile = None
+    if args.profile is not None:
+        profile = _Profile(
+            _profile_path(args.profile, mode, device, variant, threads),
+            Path(mkdtemp(prefix="profile-", dir=directory)),
+            variant.backend,
+        )
     runner: _GenaiRunner | _CudaStepRunner | _GenerationRunner | _StepRunner
     if variant.backend == "onnxruntime-genai":
         try:
@@ -746,14 +895,23 @@ def _measure_variant(
             return {"unsupported": str(error).splitlines()[0]}
         folder = directory / "genai"
         total_length = args.prompt_length + steps
-        _genai_directory(model, folder, info, threads, total_length)
+        _genai_directory(
+            model,
+            folder,
+            info,
+            threads,
+            total_length,
+            None if profile is None else profile.staging / "onnxruntime-genai",
+        )
         try:
             runner = _GenaiRunner(onnxruntime_genai, folder, total_length)
         except RuntimeError as error:
             return {"unsupported": next(iter(str(error).splitlines()), type(error).__name__)}
+        if profile is not None:
+            profile.finish = partial(_genai_profile, runner, profile.staging)
     elif variant.backend == "onnxruntime":
         try:
-            runner = _ort_runner(model, info, device, threads)
+            runner = _ort_runner(model, info, device, threads, profile)
         except _CudaBaselineUnavailable as error:
             return {"unsupported": str(error)}
     else:
@@ -765,33 +923,45 @@ def _measure_variant(
         _run_registrations(registrations)
         if device == "cuda":
             runner = _cuda_runner(
-                model, info, threads, args, use_pipeline=variant.runner == "pipeline"
+                model,
+                info,
+                threads,
+                args,
+                use_pipeline=variant.runner == "pipeline",
+                profile=profile,
             )
         elif mode == "forward":
-            runner = _cpu_forward(model, info, threads)
+            runner = _cpu_forward(model, info, threads, profile)
         else:
             pipeline = directory / "model.pipeline" if variant.runner == "pipeline" else None
-            runner = _GenerationRunner(model, info, threads, pipeline)
+            runner = _GenerationRunner(model, info, threads, pipeline, profile)
     if isinstance(runner, _CudaStepRunner):
         prompt = runner.make_prompt(args.prompt_length)
     else:
         prompt = numpy.random.default_rng(42).integers(
             0, info.vocab_size, size=(1, args.prompt_length), dtype=numpy.int64
         )
+
+    def run(label, call):
+        return call() if profile is None else profile.run(label, call)
+
+    run_once = partial(runner.run, prompt, steps, verbose=args.verbose)
     check_transfers = device == "cuda" and variant.backend == "onnxruntime"
     for index in range(args.warmup):
         if check_transfers and index == 0:
-            transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+            transfer_error = run(
+                "warmup 0", partial(_ort_cuda_transfer_error, runner, prompt, steps)
+            )
             if transfer_error is not None:
                 return {"unsupported": transfer_error}
         else:
-            runner.run(prompt, steps, verbose=args.verbose)
+            run(f"warmup {index}", run_once)
     prefill_samples, decode_token_samples = [], []
     for index in range(args.repeat):
         _progress(
             args.verbose, f"{variant.label}: timed {mode} {index + 1}/{args.repeat}", level=2
         )
-        timings, tokens = runner.run(prompt, steps, verbose=args.verbose)
+        timings, tokens = run(f"repeat {index}", run_once)
         if len(tokens) != steps or len(timings) != steps:
             raise RuntimeError(
                 f"{variant.label} returned {len(tokens)} tokens and {len(timings)} timings; "
@@ -801,16 +971,31 @@ def _measure_variant(
         decode_token_samples.extend(timings[1:])
     # With no warm-up, audit after measuring to preserve the cold first sample.
     if check_transfers and not args.warmup:
-        transfer_error = _ort_cuda_transfer_error(runner, prompt, steps)
+        transfer_error = run(
+            "transfer check", partial(_ort_cuda_transfer_error, runner, prompt, steps)
+        )
         if transfer_error is not None:
             return {"unsupported": transfer_error}
     if isinstance(runner, _CudaStepRunner):
         tokens = runner.finish(tokens)
-    return {
+    result: _MeasureResult = {
         "prefill_ms": float(numpy.median(prefill_samples)) * 1000,
         "decode_ms_per_token": float(numpy.median(decode_token_samples)) * 1000,
         "tokens": tokens,
     }
+    if profile is not None:
+        result["profile"] = str(profile.save())
+        _progress(args.verbose, f"{variant.label}: saved profile {result['profile']}")
+    return result
+
+
+def _genai_profile(runner, staging):
+    """Returns the profile ONNX Runtime writes when GenAI releases its model."""
+    runner.close()
+    produced = list(staging.glob("onnxruntime-genai*.json"))
+    if len(produced) != 1:
+        raise RuntimeError(f"Expected one GenAI profile in {staging}, found {len(produced)}.")
+    return produced[0]
 
 
 def _scenarios(mode, device):
@@ -854,6 +1039,15 @@ def _report_output(value: str) -> Path:
             raise argparse.ArgumentTypeError(f"{path}: destination is a directory")
     except OSError as error:
         raise argparse.ArgumentTypeError(f"cannot access output path {path}: {error}") from error
+    return path
+
+
+def _profile_prefix(value: str) -> Path:
+    path = Path(value).absolute()
+    if not path.name or value.endswith(("/", os.sep)) or path.is_dir():
+        raise argparse.ArgumentTypeError(
+            f"{value!r}: expected a file name prefix such as profiles/qwen, not a directory"
+        )
     return path
 
 
@@ -953,6 +1147,11 @@ def _run_benchmark(args, parser):
     progress = partial(_progress, args.verbose)
     if args.output is not None:
         progress(f"Will write the report to {args.output} after the benchmark")
+    if args.profile is not None:
+        try:
+            args.profile.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            parser.error(f"--profile: cannot create {args.profile.parent}: {error}")
     model = resolve_model(args, progress)
     progress(f"Reading model {model}")
     info = _model_info(model)
@@ -1036,6 +1235,7 @@ def _run_benchmark(args, parser):
                         "decode_speedup": decode_speedup,
                         "tokens_match": tokens_match,
                         "error": result.get("unsupported"),
+                        "profile": result.get("profile"),
                         "model_path": str(model),
                         "layers": info.layers,
                         "prompt_length": args.prompt_length,
@@ -1090,6 +1290,11 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
             "\nAll four scenarios with both optional kernel packages installed:\n"
             "  python -m onnx_light benchmark --test-model qwen2 --mode all --device all"
             " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
+            "\nProfile every experiment into profiles/qwen2-<mode>-<device>-<backend>"
+            "-<runner>-t<threads>.json:\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4"
+            " --model-dtype float16 --device all --register onnx_light_cuda"
+            " --register onnx_light_cpu --prefill-length 1024 --profile profiles/qwen2\n"
             "\nSave the full report as CSV or Excel (.xlsx):\n"
             "  python -m onnx_light benchmark --test-model qwen2 --mode all"
             " --no-compare --output benchmark.csv\n"
@@ -1168,6 +1373,17 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         type=_report_output,
         metavar="PATH",
         help="Save all benchmark results as CSV or Excel, selected by .csv or .xlsx.",
+    )
+    parser.add_argument(
+        "--profile",
+        type=_profile_prefix,
+        metavar="PREFIX",
+        help=(
+            "Profile every experiment, warm-up and timed runs included, into "
+            "PREFIX-<mode>-<device>-<backend>-<runner>-t<threads>.json (Chrome trace "
+            "format). ONNX Runtime and GenAI use their own profiler; onnx-light records "
+            "runtime node events. Reported timings include the profiling overhead."
+        ),
     )
     parser.add_argument(
         "--optimize-cuda", action="store_true", help="Apply CUDA graph optimizations"

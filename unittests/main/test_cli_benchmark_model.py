@@ -101,6 +101,7 @@ class TestBenchmarkModel(unittest.TestCase):
         self.assertIn("python -m onnx_light pipeline-export qwen.pipeline", help_text)
         self.assertIn("offline Qwen2, two decoder layers", help_text)
         self.assertIn("--test-model qwen3 --no-compare  # 1 layer", help_text)
+        self.assertIn("--prefill-length 1024 --profile profiles/qwen2", examples)
 
     @unittest.skipUnless(
         all(importlib.util.find_spec(name) for name in ("torch", "transformers", "yobx")),
@@ -317,6 +318,71 @@ class TestBenchmarkModel(unittest.TestCase):
             with report.open(encoding="utf-8", newline="") as stream:
                 rows = list(csv.DictReader(stream))
             self.assertEqual([row["threads"] for row in rows], [str(expected)])
+
+    def test_profile_writes_one_trace_per_experiment(self):
+        _require_native_runtime()
+        compare = importlib.util.find_spec("onnxruntime") is not None
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            report = root / "benchmark.csv"
+            _make_model(model)
+            prefix = root / "profiles" / "tiny"
+            with redirect_stdout(StringIO()):
+                main(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--prefill-length",
+                        "3",
+                        "--new-tokens",
+                        "3",
+                        "--threads",
+                        "1",
+                        "--repeat",
+                        "2",
+                        "--warmup",
+                        "1",
+                        "--quiet",
+                        "--profile",
+                        str(prefix),
+                        "--output",
+                        str(report),
+                        *([] if compare else ["--no-compare"]),
+                    ]
+                )
+            with report.open(encoding="utf-8", newline="") as stream:
+                rows = [row for row in csv.DictReader(stream) if row["status"] == "completed"]
+            self.assertGreaterEqual(len(rows), 3)
+            expected = {
+                prefix.with_name(
+                    f"tiny-{row['mode']}-cpu-{row['backend']}-{row['runner']}-t1.json"
+                )
+                for row in rows
+            }
+            self.assertEqual({Path(row["profile"]) for row in rows}, expected)
+            self.assertEqual(set(prefix.parent.iterdir()), expected)
+            for row in rows:
+                trace = json.loads(Path(row["profile"]).read_text(encoding="utf-8"))
+                nodes = [event for event in trace if event["cat"] == "Node"]
+                self.assertTrue(nodes)
+                self.assertTrue(all(event["ph"] == "X" for event in trace))
+                if row["backend"].startswith("onnxruntime"):
+                    continue
+                runs = [event["name"] for event in trace if event["cat"] == "Session"]
+                self.assertEqual(runs, ["warmup 0", "repeat 0", "repeat 1"])
+                # 5 nodes per step, 2 or 3 steps per run and 3 runs.
+                self.assertEqual(len(nodes), 5 * int(row["new_tokens"]) * 3)
+                self.assertEqual(nodes[0]["args"]["op_name"], "Gather")
+                self.assertEqual(nodes[0]["args"]["provider"], "onnx-light-cpu")
+
+    def test_profile_prefix_must_not_be_a_directory(self):
+        with TemporaryDirectory() as workdir:
+            for value in (workdir, f"{workdir}/profiles/"):
+                with self.subTest(value=value), redirect_stderr(StringIO()) as stderr:
+                    with self.assertRaises(SystemExit):
+                        _build_parser().parse_args(["benchmark", "--profile", value])
+                    self.assertIn("expected a file name prefix", stderr.getvalue())
 
     @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "onnxruntime is not available")
     def test_excel_report_includes_baseline_and_numeric_speedups(self):

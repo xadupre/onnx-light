@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,48 @@ class TestSetupBuildExt(ExtTestCase):
                     else:
                         self.assertIn("--target onnx_light_python", lines[build_index])
                         self.assertFalse(any(line.startswith("ctest ") for line in lines))
+
+    def test_cpp_tests_reports_skipped_googletest_cases(self):
+        """Reports the total skipped cases across CTest suites, including zero."""
+        if not (shutil.which("cmake") and shutil.which("ctest")):
+            self.skipTest("CMake and CTest are required")
+        root = Path(__file__).resolve().parents[2]
+        for expected in (0, 3):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                shutil.copyfile(root / "setup.py", directory / "setup.py")
+                cmake = (
+                    "cmake_minimum_required(VERSION 4.0)\n"
+                    "project(SkipSummary LANGUAGES NONE)\n"
+                    "enable_testing()\n"
+                    'add_test(NAME passes COMMAND "${CMAKE_COMMAND}" -E echo "test passed")\n'
+                )
+                if expected:
+                    cmake += (
+                        'add_test(NAME skips_one COMMAND "${CMAKE_COMMAND}" -E echo '
+                        '"[  SKIPPED ] 1 test.")\n'
+                        'add_test(NAME skips_two COMMAND "${CMAKE_COMMAND}" -E echo '
+                        '"[  SKIPPED ] 2 tests, listed below:")\n'
+                    )
+                (directory / "CMakeLists.txt").write_text(cmake, encoding="utf-8")
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-S",
+                        "setup.py",
+                        "build_ext",
+                        "--cpp-tests",
+                        "--parallel=2",
+                    ],
+                    cwd=directory,
+                    env={**os.environ, "PYTHONPATH": str(root), "CMAKE_ARGS": ""},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"GoogleTest: {expected} skipped", result.stdout.splitlines())
 
     def test_setup_build_ext_inplace_rejects_editable_install(self):
         """Verifies that an existing editable hook blocks an inplace build."""

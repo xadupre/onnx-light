@@ -6,12 +6,17 @@ import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from onnx_light import __version__
 
 _EDITABLE_HOOK_PATTERNS = ("_editable_skbc_onnx_light.pth", "__editable__.onnx_light-*.pth")
+_GTEST_SKIP_SUMMARY = re.compile(
+    rb"^\s*[0-9]+: (?:\x1b\[[0-9;]*m)?\[  SKIPPED \] (?:\x1b\[[0-9;]*m)?"
+    rb"([0-9]{1,10}) tests?(?:, listed below:|\.)\s*$"
+)
 
 
 def _find_onnx_light_editable_installs(root):
@@ -146,12 +151,23 @@ def _cmake_build_ext_command(build_temp, parallel, *, build_all):
     return command
 
 
-def _ctest_command(build_temp, parallel):
-    """Returns the CTest command for running C++ tests with verbose output."""
+def _run_cpp_tests(build_temp, parallel, spawn, *, dry_run):
+    """Runs CTest verbosely and reports the total skipped GoogleTest cases."""
     command = ["ctest", "--test-dir", str(build_temp), "--build-config", "Release", "--verbose"]
     if parallel is not None:
         command += ["--parallel", str(parallel)]
-    return command
+    if dry_run:
+        spawn(command)
+        return
+
+    with TemporaryDirectory(prefix="onnx-light-ctest-") as directory:
+        log_path = Path(directory) / "ctest.log"
+        spawn([*command, "--output-log", str(log_path)])
+        with log_path.open("rb") as log:
+            skipped = sum(
+                int(match[1]) for line in log if (match := _GTEST_SKIP_SUMMARY.match(line))
+            )
+    print(f"GoogleTest: {skipped} skipped")
 
 
 def _detect_upstream_onnx_prefix():
@@ -349,7 +365,12 @@ except ModuleNotFoundError:
                     # invocation so progress is reported against one global total.
                     _spawn(build_cmd, dry_run)
                     _spawn(install_cmd, dry_run)
-                    _spawn(_ctest_command(build_temp_path, parallel), dry_run)
+                    _run_cpp_tests(
+                        build_temp_path,
+                        parallel,
+                        lambda cmd: _spawn(cmd, dry_run),
+                        dry_run=dry_run,
+                    )
                 else:
                     _spawn(build_cmd, dry_run)
                     _spawn(install_cmd, dry_run)
@@ -479,7 +500,7 @@ class BuildExt(Command):
             # invocation so progress is reported against one global total.
             self.spawn(build_cmd)
             self.spawn(install_cmd)
-            self.spawn(_ctest_command(build_temp, self.parallel))
+            _run_cpp_tests(build_temp, self.parallel, self.spawn, dry_run=self.dry_run)
         else:
             self.spawn(build_cmd)
             self.spawn(install_cmd)

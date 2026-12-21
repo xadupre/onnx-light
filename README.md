@@ -213,7 +213,8 @@ ctest --test-dir build --verbose
 ```
 
 With `setup.py`, `--cpp-tests` builds the C++ unit tests and runs them with
-`ctest --verbose` in one step, showing output even for passing tests:
+`ctest --verbose` in one step, showing output even for passing tests and
+reporting the total number of skipped GoogleTest cases:
 
 ```bash
 python setup.py build_ext --inplace --build-temp build --cpp-tests

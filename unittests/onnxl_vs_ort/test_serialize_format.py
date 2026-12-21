@@ -397,6 +397,8 @@ class TestSerializeFormat(ExtTestCase):
         parsed.ParseFromString(model.SerializeToString(sopts), popts)
         self.assertEqual([node.op_type for node in parsed.graph.node], ["Constant", "Add"])
         self.assertEqual(len(parsed.graph.initializer), 0)
+        x = np.array([3, 5], dtype=np.float32)
+        self.assert_ort_model(model.SerializeToString(sopts), x, x + values)
 
     def test_ort_flatbuffers_subgraph_capture(self) -> None:
         then_branch = oh.make_graph(

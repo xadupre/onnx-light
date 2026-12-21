@@ -265,6 +265,24 @@ void ExecutionArena::SetRetentionPolicy(ArenaRetention policy, size_t retention_
   EnforceRetentionCap();
 }
 
+void ExecutionArena::StopCaching() noexcept {
+  SetRetentionPolicy(ArenaRetention::kFixed, 0);
+  Trim();
+}
+
+void ExecutionArena::AddUser() noexcept { users_.fetch_add(1); }
+
+void ExecutionArena::RemoveUser() noexcept {
+  if (users_.fetch_sub(1) == 1 && retired_.load())
+    StopCaching();
+}
+
+void ExecutionArena::Retire() noexcept {
+  retired_.store(true);
+  if (users_.load() == 0)
+    StopCaching();
+}
+
 void ExecutionArena::BeginRun() noexcept { retention_.BeginRun(); }
 
 void ExecutionArena::EndRun() noexcept {

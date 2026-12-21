@@ -989,6 +989,55 @@ TEST(RuntimeContextAllocator, ChildGrowthKeepsTheParentArenaRetention) {
   EXPECT_EQ(arena->retention_cap(), 128u);
 }
 
+TEST(RuntimeContextAllocator, ArenaRetiredByTheParentStopsCachingWhenTheChildLeaves) {
+  const auto make_plan = [](int nodes) {
+    GraphProto graph;
+    graph.add_input()->set_name("x");
+    graph.add_output()->set_name("y" + std::to_string(nodes));
+    for (int i = 0; i < nodes; ++i) {
+      NodeProto *node = graph.add_node();
+      node->set_op_type("Abs");
+      node->add_input(i == 0 ? "x" : "y" + std::to_string(i));
+      node->add_output("y" + std::to_string(i + 1));
+    }
+    return core::runtime::ExecutionPlan(graph);
+  };
+  const core::runtime::ExecutionPlan small = make_plan(1);
+  const core::runtime::ExecutionPlan large = make_plan(8);
+  RuntimeContext parent;
+  parent.BindExecutionPlan(small);
+  auto *arena = dynamic_cast<ExecutionArena *>(parent.execution_allocator());
+  ASSERT_NE(arena, nullptr);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 128);
+  RawBuffer *outstanding = arena->Allocate(64);
+  {
+    RuntimeContext child = parent.MakeFunctionContext();
+    parent.BindExecutionPlan(large);
+    ASSERT_NE(parent.execution_allocator(), arena);
+    // The child still uses the retired arena, which keeps its policy.
+    ASSERT_EQ(child.execution_allocator(), arena);
+    arena->Free(outstanding);
+    EXPECT_EQ(arena->RetainedSize(), 64u);
+    outstanding = arena->Allocate(64);
+  }
+  arena->Free(outstanding);
+  EXPECT_EQ(arena->RetainedSize(), 0u);
+}
+
+TEST(RuntimeContextAllocator, ExternalArenasFollowTheConfiguredRetention) {
+  ExecutionArena execution(2);
+  auto io = core::runtime::IOArena::Create(2);
+  RuntimeContext ctx(
+      RuntimeContextOptions{.allocator = &execution,
+                            .io_allocator = io.get(),
+                            .arena_retention = core::runtime::ArenaRetention::kFixed,
+                            .arena_retention_cap = 64,
+                            .io_arena_retention = core::runtime::ArenaRetention::kShrinkAfterRun});
+  EXPECT_EQ(execution.retention_policy(), core::runtime::ArenaRetention::kFixed);
+  EXPECT_EQ(execution.retention_cap(), 64u);
+  EXPECT_EQ(io->retention_policy(), core::runtime::ArenaRetention::kShrinkAfterRun);
+}
+
 TEST(RuntimeContextAllocator, OwnedArenasFollowTheConfiguredRetention) {
   GraphProto graph;
   graph.add_input()->set_name("x");

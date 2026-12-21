@@ -406,6 +406,21 @@ RuntimeContext::RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions o
   kernel_ctx_.allocator = active_allocator_;
   arena_retention_ = options.arena_retention;
   arena_retention_cap_ = options.arena_retention_cap;
+  io_arena_retention_ = options.io_arena_retention ? options.io_arena_retention : arena_retention_;
+  io_arena_retention_cap_ =
+      options.io_arena_retention ? options.io_arena_retention_cap : arena_retention_cap_;
+  if (arena_retention_) {
+    if (auto *arena = dynamic_cast<ExecutionArena *>(allocator_))
+      arena->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
+    else if (auto *io = dynamic_cast<IOArena *>(allocator_))
+      io->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
+  }
+  if (io_arena_retention_) {
+    if (auto *arena = dynamic_cast<ExecutionArena *>(io_allocator_))
+      arena->SetRetentionPolicy(*io_arena_retention_, io_arena_retention_cap_);
+    else if (auto *io = dynamic_cast<IOArena *>(io_allocator_))
+      io->SetRetentionPolicy(*io_arena_retention_, io_arena_retention_cap_);
+  }
 }
 
 RuntimeContext::RuntimeContext()
@@ -453,6 +468,12 @@ void RuntimeContext::set_struct_type_catalogue(const StructTypeCatalogue &catalo
   struct_type_catalogue_ = catalogue;
 }
 
+void RuntimeContext::ShareExecutionArena(RuntimeContext &child) const {
+  child.execution_arena_owner_ = execution_arena_owner_;
+  if (execution_arena_owner_ != nullptr && child.allocator_ == execution_arena_owner_.get())
+    child.execution_arena_lease_ = std::make_shared<ExecutionArenaLease>(execution_arena_owner_);
+}
+
 void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan) {
   BindExecutionPlan(plan, false);
 }
@@ -464,8 +485,8 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_ex
   const size_t capacity = plan.arena_capacity();
   if (io_allocator_ == nullptr) {
     io_arena_owner_ = IOArena::Create(capacity);
-    if (arena_retention_)
-      io_arena_owner_->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
+    if (io_arena_retention_)
+      io_arena_owner_->SetRetentionPolicy(*io_arena_retention_, io_arena_retention_cap_);
     io_allocator_ = io_arena_owner_.get();
   }
   const bool external_allocator = allocator_ != nullptr &&
@@ -487,19 +508,17 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_ex
         // A larger arena replaces the old one but keeps its retention policy.
         arena->SetRetentionPolicy(execution_arena_owner_->retention_policy(),
                                   execution_arena_owner_->retention_cap());
-        // Run scopes no longer bracket the retired arena: it caches nothing, so
-        // buffers returned to it after its last run are released immediately.
-        // A function or subgraph context shares it with its parent, where it may
-        // still be current: only the last context holding it disables caching.
-        if (execution_arena_owner_.use_count() == 1) {
-          execution_arena_owner_->SetRetentionPolicy(ArenaRetention::kFixed, 0);
-          execution_arena_owner_->Trim();
-        }
+        // Run scopes no longer bracket the retired arena: once no context uses
+        // it as its current allocator it caches nothing, so buffers returned to
+        // it afterwards are released immediately.
+        execution_arena_lease_.reset();
+        execution_arena_owner_->Retire();
         retired_execution_arena_owners_.push_back(std::move(execution_arena_owner_));
       } else if (arena_retention_) {
         arena->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
       }
       execution_arena_owner_ = std::move(arena);
+      execution_arena_lease_ = std::make_shared<ExecutionArenaLease>(execution_arena_owner_);
     }
     if (allocator_ == execution_arena_owner_.get())
       return;
@@ -987,7 +1006,7 @@ RuntimeContext RuntimeContext::MakeSubgraphContext(const std::string &attr_name)
                            .allow_host_tensors = allow_host_tensors_,
                        },
                        kernel_usage_, events_);
-  child.execution_arena_owner_ = execution_arena_owner_;
+  ShareExecutionArena(child);
   child.retired_execution_arena_owners_ = retired_execution_arena_owners_;
   child.scheduled_arena_owner_ = scheduled_arena_owner_;
   child.io_arena_owner_ = io_arena_owner_;
@@ -1063,7 +1082,7 @@ RuntimeContext RuntimeContext::MakeFunctionContext() const {
                            .allow_host_tensors = allow_host_tensors_,
                        },
                        kernel_usage_, events_);
-  child.execution_arena_owner_ = execution_arena_owner_;
+  ShareExecutionArena(child);
   child.retired_execution_arena_owners_ = retired_execution_arena_owners_;
   child.scheduled_arena_owner_ = scheduled_arena_owner_;
   child.io_arena_owner_ = io_arena_owner_;

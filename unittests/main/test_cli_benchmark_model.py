@@ -716,6 +716,71 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertEqual(exc.exception.code, 2)
                 self.assertIn(message, stderr.getvalue())
 
+    def test_frozen_arena_requires_warmup_before_loading_model(self):
+        for device in ("cpu", "cuda"):
+            with (
+                self.subTest(device=device),
+                redirect_stderr(StringIO()) as stderr,
+                self.assertRaises(SystemExit) as exc,
+            ):
+                main(
+                    [
+                        "benchmark",
+                        "missing.onnx",
+                        "--device",
+                        device,
+                        "--arena-retention",
+                        "frozen",
+                        "--warmup",
+                        "0",
+                        "--quiet",
+                    ]
+                )
+            self.assertEqual(exc.exception.code, 2)
+            self.assertIn("frozen requires --warmup of at least 1", stderr.getvalue())
+
+    def test_frozen_cpu_benchmarks_reuse_the_warmed_arenas(self):
+        _require_native_runtime()
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            _make_model(model, token_shift=2)
+            info = _model_info(model)
+            args = _build_parser().parse_args(
+                [
+                    "benchmark",
+                    str(model),
+                    "--arena-retention",
+                    "frozen",
+                    "--prompt-length",
+                    "1",
+                    "--new-tokens",
+                    "3",
+                    "--warmup",
+                    "2",
+                    "--repeat",
+                    "2",
+                    "--quiet",
+                ]
+            )
+            for mode, runner, tokens in (
+                ("forward", "step", [2, 0]),
+                ("generate", "generation-state", [2, 0, 2]),
+                ("generate", "pipeline", [2, 0, 2]),
+            ):
+                with self.subTest(runner=runner):
+                    result = _measure_variant(
+                        _Variant("onnx-light-cpu", runner),
+                        mode,
+                        "cpu",
+                        model,
+                        info,
+                        root,
+                        1,
+                        args,
+                    )
+                    self.assertEqual(result["tokens"], tokens)
+
     @unittest.skipUnless(os.name == "posix", "Requires POSIX directory permissions")
     def test_report_write_error_names_destination_and_exits_nonzero(self):
         _require_native_runtime()

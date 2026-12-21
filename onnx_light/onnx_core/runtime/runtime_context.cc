@@ -40,6 +40,20 @@ uint64_t NextValueDirectoryIdentity() noexcept {
   return next.fetch_add(1, std::memory_order_relaxed);
 }
 
+// A sequence outlives the alias lifetimes the execution plan tracks for
+// tensors, so an ownerless host view stored in it
+// (a view operator output, see compute::IsInPlaceViewNode) gets its own buffer.
+// Initializer views stay borrowed: their storage outlives the run.
+void OwnContainerTensor(Tensor &tensor) {
+  if (tensor.is_device_resident() || !tensor.is_borrowed() || tensor.is_initializer_view() ||
+      tensor.borrowed_owner().use_count() != 0 ||
+      static_cast<DataType>(tensor.data_type) == DataType::STRING)
+    return;
+  std::string name = tensor.name;
+  tensor = tensor.ToOwned();
+  tensor.name = std::move(name);
+}
+
 void EnsureAllocatorBacked(Tensor &tensor, RawBufferAllocator *allocator, RuntimeEventKind kind,
                            symbolic::Device device) {
   if (tensor.is_device_resident())
@@ -642,6 +656,8 @@ void RuntimeContext::PutValue(std::string name, RuntimeValue value, RuntimeEvent
 
 void RuntimeContext::PutSequence(const std::string &name, Sequence sequence) {
   ValidateSequenceDevices(sequence);
+  for (Tensor &element : sequence.values)
+    OwnContainerTensor(element);
   sequence.name = name;
   sequences_[name] = std::move(sequence);
 }

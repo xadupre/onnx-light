@@ -116,6 +116,10 @@ public:
   /// its own buffer.
   const std::unordered_set<std::string> &aliased() const noexcept { return aliased_; }
 
+  /// Subset of :cpp:func:`aliased` produced by a view node: these names never own
+  /// their buffer, unlike the value owning the buffer of their group.
+  const std::unordered_set<std::string> &alias_views() const noexcept { return alias_views_; }
+
   /// Number of nodes covered by this plan.
   size_t num_nodes() const noexcept { return nodes_.size(); }
 
@@ -237,6 +241,8 @@ private:
   std::unordered_set<std::string> keep_;
   /// Names sharing a buffer through a view node, see :cpp:func:`aliased`.
   std::unordered_set<std::string> aliased_;
+  /// Names produced by a view node, see :cpp:func:`alias_views`.
+  std::unordered_set<std::string> alias_views_;
   std::unordered_map<const NodeProto *, size_t> node_index_;
   /// Declared inputs (in order) used to schedule lock / unlock actions.
   std::vector<std::string> inputs_;

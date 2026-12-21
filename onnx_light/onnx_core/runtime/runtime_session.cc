@@ -1007,7 +1007,7 @@ void RuntimeSession::ResolveKernelValueSlots(RuntimeContext &rt) {
                                                    : rt.ResolveValueSlot(name));
     }
     const bool view_node = compute::IsInPlaceViewNode(node);
-    prepared.aliased_view_output = view_node && plan_.aliased().count(node.output(0)) != 0;
+    prepared.aliased_view_output = view_node && plan_.alias_views().count(node.output(0)) != 0;
     prepared.owned_view_output = view_node && !prepared.aliased_view_output;
   }
 }

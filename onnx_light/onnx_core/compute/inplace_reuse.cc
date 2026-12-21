@@ -10,6 +10,7 @@
 #include "onnx_core/compute/compute_context.h"
 #include "onnx_core/shapes/shape_check.h"
 #include "onnx_core/symbolic/symbolic_helper.h"
+#include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {
 
@@ -220,7 +221,8 @@ GetCachedByteSizeExpr(const ShapesContext &ctx, const std::string &name,
 }
 
 bool IsInPlaceViewNode(const NodeProto &node) {
-  if (!node.domain().empty() && node.domain() != "ai.onnx")
+  if (::ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node) !=
+      ::ONNX_LIGHT_NAMESPACE::kDefaultOnnxDomain)
     return false;
   const std::string &op_type = node.op_type();
   if (op_type != "Identity" && op_type != "Reshape" && op_type != "Flatten" &&

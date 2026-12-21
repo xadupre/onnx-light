@@ -490,6 +490,7 @@ void ExecutionPlan::BuildValueDirectory(const utils::RepeatedProtoField<NodeProt
 void ExecutionPlan::BuildActions() {
   actions_.clear();
   aliased_.clear();
+  alias_views_.clear();
   temporary_slot_count_ = 0;
   if (nodes_.empty()) {
     return;
@@ -622,6 +623,14 @@ void ExecutionPlan::BuildActions() {
       if (keep_.count(root) == 0) {
         deferred_roots.insert(root);
         alias_releases[group_last].push_back(root);
+      }
+      // A view nobody reads is dropped right after its producer, before its root
+      // can be released.
+      for (size_t m = 1; m < members.size(); ++m) {
+        const std::string &view = members[m];
+        alias_views_.insert(view);
+        if (last_use.count(view) == 0 && explicit_releases.count(view) == 0)
+          alias_releases[producer_index.at(view)].push_back(view);
       }
     }
     topology_releases.assign(n, {});

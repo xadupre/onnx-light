@@ -68,6 +68,21 @@ void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape 
   const std::string &name = node.output(index);
   EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' output #", index,
                       " is unset (empty name).");
+  // A STRING view only borrows the string vector while some kernels read
+  // ``string_data`` directly, and a host view replacing its own source (same
+  // input and output name) would destroy the buffer it points to: both keep an
+  // owned output.
+  const bool is_string = input.data_type == DataType::STRING;
+  if (is_string || (!input.is_device_resident() && node.input(0) == name)) {
+    Tensor owned = is_string
+                       ? Tensor::MakeString(name, shape, input.AsStrings())
+                       : rt.MakeHostOutputTensor(index, input.data_type, shape, input.size_bytes());
+    if (!is_string && input.size_bytes() != 0)
+      std::memcpy(owned.mutable_bytes(), input.bytes(), input.size_bytes());
+    owned.shape = std::move(shape);
+    SetOutput(node, index, std::move(owned), rt);
+    return;
+  }
   Tensor view = input.BorrowView();
   view.shape = std::move(shape);
   view.name = name;

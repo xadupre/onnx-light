@@ -16,6 +16,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -257,6 +258,96 @@ TEST(RunNode, ViewOperatorOutsideASessionOwnsItsBuffer) {
   ASSERT_EQ(y.shape, (std::vector<int64_t>{4}));
   for (int i = 0; i < 4; ++i)
     EXPECT_FLOAT_EQ(y.AsFloat()[i], static_cast<float>(i + 1));
+}
+
+GraphProto MakeGraph(const std::vector<std::string> &inputs,
+                     const std::vector<std::string> &outputs, const std::vector<NodeProto> &nodes) {
+  GraphProto graph;
+  for (const std::string &name : inputs) {
+    ValueInfoProto vi;
+    vi.set_name(name);
+    graph.ref_input().push_back(vi);
+  }
+  for (const std::string &name : outputs) {
+    ValueInfoProto vi;
+    vi.set_name(name);
+    graph.ref_output().push_back(vi);
+  }
+  for (const NodeProto &node : nodes)
+    graph.ref_node().push_back(node);
+  return graph;
+}
+
+bool OwnsItsBuffer(const Tensor &tensor) {
+  return !tensor.is_borrowed() || tensor.borrowed_owner().use_count() != 0;
+}
+
+TEST(RuntimeSession, ViewStoredInASequenceOwnsItsBuffer) {
+  const GraphProto graph = MakeGraph(
+      {"x", "pos"}, {"s", "y"},
+      {MakeNode("Abs", {"x"}, {"t"}), MakeNode("Identity", {"t"}, {"v"}),
+       MakeNode("SequenceConstruct", {"v"}, {"s"}), MakeNode("SequenceAt", {"s", "pos"}, {"y"})});
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.set_release_intermediates(true);
+  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, -2.0f}));
+  rt.Set("pos", Tensor::FromInt64("pos", {}, {0}));
+  RuntimeSession session(rt.GetExecutionPlan(graph));
+  session.Run(rt);
+
+  EXPECT_FALSE(rt.Has("t"));
+  const Tensor &element = rt.GetSequence("s").at(0);
+  EXPECT_TRUE(OwnsItsBuffer(element));
+  EXPECT_FLOAT_EQ(element.AsFloat()[1], 2.0f);
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 1.0f);
+}
+
+TEST(RuntimeSession, KeptOutputViewedByAnotherViewOwnsItsBuffer) {
+  const GraphProto graph =
+      MakeGraph({"x"}, {"y", "z"},
+                {MakeNode("Abs", {"x"}, {"t"}), MakeNode("Identity", {"t"}, {"y"}),
+                 MakeNode("Identity", {"y"}, {"v"}), MakeNode("Neg", {"v"}, {"z"})});
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.set_release_intermediates(true);
+  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, -2.0f}));
+  const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
+  EXPECT_EQ(plan.alias_views(), (std::unordered_set<std::string>{"v"}));
+  RuntimeSession session(plan);
+  session.Run(rt);
+
+  EXPECT_FALSE(rt.Has("t"));
+  EXPECT_TRUE(OwnsItsBuffer(rt.Get("y")));
+  EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[1], 2.0f);
+  EXPECT_FLOAT_EQ(rt.Get("z").AsFloat()[1], -2.0f);
+}
+
+TEST(RuntimeSession, StringViewsKeepTheirStringData) {
+  const GraphProto graph =
+      MakeGraph({"x", "shape", "b"}, {"y"},
+                {MakeNode("Identity", {"x"}, {"a"}), MakeNode("Reshape", {"a", "shape"}, {"r"}),
+                 MakeNode("Equal", {"r", "b"}, {"y"})});
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.Set("x", Tensor::MakeString("x", {2}, {"a", "b"}));
+  rt.Set("shape", Tensor::FromInt64("shape", {2}, {1, 2}));
+  rt.Set("b", Tensor::MakeString("b", {1, 2}, {"a", "c"}));
+  RuntimeSession session(rt.GetExecutionPlan(graph));
+  session.Run(rt);
+
+  const Tensor &y = rt.Get("y");
+  ASSERT_EQ(y.element_count(), 2);
+  EXPECT_TRUE(y.AsBool()[0]);
+  EXPECT_FALSE(y.AsBool()[1]);
+}
+
+TEST(RunNode, ViewOperatorWritingItsInputNameKeepsItsData) {
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.Set("x", Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Set("shape", Tensor::FromInt64("shape", {1}, {4}));
+  core::runtime::RunNode(MakeNode("Reshape", {"x", "shape"}, {"x"}), rt);
+  const Tensor &x = rt.Get("x");
+  EXPECT_TRUE(OwnsItsBuffer(x));
+  ASSERT_EQ(x.shape, (std::vector<int64_t>{4}));
+  for (int i = 0; i < 4; ++i)
+    EXPECT_FLOAT_EQ(x.AsFloat()[i], static_cast<float>(i + 1));
 }
 
 TEST(RuntimeSession, IsReusableAcrossMultipleRuns) {

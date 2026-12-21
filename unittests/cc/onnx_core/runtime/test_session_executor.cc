@@ -28,6 +28,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -230,6 +231,31 @@ TEST(ExecutionPlan, ReleasesTheRootOfAViewAfterItsLastView) {
   // A view of a graph input is dropped after its last use, the input is never released.
   EXPECT_EQ(release_node("V"), (std::vector<size_t>{6}));
   EXPECT_TRUE(release_node("X").empty());
+}
+
+TEST(ExecutionPlan, ReleasesAnUnreadViewAtItsProducer) {
+  GraphProto graph;
+  graph.add_input()->set_name("X");
+  graph.add_output()->set_name("Y");
+  const auto add_node = [&graph](const char *op, const char *input, const char *output,
+                                 const char *domain = "") {
+    NodeProto *node = graph.add_node();
+    node->set_op_type(op);
+    node->set_domain(domain);
+    node->add_input(input);
+    node->add_output(output);
+  };
+  add_node("Abs", "X", "T");
+  add_node("Identity", "T", "U", "onnx.ai");
+  add_node("Neg", "T", "Y");
+
+  const ExecutionPlan plan(graph);
+  EXPECT_EQ(plan.alias_views(), (std::unordered_set<std::string>{"U"}));
+  std::vector<std::pair<std::string, size_t>> releases;
+  for (const auto &action : plan.actions())
+    if (action.kind() == ExecuteActionKind::kRemoveBuffer)
+      releases.emplace_back(action.name(), action.node_index());
+  EXPECT_EQ(releases, (std::vector<std::pair<std::string, size_t>>{{"U", 1}, {"T", 2}}));
 }
 
 TEST(ExecutionPlan, ViewOfADeclaredOutputOrIntoAnOutputIsNotAliased) {

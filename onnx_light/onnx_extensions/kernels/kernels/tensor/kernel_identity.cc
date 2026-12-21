@@ -80,8 +80,7 @@ void Identity::Run(RuntimeContext &rt) {
     rt.PutValue(node.output(0), CopyIdentityValue(value->second));
   } else {
     const Tensor &x = GetInput(node, 0, rt);
-    onnx_kernels::kernel::Identity k(rt.kernel_ctx());
-    SetOutput(node, 0, k(x, &rt), rt);
+    SetViewOutput(node, 0, x, x.shape, rt);
   }
 }
 

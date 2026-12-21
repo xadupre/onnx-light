@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### New Features
 
 - Models can declare hard bounds and advisory maxima for symbolic dimensions. The runtime enforces hard bounds and uses advisory maxima to size CPU arena buffers; valid inputs above a hint still run ([#6247](https://github.com/xadupre/onnx-light/pull/6247)).
+- `Identity`, `Reshape`, `Flatten`, `Squeeze` and `Unsqueeze` no longer copy data inside a `RuntimeSession` on any device: the execution plan aliases their output to the buffer of their input and releases the shared buffer after its last view; outputs that outlive the scope still own their buffer ([#6275](https://github.com/xadupre/onnx-light/issues/6275), [#6276](https://github.com/xadupre/onnx-light/issues/6276), [#6277](https://github.com/xadupre/onnx-light/issues/6277), [#6278](https://github.com/xadupre/onnx-light/issues/6278)).
 
 ### Bug Fixes
 

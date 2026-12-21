@@ -10,6 +10,7 @@
 #include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/onnx_verify.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
 #include <limits>
@@ -488,6 +489,7 @@ void ExecutionPlan::BuildValueDirectory(const utils::RepeatedProtoField<NodeProt
 
 void ExecutionPlan::BuildActions() {
   actions_.clear();
+  aliased_.clear();
   temporary_slot_count_ = 0;
   if (nodes_.empty()) {
     return;
@@ -532,12 +534,25 @@ void ExecutionPlan::BuildActions() {
     }
   }
 
+  // Collect the names classified as "shape" by value tagging across the whole
+  // node range (via the per-node release_after_shape_tag annotation). A value in
+  // this set is a shape (its shape is created / destroyed); any other value is a
+  // result (its buffer is allocated / freed).
+  std::unordered_set<std::string> shape_tagged;
+  for (const NodeProto *node_ptr : nodes_) {
+    for (const std::string &name :
+         ReadLifetimeNames(*node_ptr, compute::kReleaseAfterShapeTagMetadataKey)) {
+      shape_tagged.insert(name);
+    }
+  }
+
   // Derive releases for intermediates not named by any explicit annotation,
   // and unlocks for inputs / initializers missing a valid explicit annotation,
   // after their last topological use. Graph rewrites can leave an unlock
   // annotation before a newly added use; such stale annotations are ignored
   // and replaced by a derived unlock at the actual last use.
   std::vector<std::vector<std::string>> topology_releases;
+  std::unordered_set<std::string> deferred_roots;
   std::vector<std::vector<std::string>> topology_unlocks;
   std::vector<std::vector<std::string>> per_node_inputs;
   std::unordered_map<std::string, size_t> last_use;
@@ -562,15 +577,64 @@ void ExecutionPlan::BuildActions() {
         }
       }
     }
+    // A view node (compute::IsInPlaceViewNode) runs in place: its output 0 shares
+    // the buffer of its input 0. Every name sharing one buffer belongs to the
+    // alias group of the value that owns it (the root). Releasing a view only
+    // drops a reference, so views follow the usual schedule, but the root buffer
+    // must outlive every view: its release is deferred to the last use of any
+    // member. No node may reuse a member's buffer in place.
+    std::unordered_map<std::string, std::string> alias_root;
+    std::unordered_map<std::string, std::vector<std::string>> alias_members;
+    std::unordered_map<std::string, size_t> producer_index;
+    for (size_t i = 0; i < n; ++i) {
+      const NodeProto &node = *nodes_[i];
+      for (const std::string &name : node.output())
+        if (!name.empty())
+          producer_index.emplace(name, i);
+      if (!compute::IsInPlaceViewNode(node))
+        continue;
+      const std::string input = node.input(0);
+      const std::string output = node.output(0);
+      // A kept output (declared output of this scope, retained value) outlives the
+      // scope, so the session gives it its own buffer instead of a view.
+      if (keep_.count(output) != 0 || shape_tagged.count(input) != 0 ||
+          shape_tagged.count(output) != 0)
+        continue;
+      const auto root_it = alias_root.find(input);
+      const std::string root = root_it == alias_root.end() ? input : root_it->second;
+      auto &members = alias_members[root];
+      if (members.empty())
+        members.push_back(root);
+      members.push_back(output);
+      alias_root[output] = root;
+    }
+    std::vector<std::vector<std::string>> alias_releases(n);
+    for (const auto &[root, members] : alias_members) {
+      size_t group_last = 0;
+      for (const std::string &member : members) {
+        aliased_.insert(member);
+        if (const auto it = last_use.find(member); it != last_use.end())
+          group_last = std::max(group_last, it->second);
+        else if (const auto produced = producer_index.find(member);
+                 produced != producer_index.end())
+          group_last = std::max(group_last, produced->second);
+      }
+      if (keep_.count(root) == 0) {
+        deferred_roots.insert(root);
+        alias_releases[group_last].push_back(root);
+      }
+    }
     topology_releases.assign(n, {});
     topology_unlocks.assign(n, {});
     for (size_t i = 0; i < n; ++i) {
+      topology_releases[i] = std::move(alias_releases[i]);
       for (const std::string &name : per_node_inputs[i]) {
         const auto it = last_use.find(name);
         if (it == last_use.end() || it->second != i) {
           continue;
         }
-        if (keep_.count(name) == 0 && explicit_releases.count(name) == 0) {
+        if (keep_.count(name) == 0 && explicit_releases.count(name) == 0 &&
+            deferred_roots.count(name) == 0) {
           topology_releases[i].push_back(name);
         }
         if ((input_set.count(name) != 0 || initializer_set.count(name) != 0) &&
@@ -578,18 +642,6 @@ void ExecutionPlan::BuildActions() {
           topology_unlocks[i].push_back(name);
         }
       }
-    }
-  }
-
-  // Collect the names classified as "shape" by value tagging across the whole
-  // node range (via the per-node release_after_shape_tag annotation). A value in
-  // this set is a shape (its shape is created / destroyed); any other value is a
-  // result (its buffer is allocated / freed).
-  std::unordered_set<std::string> shape_tagged;
-  for (const NodeProto *node_ptr : nodes_) {
-    for (const std::string &name :
-         ReadLifetimeNames(*node_ptr, compute::kReleaseAfterShapeTagMetadataKey)) {
-      shape_tagged.insert(name);
     }
   }
 
@@ -648,6 +700,12 @@ void ExecutionPlan::BuildActions() {
           break;
         }
       }
+      if (match != nullptr && match->input_index >= 0 &&
+          match->input_index < static_cast<int64_t>(node.input_size()) &&
+          aliased_.count(std::string(node.input(static_cast<int>(match->input_index)))) != 0) {
+        // A view still reads this buffer, so it must not be overwritten.
+        match = nullptr;
+      }
       if (match != nullptr) {
         // The result reuses an input buffer in place: no fresh allocation, the
         // action carries the in-place decision and the reused input name.
@@ -697,7 +755,8 @@ void ExecutionPlan::BuildActions() {
       EXT_ENFORCE_INVALID(last_use_it == last_use.end() || i >= last_use_it->second,
                           "ExecutionPlan: release_after for '", name,
                           "' precedes its last topological use.");
-      if (keep_.count(name) != 0) {
+      // The root of an alias group is released after the last use of its views.
+      if (keep_.count(name) != 0 || deferred_roots.count(name) != 0) {
         continue;
       }
       if (shape_tagged.count(name) != 0) {

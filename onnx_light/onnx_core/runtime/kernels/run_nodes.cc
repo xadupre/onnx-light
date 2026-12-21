@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/runtime/kernels/controlflow/include_controlflow_kernels.h"
 #include "onnx_core/runtime/kernels/kernel_dispatch_table.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
@@ -1688,6 +1689,9 @@ void RunNode(const NodeProto &node, RuntimeContext &rt) {
     t0 = std::chrono::steady_clock::now();
   }
   resolved->Run(rt);
+  // No execution plan keeps the input of a view alive outside a session.
+  if (compute::IsInPlaceViewNode(node))
+    OwnViewOutput(node, rt);
   for (const auto &name : node.output())
     rt.ValidateStoredValueDevices(name);
 

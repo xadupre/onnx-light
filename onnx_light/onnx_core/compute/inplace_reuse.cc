@@ -219,6 +219,17 @@ GetCachedByteSizeExpr(const ShapesContext &ctx, const std::string &name,
   return it->second;
 }
 
+bool IsInPlaceViewNode(const NodeProto &node) {
+  if (!node.domain().empty() && node.domain() != "ai.onnx")
+    return false;
+  const std::string &op_type = node.op_type();
+  if (op_type != "Identity" && op_type != "Reshape" && op_type != "Flatten" &&
+      op_type != "Squeeze" && op_type != "Unsqueeze")
+    return false;
+  return node.input_size() >= 1 && !node.input(0).empty() && node.output_size() >= 1 &&
+         !node.output(0).empty() && node.input(0) != node.output(0);
+}
+
 static TensorType ReuseTensorDtype(const ShapesContext &ctx, const std::string &name) {
   if (ctx.HasShape(name))
     return ctx.Get(name).Dtype();

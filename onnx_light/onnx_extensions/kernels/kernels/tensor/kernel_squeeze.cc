@@ -112,7 +112,7 @@ void Squeeze::Run(RuntimeContext &rt) {
   } else {
     axes = axes_attr;
   }
-  SetOutput(node, 0, (*this)(data, axes, &rt), rt);
+  SetViewOutput(node, 0, data, ComputeSqueezedShape(data, axes), rt);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel

@@ -333,7 +333,9 @@ public:
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const Tensor &shape, int64_t allowzero, Tensor &output) const;
 
-  static constexpr bool CanRunInPlace() noexcept { return false; }
+  /// Always runs in place: the runtime path publishes a view of the input
+  /// (compute::IsInPlaceViewNode).
+  static constexpr bool CanRunInPlace() noexcept { return true; }
 };
 
 /// Slices ``data`` according to ONNX ``Slice`` semantics (since opset 10+):
@@ -465,8 +467,9 @@ public:
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const onnx_kernels::Shape &axes, Tensor &output) const;
 
-  /// Rank may change after squeezing.
-  static constexpr bool CanRunInPlace() noexcept { return false; }
+  /// Always runs in place: the runtime path publishes a view of the input
+  /// (compute::IsInPlaceViewNode).
+  static constexpr bool CanRunInPlace() noexcept { return true; }
 };
 
 /// Inserts dimensions of size 1 into ``data`` at positions given by ``axes``
@@ -481,8 +484,9 @@ public:
                     RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &data, const onnx_kernels::Shape &axes, Tensor &output) const;
 
-  /// Rank changes after unsqueezing.
-  static constexpr bool CanRunInPlace() noexcept { return false; }
+  /// Always runs in place: the runtime path publishes a view of the input
+  /// (compute::IsInPlaceViewNode).
+  static constexpr bool CanRunInPlace() noexcept { return true; }
 };
 
 /// Permutes the axes of the input tensor according to ``perm`` (ONNX
@@ -646,8 +650,8 @@ public:
   Tensor operator()(const Tensor &input, RuntimeContext *rt = nullptr) const;
   void operator()(const Tensor &input, Tensor &output) const;
 
-  /// Output is a bit-for-bit copy of the input; storage may safely be shared
-  /// when the caller decides so.
+  /// Always runs in place: the runtime path publishes a view of the input
+  /// (compute::IsInPlaceViewNode).
   static constexpr bool CanRunInPlace() noexcept { return true; }
 };
 /// Reference implementation of the ONNX ``Gather`` operator (since opset 1 in

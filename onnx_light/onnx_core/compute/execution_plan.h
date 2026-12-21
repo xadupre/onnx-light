@@ -108,6 +108,14 @@ public:
   /// class-level documentation for the exact contents.
   const std::unordered_set<std::string> &keep() const noexcept { return keep_; }
 
+  /// Names that share a buffer with another name through a view node
+  /// (:cpp:func:`compute::IsInPlaceViewNode`). A view is released after its own
+  /// last use, the value owning the buffer only after the last use of any of
+  /// its views (never when it is kept), and no node reuses their buffer in
+  /// place. A view node whose output is kept is not included: that output needs
+  /// its own buffer.
+  const std::unordered_set<std::string> &aliased() const noexcept { return aliased_; }
+
   /// Number of nodes covered by this plan.
   size_t num_nodes() const noexcept { return nodes_.size(); }
 
@@ -227,6 +235,8 @@ private:
   std::unordered_multimap<std::string, TypeProto> ranged_values_;
   std::unordered_set<std::string> ranged_inputs_;
   std::unordered_set<std::string> keep_;
+  /// Names sharing a buffer through a view node, see :cpp:func:`aliased`.
+  std::unordered_set<std::string> aliased_;
   std::unordered_map<const NodeProto *, size_t> node_index_;
   /// Declared inputs (in order) used to schedule lock / unlock actions.
   std::vector<std::string> inputs_;

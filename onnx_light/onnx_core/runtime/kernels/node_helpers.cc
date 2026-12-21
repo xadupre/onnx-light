@@ -4,6 +4,8 @@
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
 
+#include <cstring>
+
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 const Tensor &GetInput(const NodeProto &node, int index, const TensorMap &tensors) {
@@ -59,6 +61,45 @@ void SetOutput(const NodeProto &node, int index, Tensor result, RuntimeContext &
     rt.Put(name, std::move(result), RuntimeEventKind::kIntermediate);
   else
     rt.Put(rt.CurrentOutputSlot(index), std::move(result), RuntimeEventKind::kIntermediate);
+}
+
+void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape shape,
+                   RuntimeContext &rt) {
+  const std::string &name = node.output(index);
+  EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' output #", index,
+                      " is unset (empty name).");
+  Tensor view = input.BorrowView();
+  view.shape = std::move(shape);
+  view.name = name;
+  if (rt.current_output_slots() == nullptr)
+    rt.PutView(name, std::move(view));
+  else
+    rt.PutView(rt.CurrentOutputSlot(index), std::move(view));
+}
+
+void OwnViewOutput(const NodeProto &node, RuntimeContext &rt) {
+  const std::string &name = node.output(0);
+  if (name.empty() || !rt.Has(name))
+    return;
+  const Tensor &view = rt.Get(name);
+  // A kernel registered for a view operator may still publish an owned tensor.
+  if (view.is_device_resident() || !view.is_borrowed())
+    return;
+  if (view.borrowed_owner().use_count() != 0) {
+    Tensor stored = view.BorrowView();
+    stored.name = name;
+    SetOutput(node, 0, std::move(stored), rt);
+    return;
+  }
+  const bool is_string = view.data_type == DataType::STRING;
+  Tensor owned =
+      rt.MakeHostOutputTensor(0, view.data_type, view.shape, is_string ? 0 : view.size_bytes());
+  owned.name = name;
+  if (is_string)
+    owned.string_data = view.AsStrings();
+  else if (view.size_bytes() != 0)
+    std::memcpy(owned.mutable_bytes(), view.bytes(), view.size_bytes());
+  SetOutput(node, 0, std::move(owned), rt);
 }
 
 const Sequence &GetInputSequence(const NodeProto &node, int index, const RuntimeContext &rt) {

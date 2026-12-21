@@ -79,6 +79,16 @@ GetCachedByteSizeExpr(const ShapesContext &ctx, const std::string &name,
                       expressions::SimplifiedExpressionCache *simplification_cache = nullptr);
 
 /**
+ * Returns whether ``node`` always runs in place as a view: its output 0 shares
+ * the buffer of its input 0 and only its metadata (shape) differs. This holds
+ * for the standard ``Identity``, ``Reshape``, ``Flatten``, ``Squeeze`` and
+ * ``Unsqueeze`` operators, on every device. Their other inputs (``shape``,
+ * ``axes``) are only read. :cpp:class:`core::runtime::ExecutionPlan` keeps the
+ * shared buffer alive until the last use of the input or of any view of it.
+ */
+bool IsInPlaceViewNode(const NodeProto &node);
+
+/**
  * Core matching algorithm: for every node of ``graph``, pairs each output
  * with at most one input whose buffer it may reuse in place, using the
  * shapes inferred into ``ctx`` and the per-value lifetime information already

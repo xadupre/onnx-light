@@ -142,6 +142,123 @@ TEST(RuntimeSession, InitializesKernelsThenRunsAndReleases) {
   EXPECT_FLOAT_EQ(y[1], 2.0f + 20.0f);
 }
 
+GraphProto MakeViewChainGraph() {
+  // t = Abs(x) is viewed by Identity, Reshape, Unsqueeze, Squeeze and Flatten,
+  // then read again by y2 after the last view.
+  GraphProto graph;
+  for (const char *name : {"x", "shape", "axes"}) {
+    ValueInfoProto vi;
+    vi.set_name(name);
+    graph.ref_input().push_back(vi);
+  }
+  for (const char *name : {"y", "y2"}) {
+    ValueInfoProto vi;
+    vi.set_name(name);
+    graph.ref_output().push_back(vi);
+  }
+  graph.ref_node().push_back(MakeNode("Abs", {"x"}, {"t"}));
+  graph.ref_node().push_back(MakeNode("Identity", {"t"}, {"a"}));
+  graph.ref_node().push_back(MakeNode("Reshape", {"a", "shape"}, {"r"}));
+  graph.ref_node().push_back(MakeNode("Unsqueeze", {"r", "axes"}, {"u"}));
+  graph.ref_node().push_back(MakeNode("Squeeze", {"u", "axes"}, {"s"}));
+  graph.ref_node().push_back(MakeNode("Flatten", {"s"}, {"f"}));
+  graph.ref_node().push_back(MakeNode("Neg", {"f"}, {"y"}));
+  graph.ref_node().push_back(MakeNode("Abs", {"t"}, {"y2"}));
+  return graph;
+}
+
+void SetViewChainInputs(RuntimeContext &rt) {
+  rt.Set("x", Tensor::FromFloat("x", {2, 3}, {-1, -2, -3, -4, -5, -6}));
+  rt.Set("shape", Tensor::FromInt64("shape", {1}, {6}));
+  rt.Set("axes", Tensor::FromInt64("axes", {1}, {0}));
+}
+
+TEST(RuntimeSession, ViewOperatorsShareTheBufferOfTheirInput) {
+  const GraphProto graph = MakeViewChainGraph();
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  SetViewChainInputs(rt);
+  const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
+  for (const char *name : {"t", "a", "r", "u", "s", "f"})
+    EXPECT_EQ(plan.aliased().count(name), 1u) << name;
+  RuntimeSession session(plan);
+  session.Run(rt);
+
+  const void *t = rt.Get("t").bytes();
+  for (const char *name : {"a", "r", "u", "s", "f"})
+    EXPECT_EQ(rt.Get(name).bytes(), t) << name;
+  EXPECT_EQ(rt.Get("r").shape, (std::vector<int64_t>{6}));
+  EXPECT_EQ(rt.Get("u").shape, (std::vector<int64_t>{1, 6}));
+  EXPECT_EQ(rt.Get("s").shape, (std::vector<int64_t>{6}));
+  EXPECT_EQ(rt.Get("f").shape, (std::vector<int64_t>{6, 1}));
+}
+
+TEST(RuntimeSession, ViewOperatorsKeepTheirInputAliveWhenReleasingIntermediates) {
+  const GraphProto graph = MakeViewChainGraph();
+  CountingAllocator alloc(/*capacity=*/16);
+  {
+    RuntimeContext rt(KernelContext(DefaultOpset(18)), {},
+                      core::runtime::RuntimeContextOptions{.allocator = &alloc});
+    rt.set_release_intermediates(true);
+    SetViewChainInputs(rt);
+    const size_t before = alloc.allocate_calls();
+    RuntimeSession session(rt.GetExecutionPlan(graph));
+    session.Run(rt);
+
+    // Only t, y and y2 are allocated: every view shares the buffer of t.
+    EXPECT_EQ(alloc.allocate_calls() - before, 3u);
+    for (const char *name : {"t", "a", "r", "u", "s", "f"})
+      EXPECT_FALSE(rt.Has(name)) << name;
+    const Tensor &y = rt.Get("y");
+    const Tensor &y2 = rt.Get("y2");
+    ASSERT_EQ(y.shape, (std::vector<int64_t>{6, 1}));
+    ASSERT_EQ(y2.shape, (std::vector<int64_t>{2, 3}));
+    for (int i = 0; i < 6; ++i) {
+      EXPECT_FLOAT_EQ(y.AsFloat()[i], -static_cast<float>(i + 1));
+      EXPECT_FLOAT_EQ(y2.AsFloat()[i], static_cast<float>(i + 1));
+    }
+  }
+  EXPECT_EQ(alloc.allocated_count(), 0u);
+}
+
+TEST(RuntimeSession, ViewOperatorProducingAGraphOutputOwnsItsBuffer) {
+  GraphProto graph;
+  ValueInfoProto vi_x;
+  vi_x.set_name("x");
+  graph.ref_input().push_back(vi_x);
+  ValueInfoProto vi_y;
+  vi_y.set_name("y");
+  graph.ref_output().push_back(vi_y);
+  graph.ref_node().push_back(MakeNode("Abs", {"x"}, {"t"}));
+  graph.ref_node().push_back(MakeNode("Identity", {"t"}, {"y"}));
+
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.set_release_intermediates(true);
+  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
+  const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
+  EXPECT_EQ(plan.aliased().count("y"), 0u);
+  RuntimeSession session(plan);
+  session.Run(rt);
+
+  EXPECT_FALSE(rt.Has("t"));
+  const Tensor &y = rt.Get("y");
+  ASSERT_EQ(y.element_count(), 2);
+  EXPECT_FLOAT_EQ(y.AsFloat()[0], 1.0f);
+  EXPECT_FLOAT_EQ(y.AsFloat()[1], 2.0f);
+}
+
+TEST(RunNode, ViewOperatorOutsideASessionOwnsItsBuffer) {
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.Set("x", Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Set("shape", Tensor::FromInt64("shape", {1}, {4}));
+  core::runtime::RunNode(MakeNode("Reshape", {"x", "shape"}, {"y"}), rt);
+  EXPECT_NE(rt.Get("y").bytes(), rt.Get("x").bytes());
+  rt.Remove("x");
+  const Tensor &y = rt.Get("y");
+  ASSERT_EQ(y.shape, (std::vector<int64_t>{4}));
+  for (int i = 0; i < 4; ++i)
+    EXPECT_FLOAT_EQ(y.AsFloat()[i], static_cast<float>(i + 1));
+}
+
 TEST(RuntimeSession, IsReusableAcrossMultipleRuns) {
   // The same session, built once (kernels initialized once), can be run again
   // with fresh inputs without re-resolving the kernels.

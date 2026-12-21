@@ -25,6 +25,15 @@ jobs:
       - uses: ./.github/actions/setup-ci-pixi
         with:
           environment: ci-docs
+      # Use the exporter source with the onnx-light built below, not a second
+      # onnx-light installation pulled in by the exporter's package metadata.
+      - name: Check out the benchmark model exporter
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: xadupre/yet-another-onnx-builder
+          ref: 012ae9c3b0cc0f19d1ce555d1e7d3a4f9b7fd64e
+          path: .docs-deps/yobx
+          persist-credentials: false
       - name: Install doxygen
         run: sudo apt-get install -y doxygen
       - name: Set parallel build level
@@ -40,7 +49,11 @@ jobs:
       - name: pip freeze
         run: pip freeze
       - name: Build documentation
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.docs-deps/yobx
         run: |
+          # Keep native dependencies such as libcrypto in the same environment as Python.
+          export LD_LIBRARY_PATH="$CONDA_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           warnings_file="$(mktemp)"
           set +e
           UNITTEST_GOING=1 sphinx-build -b html docs dist/html -W -w "${warnings_file}"
@@ -79,6 +92,8 @@ jobs:
               sys.exit(0)
           sys.exit(1)
           PY
+      - name: Verify the benchmark profile gallery rendered its chart
+        run: test -s dist/html/_images/sphx_glr_plot_benchmark_profile_001.png
 
   report_failure:
     needs: docs

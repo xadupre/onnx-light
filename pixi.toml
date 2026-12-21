@@ -49,7 +49,6 @@ black = "==26.5.1"
 breathe = "*"
 matplotlib-base = "*"
 onnx = ">=1.17"
-onnxruntime = "*"
 openpyxl = "*"
 pandas = "*"
 pydata-sphinx-theme = "*"
@@ -63,6 +62,24 @@ sphinxcontrib-mermaid = "*"
 
 [feature.docs.pypi-dependencies]
 onnxscript = ">=0.7.2"
+
+[feature.docs-local-runtime.dependencies]
+onnxruntime = "*"
+
+[feature.ci-docs-profile]
+platforms = ["linux-64"]
+
+[feature.ci-docs-profile.dependencies]
+scipy = "*"
+
+[feature.ci-docs-profile.pypi-dependencies]
+# Use a CPU wheel; this gallery does not need NVIDIA packages or a GPU.
+torch = { url = "https://download.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl" }
+transformers = "==5.24.1"
+optree = "*"
+# GenAI loads the ONNX Runtime shared library from the wheel's capi directory.
+onnxruntime = "==1.32.0"
+onnxruntime-genai = "==0.20.0"
 
 [feature.ci-py312]
 platforms = ["linux-64"]
@@ -142,13 +159,13 @@ nanobind = ">=3.0.1"
 [environments]
 default = { features = ["local-toolchain"], solve-group = "default" }
 dev = { features = ["dev", "dev-tools", "local-toolchain"], solve-group = "default" }
-docs = { features = ["docs", "local-toolchain"], solve-group = "default" }
+docs = { features = ["docs", "docs-local-runtime", "local-toolchain"], solve-group = "default" }
 ci-cmake = { features = ["ci-cmake"], no-default-feature = true }
 ci-release = { features = ["ci-release"], no-default-feature = true }
 ci-free-threaded = { features = ["ci-free-threaded"], no-default-feature = true }
 ci-kernel-reports = { features = ["ci-kernel-reports"], no-default-feature = true }
 ci-build = { features = ["ci-py312"], solve-group = "ci-py312" }
-ci-docs = { features = ["ci-py312", "docs"], solve-group = "ci-py312" }
+ci-docs = { features = ["ci-py312", "docs", "ci-docs-profile"], solve-group = "ci-docs" }
 ci-dev = { features = ["ci-py313", "dev"], solve-group = "ci-py313" }
 ci-coverage = { features = ["ci-py313", "dev", "ci-coverage"], solve-group = "ci-py313" }
 ci-style = { features = ["ci-py312", "ci-style"], no-default-feature = true }

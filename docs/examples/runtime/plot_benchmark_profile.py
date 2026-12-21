@@ -38,7 +38,7 @@ from tempfile import TemporaryDirectory
 
 
 def profile_runtimes(directory):
-    required = ["torch", "yobx", "matplotlib", "pandas", "openpyxl"]
+    required = ["torch", "transformers", "yobx", "optree", "matplotlib", "pandas", "openpyxl"]
     missing = [name for name in required if find_spec(name) is None]
     if missing:
         print(f"Skipped: the example needs {', '.join(missing)}, which are not installed.")

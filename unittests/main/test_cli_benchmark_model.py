@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import numpy
+from openpyxl import load_workbook
 
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
@@ -361,7 +362,26 @@ class TestBenchmarkModel(unittest.TestCase):
                 for row in rows
             }
             self.assertEqual({Path(row["profile"]) for row in rows}, expected)
-            self.assertEqual(set(prefix.parent.iterdir()), expected)
+            workbook_path = prefix.with_name("tiny.xlsx")
+            self.assertEqual(set(prefix.parent.iterdir()), expected | {workbook_path})
+            workbook = load_workbook(workbook_path)
+            experiments = {(row["mode"], row["threads"]) for row in rows}
+            self.assertEqual(
+                [sheet.title for sheet in workbook.worksheets if sheet.title.startswith("mem-")],
+                [f"mem-{mode}-cpu-t{threads}" for mode, threads in sorted(experiments)],
+            )
+            self.assertEqual(len(workbook.worksheets), 1 + len(rows) + len(experiments))
+            for mode, threads in experiments:
+                sheet = workbook[f"mem-{mode}-cpu-t{threads}"]
+                (chart,) = sheet._charts
+                variants = [row for row in rows if row["mode"] == mode]
+                # One memory curve and one dashed iteration series per variant.
+                self.assertEqual(len(chart.series), 2 * len(variants))
+                columns = list(sheet.iter_cols(values_only=True))
+                for index in range(len(variants)):
+                    boundaries = [value for value in columns[4 * index + 2][1:] if value]
+                    # Three runs are separated by two lines of two points each.
+                    self.assertEqual(len(boundaries), 4)
             for row in rows:
                 text = Path(row["profile"]).read_text(encoding="utf-8")
                 trace = json.loads(text)
@@ -426,7 +446,6 @@ class TestBenchmarkModel(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "onnxruntime is not available")
     def test_excel_report_includes_baseline_and_numeric_speedups(self):
         _require_native_runtime()
-        from openpyxl import load_workbook
 
         with TemporaryDirectory() as workdir:
             root = Path(workdir).resolve()

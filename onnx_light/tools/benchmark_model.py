@@ -77,6 +77,11 @@ def _profile_path(prefix: Path, mode: str, device: str, variant: _Variant, threa
     return prefix.with_name(name)
 
 
+def _profile_workbook_path(prefix: Path) -> Path:
+    """Returns the Excel workbook gathering every profile of a benchmark."""
+    return prefix.with_name(f"{prefix.name}.xlsx")
+
+
 def _staged_profile_path(path: Path) -> Path:
     """Returns the file written before it replaces the profile ``path``."""
     return path.with_name(f".{path.name}.partial")
@@ -1222,6 +1227,9 @@ def _run_benchmark(args, parser):
                         )
                     if path.is_dir():
                         parser.error(f"--profile: {path} is a directory")
+        workbook = _profile_workbook_path(args.profile)
+        if workbook.resolve() in input_paths or workbook.is_dir():
+            parser.error(f"--profile: cannot write {workbook}")
     for mode, device in _scenarios(args.mode, args.device):
         # CUDA uses the first thread count for host-side execution.
         thread_counts = cpu_threads if device == "cpu" else cpu_threads[:1]
@@ -1313,6 +1321,16 @@ def _run_benchmark(args, parser):
         except (OSError, ImportError) as error:
             parser.exit(1, f"benchmark: could not write --output {args.output}: {error}\n")
         print(f"benchmark: wrote {args.output}")
+    profiled = [row for row in report_rows if row["profile"] is not None]
+    if profiled:
+        from ._profile_report import write_profile_workbook
+
+        workbook = _profile_workbook_path(args.profile)
+        try:
+            write_profile_workbook(workbook, profiled)
+        except (OSError, ImportError) as error:
+            parser.exit(1, f"benchmark: could not write {workbook}: {error}\n")
+        print(f"benchmark: wrote {workbook}")
 
 
 def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
@@ -1346,7 +1364,7 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
             "  python -m onnx_light benchmark --test-model qwen2 --mode all --device all"
             " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
             "\nProfile every experiment into profiles/qwen2-<mode>-<device>-<backend>"
-            "-<runner>-t<threads>.json:\n"
+            "-<runner>-t<threads>.json and summarize them in profiles/qwen2.xlsx:\n"
             "  python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4"
             " --model-dtype float16 --device all --register onnx_light_cuda"
             " --register onnx_light_cpu --prefill-length 1024 --profile profiles/qwen2\n"
@@ -1437,7 +1455,9 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
             "Profile every experiment, warm-up and timed runs included, into "
             "PREFIX-<mode>-<device>-<backend>-<runner>-t<threads>.json (Chrome trace "
             "format). ONNX Runtime and GenAI use their own profiler; onnx-light records "
-            "runtime node events. Reported timings include the profiling overhead."
+            "runtime node events. PREFIX.xlsx then gathers one table per profile and one "
+            "chart per experiment comparing memory over time, with dashed lines between "
+            "iterations. Reported timings include the profiling overhead."
         ),
     )
     parser.add_argument(

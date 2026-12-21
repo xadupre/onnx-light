@@ -16,7 +16,7 @@ CMAKE_ARGS="-DONNX_LIGHT_BUILD_TESTS=ON" python setup.py build_ext --inplace || 
 echo "--"
 echo "-- Runs one test."
 echo "--"
-ctest --test-dir build/temp/ --output-on-failure -R MatchesOnnxLib || exit 1
+ctest --test-dir build/temp/ --verbose -R MatchesOnnxLib || exit 1
 echo "--"
 echo "-- Builds the documentation"
 echo "--"

@@ -91,9 +91,17 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
                 r"cmake\.define\.ONNX_LIGHT_BUILD_TESTS=ON.*?"
                 r"- name: Run C\+\+ unit tests \(Windows\)\s+"
                 r"if: runner\.os == 'Windows'\s+"
-                r"run: ctest --test-dir build --output-on-failure -C Release --timeout 240"
+                r"run: ctest --test-dir build --verbose -C Release --timeout 240"
             ),
         )
+
+    def test_ctest_steps_show_output_for_passing_suites(self):
+        """Verifies that core and standalone CTest steps display successful test output."""
+        commands = re.findall(r"(?m)^\s*(?:run: )?(ctest --test-dir .*)$", self.content)
+        self.assertTrue(commands)
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIn("--verbose", command.split())
 
     def test_windows_ninja_is_installed_and_verified_before_configuration(self):
         """Ensures both Windows builds provide their selected generator explicitly."""

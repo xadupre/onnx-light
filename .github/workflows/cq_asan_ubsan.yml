@@ -54,7 +54,7 @@ jobs:
           # expects and the check reports false positives.
           ASAN_OPTIONS: detect_leaks=1:strict_init_order=1:check_initialization_order=1:detect_container_overflow=0:alloc_dealloc_mismatch=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --verbose
 
       - name: Run Python unit tests
         env:

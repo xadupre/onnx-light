@@ -65,7 +65,7 @@ With ``pip install``:
 .. code-block:: bash
 
     pip install -C build-dir=build -C cmake.build-type=Debug -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -e .[dev] -v
-    ctest --test-dir build --output-on-failure
+    ctest --test-dir build --verbose
 
 With ``setup.py``, ``--cpp-tests`` builds the C++ unit tests and runs them with
 ``ctest --verbose`` in one step, showing output even for passing tests:

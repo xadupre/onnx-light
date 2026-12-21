@@ -13,7 +13,7 @@ Build and consume
     cmake -S onnx_threads -B build/threads \
         -DONNX_THREADS_BUILD_TESTS=ON -DCMAKE_INSTALL_PREFIX=/your/prefix
     cmake --build build/threads --parallel 6
-    ctest --test-dir build/threads --output-on-failure
+    ctest --test-dir build/threads --verbose
     cmake --install build/threads
 
 Use ``ONNX_THREADS_BUILD_SHARED=ON`` for a shared library. Tests include both

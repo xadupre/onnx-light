@@ -102,7 +102,7 @@ Build and test the standalone example on the GPU:
           -DCMAKE_PREFIX_PATH="$PWD/build-install/prefix" \
           -DCMAKE_CUDA_ARCHITECTURES=native
     cmake --build build-register-custom-cuda-kernel
-    ctest --test-dir build-register-custom-cuda-kernel --output-on-failure
+    ctest --test-dir build-register-custom-cuda-kernel --verbose
 
 Set ``CMAKE_CUDA_ARCHITECTURES`` to the target GPU's compute capability
 (for example, ``86``) instead of ``native`` to build for a different GPU.

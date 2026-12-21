@@ -742,9 +742,13 @@ class TestBenchmarkModel(unittest.TestCase):
         from dataclasses import replace
 
         with TemporaryDirectory() as workdir:
-            root = Path(workdir)
-            model = root / "export" / "model.onnx"
-            model.parent.mkdir()
+            root = Path(workdir).resolve()
+            workspace = root / "nested" / "workspace"
+            model_dir = workspace / "export"
+            model_dir.mkdir(parents=True)
+            alias = root / "alias"
+            alias.symlink_to(workspace, target_is_directory=True)
+            model = alias / "export" / "model.onnx"
             _make_model(model)
             info = _model_info(model)
             (model.parent / "outside.bin").symlink_to(root / "outside.bin")
@@ -762,9 +766,11 @@ class TestBenchmarkModel(unittest.TestCase):
                             model, folder, replace(info, external_data=(location,)), 1, 5
                         )
                     self.assertFalse(folder.exists())
-            _genai_directory(model, root / "stage", info, 1, 5)
+            stage = alias / "stage"
+            _genai_directory(model, stage, info, 1, 5)
+            self.assertEqual((stage / model.name).resolve(strict=True), model_dir / model.name)
             self.assertEqual(
-                (root / "stage" / "weights.bin").resolve(), model.parent / "weights.bin"
+                (stage / "weights.bin").resolve(strict=True), model_dir / "weights.bin"
             )
 
 

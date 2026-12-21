@@ -146,6 +146,7 @@ def _empty_caches(info):
 
 def _genai_directory(model, folder, info, threads, total_length):
     """Stages the model and its external data for the GenAI decoder."""
+    model_dir = model.parent.resolve(strict=True)
     paths = {}
     for name in (model.name, *info.external_data):
         relative = Path(name)
@@ -158,13 +159,14 @@ def _genai_directory(model, folder, info, threads, total_length):
             or relative in paths
         ):
             raise ValueError(f"Invalid or conflicting GenAI model artifact path: {name!r}.")
-        target = (model.parent / relative).resolve(strict=True)
-        if not target.is_relative_to(model.parent) or not target.is_file():
-            raise ValueError(f"GenAI artifact {name!r} must be a file inside {model.parent}.")
+        target = (model_dir / relative).resolve(strict=True)
+        if not target.is_relative_to(model_dir) or not target.is_file():
+            raise ValueError(f"GenAI artifact {name!r} must be a file inside {model_dir}.")
         paths[relative] = target
     if any(parent in paths for relative in paths for parent in relative.parents):
         raise ValueError("GenAI model artifact paths overlap.")
     folder.mkdir()
+    folder = folder.resolve(strict=True)
     for relative, target in paths.items():
         link = folder / relative
         link.parent.mkdir(parents=True, exist_ok=True)

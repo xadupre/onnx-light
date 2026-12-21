@@ -381,6 +381,24 @@ TEST(RuntimeSession, ViewOfACopyingViewKernelKeepsItsOwnerAlive) {
     EXPECT_FLOAT_EQ(y.AsFloat()[i], -static_cast<float>(i + 1));
 }
 
+TEST(RunNode, ViewReplacingTheOwnerOfItsBufferKeepsItsData) {
+  const GraphProto graph =
+      MakeGraph({"x"}, {"y"},
+                {MakeNode("Abs", {"x"}, {"t"}), MakeNode("Identity", {"t"}, {"a"}),
+                 MakeNode("Neg", {"a"}, {"y"})});
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, -2.0f}));
+  RuntimeSession session(rt.GetExecutionPlan(graph));
+  session.Run(rt);
+  ASSERT_EQ(rt.Get("a").bytes(), rt.Get("t").bytes());
+  // ``a`` views ``t``: storing its view under ``t`` would free ``t``'s buffer.
+  core::runtime::RunNode(MakeNode("Identity", {"a"}, {"t"}), rt);
+  const Tensor &t = rt.Get("t");
+  EXPECT_TRUE(OwnsItsBuffer(t));
+  EXPECT_FLOAT_EQ(t.AsFloat()[0], 1.0f);
+  EXPECT_FLOAT_EQ(t.AsFloat()[1], 2.0f);
+}
+
 TEST(RunNode, ViewOperatorWritingItsInputNameKeepsItsData) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   rt.Set("x", Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));

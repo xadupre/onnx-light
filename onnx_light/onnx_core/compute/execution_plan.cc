@@ -584,7 +584,8 @@ void ExecutionPlan::BuildActions() {
     // descendant views read: every name is released only after the last use of
     // itself and of all its descendant views (never when it is kept). No node
     // may reuse a member's buffer in place.
-    std::unordered_map<std::string, std::string> alias_parent;
+    // View edges (output, input) in topological order.
+    std::vector<std::pair<std::string, std::string>> alias_edges;
     std::unordered_map<std::string, size_t> producer_index;
     for (size_t i = 0; i < n; ++i) {
       const NodeProto &node = *nodes_[i];
@@ -600,7 +601,7 @@ void ExecutionPlan::BuildActions() {
       if (keep_.count(output) != 0 || shape_tagged.count(input) != 0 ||
           shape_tagged.count(output) != 0)
         continue;
-      alias_parent[output] = input;
+      alias_edges.emplace_back(output, input);
       aliased_.insert(input);
       aliased_.insert(output);
       alias_views_.insert(output);
@@ -612,18 +613,14 @@ void ExecutionPlan::BuildActions() {
         own_last = it->second;
       else if (const auto produced = producer_index.find(name); produced != producer_index.end())
         own_last = produced->second;
-      // Walks up to the root: each ancestor may own the buffer ``name`` reads.
-      size_t traversed = 0;
-      for (auto current = name;;) {
-        EXT_ENFORCE_INVALID(traversed++ <= alias_parent.size(),
-                            "ExecutionPlan: cycle in view aliases involving '", name, "'.");
-        size_t &last = subtree_last[current];
-        last = std::max(last, own_last);
-        const auto parent = alias_parent.find(current);
-        if (parent == alias_parent.end())
-          break;
-        current = parent->second;
-      }
+      subtree_last.emplace(name, own_last);
+    }
+    // Each ancestor may own the buffer a descendant view reads. Reverse
+    // topological order finalizes a view before propagating it to its input, so
+    // every edge is visited once.
+    for (auto edge = alias_edges.rbegin(); edge != alias_edges.rend(); ++edge) {
+      size_t &parent_last = subtree_last.at(edge->second);
+      parent_last = std::max(parent_last, subtree_last.at(edge->first));
     }
     std::vector<std::vector<std::string>> alias_releases(n);
     for (const auto &[name, last] : subtree_last) {

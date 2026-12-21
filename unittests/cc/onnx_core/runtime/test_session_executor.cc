@@ -259,6 +259,37 @@ TEST(ExecutionPlan, ReleasesAnUnreadViewAtItsProducer) {
   EXPECT_EQ(releases, (std::vector<std::pair<std::string, size_t>>{{"U", 1}, {"T", 2}}));
 }
 
+TEST(ExecutionPlan, BuildsLongViewChainsInLinearTime) {
+  constexpr int kChain = 20000;
+  GraphProto graph;
+  graph.add_input()->set_name("X");
+  graph.add_output()->set_name("Y");
+  NodeProto *abs = graph.add_node();
+  abs->set_op_type("Abs");
+  abs->add_input("X");
+  abs->add_output("v0");
+  for (int i = 0; i < kChain; ++i) {
+    NodeProto *node = graph.add_node();
+    node->set_op_type("Identity");
+    node->add_input("v" + std::to_string(i));
+    node->add_output("v" + std::to_string(i + 1));
+  }
+  NodeProto *neg = graph.add_node();
+  neg->set_op_type("Neg");
+  neg->add_input("v" + std::to_string(kChain));
+  neg->add_output("Y");
+
+  const auto start = std::chrono::steady_clock::now();
+  const ExecutionPlan plan(graph);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+  // Every name of the chain waits for the last view, read by Neg.
+  for (const auto &action : plan.actions()) {
+    if (action.kind() == ExecuteActionKind::kRemoveBuffer && action.name() == "v0") {
+      EXPECT_EQ(action.node_index(), static_cast<size_t>(kChain + 1));
+    }
+  }
+}
+
 TEST(ExecutionPlan, ViewOfADeclaredOutputOrIntoAnOutputIsNotAliased) {
   GraphProto graph;
   graph.add_input()->set_name("X");

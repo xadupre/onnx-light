@@ -4,6 +4,7 @@
 
 #include "onnx_core/runtime/kernels/node_helpers.h"
 
+#include <cstdint>
 #include <cstring>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
@@ -63,15 +64,35 @@ void SetOutput(const NodeProto &node, int index, Tensor result, RuntimeContext &
     rt.Put(rt.CurrentOutputSlot(index), std::move(result), RuntimeEventKind::kIntermediate);
 }
 
+namespace {
+
+// Returns whether storing a view of ``input`` under ``name`` destroys the host
+// storage ``input`` points to: the current value of ``name`` owns a buffer
+// overlapping ``input`` (the same value, or an earlier owner of the bytes).
+bool ReplacesViewSource(const std::string &name, const Tensor &input, const RuntimeContext &rt) {
+  const auto &tensors = rt.tensors();
+  const auto found = tensors.find(name);
+  if (found == tensors.end())
+    return false;
+  const Tensor &current = found->second;
+  if (current.is_device_resident() || current.is_borrowed() || current.size_bytes() == 0 ||
+      input.size_bytes() == 0)
+    return false;
+  const auto begin = reinterpret_cast<std::uintptr_t>(current.bytes());
+  const auto source = reinterpret_cast<std::uintptr_t>(input.bytes());
+  return source - begin < current.size_bytes() || begin - source < input.size_bytes();
+}
+
+} // namespace
+
 void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape shape,
                    RuntimeContext &rt) {
   const std::string &name = node.output(index);
   EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' output #", index,
                       " is unset (empty name).");
   // A STRING view only borrows the string vector while some kernels read
-  // ``string_data`` directly, and a host view replacing its own source (same
-  // input and output name) would destroy the buffer it points to: both keep an
-  // owned output.
+  // ``string_data`` directly, and a host view replacing the value that owns its
+  // buffer would destroy the buffer it points to: both keep an owned output.
   const bool is_string = input.data_type == DataType::STRING;
   if (!is_string) {
     EXT_ENFORCE_INVALID(
@@ -79,7 +100,7 @@ void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape 
             PackedByteSize(input.data_type, shape.product(0, shape.size(), "view output")),
         "RunNode: op '", node.op_type(), "' input byte size does not match output shape.");
   }
-  if (is_string || (!input.is_device_resident() && node.input(0) == name)) {
+  if (is_string || (!input.is_device_resident() && ReplacesViewSource(name, input, rt))) {
     Tensor owned = is_string
                        ? Tensor::MakeString(name, shape, input.AsStrings())
                        : rt.MakeHostOutputTensor(index, input.data_type, shape, input.size_bytes());

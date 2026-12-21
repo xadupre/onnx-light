@@ -120,7 +120,9 @@ At the end, ``PREFIX.xlsx`` gathers the profiles: a ``profiles`` index sheet,
 then one ``mem-*`` chart sheet per mode, device and thread count, then one
 table per profile with one row per trace record. Each chart sheet plots the memory in
 use against the time since the start of the profile for every runtime, with a
-dashed vertical line of the same color at the start of each iteration.
+dashed vertical line of the same color at the start of each iteration. The chart is
+an image drawn with matplotlib when it is installed, so that every viewer
+shows it, and a native Excel chart otherwise.
 
 .. code-block:: bash
 

@@ -376,13 +376,18 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertEqual(len(workbook.worksheets), 1 + len(rows) + len(experiments))
             for mode, threads in experiments:
                 sheet = workbook[f"mem-{mode}-cpu-t{threads}"]
-                (chart,) = sheet._charts
+                variants = [row for row in rows if row["mode"] == mode]
+                if importlib.util.find_spec("matplotlib") is None:
+                    (chart,) = sheet._charts
+                    self.assertEqual(chart.x_axis.axPos, "b")
+                    # One memory curve and one dashed iteration series per variant.
+                    self.assertEqual(len(chart.series), 2 * len(variants))
+                else:
+                    self.assertEqual(sheet._charts, [])
+                    (chart,) = sheet._images
+                    self.assertEqual(chart.format, "png")
                 self.assertEqual(chart.anchor._from.col, 0)
                 self.assertEqual(chart.anchor._from.row, 0)
-                self.assertEqual(chart.x_axis.axPos, "b")
-                variants = [row for row in rows if row["mode"] == mode]
-                # One memory curve and one dashed iteration series per variant.
-                self.assertEqual(len(chart.series), 2 * len(variants))
                 columns = list(sheet.iter_cols(values_only=True))
                 for index in range(len(variants)):
                     column = CHART_DATA_COLUMN - 1 + 4 * index

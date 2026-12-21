@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
+from io import BytesIO
 from itertools import zip_longest
 import json
 from pathlib import Path
@@ -102,6 +104,30 @@ def _sheet_name(row: dict[str, Any]) -> str:
     return f"{row['mode']}-{row['device']}-{backend}-{runner}-t{row['threads']}"[:31]
 
 
+def render_chart(title: str, curves: list[tuple[str, list, list[float]]]) -> BytesIO:
+    """Returns a PNG image of the memory curves with dashed iteration lines."""
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(16, 7), dpi=100, layout="constrained")
+    axes = figure.subplots()
+    for index, (label, points, boundaries) in enumerate(curves):
+        color = f"#{_COLORS[index % len(_COLORS)]}"
+        axes.plot(
+            [time for time, _ in points], [value for _, value in points], color=color, label=label
+        )
+        for boundary in boundaries:
+            axes.axvline(boundary, color=color, linestyle="--", linewidth=0.8)
+    axes.set_title(f"{title}: memory in use")
+    axes.set_xlabel("time since the first run (ms)")
+    axes.set_ylabel("memory in use (MiB)")
+    axes.grid(alpha=0.3)
+    axes.legend()
+    image = BytesIO()
+    figure.savefig(image, format="png")
+    image.seek(0)
+    return image
+
+
 def _add_chart(sheet, title: str, curves: list[tuple[str, list, list[float]]]) -> None:
     from openpyxl.chart import Reference, ScatterChart, Series
 
@@ -122,6 +148,12 @@ def _add_chart(sheet, title: str, curves: list[tuple[str, list, list[float]]]) -
     padding = [None] * (CHART_DATA_COLUMN - 1)
     append_excel_rows(sheet, (padding + list(row) for row in zip_longest(*columns)))
 
+    if find_spec("matplotlib") is not None:
+        from openpyxl.drawing.image import Image
+
+        # Some viewers do not render Excel charts; an image shows everywhere.
+        sheet.add_image(Image(render_chart(title, curves)), "A1")
+        return
     chart = ScatterChart(scatterStyle="line")
     chart.title = f"{title}: memory in use"
     chart.x_axis.title = "time since the first run (ms)"

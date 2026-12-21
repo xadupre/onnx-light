@@ -470,8 +470,18 @@ void RuntimeContext::set_struct_type_catalogue(const StructTypeCatalogue &catalo
 
 void RuntimeContext::ShareExecutionArena(RuntimeContext &child) const {
   child.execution_arena_owner_ = execution_arena_owner_;
-  if (execution_arena_owner_ != nullptr && child.allocator_ == execution_arena_owner_.get())
-    child.execution_arena_lease_ = std::make_shared<ExecutionArenaLease>(execution_arena_owner_);
+  child.UpdateExecutionArenaLease();
+}
+
+void RuntimeContext::UpdateExecutionArenaLease() {
+  const bool current =
+      execution_arena_owner_ != nullptr && allocator_ == execution_arena_owner_.get();
+  if (!current) {
+    execution_arena_lease_.reset();
+  } else if (execution_arena_lease_ == nullptr ||
+             execution_arena_lease_->arena != execution_arena_owner_) {
+    execution_arena_lease_ = std::make_shared<ExecutionArenaLease>(execution_arena_owner_);
+  }
 }
 
 void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan) {
@@ -518,12 +528,16 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_ex
         arena->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);
       }
       execution_arena_owner_ = std::move(arena);
-      execution_arena_lease_ = std::make_shared<ExecutionArenaLease>(execution_arena_owner_);
     }
-    if (allocator_ == execution_arena_owner_.get())
+    if (allocator_ == execution_arena_owner_.get()) {
+      UpdateExecutionArenaLease();
       return;
+    }
     allocator_ = execution_arena_owner_.get();
   }
+  // Every allocator transition updates the lease, so an arena only counts the
+  // contexts that currently allocate from it.
+  UpdateExecutionArenaLease();
   active_allocator_ = allocator_;
   kernel_ctx_.allocator = allocator_;
 }

@@ -1330,6 +1330,8 @@ private:
   std::shared_ptr<ExecutionArenaLease> execution_arena_lease_;
   /// Shares the execution arena of this context with a child and registers the child as a user.
   void ShareExecutionArena(RuntimeContext &child) const;
+  /// Holds a lease exactly when the current allocator is the execution arena.
+  void UpdateExecutionArenaLease();
   std::vector<std::shared_ptr<ExecutionArena>> retired_execution_arena_owners_;
   std::optional<ArenaRetention> arena_retention_;
   size_t arena_retention_cap_ = 0;

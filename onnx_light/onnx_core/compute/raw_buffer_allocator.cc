@@ -137,7 +137,8 @@ size_t SimpleRawBufferAllocator::capacity() const noexcept { return buffers_.siz
 size_t SimpleRawBufferAllocator::allocated_count() const noexcept { return allocated_count_; }
 
 ExecutionArena::ExecutionArena(size_t capacity, size_t retention_cap)
-    : buffers_(capacity), live_slots_(capacity, false), retention_cap_(retention_cap) {
+    : buffers_(capacity), live_slots_(capacity, false), slot_capacities_(capacity, 0),
+      retention_cap_(retention_cap) {
   unused_slots_.reserve(capacity);
   slot_indices_.reserve(capacity);
   for (size_t i = capacity; i-- > 0;) {
@@ -155,6 +156,7 @@ RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
     i = bucket->second.back();
     previous_capacity = buffers_[i].capacity();
     buffers_[i].resize(n_bytes);
+    SyncCapacity(i);
     bucket->second.pop_back();
     if (bucket->second.empty()) {
       free_buckets_.erase(bucket);
@@ -165,12 +167,14 @@ RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
   } else if (!unused_slots_.empty()) {
     i = unused_slots_.back();
     buffers_[i].resize(n_bytes);
+    SyncCapacity(i);
     unused_slots_.pop_back();
   } else if (!free_buckets_.empty()) {
     bucket = std::prev(free_buckets_.end());
     i = bucket->second.back();
     previous_capacity = buffers_[i].capacity();
     buffers_[i].resize(n_bytes);
+    SyncCapacity(i);
     bucket->second.pop_back();
     if (bucket->second.empty()) {
       free_buckets_.erase(bucket);
@@ -201,6 +205,7 @@ void ExecutionArena::Free(RawBuffer *buf) {
   const size_t retained_capacity = buffers_[i].capacity();
   free_buckets_[retained_capacity].push_back(i);
   buffers_[i].resize(0);
+  SyncCapacity(i);
   total_allocated_size_ -= logical_size;
   retained_size_ += retained_capacity;
   ++retained_count_;
@@ -222,11 +227,12 @@ size_t ExecutionArena::allocated_count() const noexcept { return allocated_count
 
 size_t ExecutionArena::RetainedSize() const noexcept { return retained_size_; }
 
-size_t ExecutionArena::HeldSize() const noexcept {
-  size_t held = 0;
-  for (const RawBuffer &buffer : buffers_)
-    held += buffer.capacity();
-  return held;
+size_t ExecutionArena::HeldSize() const noexcept { return held_size_; }
+
+void ExecutionArena::SyncCapacity(size_t i) noexcept {
+  const size_t capacity = buffers_[i].capacity();
+  held_size_ = held_size_ - slot_capacities_[i] + capacity;
+  slot_capacities_[i] = capacity;
 }
 
 size_t ExecutionArena::retained_count() const noexcept { return retained_count_; }
@@ -263,6 +269,7 @@ size_t ExecutionArena::EnforceRetentionCap() noexcept {
     // Assigning an empty buffer releases the retained bytes; the slot address
     // stays stable, so slot_indices_ remains valid.
     buffers_[i] = RawBuffer{};
+    SyncCapacity(i);
     unused_slots_.push_back(i);
     retained_size_ -= retained_capacity;
     --retained_count_;
@@ -280,6 +287,7 @@ size_t ExecutionArena::Trim() noexcept {
       // Assigning an empty buffer releases the retained bytes; the slot address
       // stays stable, so slot_indices_ remains valid.
       buffers_[i] = RawBuffer{};
+      SyncCapacity(i);
       unused_slots_.push_back(i);
     }
   }
@@ -333,7 +341,7 @@ void IOLease::Reset() noexcept {
 
 IOArena::IOArena(size_t capacity, size_t retention_cap)
     : buffers_(capacity), live_slots_(capacity, false), leased_slots_(capacity, false),
-      retention_cap_(retention_cap) {
+      slot_capacities_(capacity, 0), retention_cap_(retention_cap) {
   unused_slots_.reserve(capacity);
   slot_indices_.reserve(capacity);
   for (size_t i = capacity; i-- > 0;) {
@@ -355,6 +363,7 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
     i = bucket->second.back();
     previous_capacity = buffers_[i].capacity();
     buffers_[i].resize(n_bytes);
+    SyncCapacity(i);
     bucket->second.pop_back();
     if (bucket->second.empty()) {
       free_buckets_.erase(bucket);
@@ -365,12 +374,14 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
   } else if (!unused_slots_.empty()) {
     i = unused_slots_.back();
     buffers_[i].resize(n_bytes);
+    SyncCapacity(i);
     unused_slots_.pop_back();
   } else if (!free_buckets_.empty()) {
     bucket = std::prev(free_buckets_.end());
     i = bucket->second.back();
     previous_capacity = buffers_[i].capacity();
     buffers_[i].resize(n_bytes);
+    SyncCapacity(i);
     bucket->second.pop_back();
     if (bucket->second.empty()) {
       free_buckets_.erase(bucket);
@@ -383,11 +394,14 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
     RawBuffer buffer(n_bytes);
     live_slots_.reserve(i + 1);
     leased_slots_.reserve(i + 1);
+    slot_capacities_.reserve(i + 1);
     slot_indices_.reserve(i + 1);
     buffers_.push_back(std::move(buffer));
     slot_indices_.emplace(&buffers_.back(), i);
     live_slots_.push_back(false);
     leased_slots_.push_back(false);
+    slot_capacities_.push_back(0);
+    SyncCapacity(i);
   }
 
   RawBuffer *buffer = &buffers_[i];
@@ -409,6 +423,7 @@ void IOArena::Free(RawBuffer *buf) {
   const size_t retained_capacity = buffers_[i].capacity();
   free_buckets_[retained_capacity].push_back(i);
   buffers_[i].resize(0);
+  SyncCapacity(i);
   total_allocated_size_ -= logical_size;
   retained_size_ += retained_capacity;
   ++retained_count_;
@@ -456,6 +471,7 @@ void IOArena::ReturnLease(RawBuffer *buf) noexcept {
   const size_t retained_capacity = buffers_[i].capacity();
   free_buckets_[retained_capacity].push_back(i);
   buffers_[i].resize(0);
+  SyncCapacity(i);
   total_allocated_size_ -= logical_size;
   retained_size_ += retained_capacity;
   ++retained_count_;
@@ -480,11 +496,12 @@ size_t IOArena::leased_count() const noexcept { return leased_count_; }
 
 size_t IOArena::RetainedSize() const noexcept { return retained_size_; }
 
-size_t IOArena::HeldSize() const noexcept {
-  size_t held = 0;
-  for (const RawBuffer &buffer : buffers_)
-    held += buffer.capacity();
-  return held;
+size_t IOArena::HeldSize() const noexcept { return held_size_; }
+
+void IOArena::SyncCapacity(size_t i) noexcept {
+  const size_t capacity = buffers_[i].capacity();
+  held_size_ = held_size_ - slot_capacities_[i] + capacity;
+  slot_capacities_[i] = capacity;
 }
 
 size_t IOArena::retained_count() const noexcept { return retained_count_; }
@@ -522,6 +539,7 @@ size_t IOArena::EnforceRetentionCap() noexcept {
     // stays stable, so slot_indices_ remains valid. Live and leased buffers are
     // never on a free bucket, so they are untouched.
     buffers_[i] = RawBuffer{};
+    SyncCapacity(i);
     unused_slots_.push_back(i);
     retained_size_ -= retained_capacity;
     --retained_count_;
@@ -540,6 +558,7 @@ size_t IOArena::Trim() noexcept {
       // stays stable, so slot_indices_ remains valid. Live and leased buffers
       // are never on a free bucket, so they are untouched.
       buffers_[i] = RawBuffer{};
+      SyncCapacity(i);
       unused_slots_.push_back(i);
     }
   }

@@ -258,32 +258,39 @@ std::string RuntimeEvent::summary() const {
   return oss.str();
 }
 
+std::array<const RawBufferAllocator *, 3> RuntimeContext::DistinctHostArenas() const noexcept {
+  std::array<const RawBufferAllocator *, 3> arenas = {allocator_, io_arena_owner_.get(),
+                                                      scheduled_arena_owner_.get()};
+  for (size_t i = 1; i < arenas.size(); ++i)
+    if (std::find(arenas.begin(), arenas.begin() + i, arenas[i]) != arenas.begin() + i)
+      arenas[i] = nullptr;
+  return arenas;
+}
+
 void RuntimeContext::StampAllocatorMemory(RuntimeEvent &ev) const noexcept {
   if (device_arena_) {
     ev.allocated_bytes = static_cast<int64_t>(device_arena_->TotalAllocatedSize());
     ev.peak_bytes = static_cast<int64_t>(device_arena_->PeakAllocatedSize());
+    ev.arena_allocated_bytes = ev.allocated_bytes;
     ev.reserved_bytes = static_cast<int64_t>(device_arena_->HeldSize());
     return;
   }
-  if (allocator_ == nullptr) {
-    return;
+  if (allocator_ != nullptr) {
+    ev.allocated_bytes = static_cast<int64_t>(allocator_->TotalAllocatedSize());
+    ev.peak_bytes = static_cast<int64_t>(allocator_->PeakAllocatedSize());
   }
-  ev.allocated_bytes = static_cast<int64_t>(allocator_->TotalAllocatedSize());
-  ev.peak_bytes = static_cast<int64_t>(allocator_->PeakAllocatedSize());
-  // Host arenas: the allocator and the I/O arenas, which hold graph outputs
-  // and scheduled intermediates. Each is counted once.
-  const RawBufferAllocator *arenas[] = {allocator_, io_arena_owner_.get(),
-                                        scheduled_arena_owner_.get()};
+  size_t live = 0;
   size_t held = 0;
-  for (size_t i = 0; i < std::size(arenas); ++i) {
-    const RawBufferAllocator *arena = arenas[i];
-    if (arena == nullptr || std::find(arenas, arenas + i, arena) != arenas + i)
+  for (const RawBufferAllocator *arena : DistinctHostArenas()) {
+    if (arena == nullptr)
       continue;
+    live += arena->TotalAllocatedSize();
     if (const auto *execution = dynamic_cast<const ExecutionArena *>(arena))
       held += execution->HeldSize();
     else if (const auto *io = dynamic_cast<const IOArena *>(arena))
       held += io->HeldSize();
   }
+  ev.arena_allocated_bytes = static_cast<int64_t>(live);
   ev.reserved_bytes = static_cast<int64_t>(held);
 }
 
@@ -293,10 +300,21 @@ int64_t RuntimeContext::EventAllocatedBytes() const noexcept {
   return allocator_ == nullptr ? 0 : static_cast<int64_t>(allocator_->TotalAllocatedSize());
 }
 
+int64_t RuntimeContext::EventArenaAllocatedBytes() const noexcept {
+  if (device_arena_)
+    return static_cast<int64_t>(device_arena_->TotalAllocatedSize());
+  size_t live = 0;
+  for (const RawBufferAllocator *arena : DistinctHostArenas())
+    if (arena != nullptr)
+      live += arena->TotalAllocatedSize();
+  return static_cast<int64_t>(live);
+}
+
 void RuntimeContext::RecordRunNodeEvent(const NodeProto &node, const std::string &domain,
                                         const std::string &op_type, int64_t start_time_ns,
                                         int64_t duration_ns, int64_t start_allocated_bytes,
-                                        const RuntimeThreadStatistics &thread_statistics) {
+                                        const RuntimeThreadStatistics &thread_statistics,
+                                        int64_t start_arena_allocated_bytes) {
   if (!events_enabled_) {
     return;
   }
@@ -341,6 +359,7 @@ void RuntimeContext::RecordRunNodeEvent(const NodeProto &node, const std::string
   describe(ev.inputs, ev.input_types, ev.input_shapes, ev.input_bytes);
   describe(ev.outputs, ev.output_types, ev.output_shapes, ev.output_bytes);
   ev.start_allocated_bytes = start_allocated_bytes;
+  ev.start_arena_allocated_bytes = start_arena_allocated_bytes;
   ev.thread_statistics = thread_statistics;
   ev.duration_ns = duration_ns;
   if (cpu_executor_ != nullptr) {
@@ -1065,6 +1084,7 @@ NodeDispatchProfiler::NodeDispatchProfiler(RuntimeContext &rt)
   if (!active_)
     return;
   start_allocated_bytes_ = rt.EventAllocatedBytes();
+  start_arena_allocated_bytes_ = rt.EventArenaAllocatedBytes();
   parent_region_id_ = CurrentParallelRegionId();
   thread_id_ = std::this_thread::get_id();
   // A node-local collector holds only the regions of this dispatch, so they can
@@ -1136,7 +1156,7 @@ void NodeDispatchProfiler::Record(const NodeProto &node, const std::string &doma
                                   std::chrono::steady_clock::now() - start_)
                                   .count();
   rt_.RecordRunNodeEvent(node, domain, op_type, start_time_ns_, duration_ns, start_allocated_bytes_,
-                         ThreadStatistics());
+                         ThreadStatistics(), start_arena_allocated_bytes_);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::runtime

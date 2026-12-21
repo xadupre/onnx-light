@@ -211,7 +211,7 @@ public:
    *
    * Unlike :cpp:func:`TotalAllocatedSize` plus :cpp:func:`RetainedSize`, it
    * does not fall when a larger retained buffer serves a smaller request.
-   * Runs in time linear in the number of slots.
+   * Maintained on allocation, release, eviction and trimming, so it is O(1).
    */
   size_t HeldSize() const noexcept;
 
@@ -248,6 +248,8 @@ private:
   void UntrackFreeSlot(size_t i);
   /// Evicts least-recently-freed buffers until the retention cap is satisfied.
   size_t EnforceRetentionCap() noexcept;
+  /// Adds the capacity change of slot ``i`` since its last update to :cpp:func:`HeldSize`.
+  void SyncCapacity(size_t i) noexcept;
 
   std::vector<RawBuffer> buffers_;
   std::vector<size_t> unused_slots_;
@@ -257,6 +259,9 @@ private:
   /// Free slots in least-recently-freed order; front is the eviction candidate.
   std::list<size_t> lru_order_;
   std::unordered_map<size_t, std::list<size_t>::iterator> lru_iter_;
+  /// Capacity of each slot when :cpp:func:`HeldSize` last counted it.
+  std::vector<size_t> slot_capacities_;
+  size_t held_size_ = 0;
   size_t retention_cap_;
   size_t total_allocated_size_ = 0;
   size_t peak_allocated_size_ = 0;
@@ -430,7 +435,7 @@ public:
    *
    * Unlike :cpp:func:`TotalAllocatedSize` plus :cpp:func:`RetainedSize`, it
    * does not fall when a larger retained buffer serves a smaller request.
-   * Runs in time linear in the number of slots.
+   * Maintained on allocation, release, eviction and trimming, so it is O(1).
    */
   size_t HeldSize() const noexcept;
 
@@ -475,6 +480,8 @@ private:
   void UntrackFreeSlot(size_t i);
   /// Evicts least-recently-freed buffers until the retention cap is satisfied.
   size_t EnforceRetentionCap() noexcept;
+  /// Adds the capacity change of slot ``i`` since its last update to :cpp:func:`HeldSize`.
+  void SyncCapacity(size_t i) noexcept;
 
   std::deque<RawBuffer> buffers_;
   std::vector<size_t> unused_slots_;
@@ -485,6 +492,9 @@ private:
   /// Free slots in least-recently-freed order; front is the eviction candidate.
   std::list<size_t> lru_order_;
   std::unordered_map<size_t, std::list<size_t>::iterator> lru_iter_;
+  /// Capacity of each slot when :cpp:func:`HeldSize` last counted it.
+  std::vector<size_t> slot_capacities_;
+  size_t held_size_ = 0;
   size_t retention_cap_;
   size_t total_allocated_size_ = 0;
   size_t peak_allocated_size_ = 0;

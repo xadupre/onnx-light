@@ -1856,6 +1856,11 @@ void AddOnnxPyRuntime(nb::module_ &m) {
               "included.")
       .def_ro("start_allocated_bytes", &core::runtime::RuntimeEvent::start_allocated_bytes,
               "For ``run_node`` events: :attr:`allocated_bytes` when the dispatch started.")
+      .def_ro("arena_allocated_bytes", &core::runtime::RuntimeEvent::arena_allocated_bytes,
+              "Live bytes across the arenas, the I/O arenas holding graph outputs included.")
+      .def_ro("start_arena_allocated_bytes",
+              &core::runtime::RuntimeEvent::start_arena_allocated_bytes,
+              "For ``run_node`` events: :attr:`arena_allocated_bytes` when the dispatch started.")
       .def_ro("reserved_bytes", &core::runtime::RuntimeEvent::reserved_bytes,
               "Storage capacity held by the arenas, live or retained for reuse: the device "
               "arena, or the host allocator and I/O arenas; ``0`` for other allocators.")
@@ -1913,6 +1918,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
             d["allocated_bytes"] = ev.allocated_bytes;
             d["peak_bytes"] = ev.peak_bytes;
             d["reserved_bytes"] = ev.reserved_bytes;
+            d["arena_allocated_bytes"] = ev.arena_allocated_bytes;
             if (ev.action == core::runtime::RuntimeEventAction::kRunNode) {
               d["node_name"] = ev.node_name;
               d["outputs"] = ev.outputs;
@@ -1923,6 +1929,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
               d["input_bytes"] = ev.input_bytes;
               d["output_bytes"] = ev.output_bytes;
               d["start_allocated_bytes"] = ev.start_allocated_bytes;
+              d["start_arena_allocated_bytes"] = ev.start_arena_allocated_bytes;
               d["thread_statistics"] = nb::cast(ev.thread_statistics).attr("as_dict")();
             }
             if (ev.action == core::runtime::RuntimeEventAction::kPersistentStorage) {
@@ -1958,7 +1965,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "``storage_reuse_count`` as top-level integers. Only ``run_node`` events "
           "include ``node_name``, ``outputs``, ``input_types``, ``input_shapes``, "
           "``output_types``, ``output_shapes``, ``input_bytes``, ``output_bytes``, "
-          "``start_allocated_bytes`` and ``thread_statistics`` (a ``dict``). "
+          "``start_allocated_bytes``, ``start_arena_allocated_bytes`` and "
+          "``thread_statistics`` (a ``dict``). "
           "``allocated_bytes`` and ``peak_bytes`` remain allocator live/peak bytes.")
       .def("summary", &core::runtime::RuntimeEvent::summary,
            "Returns a concise, human-readable one-line summary of the event: the "

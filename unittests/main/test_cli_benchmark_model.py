@@ -23,8 +23,11 @@ from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import ModelProto, PipelineProto, TensorProto, load, save
 from onnx_light.tools._profile_report import (
     chart_path,
+    _sheet_name,
+    _table,
     iteration_starts,
     load_trace,
+    memory_curve,
     run_end,
     run_kinds,
 )
@@ -411,7 +414,17 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertEqual(len(nodes), 5 * int(row["new_tokens"]) * 3)
                 self.assertEqual(nodes[0]["args"]["op_name"], "Gather")
                 self.assertEqual(nodes[0]["args"]["provider"], "onnx-light-cpu")
-                self.assertGreater(max(node["args"]["mem_in_use_peak"] for node in nodes), 0)
+                self.assertGreater(
+                    max(node["args"]["mem_allocator_in_use_peak"] for node in nodes), 0
+                )
+                # Graph outputs live in the I/O arena, counted by the arena-wide total.
+                self.assertTrue(
+                    all(
+                        node["args"]["mem_bytes_in_use"]
+                        >= node["args"]["mem_allocator_bytes_in_use"]
+                        for node in nodes
+                    )
+                )
                 gather = nodes[0]["args"]
                 self.assertEqual(gather["input_type_shape"][1], {"int64": [1, 3]})
                 self.assertEqual(gather["output_type_shape"], [{"float": [1, 3, 4]}])
@@ -447,6 +460,63 @@ class TestBenchmarkModel(unittest.TestCase):
                 expected = "is a directory" if directory else "must not overwrite the model"
                 self.assertIn(expected, stderr.getvalue())
                 self.assertEqual((root / weights).read_bytes(), original)
+
+    def test_output_must_not_overwrite_the_profile_workbook(self):
+        _require_native_runtime()
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            _make_model(model)
+            with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
+                main(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--mode",
+                        "forward",
+                        "--threads",
+                        "1",
+                        "--no-compare",
+                        "--quiet",
+                        "--profile",
+                        str(root / "tiny"),
+                        "--output",
+                        str(root / "tiny.xlsx"),
+                    ]
+                )
+            self.assertIn("--output must not overwrite the profile workbook", stderr.getvalue())
+            self.assertFalse((root / "tiny.xlsx").exists())
+
+    def test_profile_table_splits_long_profiles(self):
+        trace = [{"cat": "Node", "name": str(i), "ts": i, "dur": 1, "tid": 0} for i in range(5)]
+        rows = list(_table(trace, 3, 6))
+        self.assertEqual(rows[0], ["cat", "name", "ts", "dur", "tid"])
+        self.assertEqual([row[2] for row in rows[1:]], [3, 4])
+        row = {
+            "mode": "generate",
+            "device": "cuda",
+            "backend": "onnxruntime-genai",
+            "runner": "generation-state",
+            "threads": 128,
+        }
+        self.assertEqual(_sheet_name(row), "generate-cuda-genai-state-t128")
+        self.assertEqual(_sheet_name(row, 12), "generate-cuda-genai-state-t1-12")
+
+    def test_memory_curve_places_onnx_light_samples_at_node_end(self):
+        def node(ts, dur, used):
+            return {"cat": "Node", "ts": ts, "dur": dur, "args": {"mem_bytes_in_use": used}}
+
+        # A Loop node ends after its body node, which recorded memory first.
+        nodes = [node(0, 10, 3 * 2**20), node(2, 3, 2**20)]
+        session = {"cat": "Session", "name": "repeat 0", "ts": 0, "dur": 10}
+        self.assertEqual(
+            [point[:2] for point in memory_curve([session, *nodes], 0)],
+            [(0.005, 1.0), (0.01, 3.0)],
+        )
+        self.assertEqual(
+            [point[:2] for point in memory_curve(nodes, 0)],
+            [(0.0, 3.0), (0.002, 1.0), (0.01, 1.0)],
+        )
 
     def test_profile_prefix_must_not_be_a_directory(self):
         with TemporaryDirectory() as workdir:

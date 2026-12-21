@@ -196,9 +196,14 @@ class _Profile:
                 "output_type_shape": _type_shapes(event.output_types, event.output_shapes),
                 "input_size": event.input_bytes,
                 "output_size": event.output_bytes,
-                "mem_bytes_in_use": event.allocated_bytes,
-                "mem_in_use_delta": event.allocated_bytes - event.start_allocated_bytes,
-                "mem_in_use_peak": event.peak_bytes,
+                # The arena-wide counter includes the outputs written to the
+                # I/O arenas; the allocator-only counters are kept apart.
+                "mem_bytes_in_use": event.arena_allocated_bytes,
+                "mem_in_use_delta": event.arena_allocated_bytes
+                - event.start_arena_allocated_bytes,
+                "mem_allocator_bytes_in_use": event.allocated_bytes,
+                "mem_allocator_in_use_delta": event.allocated_bytes - event.start_allocated_bytes,
+                "mem_allocator_in_use_peak": event.peak_bytes,
                 "mem_arena_held": event.reserved_bytes,
                 "threads": event.cpu_effective_threads,
                 "thread_scheduling_stats": event.thread_statistics.as_dict(),
@@ -1253,6 +1258,8 @@ def _run_benchmark(args, parser):
     )
     cpu_threads = list(dict.fromkeys(args.threads)) if args.threads else [_default_thread_count()]
     if args.profile is not None:
+        # The report written by --output must not overwrite a profile output.
+        output = None if args.output is None else args.output.resolve()
         for mode, device in _scenarios(args.mode, args.device):
             for variant in _variants(mode, device, not args.no_compare):
                 for threads in cpu_threads if device == "cpu" else cpu_threads[:1]:
@@ -1267,9 +1274,13 @@ def _run_benchmark(args, parser):
                     chart = chart_path(args.profile, mode, device, threads)
                     if chart.resolve() in input_paths or chart.is_dir():
                         parser.error(f"--profile: cannot write {chart}")
+                    if output in (path.resolve(), chart.resolve()):
+                        parser.error(f"--output must not overwrite the profile output {output}")
         workbook = workbook_path(args.profile)
         if workbook.resolve() in input_paths or workbook.is_dir():
             parser.error(f"--profile: cannot write {workbook}")
+        if output == workbook.resolve():
+            parser.error(f"--output must not overwrite the profile workbook {workbook}")
     for mode, device in _scenarios(args.mode, args.device):
         # CUDA uses the first thread count for host-side execution.
         thread_counts = cpu_threads if device == "cpu" else cpu_threads[:1]

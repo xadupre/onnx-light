@@ -445,6 +445,15 @@ struct RuntimeEvent {
   /// started; ``allocated_bytes - start_allocated_bytes`` is the change in
   /// live memory caused by the node.
   int64_t start_allocated_bytes = 0;
+  /// Live bytes across the arenas when the event was recorded: the device
+  /// arena, or the host allocator plus the I/O arenas, which hold graph
+  /// outputs and scheduled intermediates, each counted once. Unlike
+  /// :cpp:var:`allocated_bytes`, it includes outputs a node writes to an I/O
+  /// arena; it covers the same arenas as :cpp:var:`reserved_bytes`.
+  int64_t arena_allocated_bytes = 0;
+  /// For ``kRunNode`` events: :cpp:var:`arena_allocated_bytes` when the
+  /// dispatch started.
+  int64_t start_arena_allocated_bytes = 0;
   /// Storage capacity the arenas hold, live or retained for reuse, when the
   /// event was recorded: :cpp:func:`DeviceArena::HeldSize` for a device arena,
   /// or the sum of :cpp:func:`ExecutionArena::HeldSize` and
@@ -1104,11 +1113,16 @@ public:
   void RecordRunNodeEvent(const NodeProto &node, const std::string &domain,
                           const std::string &op_type, int64_t start_time_ns, int64_t duration_ns,
                           int64_t start_allocated_bytes = 0,
-                          const RuntimeThreadStatistics &thread_statistics = {});
+                          const RuntimeThreadStatistics &thread_statistics = {},
+                          int64_t start_arena_allocated_bytes = 0);
 
   /// Returns the live bytes that events report for this context's allocator
   /// (:cpp:var:`RuntimeEvent::allocated_bytes`), ``0`` without an allocator.
   int64_t EventAllocatedBytes() const noexcept;
+
+  /// Returns the live bytes across the arenas that events report
+  /// (:cpp:var:`RuntimeEvent::arena_allocated_bytes`).
+  int64_t EventArenaAllocatedBytes() const noexcept;
 
   /// Returns the cached default :cpp:class:`ExecutionPlan` for ``graph``,
   /// building it on first use. The plan precomputes, for every node in
@@ -1262,6 +1276,9 @@ private:
   /// and :cpp:func:`RawBufferAllocator::PeakAllocatedSize`). Leaves both at
   /// ``0`` when no allocator is attached.
   void StampAllocatorMemory(RuntimeEvent &ev) const noexcept;
+  /// Returns the host allocator and the I/O arenas, each once; the other
+  /// entries are null.
+  std::array<const RawBufferAllocator *, 3> DistinctHostArenas() const noexcept;
   void SynchronizeTensorMap();
 
   /// Owns the fixed-capacity arena installed from an ExecutionPlan when the
@@ -1378,6 +1395,7 @@ private:
   int64_t start_time_ns_ = 0;
   std::chrono::steady_clock::time_point start_{};
   int64_t start_allocated_bytes_ = 0;
+  int64_t start_arena_allocated_bytes_ = 0;
   uint64_t parent_region_id_ = 0;
   std::thread::id thread_id_{};
   std::unique_ptr<ParallelRegionCollector> collector_;

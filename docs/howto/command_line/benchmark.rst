@@ -1,0 +1,121 @@
+.. _l-cli-benchmark:
+
+benchmark
+=========
+
+Measures prefill and decode latency for a local ONNX language model with
+past/present KV caches. ``forward`` runs two model calls: one for the full
+prompt (prefill), then one for a single token using the KV cache from prefill.
+``generate`` runs prefill followed by as many greedy decode steps as needed
+to reach ``--new-tokens``.
+
+``Prefill (ms)`` is the median latency to process the full prompt and select
+the first new token. ``Decode (ms/token)`` is the median latency per subsequent
+token across all timed decode steps, not the total for a sequence.
+
+By default, both modes run on CPU. Use ``--device all`` to show CPU and CUDA
+results in the same table; ``--device cuda`` runs only the CUDA variants.
+Use ``--mode forward`` or ``--mode generate`` to run only one workload.
+
+Set ``--prefill-length TOKENS`` (also spelled ``--prompt-length``) to change
+the number of prompt tokens processed during prefill, which defaults to 256.
+``--new-tokens`` controls the number of new tokens per generation run
+(default: 10), including the first token selected during prefill. The
+``generate`` summary shows this count and its prefill/decode split.
+``forward`` always measures exactly one decode pass.
+
+Without ``--threads``, the benchmark uses one thread per physical core
+available to the process. If the physical core count is unknown, it uses
+the available logical CPU count, or one thread if neither can be detected.
+Use ``--threads 1 4 8`` to compare explicit settings on CPU; CUDA uses only
+the first value for host-side execution.
+
+The final summary on stdout shows one table per mode, with a ``Device``
+column for CPU and CUDA. It also shows the repeat count, warm-up count, and
+input tensor shapes at prefill and at the first decode step. The attention
+mask and KV cache lengths grow as decoding continues.
+
+Try all four scenarios with a two-layer Qwen2 from the yobx tests. These
+examples require PyTorch and yobx, but do not download a model or require
+ONNX Runtime. CUDA examples also require ``onnx-light-cuda`` and a GPU.
+
+.. code-block:: bash
+
+    python -m onnx_light benchmark --test-model qwen2 --mode forward --device cpu \
+        --prefill-length 512 --no-compare
+    python -m onnx_light benchmark --test-model qwen2 --mode generate --device cpu --no-compare
+    python -m onnx_light benchmark --test-model qwen2 --mode forward --device cuda \
+        --register onnx_light_cuda --no-compare
+    python -m onnx_light benchmark --test-model qwen2 --mode generate --device cuda \
+        --register onnx_light_cuda --no-compare
+
+With both kernel packages installed, run ``forward`` on both devices or
+run the full matrix:
+
+.. code-block:: bash
+
+    python -m onnx_light benchmark --test-model qwen2 --mode forward --device all \
+        --register onnx_light_cpu --register onnx_light_cuda --no-compare
+    python -m onnx_light benchmark --test-model qwen2 --mode all --device all \
+        --register onnx_light_cpu --register onnx_light_cuda --no-compare
+
+``pipeline`` is a runner, not a backend. CPU generation measures the native
+generation state both directly and with a loaded pipeline. CUDA generation
+measures explicit steps both directly and through the pipeline's stages, using
+a Python loop with CUDA-resident KV caches. A pipeline without a separate
+decode stage reuses its prefill graph. CPU generation uses ONNX Runtime GenAI
+as its baseline; forward and CUDA runs use ONNX Runtime. Remove ``--no-compare``
+to enable the comparison; on CUDA this requires ONNX Runtime's CUDA execution
+provider. ``--register`` loads trusted plugins in the benchmark workers, not
+in the baseline processes.
+
+Save the full report with ``--output`` (``-o``). The file extension selects
+CSV or Excel. Both formats contain one row per mode, device, backend, runner
+and thread count, with median timings in ``prefill_ms`` and
+``decode_ms_per_token``, benchmark settings, and speedups when a comparison
+is available.
+
+.. code-block:: bash
+
+    python -m onnx_light benchmark --test-model qwen2 --mode all \
+        --no-compare --output benchmark.csv
+    python -m onnx_light benchmark --test-model qwen2 --mode all \
+        --no-compare --output benchmark.xlsx
+
+To export a model instead, install PyTorch and yobx and pass a Hugging Face
+model ID. The exported model is reused on subsequent runs. Exports use
+standard ONNX operators unless a CPU-only run registers ``onnx_light_cpu``:
+
+.. code-block:: bash
+
+    python -m onnx_light benchmark --model-id Qwen/Qwen2.5-0.5B-Instruct \
+        --no-pretrained --model-dtype float32 --num-hidden-layers 4 --no-compare
+
+To keep the checkpoint and export it yourself, run the yobx commands
+explicitly. Keep the checkpoint under the directory containing the pipeline
+so the pipeline can find its weights. ``pipeline-export`` writes one ONNX
+file per stage and stores large weights in sidecar files. For this Qwen
+pipeline, the single ``prefill`` graph also runs decode:
+
+.. code-block:: bash
+
+    python -m yobx model-id -m Qwen/Qwen2.5-0.5B-Instruct \
+        --random-weights --num-hidden-layers 4 -o qwen-checkpoint
+    python -m yobx export qwen-checkpoint --format transformers --opset 18 \
+        --block-contrib-ops no -o qwen.pipeline
+    python -m onnx_light pipeline-export qwen.pipeline -o qwen-onnx --prefix qwen --external-data
+    python -m onnx_light benchmark qwen-onnx/qwen.prefill.onnx --mode all --no-compare
+
+For a quick offline benchmark, ``--test-model`` exports a tiny Qwen
+architecture used by the yobx block-builder unit tests. Weights are
+initialized locally; no Hugging Face download is needed. The defaults are
+two decoder layers for Qwen2 and one for Qwen3. Use ``--num-hidden-layers``
+to override them. The benchmark report shows the actual layer count.
+
+.. code-block:: bash
+
+    python -m onnx_light benchmark --test-model qwen2 --no-compare
+    python -m onnx_light benchmark --test-model qwen3 --no-compare
+    python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4 --no-compare
+
+Run ``python -m onnx_light benchmark --help`` for the full list of options.

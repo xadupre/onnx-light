@@ -1,0 +1,572 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the unified LLM benchmark CLI."""
+
+from contextlib import redirect_stdout
+import csv
+import importlib.util
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy
+
+import onnx_light.onnx.helper as oh
+import onnx_light.onnx.numpy_helper as onh
+from onnx_light.__main__ import _build_parser, main
+from onnx_light.onnx import PipelineProto, TensorProto, load, save
+from onnx_light.tools.benchmark_model import (
+    _GenerationRunner,
+    _Variant,
+    _cuda_pipeline_runner,
+    _genai_directory,
+    _measure_variant,
+    _model_info,
+    _scenarios,
+)
+
+
+def _make_model(path, dtype=numpy.float32, *, weights="weights.bin", token_shift=1):
+    fp_type = TensorProto.FLOAT if dtype == numpy.float32 else TensorProto.FLOAT16
+    inputs = [
+        oh.make_tensor_value_info("input_ids", TensorProto.INT64, [1, "sequence"]),
+        oh.make_tensor_value_info("attention_mask", TensorProto.INT64, [1, "total"]),
+        oh.make_tensor_value_info("position_ids", TensorProto.INT64, [1, "sequence"]),
+    ]
+    outputs = [oh.make_tensor_value_info("logits", fp_type, [1, "sequence", 4])]
+    nodes = [
+        oh.make_node("Gather", ["embedding", "input_ids"], ["hidden"]),
+        oh.make_node("MatMul", ["hidden", "weight"], ["logits"]),
+        oh.make_node("Unsqueeze", ["hidden", "axes"], ["cache"]),
+    ]
+    for kind in ("key", "value"):
+        past, present = f"past_key_values.0.{kind}", f"present.0.{kind}"
+        inputs.append(oh.make_tensor_value_info(past, fp_type, [1, 1, "past", 4]))
+        outputs.append(oh.make_tensor_value_info(present, fp_type, [1, 1, "total", 4]))
+        nodes.append(oh.make_node("Concat", [past, "cache"], [present], axis=2))
+    graph = oh.make_graph(
+        nodes,
+        "benchmark-test",
+        inputs,
+        outputs,
+        [
+            onh.from_array(numpy.eye(4, dtype=dtype), "embedding"),
+            onh.from_array(numpy.roll(numpy.eye(4, dtype=dtype), token_shift, axis=1), "weight"),
+            onh.from_array(numpy.array([1], dtype=numpy.int64), "axes"),
+        ],
+    )
+    binding = graph.persistent_bindings.add()
+    binding.input_name = "past_key_values.0.key"
+    binding.output_name = "present.0.key"
+    save(
+        oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)], ir_version=10),
+        str(path),
+        save_as_external_data=True,
+        location=weights,
+        size_threshold=16,
+    )
+
+
+class TestBenchmarkModel(unittest.TestCase):
+    def test_examples_cover_all_scenarios(self):
+        help_text = (
+            _build_parser()._subparsers._group_actions[0].choices["benchmark"].format_help()
+        )
+        examples = help_text.replace(" \\\n      ", " ")
+        scenarios = {
+            ("forward", "cpu"),
+            ("forward", "cuda"),
+            ("generate", "cpu"),
+            ("generate", "cuda"),
+        }
+        self.assertEqual(set(_scenarios("all", "all")), scenarios)
+        for mode, device in scenarios | {("all", "all"), ("forward", "all")}:
+            self.assertIn(
+                f"python -m onnx_light benchmark --test-model qwen2 --mode {mode} "
+                f"--device {device}",
+                examples,
+            )
+        self.assertIn("--register onnx_light_cpu --register onnx_light_cuda", help_text)
+        self.assertIn("--no-pretrained --model-dtype float32 --num-hidden-layers 4", help_text)
+        self.assertIn("python -m yobx export qwen-checkpoint", help_text)
+        self.assertIn("python -m onnx_light pipeline-export qwen.pipeline", help_text)
+        self.assertIn("offline Qwen2, two decoder layers", help_text)
+        self.assertIn("--test-model qwen3 --no-compare  # 1 layer", help_text)
+
+    @unittest.skipUnless(
+        all(importlib.util.find_spec(name) for name in ("torch", "transformers", "yobx")),
+        "Offline exports require torch, transformers and yobx",
+    )
+    def test_offline_qwen_exports_report_default_and_overridden_depth(self):
+        for model, extra, layers in (
+            ("qwen2", [], 2),
+            ("qwen3", [], 1),
+            ("qwen2", ["--num-hidden-layers", "3"], 3),
+        ):
+            with self.subTest(model=model, layers=layers), TemporaryDirectory() as workdir:
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "onnx_light",
+                        "benchmark",
+                        "--test-model",
+                        model,
+                        *extra,
+                        "--model-cache",
+                        workdir,
+                        "--prompt-length",
+                        "3",
+                        "--new-tokens",
+                        "2",
+                        "--threads",
+                        "1",
+                        "--repeat",
+                        "1",
+                        "--warmup",
+                        "0",
+                        "--no-compare",
+                    ],
+                    env={**os.environ, "HF_HUB_OFFLINE": "1"},
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"generate: {layers} decoder layer", result.stdout)
+                self.assertRegex(result.stdout, r"onnx-light-cpu\s+pipeline\s+")
+
+    def test_test_model_rejects_other_sources_and_pretrained_weights(self):
+        for extra in (["model.onnx"], ["--model-id", "Qwen/model"], ["--pretrained"]):
+            with self.subTest(extra=extra):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "onnx_light",
+                        "benchmark",
+                        "--test-model",
+                        "qwen2",
+                        *extra,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(
+                    "not allowed" if "--pretrained" not in extra else "not supported",
+                    result.stderr,
+                )
+
+    def test_cpu_modes_cached_model_and_worker_registration(self):
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "Tiny" / "random-4layers-float32-standard" / "model.onnx"
+            model.parent.mkdir(parents=True)
+            _make_model(model)
+            original = {path.name: path.read_bytes() for path in model.parent.iterdir()}
+            (root / "benchmark_test_registration.py").write_text(
+                "import os\n"
+                "def register_kernels():\n"
+                "    with open(os.environ['BENCHMARK_TEST_MARKER'], 'a') as marker:\n"
+                "        marker.write(f'{os.getpid()}\\n')\n",
+                encoding="utf-8",
+            )
+            marker = root / "registrations"
+            report = root / "benchmark.csv"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "onnx_light",
+                    "benchmark",
+                    "--model-id",
+                    "Tiny",
+                    "--num-hidden-layers",
+                    "4",
+                    "--no-pretrained",
+                    "--model-cache",
+                    str(root),
+                    "--device",
+                    "cpu",
+                    "--prefill-length",
+                    "3",
+                    "--new-tokens",
+                    "3",
+                    "--threads",
+                    "1",
+                    "2",
+                    "--repeat",
+                    "2",
+                    "--warmup",
+                    "1",
+                    "--quiet",
+                    "--no-compare",
+                    "--output",
+                    str(report),
+                    "--register",
+                    "benchmark_test_registration",
+                ],
+                env={
+                    **os.environ,
+                    "PYTHONPATH": os.pathsep.join(
+                        filter(None, [workdir, os.environ.get("PYTHONPATH")])
+                    ),
+                    "BENCHMARK_TEST_MARKER": str(marker),
+                },
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertTrue(result.stdout.startswith("Benchmark summary:"))
+            self.assertIn("repeat=2 warmup=1", result.stdout)
+            self.assertIn("input_ids: [1, 3] -> [1, 1]", result.stdout)
+            self.assertIn("attention_mask: [1, 3] -> [1, 4]", result.stdout)
+            self.assertIn("position_ids: [1, 3] -> [1, 1]", result.stdout)
+            self.assertIn(
+                "KV cache (2 inputs, e.g. past_key_values.0.key): [1, 1, 0, 4] -> [1, 1, 3, 4]",
+                result.stdout,
+            )
+            self.assertEqual(result.stdout.count("\nforward:"), 1)
+            self.assertEqual(result.stdout.count("\ngenerate:"), 1)
+            self.assertIn("forward: 1 decoder layer, full-prompt prefill", result.stdout)
+            self.assertIn("3 new tokens per run (1 from prefill + 2 from decode)", result.stdout)
+            self.assertRegex(result.stdout, r"onnx-light-cpu\s+pipeline\s+")
+            self.assertNotIn("Validation warning", result.stdout)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(len(set(marker.read_text().splitlines())), 6)
+            self.assertEqual(
+                {name: (model.parent / name).read_bytes() for name in original}, original
+            )
+            with report.open(encoding="utf-8", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertCountEqual(
+                [
+                    (row["mode"], row["device"], row["backend"], row["runner"], row["threads"])
+                    for row in rows
+                ],
+                [
+                    (mode, "cpu", "onnx-light-cpu", runner, threads)
+                    for mode, runner in (
+                        ("forward", "step"),
+                        ("generate", "generation-state"),
+                        ("generate", "pipeline"),
+                    )
+                    for threads in ("1", "2")
+                ],
+            )
+            for row in rows:
+                self.assertEqual(row["status"], "completed")
+                self.assertGreater(float(row["prefill_ms"]), 0)
+                self.assertGreater(float(row["decode_ms_per_token"]), 0)
+                self.assertEqual(row["prefill_speedup"], "")
+                if row["runner"] == "pipeline":
+                    self.assertEqual(row["comparison_backend"], "onnx-light-cpu")
+                    self.assertEqual(row["comparison_runner"], "generation-state")
+                    self.assertEqual(row["tokens_match"], "True")
+                self.assertEqual(row["new_tokens"], "2" if row["mode"] == "forward" else "3")
+                self.assertEqual(row["repeat"], "2")
+                self.assertEqual(row["warmup"], "1")
+                self.assertEqual(json.loads(row["prefill_input_shapes"])["input_ids"], [1, 3])
+                decode = json.loads(row["first_decode_input_shapes"])
+                self.assertEqual(decode["attention_mask"], [1, 4])
+                self.assertEqual(decode["past_key_values.0.value"], [1, 1, 3, 4])
+
+    def test_default_threads_match_runtime_policy(self):
+        from onnx_light.onnx_py._onnxpykernels import runtime
+
+        expected = runtime.resolve_cpu_execution_policy(
+            runtime.CpuExecutionPolicy()
+        ).effective_threads
+        with TemporaryDirectory() as workdir:
+            model = Path(workdir) / "model.onnx"
+            report = model.with_suffix(".csv")
+            _make_model(model)
+            with redirect_stdout(StringIO()) as stdout:
+                main(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--mode",
+                        "forward",
+                        "--prefill-length",
+                        "3",
+                        "--repeat",
+                        "1",
+                        "--warmup",
+                        "0",
+                        "--quiet",
+                        "--no-compare",
+                        "--output",
+                        str(report),
+                    ]
+                )
+            self.assertIn(f"{expected:7} onnx-light-cpu", stdout.getvalue())
+            with report.open(encoding="utf-8", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual([row["threads"] for row in rows], [str(expected)])
+
+    @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "onnxruntime is not available")
+    def test_excel_report_includes_baseline_and_numeric_speedups(self):
+        from openpyxl import load_workbook
+
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            report = root / "benchmark.xlsx"
+            _make_model(model)
+            with redirect_stdout(StringIO()) as stdout:
+                main(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--mode",
+                        "forward",
+                        "--threads",
+                        "1",
+                        "--prompt-length",
+                        "3",
+                        "--repeat",
+                        "1",
+                        "--warmup",
+                        "0",
+                        "--quiet",
+                        "-o",
+                        str(report),
+                    ]
+                )
+            self.assertIn(
+                "Speedup (onnxruntime [step] / onnx-light-cpu [step])", stdout.getvalue()
+            )
+            workbook = load_workbook(report, read_only=True)
+            try:
+                rows = workbook["benchmark"].values
+                columns = next(rows)
+                records = [dict(zip(columns, row, strict=True)) for row in rows]
+            finally:
+                workbook.close()
+            self.assertEqual(
+                [row["backend"] for row in records], ["onnxruntime", "onnx-light-cpu"]
+            )
+            baseline, native = records
+            self.assertEqual(native["comparison_backend"], "onnxruntime")
+            self.assertIs(native["tokens_match"], True)
+            for phase, latency in (("prefill", "prefill_ms"), ("decode", "decode_ms_per_token")):
+                self.assertIsNone(baseline[f"{phase}_speedup"])
+                self.assertAlmostEqual(
+                    native[f"{phase}_speedup"], baseline[latency] / native[latency]
+                )
+
+    def test_report_rejects_invalid_extension_and_model_weight_destination(self):
+        from contextlib import redirect_stderr
+
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
+            main(["benchmark", "missing.onnx", "--output", "benchmark.txt"])
+        self.assertIn("output filename ending in .csv or .xlsx", stderr.getvalue())
+        with TemporaryDirectory() as workdir:
+            model = Path(workdir) / "model.onnx"
+            weights = model.with_name("weights.csv")
+            _make_model(model, weights=weights.name)
+            original = weights.read_bytes()
+            with (
+                redirect_stderr(StringIO()) as stderr,
+                redirect_stdout(StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                main(["benchmark", str(model), "--output", str(weights), "--quiet"])
+            self.assertIn(
+                "must not overwrite the model or its external weights", stderr.getvalue()
+            )
+            self.assertEqual(weights.read_bytes(), original)
+
+    def test_cpu_baselines_generate_the_same_tokens(self):
+        for mode, reference_variant, native_runner, package in (
+            ("forward", _Variant("onnxruntime", "step"), "step", "onnxruntime"),
+            (
+                "generate",
+                _Variant("onnxruntime-genai", "generator"),
+                "generation-state",
+                "onnxruntime_genai",
+            ),
+        ):
+            if importlib.util.find_spec(package) is None:
+                continue
+            with self.subTest(mode=mode), TemporaryDirectory() as workdir:
+                root = Path(workdir)
+                model = root / "model.onnx"
+                _make_model(model)
+                info = _model_info(model)
+                args = _build_parser().parse_args(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--prompt-length",
+                        "1",
+                        "--repeat",
+                        "1",
+                        "--warmup",
+                        "0",
+                        "--new-tokens",
+                        "3",
+                        "--quiet",
+                    ]
+                )
+                reference = _measure_variant(
+                    reference_variant, mode, "cpu", model, info, root, 1, args
+                )
+                native = _measure_variant(
+                    _Variant("onnx-light-cpu", native_runner),
+                    mode,
+                    "cpu",
+                    model,
+                    info,
+                    root,
+                    1,
+                    args,
+                )
+                self.assertNotIn("unsupported", reference)
+                self.assertEqual(native["tokens"], reference["tokens"])
+
+    def _require_cuda(self):
+        if importlib.util.find_spec("onnx_light_cuda") is None:
+            self.skipTest("onnx-light-cuda is not available")
+        import onnx_light_cuda
+
+        if not onnx_light_cuda.device_count():
+            self.skipTest("No CUDA device is available")
+        return onnx_light_cuda
+
+    def test_cuda_forward_and_generate(self):
+        self._require_cuda()
+        with TemporaryDirectory() as workdir:
+            model = Path(workdir) / "model.onnx"
+            report = model.with_suffix(".csv")
+            _make_model(model)
+            with redirect_stdout(StringIO()) as stdout:
+                main(
+                    [
+                        "benchmark",
+                        str(model),
+                        "--device",
+                        "all",
+                        "--register",
+                        "onnx_light_cuda",
+                        "--threads",
+                        "1",
+                        "--repeat",
+                        "1",
+                        "--warmup",
+                        "1",
+                        "--prompt-length",
+                        "3",
+                        "--new-tokens",
+                        "3",
+                        "--no-compare",
+                        "--quiet",
+                        "--output",
+                        str(report),
+                    ]
+                )
+            text = stdout.getvalue()
+            forward, generate = text.split("\ngenerate:", 1)
+            self.assertEqual(forward.count("\nforward:"), 1)
+            self.assertIn("full-prompt prefill + one single-token decode pass", forward)
+            self.assertNotIn("new tokens per run", forward)
+            self.assertIn("3 new tokens per run (1 from prefill + 2 from decode)", generate)
+            self.assertIn("Decode (ms/token)", forward)
+            self.assertIn("Decode (ms/token)", generate)
+            for device in ("cpu", "cuda"):
+                self.assertRegex(forward, rf"(?m)^{device}\s+1\s+onnx-light-{device}\s+step\b")
+                self.assertRegex(
+                    generate, rf"(?m)^{device}\s+1\s+onnx-light-{device}\s+pipeline\b"
+                )
+            with report.open(encoding="utf-8", newline="") as stream:
+                records = list(csv.DictReader(stream))
+            self.assertCountEqual(
+                [(row["mode"], row["device"], row["backend"], row["runner"]) for row in records],
+                [
+                    ("forward", "cpu", "onnx-light-cpu", "step"),
+                    ("forward", "cuda", "onnx-light-cuda", "step"),
+                    ("generate", "cpu", "onnx-light-cpu", "generation-state"),
+                    ("generate", "cpu", "onnx-light-cpu", "pipeline"),
+                    ("generate", "cuda", "onnx-light-cuda", "step"),
+                    ("generate", "cuda", "onnx-light-cuda", "pipeline"),
+                ],
+            )
+            pipeline = next(
+                row for row in records if row["device"] == "cuda" and row["runner"] == "pipeline"
+            )
+            self.assertEqual(pipeline["new_tokens"], "3")
+            self.assertEqual(pipeline["comparison_runner"], "step")
+            self.assertEqual(pipeline["tokens_match"], "True")
+
+    def test_cuda_pipeline_uses_its_decode_stage_when_present(self):
+        self._require_cuda().register_kernels()
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            prefill, decode = root / "prefill.onnx", root / "decode.onnx"
+            _make_model(prefill)
+            _make_model(decode, weights="decode.bin", token_shift=2)
+            pipeline = PipelineProto(
+                prefill=load(str(prefill), load_external_data=False),
+                decode=load(str(decode), load_external_data=False),
+            )
+            args = _build_parser().parse_args(["benchmark", str(prefill), "--device", "cuda"])
+            runner = _cuda_pipeline_runner(pipeline, root, _model_info(prefill), args)
+            for _ in range(2):
+                _, tokens = runner.run(numpy.array([[0, 1]], dtype=numpy.int64), 3)
+                self.assertEqual(tokens, [2, 0, 2])
+
+    def test_native_fp16_generation_and_pipeline_restart(self):
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            _make_model(model, numpy.float16)
+            info = _model_info(model)
+            prompt = numpy.array([[0, 1]], dtype=numpy.int64)
+            for pipeline in (None, root / "model.pipeline"):
+                with self.subTest(pipeline=pipeline):
+                    runner = _GenerationRunner(model, info, 1, pipeline)
+                    for _ in range(2):
+                        timings, tokens = runner.run(prompt, 3)
+                        self.assertEqual(tokens, [2, 3, 0])
+                        self.assertEqual(len(timings), 3)
+
+    def test_genai_external_paths_must_stay_inside_model_directory(self):
+        from dataclasses import replace
+
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "export" / "model.onnx"
+            model.parent.mkdir()
+            _make_model(model)
+            info = _model_info(model)
+            (model.parent / "outside.bin").symlink_to(root / "outside.bin")
+            (root / "outside.bin").touch()
+            for location in (
+                "../outside.bin",
+                str(root / "outside.bin"),
+                "outside.bin",
+                "genai_config.json",
+            ):
+                with self.subTest(location=location):
+                    folder = root / "invalid-stage"
+                    with self.assertRaises(ValueError):
+                        _genai_directory(
+                            model, folder, replace(info, external_data=(location,)), 1, 5
+                        )
+                    self.assertFalse(folder.exists())
+            _genai_directory(model, root / "stage", info, 1, 5)
+            self.assertEqual(
+                (root / "stage" / "weights.bin").resolve(), model.parent / "weights.bin"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

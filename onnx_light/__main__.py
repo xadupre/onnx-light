@@ -157,6 +157,10 @@ backend
         python -m onnx_light backend --regex "^test_cc_abs" --mode test
         python -m onnx_light backend --regex "_benchmark$" --mode benchmark --json
 
+benchmark
+    Measures LLM prefill and decode on CPU or CUDA. See ``python -m onnx_light benchmark --help``
+    for examples of forward, generation and combined runs.
+
 kernel
     Lists registered native kernels, shows their tunable parameters, or
     calibrates and persists one selected kernel with ``--tune``.
@@ -318,10 +322,13 @@ def _parse_registration(value: str) -> tuple[str, str]:
     return module_name, function_name
 
 
-def _add_registration_argument(parser: argparse.ArgumentParser) -> None:
+def _add_registration_argument(
+    parser: argparse.ArgumentParser, *, dest: str = "register"
+) -> None:
     """Adds the repeatable ``--register`` option to a model command."""
     parser.add_argument(
         "--register",
+        dest=dest,
         action="append",
         default=[],
         type=_parse_registration,
@@ -1191,18 +1198,16 @@ def _backend_test_table(report: dict[str, Any]) -> tuple[list[str], list[list[An
 
 def _write_backend_test_output(report: dict[str, Any], output: str) -> None:
     """Writes a backend timing report selected by the output extension."""
+    from itertools import chain
     from pathlib import Path
+
+    from .tools._tabular_report import append_excel_rows, write_csv
 
     output_path = Path(output)
     columns, rows = _backend_test_table(report)
     suffix = output_path.suffix.lower()
     if suffix == ".csv":
-        import csv
-
-        with output_path.open("w", encoding="utf-8", newline="") as output_file:
-            writer = csv.writer(output_file)
-            writer.writerow(columns)
-            writer.writerows(rows)
+        write_csv(output_path, chain((columns,), rows))
         return
     if suffix == ".xlsx":
         from openpyxl import Workbook
@@ -1243,9 +1248,7 @@ def _write_backend_test_output(report: dict[str, Any], output: str) -> None:
             summary.append([f"cpu.{name}", value])
 
         worksheet = workbook.create_sheet("backend")
-        worksheet.append(columns)
-        for row in rows:
-            worksheet.append(row)
+        append_excel_rows(worksheet, chain((columns,), rows))
         workbook.save(output_path)
         return
     raise SystemExit(
@@ -2360,9 +2363,10 @@ def _cmd_pipeline_export(args: argparse.Namespace) -> None:
     from .onnx import PipelineProto, load
     from .tools.pipeline_export import save_pipeline_as_onnx
 
-    pipeline = load(args.pipeline)
-    if not isinstance(pipeline, PipelineProto):
+    if not args.pipeline.endswith((".pipeline", ".pipe-onnx")):
         raise ValueError("Expected a pipeline file with a .pipeline or .pipe-onnx extension.")
+    pipeline = load(args.pipeline, load_external_data=True)
+    assert isinstance(pipeline, PipelineProto)
     paths = save_pipeline_as_onnx(
         pipeline,
         args.output,
@@ -2375,16 +2379,30 @@ def _cmd_pipeline_export(args: argparse.Namespace) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    from .tools.benchmark_model import add_benchmark_parser
+
     parser = argparse.ArgumentParser(
         prog="onnx-light", description="onnx-light command-line utilities."
     )
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     subparsers.required = True
 
+    add_benchmark_parser(
+        subparsers, _add_registration_argument, _parse_positive_int, _parse_nonnegative_int
+    )
+
     pipeline_parser = subparsers.add_parser(
         "pipeline-export",
         help="Export pipeline stages as standard ONNX models.",
         description="Export each PipelineProto stage as a standard ONNX model.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  python -m onnx_light pipeline-export model.pipeline --output stages\n"
+            "  python -m onnx_light pipeline-export qwen.pipeline --output qwen-onnx \\\n"
+            "      --prefix qwen --external-data\n"
+            "  python -m onnx_light benchmark qwen-onnx/qwen.prefill.onnx --mode all --no-compare"
+        ),
     )
     pipeline_parser.add_argument("pipeline", help="Input .pipeline or .pipe-onnx file.")
     pipeline_parser.add_argument(

@@ -1444,6 +1444,13 @@ void RuntimeSession::Run(RuntimeContext &rt) {
   const ArenaRunScope<RawBufferAllocator> execution_run(execution_allocator);
   const ArenaRunScope<RawBufferAllocator> io_run(io_allocator != execution_allocator ? io_allocator
                                                                                      : nullptr);
+  // Submitted workspaces of a custom executor live in their own arena when the
+  // execution allocator is caller-supplied.
+  RawBufferAllocator *const scheduled_allocator = rt.scheduled_arena();
+  const ArenaRunScope<RawBufferAllocator> scheduled_run(
+      scheduled_allocator != execution_allocator && scheduled_allocator != io_allocator
+          ? scheduled_allocator
+          : nullptr);
   const ArenaRunScope<DeviceArena> device_run(rt.device_arena().get());
   const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
   if (resolve_value_slots) {

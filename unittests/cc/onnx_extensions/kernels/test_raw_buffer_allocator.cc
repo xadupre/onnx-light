@@ -905,6 +905,37 @@ TEST(RuntimeContextAllocator, GrownExecutionArenaKeepsItsRetentionPolicy) {
   EXPECT_EQ(first->RetainedSize(), 0u);
 }
 
+TEST(RuntimeContextAllocator, ChildGrowthKeepsTheParentArenaRetention) {
+  const auto make_plan = [](int nodes) {
+    GraphProto graph;
+    graph.add_input()->set_name("x");
+    graph.add_output()->set_name("y" + std::to_string(nodes));
+    for (int i = 0; i < nodes; ++i) {
+      NodeProto *node = graph.add_node();
+      node->set_op_type("Abs");
+      node->add_input(i == 0 ? "x" : "y" + std::to_string(i));
+      node->add_output("y" + std::to_string(i + 1));
+    }
+    return core::runtime::ExecutionPlan(graph);
+  };
+  const core::runtime::ExecutionPlan small = make_plan(1);
+  const core::runtime::ExecutionPlan large = make_plan(8);
+  RuntimeContext parent;
+  parent.BindExecutionPlan(small);
+  auto *arena = dynamic_cast<ExecutionArena *>(parent.execution_allocator());
+  ASSERT_NE(arena, nullptr);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 128);
+  {
+    RuntimeContext child = parent.MakeFunctionContext();
+    child.BindExecutionPlan(large);
+    ASSERT_NE(child.execution_allocator(), arena);
+  }
+  // The parent still allocates from this arena: its retention is unchanged.
+  EXPECT_EQ(parent.execution_allocator(), arena);
+  EXPECT_EQ(arena->retention_policy(), core::runtime::ArenaRetention::kFixed);
+  EXPECT_EQ(arena->retention_cap(), 128u);
+}
+
 TEST(RuntimeContextAllocator, OwnedArenasFollowTheConfiguredRetention) {
   GraphProto graph;
   graph.add_input()->set_name("x");

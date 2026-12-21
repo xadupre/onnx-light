@@ -418,8 +418,12 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_ex
                                   execution_arena_owner_->retention_cap());
         // Run scopes no longer bracket the retired arena: it caches nothing, so
         // buffers returned to it after its last run are released immediately.
-        execution_arena_owner_->SetRetentionPolicy(ArenaRetention::kFixed, 0);
-        execution_arena_owner_->Trim();
+        // A function or subgraph context shares it with its parent, where it may
+        // still be current: only the last context holding it disables caching.
+        if (execution_arena_owner_.use_count() == 1) {
+          execution_arena_owner_->SetRetentionPolicy(ArenaRetention::kFixed, 0);
+          execution_arena_owner_->Trim();
+        }
         retired_execution_arena_owners_.push_back(std::move(execution_arena_owner_));
       } else if (arena_retention_) {
         arena->SetRetentionPolicy(*arena_retention_, arena_retention_cap_);

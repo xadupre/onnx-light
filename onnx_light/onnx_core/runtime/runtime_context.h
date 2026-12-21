@@ -632,6 +632,9 @@ public:
   std::optional<ArenaRetention> arena_retention() const noexcept { return arena_retention_; }
   size_t arena_retention_cap() const noexcept { return arena_retention_cap_; }
 
+  /// Arena backing submitted workspaces under a custom executor, or ``nullptr``.
+  IOArena *scheduled_arena() const noexcept { return scheduled_arena_owner_.get(); }
+
   /// Returns whether ``tensor`` is backed by this context's owned execution arena.
   bool OwnsExecutionAllocation(const Tensor &tensor) const noexcept {
     if (!tensor.has_allocation())

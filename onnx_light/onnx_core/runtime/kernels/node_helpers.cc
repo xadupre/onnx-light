@@ -73,6 +73,12 @@ void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape 
   // input and output name) would destroy the buffer it points to: both keep an
   // owned output.
   const bool is_string = input.data_type == DataType::STRING;
+  if (!is_string) {
+    EXT_ENFORCE_INVALID(
+        input.size_bytes() ==
+            PackedByteSize(input.data_type, shape.product(0, shape.size(), "view output")),
+        "RunNode: op '", node.op_type(), "' input byte size does not match output shape.");
+  }
   if (is_string || (!input.is_device_resident() && node.input(0) == name)) {
     Tensor owned = is_string
                        ? Tensor::MakeString(name, shape, input.AsStrings())

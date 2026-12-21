@@ -209,7 +209,7 @@ TEST(ExecutionArena, HeldSizeIsReadThroughTheArenaInterface) {
   ExecutionArena arena(1);
   RawBuffer *buffer = arena.Allocate(64);
   const RawBufferAllocator &allocator = arena;
-  const ArenaCapacity &capacity = allocator;
+  const core::runtime::ArenaCapacity &capacity = allocator;
   EXPECT_EQ(capacity.HeldSize(), buffer->capacity());
   arena.Free(buffer);
 }

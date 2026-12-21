@@ -1,11 +1,13 @@
 #include "onnx.h"
 #include "onnx_ort_flatbuffers.h"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
@@ -22,6 +24,46 @@ void Require(bool condition, const std::string &message) {
 
 template <typename T> std::string Text(const T &value) {
   return value.empty() ? std::string() : std::string(value.data(), value.size());
+}
+
+// Store offsets instead of one relocatable pointer per operator name.
+template <auto &Names> consteval auto PackOperatorNames() {
+  constexpr auto byte_count = [] {
+    size_t size = 0;
+    for (auto name : Names)
+      size += name.size();
+    return size;
+  }();
+  static_assert(byte_count <= UINT16_MAX);
+  static_assert(std::ranges::is_sorted(Names));
+  struct {
+    std::array<char, byte_count> names;
+    std::array<uint16_t, std::size(Names) + 1> offsets;
+  } result{};
+  size_t end = 0;
+  for (size_t i = 0; i < std::size(Names); ++i) {
+    std::ranges::copy(Names[i], result.names.begin() + end);
+    end += Names[i].size();
+    result.offsets[i + 1] = static_cast<uint16_t>(end);
+  }
+  return result;
+}
+
+bool ContainsOperator(std::string_view names, std::span<const uint16_t> offsets,
+                      std::string_view op) {
+  size_t first = 0;
+  size_t last = offsets.size() - 1;
+  while (first < last) {
+    const size_t mid = first + (last - first) / 2;
+    const int cmp = op.compare(names.substr(offsets[mid], offsets[mid + 1] - offsets[mid]));
+    if (cmp == 0)
+      return true;
+    if (cmp < 0)
+      last = mid;
+    else
+      first = mid + 1;
+  }
+  return false;
 }
 
 // Implements only the FlatBuffers wire primitives required by ort.fbs. Forward
@@ -330,7 +372,7 @@ private:
     std::vector<TypeProto> result(node.output().size());
     if (!NormalizeDomain(Text(node.domain())).empty())
       return result;
-    const auto op = Text(node.op_type());
+    const auto op = node.op_type().sv();
     const auto input_type = [&](size_t index) {
       if (index >= node.input().size())
         return TypeProto();
@@ -351,123 +393,127 @@ private:
     // These operators have schema-invariant output element types. Shape
     // inference remains ORT's responsibility. Other operators require explicit
     // value_info rather than guessing a type and changing executable semantics.
-    static const std::set<std::string> same_type = {"Abs",
-                                                    "Acos",
-                                                    "Acosh",
-                                                    "Add",
-                                                    "Asin",
-                                                    "Asinh",
-                                                    "Atan",
-                                                    "Atanh",
-                                                    "AveragePool",
-                                                    "BitShift",
-                                                    "BitwiseAnd",
-                                                    "BitwiseNot",
-                                                    "BitwiseOr",
-                                                    "BitwiseXor",
-                                                    "Ceil",
-                                                    "Clip",
-                                                    "Compress",
-                                                    "Concat",
-                                                    "Conv",
-                                                    "ConvTranspose",
-                                                    "Cos",
-                                                    "Cosh",
-                                                    "CumSum",
-                                                    "DepthToSpace",
-                                                    "Det",
-                                                    "Div",
-                                                    "Dropout",
-                                                    "Einsum",
-                                                    "Elu",
-                                                    "Erf",
-                                                    "Exp",
-                                                    "Expand",
-                                                    "Flatten",
-                                                    "Floor",
-                                                    "Gather",
-                                                    "GatherElements",
-                                                    "GatherND",
-                                                    "Gemm",
-                                                    "GlobalAveragePool",
-                                                    "GlobalLpPool",
-                                                    "GlobalMaxPool",
-                                                    "HardSigmoid",
-                                                    "HardSwish",
-                                                    "Identity",
-                                                    "InstanceNormalization",
-                                                    "LRN",
-                                                    "LeakyRelu",
-                                                    "Log",
-                                                    "LogSoftmax",
-                                                    "LpNormalization",
-                                                    "LpPool",
-                                                    "MatMul",
-                                                    "Max",
-                                                    "MaxPool",
-                                                    "MaxUnpool",
-                                                    "Mean",
-                                                    "Min",
-                                                    "Mod",
-                                                    "Mul",
-                                                    "Neg",
-                                                    "PRelu",
-                                                    "Pad",
-                                                    "Pow",
-                                                    "Reciprocal",
-                                                    "ReduceL1",
-                                                    "ReduceL2",
-                                                    "ReduceLogSum",
-                                                    "ReduceLogSumExp",
-                                                    "ReduceMax",
-                                                    "ReduceMean",
-                                                    "ReduceMin",
-                                                    "ReduceProd",
-                                                    "ReduceSum",
-                                                    "ReduceSumSquare",
-                                                    "Relu",
-                                                    "Reshape",
-                                                    "Resize",
-                                                    "ReverseSequence",
-                                                    "Round",
-                                                    "Scatter",
-                                                    "ScatterElements",
-                                                    "ScatterND",
-                                                    "Selu",
-                                                    "Shrink",
-                                                    "Sigmoid",
-                                                    "Sign",
-                                                    "Sin",
-                                                    "Sinh",
-                                                    "Slice",
-                                                    "Softmax",
-                                                    "Softplus",
-                                                    "Softsign",
-                                                    "SpaceToDepth",
-                                                    "Split",
-                                                    "Sqrt",
-                                                    "Squeeze",
-                                                    "Sub",
-                                                    "Sum",
-                                                    "Tan",
-                                                    "Tanh",
-                                                    "ThresholdedRelu",
-                                                    "Tile",
-                                                    "TopK",
-                                                    "Transpose",
-                                                    "Trilu",
-                                                    "Unsqueeze",
-                                                    "Upsample"};
-    static const std::set<std::string> boolean = {"And",   "Equal", "Greater", "GreaterOrEqual",
-                                                  "IsInf", "IsNaN", "Less",    "LessOrEqual",
-                                                  "Not",   "Or",    "Xor"};
-    if (same_type.count(op)) {
+    static constexpr std::string_view same_type[] = {"Abs",
+                                                     "Acos",
+                                                     "Acosh",
+                                                     "Add",
+                                                     "Asin",
+                                                     "Asinh",
+                                                     "Atan",
+                                                     "Atanh",
+                                                     "AveragePool",
+                                                     "BitShift",
+                                                     "BitwiseAnd",
+                                                     "BitwiseNot",
+                                                     "BitwiseOr",
+                                                     "BitwiseXor",
+                                                     "Ceil",
+                                                     "Clip",
+                                                     "Compress",
+                                                     "Concat",
+                                                     "Conv",
+                                                     "ConvTranspose",
+                                                     "Cos",
+                                                     "Cosh",
+                                                     "CumSum",
+                                                     "DepthToSpace",
+                                                     "Det",
+                                                     "Div",
+                                                     "Dropout",
+                                                     "Einsum",
+                                                     "Elu",
+                                                     "Erf",
+                                                     "Exp",
+                                                     "Expand",
+                                                     "Flatten",
+                                                     "Floor",
+                                                     "Gather",
+                                                     "GatherElements",
+                                                     "GatherND",
+                                                     "Gemm",
+                                                     "GlobalAveragePool",
+                                                     "GlobalLpPool",
+                                                     "GlobalMaxPool",
+                                                     "HardSigmoid",
+                                                     "HardSwish",
+                                                     "Identity",
+                                                     "InstanceNormalization",
+                                                     "LRN",
+                                                     "LeakyRelu",
+                                                     "Log",
+                                                     "LogSoftmax",
+                                                     "LpNormalization",
+                                                     "LpPool",
+                                                     "MatMul",
+                                                     "Max",
+                                                     "MaxPool",
+                                                     "MaxUnpool",
+                                                     "Mean",
+                                                     "Min",
+                                                     "Mod",
+                                                     "Mul",
+                                                     "Neg",
+                                                     "PRelu",
+                                                     "Pad",
+                                                     "Pow",
+                                                     "Reciprocal",
+                                                     "ReduceL1",
+                                                     "ReduceL2",
+                                                     "ReduceLogSum",
+                                                     "ReduceLogSumExp",
+                                                     "ReduceMax",
+                                                     "ReduceMean",
+                                                     "ReduceMin",
+                                                     "ReduceProd",
+                                                     "ReduceSum",
+                                                     "ReduceSumSquare",
+                                                     "Relu",
+                                                     "Reshape",
+                                                     "Resize",
+                                                     "ReverseSequence",
+                                                     "Round",
+                                                     "Scatter",
+                                                     "ScatterElements",
+                                                     "ScatterND",
+                                                     "Selu",
+                                                     "Shrink",
+                                                     "Sigmoid",
+                                                     "Sign",
+                                                     "Sin",
+                                                     "Sinh",
+                                                     "Slice",
+                                                     "Softmax",
+                                                     "Softplus",
+                                                     "Softsign",
+                                                     "SpaceToDepth",
+                                                     "Split",
+                                                     "Sqrt",
+                                                     "Squeeze",
+                                                     "Sub",
+                                                     "Sum",
+                                                     "Tan",
+                                                     "Tanh",
+                                                     "ThresholdedRelu",
+                                                     "Tile",
+                                                     "TopK",
+                                                     "Transpose",
+                                                     "Trilu",
+                                                     "Unsqueeze",
+                                                     "Upsample"};
+    static constexpr std::string_view boolean[] = {"And",   "Equal", "Greater", "GreaterOrEqual",
+                                                   "IsInf", "IsNaN", "Less",    "LessOrEqual",
+                                                   "Not",   "Or",    "Xor"};
+    static constexpr auto same_type_table = PackOperatorNames<same_type>();
+    static constexpr auto boolean_table = PackOperatorNames<boolean>();
+    if (ContainsOperator({same_type_table.names.data(), same_type_table.names.size()},
+                         same_type_table.offsets, op)) {
       std::fill(result.begin(), result.end(), input_type(0));
       if (result.size() > 1 && (op == "TopK" || op == "MaxPool"))
         result[1] = ElementType(TensorProto::INT64);
       if (result.size() > 1 && op == "Dropout" && onnx_opset_ >= 10)
         result[1] = ElementType(TensorProto::BOOL);
-    } else if (boolean.count(op)) {
+    } else if (ContainsOperator({boolean_table.names.data(), boolean_table.names.size()},
+                                boolean_table.offsets, op)) {
       std::fill(result.begin(), result.end(), ElementType(TensorProto::BOOL));
     } else if (op == "Shape" || op == "Size" || op == "NonZero" || op == "ArgMax" ||
                op == "ArgMin") {

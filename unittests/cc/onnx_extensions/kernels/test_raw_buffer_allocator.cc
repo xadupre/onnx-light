@@ -892,12 +892,39 @@ TEST(RuntimeContextAllocator, GrownExecutionArenaKeepsItsRetentionPolicy) {
   auto *first = dynamic_cast<ExecutionArena *>(ctx.execution_allocator());
   ASSERT_NE(first, nullptr);
   first->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 128);
+  RawBuffer *outstanding = first->Allocate(64);
   ctx.BindExecutionPlan(large);
   const auto *grown = dynamic_cast<const ExecutionArena *>(ctx.execution_allocator());
   ASSERT_NE(grown, nullptr);
   ASSERT_NE(grown, first);
   EXPECT_EQ(grown->retention_policy(), core::runtime::ArenaRetention::kFixed);
   EXPECT_EQ(grown->retention_cap(), 128u);
+  // No run scope brackets the retired arena any more: a buffer returned to it
+  // is released instead of cached until the context is destroyed.
+  first->Free(outstanding);
+  EXPECT_EQ(first->RetainedSize(), 0u);
+}
+
+TEST(RuntimeContextAllocator, OwnedArenasFollowTheConfiguredRetention) {
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  NodeProto *node = graph.add_node();
+  node->set_op_type("Abs");
+  node->add_input("x");
+  node->add_output("y");
+  const core::runtime::ExecutionPlan plan(graph);
+  RuntimeContext ctx(RuntimeContextOptions{.arena_retention = core::runtime::ArenaRetention::kFixed,
+                                           .arena_retention_cap = 256});
+  ctx.BindExecutionPlan(plan);
+  const auto *execution = dynamic_cast<const ExecutionArena *>(ctx.execution_allocator());
+  const auto *io = dynamic_cast<const core::runtime::IOArena *>(ctx.io_allocator());
+  ASSERT_NE(execution, nullptr);
+  ASSERT_NE(io, nullptr);
+  EXPECT_EQ(execution->retention_policy(), core::runtime::ArenaRetention::kFixed);
+  EXPECT_EQ(execution->retention_cap(), 256u);
+  EXPECT_EQ(io->retention_policy(), core::runtime::ArenaRetention::kFixed);
+  EXPECT_EQ(io->retention_cap(), 256u);
 }
 
 TEST(RuntimeContextAllocator, SetAndGetAllocator) {

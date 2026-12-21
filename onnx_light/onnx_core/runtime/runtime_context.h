@@ -440,6 +440,13 @@ struct RuntimeContextOptions {
   /// GPU tensors. No implicit transfers are performed. Without an arena,
   /// CPU tensors are already allowed.
   bool allow_host_tensors = false;
+  /// Retention policy applied to the execution, scheduled and I/O arenas this
+  /// context creates when it binds an execution plan. ``std::nullopt`` keeps
+  /// the arena default (ArenaRetention::kUnbounded). Ignored for caller-supplied
+  /// allocators, which keep their own policy.
+  std::optional<ArenaRetention> arena_retention = std::nullopt;
+  /// Byte cap of :cpp:var:`arena_retention` for ArenaRetention::kFixed.
+  size_t arena_retention_cap = 0;
 };
 
 /**
@@ -619,6 +626,11 @@ public:
   /// against this allocator (see :cpp:func:`StampAllocatorMemory`).
   RawBufferAllocator *execution_allocator() noexcept { return allocator_; }
   const RawBufferAllocator *execution_allocator() const noexcept { return allocator_; }
+
+  /// Retention policy applied to the arenas this context creates, see
+  /// RuntimeContextOptions::arena_retention.
+  std::optional<ArenaRetention> arena_retention() const noexcept { return arena_retention_; }
+  size_t arena_retention_cap() const noexcept { return arena_retention_cap_; }
 
   /// Returns whether ``tensor`` is backed by this context's owned execution arena.
   bool OwnsExecutionAllocation(const Tensor &tensor) const noexcept {
@@ -1193,6 +1205,8 @@ private:
   /// it outlives every allocator-backed value.
   std::shared_ptr<ExecutionArena> execution_arena_owner_;
   std::vector<std::shared_ptr<ExecutionArena>> retired_execution_arena_owners_;
+  std::optional<ArenaRetention> arena_retention_;
+  size_t arena_retention_cap_ = 0;
   /// Owns host scratch for custom execution and, absent an external allocator,
   /// backs intermediates whose lifetimes are not bounded by the sequential plan.
   std::shared_ptr<IOArena> scheduled_arena_owner_;

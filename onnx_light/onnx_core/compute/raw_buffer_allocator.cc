@@ -399,6 +399,7 @@ RawBuffer *IOArena::Allocate(size_t n_bytes) {
     RawBuffer buffer(n_bytes);
     live_slots_.reserve(i + 1);
     leased_slots_.reserve(i + 1);
+    live_capacities_.reserve(i + 1);
     slot_indices_.reserve(i + 1);
     buffers_.push_back(std::move(buffer));
     slot_indices_.emplace(&buffers_.back(), i);

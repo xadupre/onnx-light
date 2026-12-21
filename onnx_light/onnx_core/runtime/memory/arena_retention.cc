@@ -45,6 +45,7 @@ ArenaRetentionState::ArenaRetentionState(size_t cap) noexcept
       cap_(cap) {}
 
 void ArenaRetentionState::Set(ArenaRetention policy, size_t cap) noexcept {
+  ++epoch_;
   policy_ = policy;
   // A run-peak cap is unknown until a run ends.
   cap_ = policy == ArenaRetention::kFixed ? cap : kUnboundedCap;
@@ -69,6 +70,7 @@ size_t ArenaRetentionState::EffectiveCap() const noexcept {
 
 void ArenaRetentionState::BeginRun() noexcept {
   if (active_runs_++ == 0) {
+    ++epoch_;
     run_start_capacity_ = live_capacity_;
     run_peak_capacity_ = live_capacity_;
   }
@@ -77,6 +79,7 @@ void ArenaRetentionState::BeginRun() noexcept {
 std::optional<size_t> ArenaRetentionState::EndRun() noexcept {
   if (active_runs_ == 0 || --active_runs_ != 0)
     return std::nullopt;
+  ++epoch_;
   if (policy_ == ArenaRetention::kRunPeak)
     cap_ = run_peak_capacity_ - run_start_capacity_;
   return policy_ == ArenaRetention::kShrinkAfterRun ? 0 : EffectiveCap();

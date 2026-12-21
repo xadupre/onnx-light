@@ -7,6 +7,7 @@
 #include "onnx_light_helpers.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -87,6 +88,11 @@ public:
   /// Returns the capacity currently held by live buffers.
   size_t live_capacity() const noexcept { return live_capacity_; }
 
+  /// Returns a counter that changes whenever the cap to enforce may change: a
+  /// new policy or the start or end of an outermost run. A cap computed under
+  /// one epoch is stale under another one.
+  uint64_t epoch() const noexcept { return epoch_; }
+
 private:
   ArenaRetention policy_;
   size_t cap_;
@@ -94,6 +100,7 @@ private:
   size_t live_capacity_ = 0;
   size_t run_start_capacity_ = 0;
   size_t run_peak_capacity_ = 0;
+  uint64_t epoch_ = 0;
 };
 
 /**

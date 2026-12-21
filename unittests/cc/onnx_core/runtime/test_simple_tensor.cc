@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -1106,11 +1107,21 @@ private:
 // Simulates device memory with host blocks so the core-only suite needs no GPU.
 class TestDeviceBlock : public core::runtime::DeviceBlock {
 public:
-  TestDeviceBlock(size_t bytes, std::shared_ptr<size_t> backend_bytes)
-      : values(bytes, 17), backend_bytes_(std::move(backend_bytes)) {
+  TestDeviceBlock(size_t bytes, std::shared_ptr<size_t> backend_bytes,
+                  std::shared_ptr<std::function<void()>> destroy_hook = nullptr)
+      : values(bytes, 17), backend_bytes_(std::move(backend_bytes)),
+        destroy_hook_(std::move(destroy_hook)) {
     *backend_bytes_ += bytes;
   }
-  ~TestDeviceBlock() override { *backend_bytes_ -= values.size(); }
+  ~TestDeviceBlock() override {
+    *backend_bytes_ -= values.size();
+    // Runs once, outside the arena lock, like a backend that reenters the arena.
+    if (destroy_hook_ != nullptr && *destroy_hook_) {
+      const std::function<void()> hook = std::move(*destroy_hook_);
+      *destroy_hook_ = nullptr;
+      hook();
+    }
+  }
   TestDeviceBlock(const TestDeviceBlock &) = delete;
   TestDeviceBlock &operator=(const TestDeviceBlock &) = delete;
 
@@ -1121,6 +1132,7 @@ public:
 
 private:
   std::shared_ptr<size_t> backend_bytes_;
+  std::shared_ptr<std::function<void()>> destroy_hook_;
 };
 
 class TestDeviceArena : public core::runtime::DeviceArena {
@@ -1131,6 +1143,8 @@ public:
 
   /// Bytes currently held by the simulated backend, live or retained.
   std::shared_ptr<size_t> backend_bytes = std::make_shared<size_t>(0);
+  /// Called once when the next backend block is destroyed.
+  std::shared_ptr<std::function<void()>> destroy_hook = std::make_shared<std::function<void()>>();
   /// Overrides the capacity of the next backend block when nonzero.
   size_t next_block_size = 0;
   bool return_null_block = false;
@@ -1142,7 +1156,7 @@ protected:
       return nullptr;
     const size_t size = next_block_size != 0 ? next_block_size : bytes;
     next_block_size = 0;
-    return std::make_unique<TestDeviceBlock>(size, backend_bytes);
+    return std::make_unique<TestDeviceBlock>(size, backend_bytes, destroy_hook);
   }
   void CopyBlock(core::runtime::DeviceBlock &destination, const core::runtime::DeviceBlock &source,
                  size_t bytes) override {
@@ -1469,6 +1483,29 @@ TEST(DeviceArena, ShrinkAfterRunTrimsWhenTheOutermostRunEnds) {
     auto reused = arena->Allocate(24);
     EXPECT_EQ(arena->block_allocation_count(), 1u);
   }
+  EXPECT_EQ(arena->RetainedSize(), 0u);
+  EXPECT_EQ(*arena->backend_bytes, 0u);
+}
+
+TEST(DeviceArena, ShrinkAfterRunKeepsBlocksOfARunStartedDuringEviction) {
+  auto arena = std::make_shared<TestDeviceArena>();
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kShrinkAfterRun);
+  {
+    const core::runtime::ArenaRunScope<core::runtime::DeviceArena> run(arena.get());
+    auto oldest = arena->Allocate(32);
+    auto newest = arena->Allocate(16);
+    oldest.reset();
+    newest.reset();
+    // Evicting the oldest block lets another run start before the next eviction.
+    *arena->destroy_hook = [&arena] {
+      arena->BeginRun();
+      arena->Allocate(16).reset();
+    };
+  }
+  // The new run keeps the 16-byte block it reused.
+  EXPECT_EQ(arena->RetainedSize(), 16u);
+  EXPECT_EQ(arena->block_allocation_count(), 2u);
+  arena->EndRun();
   EXPECT_EQ(arena->RetainedSize(), 0u);
   EXPECT_EQ(*arena->backend_bytes, 0u);
 }

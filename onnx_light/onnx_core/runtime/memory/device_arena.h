@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string_view>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
@@ -205,10 +206,13 @@ private:
   /// allocates. ``counted`` tells whether the storage was counted as live.
   void Release(FreeList slot, CapacityIndex::node_type index, size_t bytes, bool counted) noexcept;
   /// Removes the least-recently-freed block when the retained capacity exceeds
-  /// ``cap``; returns ``nullptr`` when nothing must be evicted.
-  std::unique_ptr<DeviceBlock> PopEvictable(size_t cap) noexcept;
-  /// Evicts least-recently-freed blocks until the retained capacity fits ``cap``.
-  size_t EvictUntil(size_t cap) noexcept;
+  /// the cap; returns ``nullptr`` when nothing must be evicted. A policy cap
+  /// carries the retention epoch it was computed in: once another thread changes
+  /// the policy or starts or ends a run, the current effective cap replaces it.
+  /// An explicit cap (``epoch`` empty, as in ``Trim``) always applies.
+  std::unique_ptr<DeviceBlock> PopEvictable(size_t cap, std::optional<uint64_t> epoch) noexcept;
+  /// Evicts least-recently-freed blocks until the retained capacity fits the cap.
+  size_t EvictUntil(size_t cap, std::optional<uint64_t> epoch) noexcept;
 
   const symbolic::Device device_;
   mutable std::mutex mutex_;

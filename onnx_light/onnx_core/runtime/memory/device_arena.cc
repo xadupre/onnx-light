@@ -134,6 +134,7 @@ void DeviceArena::FillBlock(DeviceBlock &, uint8_t, size_t) {
 void DeviceArena::Release(FreeList slot, CapacityIndex::node_type index, size_t bytes,
                           bool counted) noexcept {
   size_t cap = 0;
+  uint64_t epoch = 0;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (counted) {
@@ -149,12 +150,16 @@ void DeviceArena::Release(FreeList slot, CapacityIndex::node_type index, size_t 
       entry->by_capacity = free_by_capacity_.insert(std::move(index));
     }
     cap = retention_.EffectiveCap();
+    epoch = retention_.epoch();
   }
-  EvictUntil(cap);
+  EvictUntil(cap, epoch);
 }
 
-std::unique_ptr<DeviceBlock> DeviceArena::PopEvictable(size_t cap) noexcept {
+std::unique_ptr<DeviceBlock> DeviceArena::PopEvictable(size_t cap,
+                                                       std::optional<uint64_t> epoch) noexcept {
   const std::lock_guard<std::mutex> lock(mutex_);
+  if (epoch && *epoch != retention_.epoch())
+    cap = retention_.EffectiveCap();
   if (retained_size_ <= cap || free_blocks_.empty())
     return nullptr;
   FreeBlock &oldest = free_blocks_.front();
@@ -167,10 +172,10 @@ std::unique_ptr<DeviceBlock> DeviceArena::PopEvictable(size_t cap) noexcept {
   return block;
 }
 
-size_t DeviceArena::EvictUntil(size_t cap) noexcept {
+size_t DeviceArena::EvictUntil(size_t cap, std::optional<uint64_t> epoch) noexcept {
   size_t released = 0;
   // Each block is destroyed outside the lock because backends may reenter the arena.
-  while (std::unique_ptr<DeviceBlock> block = PopEvictable(cap))
+  while (std::unique_ptr<DeviceBlock> block = PopEvictable(cap, epoch))
     released += block->size_bytes();
   return released;
 }
@@ -222,12 +227,14 @@ size_t DeviceArena::retention_cap() const noexcept {
 
 void DeviceArena::SetRetentionCap(size_t retention_cap) noexcept {
   size_t cap = 0;
+  uint64_t epoch = 0;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     retention_.SetCap(retention_cap);
     cap = retention_.EffectiveCap();
+    epoch = retention_.epoch();
   }
-  EvictUntil(cap);
+  EvictUntil(cap, epoch);
 }
 
 ArenaRetention DeviceArena::retention_policy() const noexcept {
@@ -237,12 +244,14 @@ ArenaRetention DeviceArena::retention_policy() const noexcept {
 
 void DeviceArena::SetRetentionPolicy(ArenaRetention policy, size_t retention_cap) noexcept {
   size_t cap = 0;
+  uint64_t epoch = 0;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     retention_.Set(policy, retention_cap);
     cap = retention_.EffectiveCap();
+    epoch = retention_.epoch();
   }
-  EvictUntil(cap);
+  EvictUntil(cap, epoch);
 }
 
 void DeviceArena::BeginRun() noexcept {
@@ -252,14 +261,16 @@ void DeviceArena::BeginRun() noexcept {
 
 void DeviceArena::EndRun() noexcept {
   std::optional<size_t> cap;
+  uint64_t epoch = 0;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     cap = retention_.EndRun();
+    epoch = retention_.epoch();
   }
   if (cap)
-    EvictUntil(*cap);
+    EvictUntil(*cap, epoch);
 }
 
-size_t DeviceArena::Trim() noexcept { return EvictUntil(0); }
+size_t DeviceArena::Trim() noexcept { return EvictUntil(0, std::nullopt); }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::runtime

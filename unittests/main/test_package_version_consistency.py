@@ -280,9 +280,7 @@ class TestPackageVersionConsistency(unittest.TestCase):
                     )
                 self._run([cmake, "--build", str(build), "--config", "Release"])
                 self.assertEqual((build / "version.txt").read_text(encoding="utf-8"), version)
-                self._run(
-                    [ctest, "--test-dir", str(build), "-C", "Release", "--output-on-failure"]
-                )
+                self._run([ctest, "--test-dir", str(build), "-C", "Release", "--verbose"])
 
             header.write_text('#define ONNX_LIGHT_VERSION "invalid"\n', encoding="utf-8")
             result = subprocess.run(

@@ -96,11 +96,20 @@ class TestCiCoreWindowsJobs(unittest.TestCase):
         )
 
     def test_ctest_steps_show_output_for_passing_suites(self):
-        """Verifies that core and standalone CTest steps display successful test output."""
-        commands = re.findall(r"(?m)^\s*(?:run: )?(ctest --test-dir .*)$", self.content)
+        """Verifies that CTest steps display successful test output in every workflow."""
+        workflows = self.root / ".github" / "workflows"
+        commands = [
+            (workflow.name, command)
+            for workflow in sorted(workflows.iterdir())
+            if workflow.suffix in {".yaml", ".yml"}
+            for command in re.findall(
+                r"(?m)^[ \t]*(?:run:[ \t]+)?(ctest\b[^\n]*)",
+                workflow.read_text(encoding="utf-8").replace("\\\n", " "),
+            )
+        ]
         self.assertTrue(commands)
-        for command in commands:
-            with self.subTest(command=command):
+        for workflow, command in commands:
+            with self.subTest(workflow=workflow, command=command):
                 self.assertIn("--verbose", command.split())
 
     def test_windows_ninja_is_installed_and_verified_before_configuration(self):

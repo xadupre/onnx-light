@@ -591,13 +591,18 @@ EstimateFunctionBodyMemory(const NodeProto &node, const ShapesContext &ctx, Devi
                                                    function->output().end());
   std::unordered_map<std::string, int64_t> producers;
   std::unordered_map<std::string, int64_t> last_uses;
+  // Views allocate nothing and keep the buffer they alias alive until their last use.
+  AliasParentMap alias_parent;
   const int64_t node_count = bound_nodes.size();
   for (std::size_t index = 0; index < bound_nodes.size(); ++index) {
     const NodeProto &inner = bound_nodes[index];
-    for (const std::string &input : core::graph::CollectNodeInputs(inner)) {
+    for (const std::string &input :
+         ExtendAliasReferences(core::graph::CollectNodeInputs(inner), alias_parent)) {
       if (!input.empty())
         last_uses[input] = static_cast<int64_t>(index);
     }
+    if (IsInPlaceViewNode(inner) && boundary_outputs.count(inner.output(0)) == 0)
+      alias_parent.emplace(inner.output(0), inner.input(0));
     for (const std::string &output : inner.output()) {
       if (!output.empty()) {
         producers[output] = static_cast<int64_t>(index);
@@ -616,7 +621,8 @@ EstimateFunctionBodyMemory(const NodeProto &node, const ShapesContext &ctx, Devi
   std::vector<expressions::DimSum> allocations_starting(static_cast<std::size_t>(node_count));
   std::vector<expressions::DimSum> allocations_ending(static_cast<std::size_t>(node_count));
   for (const auto &[name, producer] : producers) {
-    if (formal_inputs.count(name) != 0 || boundary_outputs.count(name) != 0)
+    if (formal_inputs.count(name) != 0 || boundary_outputs.count(name) != 0 ||
+        alias_parent.count(name) != 0)
       continue;
     const auto last_use = last_uses.find(name);
     if (last_use == last_uses.end() || last_use->second < producer)
@@ -730,6 +736,8 @@ void ComputeContext::Clear() noexcept {
   incr_graph_initializers_.clear();
   incr_graph_outputs_.clear();
   incr_node_references_.clear();
+  incr_lifetime_references_.clear();
+  incr_alias_parent_.clear();
   incr_byte_size_expr_cache_.clear();
   incr_allocation_bytes_.clear();
   incr_memory_alive_.clear();
@@ -761,6 +769,8 @@ void ComputeContext::ResetMetadata() noexcept {
   incr_graph_initializers_.clear();
   incr_graph_outputs_.clear();
   incr_node_references_.clear();
+  incr_lifetime_references_.clear();
+  incr_alias_parent_.clear();
   incr_byte_size_expr_cache_.clear();
   incr_allocation_bytes_.clear();
   incr_memory_alive_.clear();
@@ -1083,9 +1093,70 @@ void RemoveValueFromList(std::vector<std::string> &list, const std::string &valu
 void ComputeContext::RefreshNodeReuse(const utils::RepeatedProtoField<NodeProto> &nodes,
                                       std::size_t index, const ShapesContext &ctx) {
   auto &expression_cache = ctx.ExpressionCache();
-  reuse_[index] =
-      ComputeSingleNodeReuse(nodes[index], static_cast<int>(index), ctx, incr_keep_, incr_producer_,
-                             incr_last_use_, incr_byte_size_expr_cache_, expression_cache);
+  reuse_[index] = ComputeSingleNodeReuse(nodes[index], static_cast<int>(index), ctx, incr_keep_,
+                                         incr_producer_, incr_last_use_, incr_byte_size_expr_cache_,
+                                         expression_cache, incr_alias_parent_);
+}
+
+std::vector<std::string> ComputeContext::UpdateAliasParents(const NodeProto &node) {
+  std::vector<std::string> changed;
+  const bool view = IsInPlaceViewNode(node);
+  for (int o = 0; o < node.output_size(); ++o) {
+    const std::string output = node.output(o);
+    if (output.empty())
+      continue;
+    const auto current = incr_alias_parent_.find(output);
+    if (view && o == 0 && incr_keep_.count(output) == 0) {
+      const std::string input = node.input(0);
+      if (current == incr_alias_parent_.end() || current->second != input) {
+        incr_alias_parent_[output] = input;
+        changed.push_back(output);
+      }
+    } else if (current != incr_alias_parent_.end()) {
+      incr_alias_parent_.erase(current);
+      changed.push_back(output);
+    }
+  }
+  return changed;
+}
+
+std::unordered_set<std::string>
+ComputeContext::AliasSubtreeMembers(const std::unordered_set<std::string> &roots) const {
+  std::unordered_set<std::string> members(roots.begin(), roots.end());
+  if (roots.empty() || incr_alias_parent_.empty())
+    return members;
+  std::unordered_map<std::string, std::vector<std::string>> children;
+  for (const auto &[view, parent] : incr_alias_parent_)
+    children[parent].push_back(view);
+  std::vector<std::string> pending(roots.begin(), roots.end());
+  while (!pending.empty()) {
+    const std::string name = std::move(pending.back());
+    pending.pop_back();
+    const auto found = children.find(name);
+    if (found == children.end())
+      continue;
+    for (const std::string &view : found->second)
+      if (members.insert(view).second)
+        pending.push_back(view);
+  }
+  return members;
+}
+
+std::set<std::size_t>
+ComputeContext::NodesReadingAliasSubtrees(const std::unordered_set<std::string> &roots,
+                                          std::size_t node_count) const {
+  std::set<std::size_t> readers;
+  if (roots.empty())
+    return readers;
+  const std::unordered_set<std::string> members = AliasSubtreeMembers(roots);
+  const std::size_t count = std::min(node_count, incr_node_references_.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto &references = incr_node_references_[index];
+    if (std::any_of(references.begin(), references.end(),
+                    [&](const std::string &name) { return members.count(name) != 0; }))
+      readers.insert(index);
+  }
+  return readers;
 }
 
 void ComputeContext::SeedReuseOutput(const std::string &name,
@@ -1098,9 +1169,26 @@ void ComputeContext::SeedReuseOutput(const std::string &name,
   MarkMemoryRefresh(last_use == incr_last_use_.end() || last_use->second < 0
                         ? 0
                         : static_cast<std::size_t>(last_use->second));
+  // A kept view gets its own buffer: the values it aliased may now die earlier.
+  const bool was_view = incr_alias_parent_.count(name) != 0;
+  if (was_view) {
+    const auto root = incr_producer_.find(AliasRoot(incr_alias_parent_, name));
+    MarkMemoryRefresh(root == incr_producer_.end() || root->second < 0
+                          ? 0
+                          : static_cast<std::size_t>(root->second));
+  }
   PrepareMemoryRefresh(nodes, nodes.size());
   incr_keep_.insert(name);
   incr_graph_outputs_.insert(name);
+  if (was_view) {
+    incr_alias_parent_.erase(name);
+    incr_allocation_bytes_.erase(name);
+    RefreshAliasLifetimes(nodes, ctx, NodesReadingAliasSubtrees({name}, nodes.size()));
+    const auto producer = incr_producer_.find(name);
+    if (producer != incr_producer_.end() && producer->second >= 0 &&
+        static_cast<std::size_t>(producer->second) < reuse_.size())
+      RefreshNodeReuse(nodes, static_cast<std::size_t>(producer->second), ctx);
+  }
   // A graph output must survive the run, so undo any earlier node's decision to
   // release it (declared graph outputs are usually added after the nodes).
   auto last_use_it = incr_last_use_.find(name);
@@ -1118,11 +1206,74 @@ void ComputeContext::SeedReuseOutput(const std::string &name,
   }
 }
 
+void ComputeContext::RefreshAliasLifetimes(const utils::RepeatedProtoField<NodeProto> &nodes,
+                                           const ShapesContext &ctx,
+                                           const std::set<std::size_t> &indices) {
+  std::unordered_set<std::string> changed;
+  std::set<std::size_t> touched(indices.begin(), indices.end());
+  for (const std::size_t index : indices) {
+    if (index >= incr_lifetime_references_.size())
+      continue;
+    std::vector<std::string> extended =
+        ExtendAliasReferences(incr_node_references_[index], incr_alias_parent_);
+    auto &previous = incr_lifetime_references_[index];
+    if (extended == previous)
+      continue;
+    changed.insert(previous.begin(), previous.end());
+    changed.insert(extended.begin(), extended.end());
+    previous = std::move(extended);
+  }
+  for (const std::string &name : changed) {
+    if (name.empty())
+      continue;
+    const auto producer = incr_producer_.find(name);
+    int last = producer == incr_producer_.end() ? -1 : producer->second;
+    for (std::size_t index = 0; index < incr_lifetime_references_.size(); ++index) {
+      const auto &references = incr_lifetime_references_[index];
+      if (std::find(references.begin(), references.end(), name) != references.end())
+        last = static_cast<int>(index);
+    }
+    const auto previous = incr_last_use_.find(name);
+    const int old_last = previous == incr_last_use_.end() ? -1 : previous->second;
+    if (old_last == last)
+      continue;
+    if (old_last >= 0) {
+      const auto index = static_cast<std::size_t>(old_last);
+      RemoveValueFromList(release_after_[index], name);
+      RemoveValueFromList(not_used_after_[index], name);
+      RemoveValueFromList(release_after_shape_tagged_[index], name);
+      touched.insert(index);
+    }
+    if (last < 0) {
+      incr_last_use_.erase(name);
+      continue;
+    }
+    incr_last_use_[name] = last;
+    const auto index = static_cast<std::size_t>(last);
+    touched.insert(index);
+    if (incr_graph_inputs_.count(name) != 0 || incr_graph_initializers_.count(name) != 0)
+      not_used_after_[index].push_back(name);
+    if (incr_keep_.count(name) == 0 && producer != incr_producer_.end() && producer->second >= 0 &&
+        producer->second <= last) {
+      release_after_[index].push_back(name);
+      const auto tag = value_tags_.find(name);
+      if (tag != value_tags_.end() && tag->second == "shape")
+        release_after_shape_tagged_[index].push_back(name);
+    }
+  }
+  for (const std::size_t index : touched)
+    if (index < reuse_.size())
+      RefreshNodeReuse(nodes, index, ctx);
+}
+
 void ComputeContext::AppendNodeReuse(const utils::RepeatedProtoField<NodeProto> &nodes,
                                      std::size_t node_index, const ShapesContext &ctx,
-                                     const std::vector<std::string> &referenced) {
+                                     const std::vector<std::string> &direct_references) {
   const NodeProto &node = nodes[node_index];
   const int i = static_cast<int>(node_index);
+  // Reading a view reads the buffer of every ancestor, so they live until this node too.
+  const std::vector<std::string> referenced =
+      ExtendAliasReferences(direct_references, incr_alias_parent_);
 
   // Advance the last-use of every referenced value to this node, remembering
   // the previous last-use so the earlier node's release bookkeeping can be
@@ -1173,10 +1324,11 @@ void ComputeContext::AppendNodeReuse(const utils::RepeatedProtoField<NodeProto> 
 
   // In-place reuse matches for this node, from the running lifetime maps. This
   // is the very same per-node core the whole-graph analysis runs.
+  UpdateAliasParents(node);
   auto &expression_cache = ctx.ExpressionCache();
   std::vector<InPlaceReuse> matches =
       ComputeSingleNodeReuse(node, i, ctx, incr_keep_, incr_producer_, incr_last_use_,
-                             incr_byte_size_expr_cache_, expression_cache);
+                             incr_byte_size_expr_cache_, expression_cache, incr_alias_parent_);
 
   // Register this node's outputs as producers (first producer wins), matching
   // ComputeResultLifetimeInfo.
@@ -1236,7 +1388,8 @@ void ComputeContext::AppendNodeReuse(const utils::RepeatedProtoField<NodeProto> 
   release_after_shape_tagged_.push_back(std::move(release_after_shape_tagged));
   if (memory_profiling_ == MemoryProfiling::kIncremental)
     memory_.push_back(MakeEmptyNodeMemoryProfile());
-  incr_node_references_.push_back(referenced);
+  incr_node_references_.push_back(direct_references);
+  incr_lifetime_references_.push_back(referenced);
 }
 
 void ComputeContext::RefreshNode(const utils::RepeatedProtoField<NodeProto> &nodes,
@@ -1256,11 +1409,35 @@ void ComputeContext::RefreshNodes(const utils::RepeatedProtoField<NodeProto> &no
                                   const std::unordered_set<std::string> &changed_values,
                                   Device device, const NodeMaterializerFn &materialize) {
   std::size_t refresh_from = nodes.size();
-  std::unordered_set<std::string> changed_references;
+  // Refreshed view nodes may gain, lose or move an alias edge. Their readers then
+  // read other ancestors, so their extended references and reuse decisions change.
+  std::unordered_set<std::string> alias_changed;
   for (const auto &[index, current] : references) {
     EXT_ENFORCE_INVALID(index < nodes.size() && index < incr_node_references_.size(),
                         "RefreshNodes: node index is out of bounds.");
-    const auto &previous = incr_node_references_[index];
+    for (std::string &name : UpdateAliasParents(nodes[index]))
+      alias_changed.insert(std::move(name));
+  }
+  const std::set<std::size_t> alias_readers =
+      NodesReadingAliasSubtrees(alias_changed, incr_node_references_.size());
+  std::map<std::size_t, std::vector<std::string>> lifetime_references;
+  for (const auto &[index, current] : references)
+    lifetime_references[index] = ExtendAliasReferences(current, incr_alias_parent_);
+  for (const std::size_t index : alias_readers)
+    if (references.count(index) == 0)
+      lifetime_references[index] =
+          ExtendAliasReferences(incr_node_references_[index], incr_alias_parent_);
+  for (const auto &name : alias_changed) {
+    const auto producer = incr_producer_.find(name);
+    refresh_from = std::min(refresh_from, producer == incr_producer_.end() || producer->second < 0
+                                              ? 0
+                                              : static_cast<std::size_t>(producer->second));
+  }
+  for (const std::size_t index : alias_readers)
+    refresh_from = std::min(refresh_from, index);
+  std::unordered_set<std::string> changed_references;
+  for (const auto &[index, current] : lifetime_references) {
+    const auto &previous = incr_lifetime_references_[index];
     if (previous == current) {
       continue;
     }
@@ -1290,8 +1467,9 @@ void ComputeContext::RefreshNodes(const utils::RepeatedProtoField<NodeProto> &no
   }
 
   const auto updated_references = [&](std::size_t index) -> const std::vector<std::string> & {
-    const auto updated = references.find(index);
-    return updated == references.end() ? incr_node_references_[index] : updated->second;
+    const auto updated = lifetime_references.find(index);
+    return updated == lifetime_references.end() ? incr_lifetime_references_[index]
+                                                : updated->second;
   };
   std::unordered_map<std::string, int> updated_last_use;
   std::unordered_set<std::size_t> changed_last_use_nodes;
@@ -1331,10 +1509,16 @@ void ComputeContext::RefreshNodes(const utils::RepeatedProtoField<NodeProto> &no
   for (const auto &name : changed_values) {
     incr_allocation_bytes_.erase(name);
   }
+  for (const auto &name : alias_changed) {
+    incr_allocation_bytes_.erase(name);
+  }
   for (const auto &[index, current] : references) {
     if (incr_node_references_[index] != current) {
       incr_node_references_[index] = current;
     }
+  }
+  for (auto &[index, current] : lifetime_references) {
+    incr_lifetime_references_[index] = std::move(current);
   }
 
   for (const auto &[name, last] : updated_last_use) {
@@ -1378,7 +1562,7 @@ void ComputeContext::RefreshNodes(const utils::RepeatedProtoField<NodeProto> &no
   }
   for (const auto index : reclassified_last_uses) {
     not_used_after_[index].clear();
-    for (const auto &name : incr_node_references_[index]) {
+    for (const auto &name : incr_lifetime_references_[index]) {
       const auto last = incr_last_use_.find(name);
       if (last != incr_last_use_.end() && last->second == static_cast<int>(index) &&
           (incr_graph_inputs_.count(name) != 0 || incr_graph_initializers_.count(name) != 0)) {
@@ -1389,6 +1573,7 @@ void ComputeContext::RefreshNodes(const utils::RepeatedProtoField<NodeProto> &no
 
   for (std::size_t index = refresh_from; index < nodes.size(); ++index) {
     if (references.count(index) == 0 && changed_last_use_nodes.count(index) == 0 &&
+        alias_readers.count(index) == 0 &&
         std::none_of(incr_node_references_[index].begin(), incr_node_references_[index].end(),
                      [&](const auto &name) { return changed_values.count(name) != 0; }) &&
         std::none_of(nodes[index].output().begin(), nodes[index].output().end(),
@@ -1414,6 +1599,7 @@ void ComputeContext::RemoveValue(const std::string &name) {
     incr_keep_.erase(name);
   }
   incr_producer_.erase(name);
+  incr_alias_parent_.erase(name);
   tag_producer_node_.erase(name);
   incr_byte_size_expr_cache_.erase(name);
   incr_allocation_bytes_.erase(name);
@@ -1446,8 +1632,8 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
   std::unordered_set<std::string> changed_references;
   for (std::size_t index = 0; index < old_count; ++index) {
     if (new_indices[index] != static_cast<int>(index)) {
-      changed_references.insert(incr_node_references_[index].begin(),
-                                incr_node_references_[index].end());
+      changed_references.insert(incr_lifetime_references_[index].begin(),
+                                incr_lifetime_references_[index].end());
       if (new_indices[index] >= 0) {
         for (const std::string &output :
              nodes[static_cast<std::size_t>(new_indices[index])].output()) {
@@ -1480,6 +1666,7 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
     remap(peak_memory_);
   }
   remap(incr_node_references_);
+  remap(incr_lifetime_references_);
   const auto remap_producers = [&](auto &producers) {
     for (auto it = producers.begin(); it != producers.end();) {
       if (it->second >= 0) {
@@ -1505,11 +1692,46 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
     }
     consumers = std::move(updated);
   }
+  // Alias edges follow the reordered and replaced view nodes. Only values whose
+  // edge changed, and the readers of their views, see different lifetimes.
+  const AliasParentMap previous_alias_parent = std::move(incr_alias_parent_);
+  incr_alias_parent_.clear();
+  for (const NodeProto &node : nodes)
+    UpdateAliasParents(node);
+  // Only new nodes, nodes with new references and readers of a changed alias
+  // group see different extended references; the others keep their cache.
+  std::unordered_set<std::string> alias_changed;
+  for (const auto &[view, parent] : previous_alias_parent) {
+    const auto current = incr_alias_parent_.find(view);
+    if (current == incr_alias_parent_.end() || current->second != parent)
+      alias_changed.insert(view);
+  }
+  for (const auto &[view, parent] : incr_alias_parent_)
+    if (previous_alias_parent.count(view) == 0)
+      alias_changed.insert(view);
+  const std::unordered_set<std::string> alias_members = AliasSubtreeMembers(alias_changed);
+  std::vector<std::vector<std::string>> lifetime_references(nodes.size());
   for (std::size_t index = 0; index < nodes.size(); ++index) {
+    if (old_indices[index] == old_count || incr_node_references_[index] != references[index] ||
+        std::any_of(references[index].begin(), references[index].end(),
+                    [&](const std::string &name) { return alias_members.count(name) != 0; }))
+      lifetime_references[index] = ExtendAliasReferences(references[index], incr_alias_parent_);
+    else
+      lifetime_references[index] = incr_lifetime_references_[index];
+  }
+  for (const std::string &view : alias_changed) {
+    changed_references.insert(view);
+    incr_allocation_bytes_.erase(view);
+  }
+  for (std::size_t index = 0; index < nodes.size(); ++index) {
+    if (old_indices[index] == old_count ||
+        incr_lifetime_references_[index] != lifetime_references[index]) {
+      changed_references.insert(incr_lifetime_references_[index].begin(),
+                                incr_lifetime_references_[index].end());
+      changed_references.insert(lifetime_references[index].begin(),
+                                lifetime_references[index].end());
+    }
     if (old_indices[index] == old_count || incr_node_references_[index] != references[index]) {
-      changed_references.insert(incr_node_references_[index].begin(),
-                                incr_node_references_[index].end());
-      changed_references.insert(references[index].begin(), references[index].end());
       for (const auto &name : incr_node_references_[index]) {
         auto &consumers = tag_consumers_[name];
         consumers.erase(std::remove(consumers.begin(), consumers.end(), static_cast<int>(index)),
@@ -1537,6 +1759,7 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
       }
     }
     incr_node_references_[index] = references[index];
+    incr_lifetime_references_[index] = std::move(lifetime_references[index]);
   }
   for (const auto &name : changed_values) {
     constant_values_.erase(name);
@@ -1552,7 +1775,7 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
         incr_last_use_.emplace(output, static_cast<int>(index));
       }
     }
-    for (const auto &name : references[index]) {
+    for (const auto &name : incr_lifetime_references_[index]) {
       if (changed_references.count(name) != 0) {
         incr_last_use_[name] = static_cast<int>(index);
       }
@@ -1566,8 +1789,9 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
     }
   }
   for (std::size_t index = 0; index < nodes.size(); ++index) {
+    const auto &lifetime = incr_lifetime_references_[index];
     if (old_indices[index] != old_count &&
-        std::none_of(references[index].begin(), references[index].end(),
+        std::none_of(lifetime.begin(), lifetime.end(),
                      [&](const auto &name) { return changed_references.count(name) != 0; }) &&
         std::none_of(
             nodes[index].output().begin(), nodes[index].output().end(),
@@ -1577,7 +1801,7 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
     release_after_[index].clear();
     not_used_after_[index].clear();
     release_after_shape_tagged_[index].clear();
-    std::vector<std::string> release_candidates = references[index];
+    std::vector<std::string> release_candidates = lifetime;
     for (const std::string &output : nodes[index].output()) {
       if (!output.empty()) {
         release_candidates.push_back(output);
@@ -1604,8 +1828,9 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
   }
   shapes_.ReindexSubgraphContexts(new_indices);
   for (std::size_t index = 0; index < nodes.size(); ++index) {
+    const auto &lifetime = incr_lifetime_references_[index];
     if (old_indices[index] != index ||
-        std::any_of(references[index].begin(), references[index].end(),
+        std::any_of(lifetime.begin(), lifetime.end(),
                     [&](const auto &name) { return changed_references.count(name) != 0; }) ||
         std::any_of(nodes[index].output().begin(), nodes[index].output().end(),
                     [&](const std::string &name) { return changed_references.count(name) != 0; })) {
@@ -1757,7 +1982,10 @@ void ComputeContext::RefreshIncrementalMemory(const utils::RepeatedProtoField<No
         continue;
       }
       auto reused = reuse_by_output.find(output_index);
-      if (reused != reuse_by_output.end()) {
+      if (incr_alias_parent_.count(output) != 0) {
+        // A view shares the buffer its aliased root keeps counting until the group ends.
+        incr_allocation_bytes_[output] = expressions::DimType{int64_t{0}};
+      } else if (reused != reuse_by_output.end()) {
         const std::string input = node.input(reused->second);
         auto allocation = incr_allocation_bytes_.find(input);
         if (allocation != incr_allocation_bytes_.end()) {
@@ -1873,6 +2101,9 @@ void ComputeContext::ComputeInPlaceReuseGraphImpl(
   for (const NodeProto &node : graph.node()) {
     incr_node_references_.push_back(core::graph::CollectNodeInputs(node));
   }
+  incr_lifetime_references_ = lifetime.references;
+  incr_alias_parent_ = lifetime.alias_parent;
+  const AliasParentMap &alias_parent = lifetime.alias_parent;
   if (events_enabled_) {
     for (std::size_t i = 0; i < lifetime.size(); ++i) {
       for (const std::string &name : lifetime[i].release_after) {
@@ -1969,7 +2200,8 @@ void ComputeContext::ComputeInPlaceReuseGraphImpl(
         continue;
       }
       const std::string out_name = node.output(o);
-      if (out_name.empty() || !ctx.Has(out_name)) {
+      // A view shares the buffer of the value it aliases: nothing is allocated.
+      if (out_name.empty() || !ctx.Has(out_name) || alias_parent.count(out_name) != 0) {
         continue;
       }
       const std::optional<expressions::DimType> &out_bytes =
@@ -2013,7 +2245,9 @@ void ComputeContext::ComputeInPlaceReuseGraphImpl(
       }
       expressions::DimType alloc_bytes = int64_t{0};
       auto reuse_it = reuse_by_output.find(o);
-      if (reuse_it != reuse_by_output.end()) {
+      if (alias_parent.count(out_name) != 0) {
+        // The aliased root keeps counting the shared buffer until the group ends.
+      } else if (reuse_it != reuse_by_output.end()) {
         const std::string in_name = node.input(reuse_it->second);
         auto alive_it = alive.find(in_name);
         if (alive_it == alive.end()) {

@@ -299,18 +299,11 @@ void AddQwenPersistentCases(std::vector<TestCase> &registry, const ModelProto &s
   ConvertQwenToPagedCache(paged_model);
   // The paged cache removes unused shape nodes and changes the node indices.
   constexpr int paged_inplace_nodes[] = {
-      2,   3,   4,   6,   8,   11,  15,  17,  21,  22,  23,  25,  26,  27,  28,  29,  30,  32,
-      34,  35,  36,  38,  40,  41,  42,  43,  44,  45,  47,  51,  53,  55,  58,  59,  60,  62,
-      63,  64,  65,  66,  67,  69,  71,  72,  73,  75,  77,  78,  79,  80,  81,  82,  84,  88,
-      90,  92,  95,  96,  97,  99,  100, 101, 102, 103, 104, 106, 108, 109, 110, 112, 114, 115,
-      116, 117, 118, 119, 121, 125, 127, 129, 132, 133, 134, 136, 137, 138, 139, 140, 141, 143,
-      145, 146, 147, 149, 151, 152, 153, 154, 155, 156, 158, 162, 164, 166, 167};
-  std::vector<int> shifted_inplace_nodes;
-  shifted_inplace_nodes.reserve(std::size(paged_inplace_nodes) + 1);
-  shifted_inplace_nodes.push_back(6);
-  for (int index : paged_inplace_nodes)
-    shifted_inplace_nodes.push_back(index >= 6 ? index + 1 : index);
-  ReplaceQwenInplaceExpectations(*paged_model.mutable_graph(), shifted_inplace_nodes, -1);
+      6,   12,  24,  28,  29,  33,  35,  36,  37,  39,  41,  42,  43,  44,  45,  48,  52,  54,
+      56,  61,  65,  66,  70,  72,  73,  74,  76,  78,  79,  80,  81,  82,  85,  89,  91,  93,
+      98,  102, 103, 107, 109, 110, 111, 113, 115, 116, 117, 118, 119, 122, 126, 128, 130, 135,
+      139, 140, 144, 146, 147, 148, 150, 152, 153, 154, 155, 156, 159, 163, 165, 167, 168};
+  ReplaceQwenInplaceExpectations(*paged_model.mutable_graph(), paged_inplace_nodes, -1);
   registry.emplace_back(std::move(paged));
 }
 
@@ -1032,13 +1025,10 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
       // order. All these opportunities reuse the sole data input with equal
       // byte size; nodes not listed must not have an in-place annotation.
       constexpr int inplace_nodes[] = {
-          3,   7,   9,   12,  15,  19,  20,  25,  26,  29,  30,  31,  34,  35,  36,  37,  39,
-          41,  45,  46,  47,  49,  50,  51,  52,  53,  54,  56,  58,  59,  60,  62,  64,  65,
-          66,  67,  68,  69,  71,  75,  77,  79,  82,  83,  84,  86,  87,  88,  89,  90,  91,
-          93,  95,  96,  97,  99,  101, 102, 103, 104, 105, 106, 108, 112, 114, 116, 119, 120,
-          121, 123, 124, 125, 126, 127, 128, 130, 132, 133, 134, 136, 138, 139, 140, 141, 142,
-          143, 145, 149, 151, 153, 156, 157, 158, 160, 161, 162, 163, 164, 165, 167, 169, 170,
-          171, 173, 175, 176, 177, 178, 179, 180, 182, 186, 188, 190, 191};
+          3,   12,  47,  51,  52,  56,  58,  59,  60,  62,  64,  65,  66,  67,  68,  71,  75,  77,
+          79,  84,  88,  89,  93,  95,  96,  97,  99,  101, 102, 103, 104, 105, 108, 112, 114, 116,
+          121, 125, 126, 130, 132, 133, 134, 136, 138, 139, 140, 141, 142, 145, 149, 151, 153, 158,
+          162, 163, 167, 169, 170, 171, 173, 175, 176, 177, 178, 179, 182, 186, 188, 190, 191};
       if (default_options) {
         for (int index : inplace_nodes) {
           graph->mutable_node(index)->add_metadata(core::compute::kInPlaceReuseMetadataKey,
@@ -1207,21 +1197,22 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
           "shape", "", "dim1::Sq__1;dim2::Sq__1", "dim1::Sq__1;dim2::Sq__1");
       tag(AddNode(*graph, "Unsqueeze", {"_onx_range_dim1::Sq__1", "init7_s2_0_1__1"},
                   {"_onx_range_dim1::Sq::UnSq0x1__1"}),
-          "shape", "0:0:equal", "_onx_range_dim1::Sq__1", "_onx_range_dim1::Sq__1");
+          "shape", "", "", "");
       {
         NodeProto &n = AddNode(*graph, "Cast", {"_onx_range_dim1::Sq::UnSq0x1__1"},
                                {"_onx_range_dim1::Sq::UnSq0x1::C1__1"});
-        tag(n, "shape", "", "_onx_range_dim1::Sq::UnSq0x1__1", "_onx_range_dim1::Sq::UnSq0x1__1");
+        tag(n, "shape", "", "_onx_range_dim1::Sq::UnSq0x1__1;_onx_range_dim1::Sq__1",
+            "_onx_range_dim1::Sq::UnSq0x1__1;_onx_range_dim1::Sq__1");
         AddAttribute<int64_t>(n, "to", INT64_C(1));
       }
       tag(AddNode(*graph, "Reshape", {"_onx_range_dim1::Sq::UnSq0x1::C1__1", "init7_s3_0_-1_1__1"},
                   {"_onx_range_dim1::Sq::UnSq0x1::C1::RSh0x-1x1__1"}),
-          "shape", "0:0:equal", "_onx_range_dim1::Sq::UnSq0x1::C1__1",
-          "_onx_range_dim1::Sq::UnSq0x1::C1__1");
+          "shape", "", "", "");
       tag(AddNode(*graph, "Mul", {"to_322", "_onx_range_dim1::Sq::UnSq0x1::C1::RSh0x-1x1__1"},
                   {"_onx_mul_weights__1"}),
-          "weight", "", "_onx_range_dim1::Sq::UnSq0x1::C1::RSh0x-1x1__1",
-          "_onx_range_dim1::Sq::UnSq0x1::C1::RSh0x-1x1__1");
+          "weight", "",
+          "_onx_range_dim1::Sq::UnSq0x1::C1::RSh0x-1x1__1;_onx_range_dim1::Sq::UnSq0x1::C1__1",
+          "_onx_range_dim1::Sq::UnSq0x1::C1::RSh0x-1x1__1;_onx_range_dim1::Sq::UnSq0x1::C1__1");
       tag(AddNode(*graph, "Cos", {"_onx_mul_weights__1"}, {"_onx_cos_mul_weights__1"}), "weight",
           "", "", "");
       tag(AddNode(*graph, "Sin", {"_onx_mul_weights__1"}, {"_onx_sin_mul_weights__1"}), "weight",
@@ -1237,7 +1228,7 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
         AddAttribute<int64_t>(n, "to", INT64_C(10));
       }
       tag(AddNode(*graph, "Squeeze", {"past_key_values_key_0::Shape2:3"}, {"A::Sq__2"}), "shape",
-          "0:0:equal", "past_key_values_key_0::Shape2:3", "past_key_values_key_0::Shape2:3");
+          "", "", "");
       tag(AddNode(*graph, "Squeeze",
                   {"SqueezeAddPattern_SwapRangeAddScalarPattern--sym_size_int_25"}, {"B::Sq__2"}),
           "shape", "", "", "");
@@ -1246,18 +1237,21 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
           "weight", "", "", "");
       tag(AddNode(*graph, "Range", {"A::Sq__2", "B::Sq__2", "init7_s_1__2"},
                   {"_onx_range_A::Sq__2"}),
-          "shape", "", "A::Sq__2;B::Sq__2", "A::Sq__2;B::Sq__2");
+          "shape", "", "A::Sq__2;B::Sq__2;past_key_values_key_0::Shape2:3",
+          "A::Sq__2;B::Sq__2;past_key_values_key_0::Shape2:3");
       tag(AddNode(*graph, "Unsqueeze", {"_onx_range_init7_s_0__2", "init7_s3_0_1_2__2"},
                   {"_onx_range_init7_s_0::UnSq0x1x2__2"}),
-          "weight", "0:0:equal", "_onx_range_init7_s_0__2", "");
+          "weight", "", "", "");
       tag(AddNode(*graph, "Unsqueeze", {"_onx_range_A::Sq__2", "init7_s3_0_1_3__2"},
                   {"_onx_range_A::Sq::UnSq0x1x3__2"}),
-          "shape", "0:0:equal", "_onx_range_A::Sq__2", "_onx_range_A::Sq__2");
+          "shape", "", "", "");
       tag(AddNode(*graph, "LessOrEqual",
                   {"_onx_range_init7_s_0::UnSq0x1x2__2", "_onx_range_A::Sq::UnSq0x1x3__2"},
                   {"le_3"}),
-          "weight", "", "_onx_range_init7_s_0::UnSq0x1x2__2;_onx_range_A::Sq::UnSq0x1x3__2",
-          "_onx_range_A::Sq::UnSq0x1x3__2");
+          "weight", "",
+          "_onx_range_init7_s_0::UnSq0x1x2__2;_onx_range_A::Sq::UnSq0x1x3__2;"
+          "_onx_range_init7_s_0__2;_onx_range_A::Sq__2",
+          "_onx_range_A::Sq::UnSq0x1x3__2;_onx_range_A::Sq__2");
       tag(AddNode(*graph, "Gather", {"lm_head.weight", "input_ids"}, {"embedding"}), "weight", "",
           "", "");
       {
@@ -1272,60 +1266,62 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
       }
       tag(AddNode(*graph, "Squeeze",
                   {"SqueezeAddPattern_SwapRangeAddScalarPattern--sym_size_int_25"}, {"A::Sq__3"}),
-          "shape", "0:0:equal", "SqueezeAddPattern_SwapRangeAddScalarPattern--sym_size_int_25",
-          "SqueezeAddPattern_SwapRangeAddScalarPattern--sym_size_int_25");
+          "shape", "", "", "");
       tag(AddNode(*graph, "Squeeze", {"past_key_values_value_2::Shape:1"}, {"B::Sq__3"}), "shape",
-          "0:0:equal", "past_key_values_value_2::Shape:1", "past_key_values_value_2::Shape:1");
+          "", "", "");
       tag(AddNode(*graph, "Range", {"init7_s_0__3", "A::Sq__3", "init7_s_1__3"},
                   {"_onx_range_init7_s_0__3"}),
-          "weight", "", "A::Sq__3", "A::Sq__3");
+          "weight", "", "A::Sq__3;SqueezeAddPattern_SwapRangeAddScalarPattern--sym_size_int_25",
+          "A::Sq__3;SqueezeAddPattern_SwapRangeAddScalarPattern--sym_size_int_25");
       tag(AddNode(*graph, "Range", {"init7_s_0__3", "B::Sq__3", "init7_s_1__3"},
                   {"_onx_range_init7_s_02__3"}),
-          "weight", "", "B::Sq__3", "B::Sq__3");
+          "weight", "", "B::Sq__3;past_key_values_value_2::Shape:1",
+          "B::Sq__3;past_key_values_value_2::Shape:1");
       tag(AddNode(*graph, "Unsqueeze", {"_onx_range_init7_s_0__3", "init7_s3_0_1_2__3"},
                   {"_onx_range_init7_s_0::UnSq0x1x2__3"}),
-          "weight", "0:0:equal", "_onx_range_init7_s_0__3", "");
+          "weight", "", "", "");
       tag(AddNode(*graph, "Unsqueeze", {"_onx_range_init7_s_02__3", "init7_s3_1_2_3__3"},
                   {"_onx_range_init7_s_02::UnSq1x2x3__3"}),
-          "weight", "0:0:equal", "_onx_range_init7_s_02__3", "");
+          "weight", "", "", "");
       tag(AddNode(*graph, "Mul", {"_onx_range_init7_s_02::UnSq1x2x3__3", "to::Shape-1:"},
                   {"_onx_mul_range_init7_s_02::UnSq1x2x3__3"}),
-          "weight", "0:0:equal",
-          "_onx_range_init7_s_02::UnSq1x2x3__3;to::Shape-1:", "to::Shape-1:");
+          "weight", "", "_onx_range_init7_s_02::UnSq1x2x3__3;to::Shape-1:;_onx_range_init7_s_02__3",
+          "to::Shape-1:");
       tag(AddNode(*graph, "Add",
                   {"_onx_mul_range_init7_s_02::UnSq1x2x3__3", "_onx_range_init7_s_0::UnSq0x1x2__3"},
                   {"_onx_add_unsqueeze_12"}),
           "weight", "",
-          "_onx_mul_range_init7_s_02::UnSq1x2x3__3;_onx_range_init7_s_0::UnSq0x1x2__3", "");
+          "_onx_mul_range_init7_s_02::UnSq1x2x3__3;_onx_range_init7_s_0::UnSq0x1x2__3;"
+          "_onx_range_init7_s_0__3",
+          "");
       tag(AddNode(*graph, "Shape", {"_onx_add_unsqueeze_12"}, {"_onx_add_unsqueeze_12::Shape:"}),
           "shape", "", "", "");
-      tag(AddNode(*graph, "Reshape", {"to", "init7_s1_-1"}, {"to::RSh-1"}), "weight", "0:0:equal",
-          "to", "");
+      tag(AddNode(*graph, "Reshape", {"to", "init7_s1_-1"}, {"to::RSh-1"}), "weight", "", "", "");
       tag(AddNode(*graph, "Reshape", {"_onx_add_unsqueeze_12", "init7_s1_-1"},
                   {"_onx_add_unsqueeze_12::RSh-1"}),
-          "weight", "0:0:equal", "_onx_add_unsqueeze_12", "");
+          "weight", "", "", "");
       tag(AddNode(*graph, "Gather", {"to::RSh-1", "_onx_add_unsqueeze_12::RSh-1"},
                   {"_onx_gather_to::RSh-1"}),
-          "weight", "0:0:equal", "to::RSh-1;_onx_add_unsqueeze_12::RSh-1", "");
+          "weight", "", "to::RSh-1;_onx_add_unsqueeze_12::RSh-1;to;_onx_add_unsqueeze_12", "");
       tag(AddNode(*graph, "Reshape", {"_onx_gather_to::RSh-1", "_onx_add_unsqueeze_12::Shape:"},
                   {"index"}),
-          "weight", "0:0:equal",
-          "_onx_gather_to::RSh-1;_onx_add_unsqueeze_12::Shape:", "_onx_add_unsqueeze_12::Shape:");
-      tag(AddNode(*graph, "And", {"le_3", "index"}, {"and_2"}), "weight", "", "le_3;index", "");
+          "weight", "", "_onx_add_unsqueeze_12::Shape:", "_onx_add_unsqueeze_12::Shape:");
+      tag(AddNode(*graph, "And", {"le_3", "index"}, {"and_2"}), "weight", "",
+          "le_3;index;_onx_gather_to::RSh-1", "");
       tag(AddNode(*graph, "Unsqueeze", {"uoutput_0", "init7_s1_1"}, {"uunsqueeze_16"}), "weight",
-          "0:0:equal", "uoutput_0", "");
+          "", "", "");
       {
         NodeProto &n =
             AddNode(*graph, "Concat", {"uunsqueeze_16", "uunsqueeze_16"}, {"unsqueeze_16"});
-        tag(n, "weight", "", "uunsqueeze_16", "");
+        tag(n, "weight", "", "uunsqueeze_16;uoutput_0", "");
         AddAttribute<int64_t>(n, "axis", INT64_C(-1));
       }
       tag(AddNode(*graph, "Unsqueeze", {"uoutput_1", "init7_s1_1"}, {"uunsqueeze_17"}), "weight",
-          "0:0:equal", "uoutput_1", "");
+          "", "", "");
       {
         NodeProto &n =
             AddNode(*graph, "Concat", {"uunsqueeze_17", "uunsqueeze_17"}, {"unsqueeze_17"});
-        tag(n, "weight", "", "uunsqueeze_17", "");
+        tag(n, "weight", "", "uunsqueeze_17;uoutput_1", "");
         AddAttribute<int64_t>(n, "axis", INT64_C(-1));
       }
 
@@ -1393,7 +1389,7 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
         }
         tag(AddNode(*graph, "Reshape", {make_layer_name("q_f32"), "init7_s4_0_0_16_128"},
                     {make_layer_name("q_4d")}),
-            "weight", "0:0:equal", "layer_" + li + "_q_f32", "");
+            "weight", "", "", "");
         tag(AddNode(*graph, "Pow", {make_layer_name("q_4d"), "init1_s_"},
                     {make_layer_name("pow_q")}),
             "weight", "", "", "");
@@ -1413,7 +1409,10 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
             "weight", "0:0:equal", "layer_" + li + "_sqrt_q", "");
         tag(AddNode(*graph, "Mul", {make_layer_name("q_4d"), make_layer_name("rsqrt_q")},
                     {make_layer_name("mul_q")}),
-            "weight", "0:0:equal", "layer_" + li + "_q_4d;layer_" + li + "_rsqrt_q", "");
+            "weight", "",
+            make_layer_name("q_4d") + ";" + make_layer_name("rsqrt_q") + ";" +
+                make_layer_name("q_f32"),
+            "");
         {
           NodeProto &n = AddNode(*graph, "Cast", {make_layer_name("mul_q")},
                                  {make_layer_name("q_normed_half")});
@@ -1445,7 +1444,7 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
         }
         tag(AddNode(*graph, "Reshape", {make_layer_name("k_f32"), "init7_s4_0_0_8_128"},
                     {make_layer_name("k_4d")}),
-            "weight", "0:0:equal", "layer_" + li + "_k_f32", "");
+            "weight", "", "", "");
         tag(AddNode(*graph, "Pow", {make_layer_name("k_4d"), "init1_s_"},
                     {make_layer_name("pow_k")}),
             "weight", "", "", "");
@@ -1465,7 +1464,10 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
             "weight", "0:0:equal", "layer_" + li + "_sqrt_k", "");
         tag(AddNode(*graph, "Mul", {make_layer_name("k_4d"), make_layer_name("rsqrt_k")},
                     {make_layer_name("mul_k")}),
-            "weight", "0:0:equal", "layer_" + li + "_k_4d;layer_" + li + "_rsqrt_k", "");
+            "weight", "",
+            make_layer_name("k_4d") + ";" + make_layer_name("rsqrt_k") + ";" +
+                make_layer_name("k_f32"),
+            "");
         {
           NodeProto &n = AddNode(*graph, "Cast", {make_layer_name("mul_k")},
                                  {make_layer_name("k_normed_half")});
@@ -1491,11 +1493,11 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
             "weight", "0:0:equal", "layer_" + li + "_normed", "");
         tag(AddNode(*graph, "Reshape", {make_layer_name("v_mm"), "init7_s4_0_0_8_128"},
                     {make_layer_name("v_4d")}),
-            "weight", "0:0:equal", "layer_" + li + "_v_mm", "");
+            "weight", "", "", "");
         {
           NodeProto &n =
               AddNode(*graph, "Transpose", {make_layer_name("v_4d")}, {make_layer_name("v_T")});
-          tag(n, "weight", "0:0:equal", "layer_" + li + "_v_4d", "");
+          tag(n, "weight", "", make_layer_name("v_4d") + ";" + make_layer_name("v_mm"), "");
           AddAttribute<std::vector<int64_t>>(n, "perm",
                                              {INT64_C(0), INT64_C(2), INT64_C(1), INT64_C(3)});
         }
@@ -1581,30 +1583,31 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
         tag(AddNode(*graph, "Unsqueeze",
                     {make_layer_name("scaled_k"), "init7_s1_2__" + layer_suffix},
                     {make_layer_name("scaled_k_unsq")}),
-            "weight", "0:0:equal", "layer_" + li + "_scaled_k", "");
+            "weight", "", "", "");
         tag(AddNode(*graph, "Unsqueeze",
                     {"present_key_values_value_" + li, "init7_s1_2__" + layer_suffix},
                     {make_layer_name("v_unsq")}),
             "weight", "", "", "");
         tag(AddNode(*graph, "Expand", {make_layer_name("scaled_k_unsq"), "init7_s5_1_1_2_1_1"},
                     {make_layer_name("scaled_k_exp")}),
-            "weight", "", "layer_" + li + "_scaled_k_unsq", "");
+            "weight", "", make_layer_name("scaled_k_unsq") + ";" + make_layer_name("scaled_k"), "");
         tag(AddNode(*graph, "Expand", {make_layer_name("v_unsq"), "init7_s5_1_1_2_1_1"},
                     {make_layer_name("v_exp")}),
             "weight", "", "layer_" + li + "_v_unsq", "");
         tag(AddNode(*graph, "Reshape", {make_layer_name("scaled_k_exp"), "init7_s4_0_16_-1_128"},
                     {make_layer_name("k_gqa")}),
-            "weight", "0:0:equal", "layer_" + li + "_scaled_k_exp", "");
+            "weight", "", "", "");
         tag(AddNode(*graph, "Reshape", {make_layer_name("v_exp"), "init7_s4_0_16_-1_128"},
                     {make_layer_name("v_gqa")}),
-            "weight", "0:0:equal", "layer_" + li + "_v_exp", "");
+            "weight", "", "", "");
         tag(AddNode(*graph, "Mul", {make_layer_name("q_rope"), "init10_s1_"},
                     {make_layer_name("scaled_q")}),
             "weight", "0:0:equal", "layer_" + li + "_q_rope", "");
         {
           NodeProto &n = AddNode(*graph, "Transpose", {make_layer_name("k_gqa")},
                                  {make_layer_name("k_gqa_T")});
-          tag(n, "weight", "0:0:equal", "layer_" + li + "_k_gqa", "");
+          tag(n, "weight", "", make_layer_name("k_gqa") + ";" + make_layer_name("scaled_k_exp"),
+              "");
           AddAttribute<std::vector<int64_t>>(n, "perm",
                                              {INT64_C(0), INT64_C(1), INT64_C(3), INT64_C(2)});
         }
@@ -1633,7 +1636,10 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
             "weight", "0:2:equal", "layer_" + li + "_is_nan;layer_" + li + "_softmax", "");
         tag(AddNode(*graph, "MatMul", {make_layer_name("attn_w"), make_layer_name("v_gqa")},
                     {make_layer_name("attn_out")}),
-            "weight", "", "layer_" + li + "_attn_w;layer_" + li + "_v_gqa", "");
+            "weight", "",
+            make_layer_name("attn_w") + ";" + make_layer_name("v_gqa") + ";" +
+                make_layer_name("v_exp"),
+            "");
         {
           NodeProto &n = AddNode(*graph, "Transpose", {make_layer_name("attn_out")},
                                  {make_layer_name("attn_out_T")});
@@ -1643,11 +1649,11 @@ static void BuildQwen3Cases(std::vector<TestCase> &registry,
         }
         tag(AddNode(*graph, "Reshape", {make_layer_name("attn_out_T"), "init7_s3_0_0_2048"},
                     {make_layer_name("attn_2d")}),
-            "weight", "0:0:equal", "layer_" + li + "_attn_out_T", "");
+            "weight", "", "", "");
         tag(AddNode(*graph, "MatMul",
                     {make_layer_name("attn_2d"), weight_prefix + "_self_attn_o_proj_weight::T10"},
                     {make_layer_name("attn_proj")}),
-            "weight", "", "layer_" + li + "_attn_2d", "");
+            "weight", "", make_layer_name("attn_2d") + ";" + make_layer_name("attn_out_T"), "");
         tag(AddNode(*graph, "Add", {layer_input, make_layer_name("attn_proj")},
                     {make_layer_name("resid_attn")}),
             "weight", "0:0:equal", layer_input + ";" + "layer_" + li + "_attn_proj", "");

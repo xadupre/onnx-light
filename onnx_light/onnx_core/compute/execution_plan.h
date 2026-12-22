@@ -111,8 +111,10 @@ public:
   /// Names that share a buffer with another name through a view node
   /// (:cpp:func:`compute::IsInPlaceViewNode`). Each is released only after the
   /// last use of itself and of every view derived from it (never when it is
-  /// kept), and no node reuses their buffer in place. A view node whose output
-  /// is kept is not included: that output needs its own buffer.
+  /// kept). A view's buffer is never reused in place; the root of a group may be
+  /// reused in place only by the last node reading the group, when that node
+  /// reads no other member of the group. A view node whose output is kept is not
+  /// included: that output needs its own buffer.
   const std::unordered_set<std::string> &aliased() const noexcept { return aliased_; }
 
   /// Subset of :cpp:func:`aliased` produced by a view node: these names never own

@@ -132,6 +132,8 @@ TEST(MemoryAnalysis, RejectsScratchPlusTensorOverflow) {
   GraphProto graph;
   MemoryInput(graph, "X", {1});
   MemoryNode(graph, "Identity", {"X"}, "Y");
+  // A declared output owns its buffer instead of aliasing X.
+  graph.add_output()->set_name("Y");
   core::compute::ComputeContext ctx;
   EXPECT_THROW(ctx.Compute(graph, device), std::invalid_argument);
   core::shapes::RegisterComputePeakMemoryFn(
@@ -575,6 +577,7 @@ TEST(MemoryAnalysis, PreservesZeroAndLargeRepresentableAllocations) {
     GraphProto graph;
     MemoryInput(graph, "X", shape);
     MemoryNode(graph, "Identity", {"X"}, "Y");
+    graph.add_output()->set_name("Y");
     core::compute::ComputeContext ctx;
     ASSERT_NO_THROW(ctx.Compute(graph));
     EXPECT_EQ(MemoryTotal(ctx), shape.size() == 3 ? 0 : int64_t{1} << 55);
@@ -602,6 +605,7 @@ TEST(MemoryAnalysis, InitializerResolvesDefaultInputAllocation) {
   MemoryInput(graph, "X", {2});
   graph.mutable_input(0)->mutable_type()->mutable_tensor_type()->clear_shape();
   MemoryNode(graph, "Identity", {"X"}, "Y");
+  graph.add_output()->set_name("Y");
   core::compute::ComputeContext ctx;
   ASSERT_NO_THROW(ctx.Compute(graph));
   EXPECT_EQ(MemoryTotal(ctx), 16);
@@ -611,6 +615,7 @@ TEST(MemoryAnalysis, PreservesPackedRoundingAtInt64Boundary) {
   GraphProto graph;
   MemoryInput(graph, "X", {std::numeric_limits<int64_t>::max()}, TensorProto::UINT2);
   MemoryNode(graph, "Identity", {"X"}, "Y");
+  graph.add_output()->set_name("Y");
   core::compute::ComputeContext ctx;
   ASSERT_NO_THROW(ctx.Compute(graph));
   EXPECT_EQ(MemoryTotal(ctx), int64_t{1} << 62);

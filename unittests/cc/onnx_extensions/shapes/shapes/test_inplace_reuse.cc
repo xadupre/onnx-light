@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -817,7 +818,7 @@ TEST(OnnxOptimInPlaceReuse, UnusedOutputsReleaseAtProducer) {
   AddInput(graph, "X", {1});
   AddOutput(graph, "Y", {1});
   *graph.add_node() = MakeNode("Shape", {"X"}, {"dimensions"});
-  *graph.add_node() = MakeNode("Identity", {"X"}, {"unused"});
+  *graph.add_node() = MakeNode("Neg", {"X"}, {"unused"});
   *graph.add_node() = MakeNode("Abs", {"X"}, {"Y"});
 
   ComputeContext ctx;
@@ -1357,6 +1358,150 @@ TEST(OnnxOptimInPlaceReuse, ExecutionPlanLifetimeEncodingCompatibilityAndValidat
   }
   node.add_metadata(core::compute::kLifetimeNamesEncodingMetadataKey, "unknown");
   EXPECT_THROW(core::runtime::ExecutionPlan{graph}, std::invalid_argument);
+}
+
+// A view (Identity) shares the buffer of its input: T stays alive until the
+// last read of V, so Neg cannot overwrite T and Mul cannot overwrite V.
+TEST(OnnxOptimInPlaceReuse, ViewKeepsAliasedValueAliveUntilLastRead) {
+  GraphProto graph;
+  AddInput(graph, "X", {3, 4});
+  AddOutput(graph, "Y", {3, 4});
+  *graph.add_node() = MakeNode("Abs", {"X"}, {"T"});
+  *graph.add_node() = MakeNode("Identity", {"T"}, {"V"});
+  *graph.add_node() = MakeNode("Neg", {"T"}, {"N"});
+  *graph.add_node() = MakeNode("Mul", {"V", "N"}, {"Y"});
+  ShapesContext ctx;
+  ctx.ComputeShapeGraph(graph);
+
+  const auto lifetime = ComputeResultLifetimeInfo(graph, false);
+  EXPECT_EQ(lifetime.alias_parent, (core::compute::AliasParentMap{{"V", "T"}}));
+  EXPECT_EQ(lifetime.last_use.at("T"), 3);
+  const auto reuse = ComputeInPlaceReuse(graph, ctx);
+  ASSERT_EQ(reuse.size(), 4u);
+  EXPECT_TRUE(reuse[1].empty());
+  EXPECT_TRUE(reuse[2].empty());
+  ASSERT_EQ(reuse[3].size(), 1u);
+  EXPECT_EQ(reuse[3][0], (InPlaceReuse{0, 1, InPlaceReuseKind::kEqual}));
+}
+
+// Once no view is read anymore, the last reader of the root may overwrite it,
+// but not a node also reading one of its views.
+TEST(OnnxOptimInPlaceReuse, AliasRootIsReusedAtTheEndOfItsGroup) {
+  for (const bool reads_view : {false, true}) {
+    SCOPED_TRACE(reads_view);
+    GraphProto graph;
+    AddInput(graph, "X", {3, 4});
+    AddOutput(graph, "Y", {3, 4});
+    *graph.add_node() = MakeNode("Abs", {"X"}, {"T"});
+    *graph.add_node() = MakeNode("Identity", {"T"}, {"V"});
+    *graph.add_node() = MakeNode("Abs", {"V"}, {"W"});
+    *graph.add_node() =
+        reads_view ? MakeNode("Mul", {"T", "V"}, {"N"}) : MakeNode("Neg", {"T"}, {"N"});
+    *graph.add_node() = MakeNode("Add", {"N", "W"}, {"Y"});
+    ShapesContext ctx;
+    ctx.ComputeShapeGraph(graph);
+    const auto reuse = ComputeInPlaceReuse(graph, ctx);
+    ASSERT_EQ(reuse.size(), 5u);
+    EXPECT_TRUE(reuse[2].empty());
+    if (reads_view) {
+      EXPECT_TRUE(reuse[3].empty());
+    } else {
+      ASSERT_EQ(reuse[3].size(), 1u);
+      EXPECT_EQ(reuse[3][0], (InPlaceReuse{0, 0, InPlaceReuseKind::kEqual}));
+    }
+
+    ComputeContext compute;
+    compute.Compute(graph);
+    const auto plan = compute.BuildExecutionPlan(graph);
+    std::string target = "none";
+    for (const auto &action : plan.actions())
+      if (action.kind() == core::runtime::ExecuteActionKind::kAllocateBuffer &&
+          action.name() == "N")
+        target = action.target();
+    EXPECT_EQ(target, reads_view ? "" : "T");
+  }
+}
+
+// A chain of views allocates a single buffer, released after the last view read.
+TEST(OnnxOptimInPlaceReuse, ViewChainAllocatesOneBuffer) {
+  GraphProto graph;
+  AddInput(graph, "X", {3, 4});
+  AddOutput(graph, "Y", {3, 4});
+  *graph.add_node() = MakeNode("Abs", {"X"}, {"T"});
+  *graph.add_node() = MakeNode("Identity", {"T"}, {"V"});
+  *graph.add_node() = MakeNode("Identity", {"V"}, {"W"});
+  *graph.add_node() = MakeNode("Neg", {"W"}, {"Y"});
+  ComputeContext ctx;
+  ctx.Compute(graph);
+  const auto scalar = [&](std::size_t i, const char *key) {
+    return std::get<int64_t>(std::get<core::expressions::DimType>(ctx.NodeMemory(i).at(key)));
+  };
+  EXPECT_EQ(scalar(1, core::compute::kNodeMemoryAfterBytesKey), 96);
+  EXPECT_EQ(scalar(2, core::compute::kNodeMemoryAfterBytesKey), 96);
+  EXPECT_EQ(scalar(3, core::compute::kNodeMemoryDuringBytesKey), 144);
+  EXPECT_EQ(scalar(3, core::compute::kNodeMemoryReleasedBytesKey), 48);
+}
+
+// A planner cannot move the in-place reuse of an alias root before a read of
+// one of its views.
+TEST(OnnxOptimInPlaceReuse, ExecutionPlannerRejectsReuseBeforeViewRead) {
+  GraphProto graph;
+  AddInput(graph, "X", {3, 4});
+  AddOutput(graph, "Y", {3, 4});
+  *graph.add_node() = MakeNode("Abs", {"X"}, {"T"});
+  *graph.add_node() = MakeNode("Identity", {"T"}, {"V"});
+  *graph.add_node() = MakeNode("Abs", {"V"}, {"W"});
+  *graph.add_node() = MakeNode("Neg", {"T"}, {"N"});
+  graph.mutable_node()->at(3).add_metadata(core::compute::kInPlaceReuseMetadataKey, "0:0:equal");
+  *graph.add_node() = MakeNode("Add", {"N", "W"}, {"Y"});
+  const auto planner = [](std::vector<size_t> order) { return [order](auto) { return order; }; };
+  EXPECT_NO_THROW((core::runtime::ExecutionPlan{graph, planner({0, 1, 2, 3, 4})}));
+  try {
+    core::runtime::ExecutionPlan plan(graph, planner({0, 1, 3, 2, 4}));
+    ADD_FAILURE() << "Invalid order was accepted.";
+  } catch (const std::invalid_argument &error) {
+    EXPECT_NE(std::string(error.what()).find("in-place reuse of 'T' precedes its last"),
+              std::string::npos)
+        << error.what();
+  }
+}
+
+// A root read again by a subgraph capture of one of its views is not reused.
+TEST(OnnxOptimInPlaceReuse, RootCapturedThroughViewIsNotReused) {
+  ShapesContext ctx;
+  for (const char *name : {"T", "V", "Y"})
+    ctx.Set(name, SymTensor(nullptr, TensorType::kFloat, SymShape{3}));
+  NodeProto node = MakeNode("Abs", {"T"}, {"Y"});
+  AttributeProto *body = node.add_attribute();
+  body->set_name("body");
+  body->set_type(AttributeProto::AttributeType::GRAPH);
+  GraphProto *graph = body->add_g();
+  *graph->add_node() = MakeNode("Neg", {"V"}, {"inner"});
+  graph->add_output()->set_name("inner");
+  std::unordered_map<std::string, std::optional<core::expressions::DimType>> cache;
+  core::expressions::SimplifiedExpressionCache simplified;
+  const auto reuse = [&](const core::compute::AliasParentMap &alias_parent) {
+    return core::compute::ComputeSingleNodeReuse(node, 2, ctx, {}, {{"T", 0}}, {{"T", 2}}, cache,
+                                                 simplified, alias_parent);
+  };
+  EXPECT_EQ(reuse({}).size(), 1u);
+  EXPECT_TRUE(reuse({{"V", "T"}}).empty());
+}
+
+// A cyclic alias chain is rejected by the planner instead of looping forever.
+TEST(OnnxOptimInPlaceReuse, ExecutionPlannerRejectsCyclicViews) {
+  GraphProto graph;
+  AddInput(graph, "X", {3, 4});
+  AddOutput(graph, "Y", {3, 4});
+  *graph.add_node() = MakeNode("Identity", {"A"}, {"B"});
+  *graph.add_node() = MakeNode("Identity", {"B"}, {"A"});
+  *graph.add_node() = MakeNode("Neg", {"A"}, {"Y"});
+  const core::runtime::ExecutionPlanner planner = [](auto nodes) {
+    std::vector<size_t> order(nodes.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    return order;
+  };
+  EXPECT_THROW((core::runtime::ExecutionPlan{graph, planner}), std::invalid_argument);
 }
 
 } // namespace Test

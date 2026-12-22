@@ -8,6 +8,7 @@
 #include <unordered_set>
 
 #include "onnx_core/compute/compute_context.h"
+#include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/shapes/shape_check.h"
 #include "onnx_core/symbolic/symbolic_helper.h"
 #include "onnx_proto/onnx_helper.h"
@@ -246,8 +247,20 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
     const std::unordered_map<std::string, int> &producer,
     const std::unordered_map<std::string, int> &last_use,
     std::unordered_map<std::string, std::optional<expressions::DimType>> &byte_size_expr_cache,
-    expressions::SimplifiedExpressionCache &simplified_dim_cache) {
+    expressions::SimplifiedExpressionCache &simplified_dim_cache,
+    const AliasParentMap &alias_parent) {
   std::vector<InPlaceReuse> node_result;
+  // The output of an aliased view shares its input buffer: it allocates nothing.
+  const bool aliased_view =
+      IsInPlaceViewNode(node) && alias_parent.count(std::string(node.output(0))) != 0;
+  // Every name the node reads, including captures of its subgraphs, so a root
+  // is never overwritten while one of its views is still read by this node.
+  std::vector<std::string> alias_roots_read;
+  if (!alias_parent.empty()) {
+    for (const std::string &name : core::graph::CollectNodeInputs(node))
+      if (alias_parent.count(name) != 0)
+        alias_roots_read.push_back(AliasRoot(alias_parent, name));
+  }
   const std::string op_type = node.op_type();
   const bool preserves_size =
       (node.domain().empty() || node.domain() == "ai.onnx") && node.output_size() == 1 &&
@@ -275,7 +288,7 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
         continue;
       }
       const std::string out_name = node.output(o);
-      if (out_name.empty()) {
+      if (out_name.empty() || (aliased_view && o == 0)) {
         continue;
       }
       const bool has_output_shape = ctx.HasShape(out_name);
@@ -303,6 +316,13 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
         }
         auto use_it = last_use.find(in_name);
         if (use_it == last_use.end() || use_it->second != i) {
+          continue;
+        }
+        // A view never owns its buffer, and a root read again through one of its
+        // views by this node must not be overwritten while being read.
+        if (alias_parent.count(in_name) != 0 ||
+            std::find(alias_roots_read.begin(), alias_roots_read.end(), in_name) !=
+                alias_roots_read.end()) {
           continue;
         }
         std::optional<InPlaceReuseKind> match;
@@ -352,9 +372,9 @@ ComputeInPlaceReuseMatchesImpl(const utils::RepeatedProtoField<NodeProto> &nodes
   std::unordered_map<std::string, std::optional<expressions::DimType>> byte_size_expr_cache;
 
   for (int i = 0; i < num_nodes; ++i) {
-    result[static_cast<std::size_t>(i)] =
-        ComputeSingleNodeReuse(nodes[i], i, ctx, lifetime.keep, lifetime.producer,
-                               lifetime.last_use, byte_size_expr_cache, expression_cache);
+    result[static_cast<std::size_t>(i)] = ComputeSingleNodeReuse(
+        nodes[i], i, ctx, lifetime.keep, lifetime.producer, lifetime.last_use, byte_size_expr_cache,
+        expression_cache, lifetime.alias_parent);
   }
   return result;
 }

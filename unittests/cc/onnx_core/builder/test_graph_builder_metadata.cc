@@ -485,10 +485,15 @@ TEST(GraphBuilder, SetOpsetVersionInvalidatesChangedAndCapturedByteSizes) {
           ctx.Set(node.output(0), core::symbolic::SymTensor(
                                       nullptr, core::symbolic::TensorType::kFloat, fixed_shape));
         });
+    // Unlike Identity (a view sharing its input buffer), Pass allocates its output.
+    core::shapes::RegisterComputeShapeFn(
+        "versioned", "Pass", [](core::shapes::ShapesContext &ctx, const NodeProto &node) {
+          ctx.Set(node.output(0), core::symbolic::SymTensor(ctx.Get(node.input(0))));
+        });
     builder.MakeInput("x", core::symbolic::TensorType::kFloat, fixed_shape);
     builder.MakeNode("Resize", {"x"}, {"changing"}, "versioned");
     auto &body = builder.MakeSubgraph("body");
-    body.MakeNode("Identity", {"changing"}, {"captured"});
+    body.MakeNode("Pass", {"changing"}, {"captured"}, "versioned");
     body.MakeNode("Fixed", {"captured"}, {"body_result"}, "versioned");
     body.MakeOutput("body_result");
     builder.MakeNode("Fixed", {"changing"}, {"result"}, "versioned");

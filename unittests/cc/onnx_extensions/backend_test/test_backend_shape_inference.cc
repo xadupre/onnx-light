@@ -3201,11 +3201,11 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
       expected_node_meta.push_back(std::move(subset));
     }
     if (qwen_reuse) {
-      EXPECT_EQ(expected_inplace_count, paged_qwen ? 106u : 115u);
+      EXPECT_EQ(expected_inplace_count, 71u);
       EXPECT_EQ(expected_node_meta.size(), paged_qwen ? 170u : 193u);
     }
     if (whisper || fused_whisper) {
-      ASSERT_EQ(expected_inplace_count, fused_whisper ? 123u : 257u);
+      ASSERT_EQ(expected_inplace_count, fused_whisper ? 123u : 160u);
       verified_whisper |= whisper;
       verified_fused_whisper |= fused_whisper;
     }
@@ -3282,7 +3282,8 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
     for (size_t i = 0; i < result_nodes.size(); ++i) {
       MetadataMap computed = checked_subset(MetadataOf(result_nodes[i]), reuse_only);
       EXPECT_EQ(computed, expected_node_meta[i])
-          << "in-place-reuse metadata mismatch on node " << i << " in case " << tc.name;
+          << "in-place-reuse metadata mismatch on node " << i << " (" << result_nodes[i].op_type()
+          << ") in case " << tc.name;
     }
   }
   EXPECT_TRUE(found) << "no big-model backend cases were collected";

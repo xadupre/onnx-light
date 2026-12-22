@@ -457,15 +457,17 @@ class TestMainFillshape(ExtTestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             model_path = os.path.join(tmp, "model.onnx")
-            # Build Shape(X)->S, Reshape(X, S)->Y, Abs(Y)->Z.
+            # Build Shape(X)->S, Reshape(X, S)->Y, Neg(Y)->N, Abs(N)->Z.
             #  * Shape and Reshape give shape-tag annotations on S and nodes.
-            #  * Abs(Y)->Z: Z can reuse Y's buffer (same shape) → inplace reuse.
+            #  * Y is a view of the graph input X, so it is never overwritten.
+            #  * Abs(N)->Z: Z can reuse N's buffer (same shape) → inplace reuse.
             shape_node = oh.make_node("Shape", inputs=["X"], outputs=["S"])
             reshape_node = oh.make_node("Reshape", inputs=["X", "S"], outputs=["Y"])
-            abs_node = oh.make_node("Abs", inputs=["Y"], outputs=["Z"])
+            neg_node = oh.make_node("Neg", inputs=["Y"], outputs=["N"])
+            abs_node = oh.make_node("Abs", inputs=["N"], outputs=["Z"])
             x = oh.make_tensor_value_info("X", onnxl.TensorProto.FLOAT, [2, 3])
             z = oh.make_tensor_value_info("Z", onnxl.TensorProto.FLOAT, None)
-            graph = oh.make_graph([shape_node, reshape_node, abs_node], "g", [x], [z])
+            graph = oh.make_graph([shape_node, reshape_node, neg_node, abs_node], "g", [x], [z])
             model = oh.make_model(graph, opset_imports=[oh.make_opsetid("", 18)])
             model.ir_version = 8
             self._save_model(model, model_path)
@@ -487,10 +489,10 @@ class TestMainFillshape(ExtTestCase):
             self.assertIn(NODE_TAG_METADATA_KEY, node0_meta)
             self.assertEqual(node0_meta[NODE_TAG_METADATA_KEY], "shape")
 
-            # --inplace-info: Abs node (node 2) must carry inplace/release metadata.
-            node2_meta = {entry.key: entry.value for entry in result.graph.node[2].metadata_props}
-            self.assertIn(INPLACE_REUSE_METADATA_KEY, node2_meta)
-            self.assertIn(RELEASE_AFTER_METADATA_KEY, node2_meta)
+            # --inplace-info: Abs node (node 3) must carry inplace/release metadata.
+            node3_meta = {entry.key: entry.value for entry in result.graph.node[3].metadata_props}
+            self.assertIn(INPLACE_REUSE_METADATA_KEY, node3_meta)
+            self.assertIn(RELEASE_AFTER_METADATA_KEY, node3_meta)
 
     def test_fillshape_show_with_inplace_info_and_shape_tag(self):
         """--show with --inplace-info and --shape-tag must include their annotations.

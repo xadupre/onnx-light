@@ -89,11 +89,9 @@ public:
       ExpectEqualReuse(node);
     } else {
       for (const auto &projection : {query, key, value}) {
-        ExpectEqualReuse(
-            AddNode(graph, "Reshape", {projection, "split_heads"}, {projection + ".4d"}));
+        AddNode(graph, "Reshape", {projection, "split_heads"}, {projection + ".4d"});
         auto &node = AddNode(graph, "Transpose", {projection + ".4d"}, {projection + ".heads"});
         AddAttribute(node, "perm", std::vector<int64_t>{0, 2, 1, 3});
-        ExpectEqualReuse(node);
       }
       auto &transpose = AddNode(graph, "Transpose", {key + ".heads"}, {name + ".key_t"});
       AddAttribute(transpose, "perm", std::vector<int64_t>{0, 1, 3, 2});
@@ -117,10 +115,10 @@ public:
       auto &merge = AddNode(graph, "Transpose", {name + ".context"}, {name + ".context_t"});
       AddAttribute(merge, "perm", std::vector<int64_t>{0, 2, 1, 3});
       ExpectEqualReuse(merge);
-      ExpectEqualReuse(
-          AddNode(graph, "Reshape", {name + ".context_t", "merge_heads"}, {name + ".attention"}));
+      AddNode(graph, "Reshape", {name + ".context_t", "merge_heads"}, {name + ".attention"});
     }
-    return Linear(name + ".attention", name + ".out_proj", kHidden, kHidden, true, true);
+    // The unfused attention result is a view, not a buffer the projection can overwrite.
+    return Linear(name + ".attention", name + ".out_proj", kHidden, kHidden, true, fused);
   }
 
   std::string Layer(const std::string &input, const std::string &memory, const std::string &name,
@@ -198,8 +196,7 @@ void RegisterWhisper4LayersLikeShapeInferenceCases(std::vector<TestCase> &regist
       AddNode(graph, "Equal", {"decoder_position_ids", "decoder_position_ids"},
               {"decoder.valid_positions"});
       AddNode(graph, "Unsqueeze", {"decoder.valid_positions", "row_axis"}, {"decoder.rows"});
-      ExpectEqualReuse(AddNode(graph, "Unsqueeze", {"decoder.valid_positions", "column_axis"},
-                               {"decoder.columns"}));
+      AddNode(graph, "Unsqueeze", {"decoder.valid_positions", "column_axis"}, {"decoder.columns"});
       AddNode(graph, "And", {"decoder.rows", "decoder.columns"}, {"decoder.valid_pairs"});
       auto &lower = AddNode(graph, "Trilu", {"decoder.valid_pairs"}, {"decoder.allowed"});
       AddAttribute<int64_t>(lower, "upper", 0);

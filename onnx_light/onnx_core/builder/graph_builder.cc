@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "onnx_core/compute/constant_info.h"
+#include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/compute/value_tags.h"
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
@@ -3707,17 +3708,13 @@ std::size_t GraphBuilder::MoveShapeAndSizeNodesImpl(bool recursive,
     ++relocatable;
   }
 
-  if (relocatable == 0) {
-    return moved;
-  }
-
   // Emit node indices in order; after emitting a node, emit its attached
   // Shape/Size children (which may themselves have attached children, e.g. a
   // Size reading a Shape output), so chains are relocated in a single pass.
   std::vector<std::size_t> order;
   order.reserve(num_nodes);
   std::vector<std::size_t> stack;
-  for (std::size_t i = 0; i < num_nodes; ++i) {
+  for (std::size_t i = 0; i < num_nodes && relocatable != 0; ++i) {
     if (is_relocatable[i]) {
       continue;
     }
@@ -3733,6 +3730,11 @@ std::size_t GraphBuilder::MoveShapeAndSizeNodesImpl(bool recursive,
       }
     }
   }
+  if (relocatable == 0) {
+    order.resize(num_nodes);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+  }
+  HoistAliasGroupReaders(order, is_relocatable);
 
   // Count only relocatable nodes whose position actually changed, so a second
   // pass over an already-tightened graph reports nothing moved.
@@ -3764,6 +3766,173 @@ std::size_t GraphBuilder::MoveShapeAndSizeNodesImpl(bool recursive,
   if (relocatable_readers != nullptr)
     *relocatable_readers = std::move(is_relocatable);
   return moved + local_moved;
+}
+
+void GraphBuilder::HoistAliasGroupReaders(std::vector<std::size_t> &order,
+                                          std::vector<bool> &is_relocatable) const {
+  const compute::AliasParentMap &alias_parent = compute_.AliasParents();
+  if (alias_parent.empty() || compute_.Size() != nodes_.size() || order.size() != nodes_.size())
+    return;
+  const auto &keep = compute_.KeptValues();
+  std::unordered_map<std::string, std::size_t> producer_of;
+  for (std::size_t index = 0; index < nodes_.size(); ++index)
+    for (const std::string &output : nodes_[index].output())
+      if (!output.empty())
+        producer_of.emplace(output, index);
+  // An ordered map keeps the result independent of hash ordering.
+  std::map<std::string, std::unordered_set<std::string>> groups;
+  std::unordered_map<std::string, std::string> group_of;
+  for (const auto &[view, parent] : alias_parent) {
+    const std::string &root = compute::AliasRoot(alias_parent, view);
+    auto &members = groups[root];
+    members.insert(view);
+    members.insert(root);
+    group_of.emplace(view, root);
+    group_of.emplace(root, root);
+  }
+  // Readers of each group (node indices), indexed once so each group only
+  // inspects its own readers.
+  std::unordered_map<std::string, std::vector<std::size_t>> readers_of;
+  for (std::size_t index = 0; index < nodes_.size(); ++index) {
+    std::unordered_set<std::string> seen;
+    for (const std::string &name : compute_.NodeReferences(index)) {
+      const auto group = group_of.find(name);
+      if (group != group_of.end() && seen.insert(group->second).second)
+        readers_of[group->second].push_back(index);
+    }
+  }
+  std::vector<std::size_t> position(order.size());
+  const auto reindex = [&]() {
+    for (std::size_t p = 0; p < order.size(); ++p)
+      position[order[p]] = p;
+  };
+  reindex();
+  std::unordered_map<std::string, std::optional<expressions::DimType>> byte_sizes;
+  auto &dim_cache = compute_.Shapes().ExpressionCache();
+  const auto byte_size = [&](const std::string &name) {
+    return compute::GetCachedByteSizeExpr(compute_.Shapes(), name, byte_sizes, &dim_cache);
+  };
+  for (const auto &[root, members] : groups) {
+    const auto produced = producer_of.find(root);
+    const auto group_readers = readers_of.find(root);
+    if (keep.count(root) != 0 || produced == producer_of.end() || group_readers == readers_of.end())
+      continue;
+    std::vector<std::size_t> readers;
+    readers.reserve(group_readers->second.size());
+    for (const std::size_t index : group_readers->second)
+      readers.push_back(position[index]);
+    std::sort(readers.begin(), readers.end());
+    // The target is the last node reading the root once and no other member:
+    // it may overwrite the root in place once no view is read after it.
+    const std::size_t last_reader = readers.back();
+    std::optional<std::size_t> target;
+    for (const std::size_t p : readers) {
+      const NodeProto &node = nodes_[order[p]];
+      if (compute::IsInPlaceViewNode(node) && members.count(node.output(0)) != 0)
+        continue;
+      const auto &references = compute_.NodeReferences(order[p]);
+      const bool reads_other_member =
+          std::any_of(references.begin(), references.end(),
+                      [&](const auto &name) { return name != root && members.count(name) != 0; });
+      const auto direct = std::count_if(node.input().begin(), node.input().end(),
+                                        [&](const auto &name) { return name == root; });
+      if (!reads_other_member && direct == 1)
+        target = p;
+    }
+    if (!target.has_value() || *target == last_reader)
+      continue;
+    // Moving the readers only pays off when the target can overwrite the root.
+    const std::unordered_map<std::string, int> producer{
+        {root, static_cast<int>(position[produced->second])}};
+    const std::unordered_map<std::string, int> last_use{{root, static_cast<int>(*target)}};
+    const NodeProto &target_node = nodes_[order[*target]];
+    const auto reuse =
+        compute::ComputeSingleNodeReuse(target_node, static_cast<int>(*target), compute_.Shapes(),
+                                        keep, producer, last_use, byte_sizes, dim_cache);
+    const auto root_reuse =
+        std::find_if(reuse.begin(), reuse.end(), [&](const compute::InPlaceReuse &r) {
+          return r.input_index >= 0 && r.input_index < target_node.input_size() &&
+                 r.output_index >= 0 && r.output_index < target_node.output_size() &&
+                 target_node.input(static_cast<int>(r.input_index)) == root;
+        });
+    if (root_reuse == reuse.end())
+      continue;
+    // Hoist every later reader of the group right before the target. A reader
+    // depending on a value produced at or after the target (other than by an
+    // already hoisted reader) cannot move, and the group is left unchanged.
+    std::vector<std::size_t> hoisted;
+    std::unordered_set<std::string> hoisted_outputs;
+    bool movable = true;
+    for (const std::size_t p : readers) {
+      if (p <= *target)
+        continue;
+      for (const std::string &name : compute_.NodeReferences(order[p])) {
+        const auto producer_node = producer_of.find(name);
+        if (producer_node != producer_of.end() && position[producer_node->second] >= *target &&
+            hoisted_outputs.count(name) == 0) {
+          movable = false;
+          break;
+        }
+      }
+      if (!movable)
+        break;
+      hoisted.push_back(order[p]);
+      for (const std::string &output : nodes_[order[p]].output())
+        if (!output.empty())
+          hoisted_outputs.insert(output);
+    }
+    if (!movable || hoisted.empty())
+      continue;
+    // The hoisted outputs now live from the target on, while the reuse saves
+    // the target output's allocation: keep the order when the move may raise
+    // the peak (unknown sizes included). Views allocate nothing.
+    const auto &saved = byte_size(target_node.output(static_cast<int>(root_reuse->output_index)));
+    if (!saved.has_value())
+      continue;
+    bool affordable = true;
+    int64_t integer_cost = 0;
+    std::vector<expressions::DimType> symbolic_costs;
+    for (const std::string &output : hoisted_outputs) {
+      if (alias_parent.count(output) != 0)
+        continue;
+      const auto &size = byte_size(output);
+      if (!size.has_value()) {
+        affordable = false;
+        break;
+      }
+      if (const auto *bytes = std::get_if<int64_t>(&*size)) {
+        if (*bytes > std::numeric_limits<int64_t>::max() - integer_cost) {
+          affordable = false;
+          break;
+        }
+        integer_cost += *bytes;
+      } else {
+        symbolic_costs.push_back(*size);
+      }
+    }
+    if (affordable) {
+      if (const auto *saved_bytes = std::get_if<int64_t>(&*saved))
+        affordable = symbolic_costs.empty() && integer_cost <= *saved_bytes;
+      else
+        affordable =
+            integer_cost == 0 && (symbolic_costs.empty() ||
+                                  (symbolic_costs.size() == 1 && symbolic_costs.front() == *saved));
+    }
+    if (!affordable)
+      continue;
+    const std::unordered_set<std::size_t> hoisted_set(hoisted.begin(), hoisted.end());
+    std::vector<std::size_t> reordered(order.begin(),
+                                       order.begin() + static_cast<std::ptrdiff_t>(*target));
+    reordered.reserve(order.size());
+    reordered.insert(reordered.end(), hoisted.begin(), hoisted.end());
+    for (std::size_t p = *target; p < order.size(); ++p)
+      if (hoisted_set.count(order[p]) == 0)
+        reordered.push_back(order[p]);
+    order = std::move(reordered);
+    for (const std::size_t index : hoisted)
+      is_relocatable[index] = true;
+    reindex();
+  }
 }
 
 GraphBuilder *GraphBuilder::FindCalledFunction(const std::vector<GraphBuilder *> &functions,

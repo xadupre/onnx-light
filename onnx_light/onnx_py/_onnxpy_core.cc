@@ -1,5 +1,6 @@
 #include <nanobind/nanobind.h>
 
+#include "_onnxpy_callback_registry.h"
 #include "onnx_core/builder/graph_builder.h"
 #include "onnx_core/compute/constant_info.h"
 #include "onnx_core/compute/inplace_reuse.h"
@@ -76,6 +77,7 @@ void AddOnnxPyPatternCore(nb::module_ &m);
 NB_MODULE(_onnxpycore, m) {
   m.doc() = "onnx core bindings from python: symbolic dimension expressions and "
             "shape inference helpers (operating on the same proto format).";
+  onnxpy_callbacks::InstallExitHook();
   AddOnnxPyExpressions(m);
   AddOnnxPyShapeInference(m);
   AddOnnxPyBuilder(m);
@@ -1086,10 +1088,11 @@ void AddOnnxPyShapeInference(nb::module_ &m) {
              nb::callable fn) {
             c.SetCustomShapeInferenceFunction(
                 domain, op_type,
-                [py_fn = std::move(fn)](onnx_shapes::ShapesContext &ctx, const NodeProto &node) {
+                [py_fn = onnxpy_callbacks::PythonCallback(std::move(fn))](
+                    onnx_shapes::ShapesContext &ctx, const NodeProto &node) {
                   nb::gil_scoped_acquire lock;
-                  py_fn(nb::cast(&ctx, nb::rv_policy::reference),
-                        nb::cast(&node, nb::rv_policy::reference));
+                  py_fn.get()(nb::cast(&ctx, nb::rv_policy::reference),
+                              nb::cast(&node, nb::rv_policy::reference));
                 });
           },
           nb::arg("domain"), nb::arg("op_type"), nb::arg("fn"),
@@ -1576,14 +1579,15 @@ void AddOnnxPyShapeInference(nb::module_ &m) {
           "set_custom_value_tag_function",
           [](onnx_compute::ComputeContext &c, const std::string &domain, const std::string &op_type,
              nb::callable fn) {
-            c.SetCustomValueTagFunction(
-                domain, op_type,
-                [py_fn = std::move(fn)](onnx_compute::ComputeContext &ctx, const NodeProto &node,
-                                        std::size_t node_index) {
-                  nb::gil_scoped_acquire lock;
-                  py_fn(nb::cast(&ctx, nb::rv_policy::reference),
-                        nb::cast(&node, nb::rv_policy::reference), node_index);
-                });
+            c.SetCustomValueTagFunction(domain, op_type,
+                                        [py_fn = onnxpy_callbacks::PythonCallback(std::move(fn))](
+                                            onnx_compute::ComputeContext &ctx,
+                                            const NodeProto &node, std::size_t node_index) {
+                                          nb::gil_scoped_acquire lock;
+                                          py_fn.get()(nb::cast(&ctx, nb::rv_policy::reference),
+                                                      nb::cast(&node, nb::rv_policy::reference),
+                                                      node_index);
+                                        });
           },
           nb::arg("domain"), nb::arg("op_type"), nb::arg("fn"),
           "Registers a Python callback for ``(domain, op_type)``. The callback receives "
@@ -2119,10 +2123,11 @@ void AddOnnxPyBuilder(nb::module_ &m) {
              nb::callable fn) {
             registry.RegisterShapeInference(
                 domain, op_type,
-                [py_fn = std::move(fn)](core::shapes::ShapesContext &ctx, const NodeProto &node) {
+                [py_fn = onnxpy_callbacks::PythonCallback(std::move(fn))](
+                    core::shapes::ShapesContext &ctx, const NodeProto &node) {
                   nb::gil_scoped_acquire lock;
-                  py_fn(nb::cast(&ctx, nb::rv_policy::reference),
-                        nb::cast(&node, nb::rv_policy::reference));
+                  py_fn.get()(nb::cast(&ctx, nb::rv_policy::reference),
+                              nb::cast(&node, nb::rv_policy::reference));
                 });
           },
           nb::arg("domain"), nb::arg("op_type"), nb::arg("fn"),

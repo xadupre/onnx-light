@@ -197,7 +197,7 @@ void AddProtoOptions(nb::module_ &m) {
             }
             if (const PyRawDataCallback *cb =
                     options.raw_data_callback.target<PyRawDataCallback>()) {
-              return cb->fn;
+              return cb->fn.get();
             }
             return nb::none();
           },
@@ -225,7 +225,7 @@ void AddProtoOptions(nb::module_ &m) {
               return nb::none();
             }
             if (const PyNodeCallback *cb = options.node_callback.target<PyNodeCallback>()) {
-              return cb->fn;
+              return cb->fn.get();
             }
             return nb::none();
           },
@@ -247,7 +247,7 @@ void AddProtoOptions(nb::module_ &m) {
             if (!options.graph_callback)
               return nb::none();
             if (const auto *callback = options.graph_callback.target<PyProtoCallback<GraphProto>>())
-              return callback->fn;
+              return callback->fn.get();
             return nb::cpp_function(
                 [callback = options.graph_callback](GraphProto &graph) { callback(graph); },
                 nb::arg("graph"));
@@ -273,7 +273,7 @@ void AddProtoOptions(nb::module_ &m) {
               return nb::none();
             if (const auto *callback =
                     options.function_callback.target<PyProtoCallback<FunctionProto>>())
-              return callback->fn;
+              return callback->fn.get();
             return nb::cpp_function([callback = options.function_callback](
                                         FunctionProto &function) { callback(function); },
                                     nb::arg("function"));
@@ -335,7 +335,7 @@ void AddProtoOptions(nb::module_ &m) {
             }
             if (const PySerializeRawDataCallback *cb =
                     options.raw_data_callback.target<PySerializeRawDataCallback>()) {
-              return cb->fn;
+              return cb->fn.get();
             }
             return nb::none();
           },
@@ -368,7 +368,7 @@ void AddProtoOptions(nb::module_ &m) {
               return nb::none();
             }
             if (const PyNodeCallback *cb = options.node_callback.target<PyNodeCallback>()) {
-              return cb->fn;
+              return cb->fn.get();
             }
             return nb::none();
           },

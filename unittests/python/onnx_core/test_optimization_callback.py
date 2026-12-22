@@ -77,6 +77,45 @@ class TestOptimizationCallback(ExtTestCase):
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertNotIn("nanobind: leaked", completed.stderr)
 
+    def test_python_callbacks_in_reference_cycles_do_not_leak_at_shutdown(self):
+        for code in (
+            """
+            import numpy as np
+            from onnx_light.onnx_lib import parser
+            from onnx_light.onnx.reference import ReferenceEvaluator
+
+            model = parser.parse_model(
+                '<ir_version: 10, opset_import: ["" : 18]>'
+                "agraph (float[4] x) => (float[4] y) { y = Abs(x) }"
+            )
+            sess = ReferenceEvaluator(model)
+            sess.register_custom_kernel("", "Abs", lambda node, x: np.abs(x))
+            (y,) = sess.run(None, {"x": np.array([-1, 2, -3, 0], dtype=np.float32)})
+            assert y.tolist() == [1, 2, 3, 0]
+            """,
+            """
+            import onnx_light.onnx as onnxl
+
+            options = onnxl.ParseOptions()
+            visited = []
+
+            def on_node(node, graph):
+                visited.append((node.op_type, options))
+
+            options.node_callback = on_node
+            """,
+        ):
+            with self.subTest(code=code):
+                completed = subprocess.run(
+                    [sys.executable, "-c", textwrap.dedent(code)],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertNotIn("nanobind: leaked", completed.stderr)
+
     def test_callback_accepts_or_rejects_native_matches(self):
         model = parser.parse_model(
             '<ir_version: 10, opset_import: ["" : 18]>\n'

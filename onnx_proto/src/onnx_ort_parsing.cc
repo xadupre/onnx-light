@@ -182,14 +182,17 @@ private:
       }
       EXT_ENFORCE_LIMIT(reader.depth_ < reader.options_.max_recursion_depth,
                         "ORT parsing: max_recursion_depth exceeded");
-      OrtCheck(!reader.active_.count(position), "cyclic FlatBuffer table references");
-      reader.active_.insert(position);
+      OrtCheck(std::find(reader.active_.begin(), reader.active_.end(), position) ==
+                   reader.active_.end(),
+               "cyclic FlatBuffer table references");
+      reader.active_.push_back(position);
       ++reader.depth_;
     }
 
     ~Table() {
       --reader_.depth_;
-      reader_.active_.erase(position_);
+      // Tables are automatic objects, so they are destroyed in reverse order.
+      reader_.active_.pop_back();
     }
     Table(const Table &) = delete;
     Table &operator=(const Table &) = delete;
@@ -722,13 +725,19 @@ private:
       for (const auto &name : graph.node()[i].output())
         OrtCheck(values.count(name) || name.empty(), "node output has no node argument");
     }
+    // Returns the position of the node with ORT index ``index``, or nodes.count if unknown.
+    const auto position_of = [&](uint32_t index) {
+      auto it = indices.find(index);
+      return it != indices.end() ? it->second : nodes.count;
+    };
     auto edges = table.Vector(4, 4);
-    std::set<uint32_t> edge_nodes;
+    std::vector<bool> edge_nodes(nodes.count);
     for (size_t i = 0; i < edges.count; ++i) {
       Table edge(*this, edges.Object(i), 3);
       const uint32_t index = edge.Scalar<uint32_t>(0);
-      OrtCheck(indices.count(index) && edge_nodes.insert(index).second,
-               "duplicate or unknown edge owner");
+      const size_t owner = position_of(index);
+      OrtCheck(owner < nodes.count && !edge_nodes[owner], "duplicate or unknown edge owner");
+      edge_nodes[owner] = true;
       for (size_t direction = 1; direction <= 2; ++direction) {
         auto ends = edge.Vector(direction, 12, false, 4);
         using EdgeKey = std::tuple<uint32_t, int32_t, int32_t>;
@@ -741,10 +750,11 @@ private:
           const int32_t destination_arg = Read<int32_t>(endpoint + 8);
           OrtCheck(endpoints.emplace(other, source_arg, destination_arg).second,
                    "duplicate edge endpoint");
-          OrtCheck(indices.count(other) && source_arg >= 0 && destination_arg >= 0,
+          const size_t other_position = position_of(other);
+          OrtCheck(other_position < nodes.count && source_arg >= 0 && destination_arg >= 0,
                    "unknown edge node or unsupported control edge");
-          const size_t source = indices.at(direction == 1 ? other : index);
-          const size_t destination = indices.at(direction == 1 ? index : other);
+          const size_t source = direction == 1 ? other_position : owner;
+          const size_t destination = direction == 1 ? owner : other_position;
           const auto &source_node = graph.node()[source];
           const auto &destination_node = graph.node()[destination];
           OrtCheck(static_cast<size_t>(source_arg) < source_node.output().size() &&
@@ -761,7 +771,11 @@ private:
         }
       }
     }
-    std::vector<std::set<size_t>> dependencies(nodes.count), consumers(nodes.count);
+    // Distinct producers each node waits for, and the consumers of each node.
+    std::vector<size_t> pending(nodes.count);
+    std::vector<std::vector<size_t>> consumers(nodes.count);
+    // last_consumer[p] == i once node i has recorded its dependency on producer p.
+    std::vector<size_t> last_consumer(nodes.count, nodes.count);
     for (size_t i = 0; i < nodes.count; ++i) {
       std::set<std::string> inputs(metadata[i].implicit.begin(), metadata[i].implicit.end());
       const auto &node = graph.node()[i];
@@ -777,8 +791,11 @@ private:
           continue;
         auto producer = producers.find(name);
         if (producer != producers.end()) {
-          dependencies[i].insert(producer->second);
-          consumers[producer->second].insert(i);
+          if (last_consumer[producer->second] != i) {
+            last_consumer[producer->second] = i;
+            consumers[producer->second].push_back(i);
+            ++pending[i];
+          }
         } else {
           OrtCheck(available.count(name) || outer.count(name), "unresolved graph input or capture");
         }
@@ -789,7 +806,7 @@ private:
                "unresolved graph output");
     std::priority_queue<size_t, std::vector<size_t>, std::greater<size_t>> ready;
     for (size_t i = 0; i < nodes.count; ++i)
-      if (dependencies[i].empty())
+      if (pending[i] == 0)
         ready.push(i);
     std::vector<size_t> order;
     order.reserve(nodes.count);
@@ -797,11 +814,9 @@ private:
       const size_t index = ready.top();
       ready.pop();
       order.push_back(index);
-      for (size_t consumer : consumers[index]) {
-        dependencies[consumer].erase(index);
-        if (dependencies[consumer].empty())
+      for (size_t consumer : consumers[index])
+        if (--pending[consumer] == 0)
           ready.push(consumer);
-      }
     }
     OrtCheck(order.size() == nodes.count, "cyclic graph dependencies");
     auto unsorted = std::move(graph.ref_node());
@@ -851,7 +866,8 @@ private:
   uint64_t expansion_left_;
   int32_t depth_ = 0;
   size_t graph_count_ = 0;
-  std::set<size_t> active_;
+  // Stack of the tables being read; its depth is bounded by max_recursion_depth.
+  std::vector<size_t> active_;
   std::map<std::string, int64_t> opsets_;
 };
 

@@ -1694,8 +1694,9 @@ For example, this creates a graph that calibrates INT4 blocks automatically:
         graph, opset_imports=[helper.make_opsetid("", 21), helper.make_opsetid("ai.rt", 1)],
     )
 
-The runtime stores encoded edges in ``RuntimeContext.values()`` (Python
-``get_value``/``put_value``), not in its ordinary tensor map. Sessions load
+The runtime stores encoded edges as structured values, accessed with
+``RuntimeContext::GetValue``/``PutValue`` (Python ``get_value``/``put_value``),
+not as ordinary tensors. Sessions load
 encoded initializers and resolve model-scoped types; child contexts inherit the
 catalogue. Shape inference records Quantize's physical structured type.
 Dequantize propagates a concrete encoded initializer's logical shape; otherwise

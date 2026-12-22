@@ -7,9 +7,88 @@
 #include "onnx_proto/onnx_verify.h"
 
 #include <cstring>
+#include <stdexcept>
 #include <string_view>
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
+
+RuntimeValueFields::RuntimeValueFields(Map &&values)
+    : values_(std::make_unique<Map>(std::move(values))) {}
+
+RuntimeValueFields::RuntimeValueFields(const RuntimeValueFields &other)
+    : values_(other.values_ ? std::make_unique<Map>(*other.values_) : nullptr) {}
+
+RuntimeValueFields &RuntimeValueFields::operator=(const RuntimeValueFields &other) {
+  if (this != &other) {
+    auto values = other.values_ ? std::make_unique<Map>(*other.values_) : nullptr;
+    values_ = std::move(values);
+  }
+  return *this;
+}
+
+RuntimeValueFields::~RuntimeValueFields() = default;
+
+bool RuntimeValueFields::empty() const noexcept { return !values_ || values_->empty(); }
+
+RuntimeValueFields::size_type RuntimeValueFields::size() const noexcept {
+  return values_ ? values_->size() : 0;
+}
+
+RuntimeValueFields::iterator RuntimeValueFields::begin() noexcept {
+  return values_ ? values_->begin() : iterator{};
+}
+
+RuntimeValueFields::const_iterator RuntimeValueFields::begin() const noexcept {
+  return values_ ? values_->cbegin() : const_iterator{};
+}
+
+RuntimeValueFields::iterator RuntimeValueFields::end() noexcept {
+  return values_ ? values_->end() : iterator{};
+}
+
+RuntimeValueFields::const_iterator RuntimeValueFields::end() const noexcept {
+  return values_ ? values_->cend() : const_iterator{};
+}
+
+RuntimeValueFields::iterator RuntimeValueFields::find(const std::string &key) {
+  return values_ ? values_->find(key) : iterator{};
+}
+
+RuntimeValueFields::const_iterator RuntimeValueFields::find(const std::string &key) const {
+  return values_ ? values_->find(key) : const_iterator{};
+}
+
+RuntimeValue &RuntimeValueFields::at(const std::string &key) {
+  if (!values_)
+    throw std::out_of_range("RuntimeValueFields::at");
+  return values_->at(key);
+}
+
+const RuntimeValue &RuntimeValueFields::at(const std::string &key) const {
+  if (!values_)
+    throw std::out_of_range("RuntimeValueFields::at");
+  return values_->at(key);
+}
+
+std::pair<RuntimeValueFields::iterator, bool> RuntimeValueFields::emplace(std::string key,
+                                                                          RuntimeValue value) {
+  return GetOrCreate().emplace(std::move(key), std::move(value));
+}
+
+RuntimeValueFields::size_type RuntimeValueFields::erase(const std::string &key) {
+  return values_ ? values_->erase(key) : 0;
+}
+
+void RuntimeValueFields::clear() noexcept {
+  if (values_)
+    values_->clear();
+}
+
+RuntimeValueFields::Map &RuntimeValueFields::GetOrCreate() {
+  if (!values_)
+    values_ = std::make_unique<Map>();
+  return *values_;
+}
 
 RuntimeSequence::Node::Node(RuntimeValue element, bool is_retained)
     : value(std::make_shared<RuntimeValue>(std::move(element))), depth(value->Depth()),

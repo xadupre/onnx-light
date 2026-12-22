@@ -247,6 +247,25 @@ TEST(ValueStore, UsesStableSlotsAndAllocatorBackedRuntimeValues) {
   EXPECT_EQ(store.prepared_bytes(), 4 * sizeof(float));
 }
 
+TEST(RuntimeValue, FieldStorageCopiesIndependentlyAndMovesThroughVectorGrowth) {
+  RuntimeValue original(std::unordered_map<std::string, RuntimeValue>{
+      {"value", RuntimeValue(Tensor::FromFloat("", {1}, {7.0f}))}});
+  RuntimeValue copied(original);
+
+  EXPECT_EQ(copied.fields.erase("value"), 1u);
+  EXPECT_EQ(original.fields.size(), 1u);
+  EXPECT_EQ(copied.fields.size(), 0u);
+  EXPECT_EQ(copied.fields.find("value"), copied.fields.end());
+  EXPECT_THROW(copied.fields.at("value"), std::out_of_range);
+
+  std::vector<RuntimeValue> values;
+  values.push_back(std::move(original));
+  const size_t capacity = values.capacity();
+  values.reserve(capacity + 1);
+  ASSERT_EQ(values.size(), 1u);
+  EXPECT_FLOAT_EQ(values.front().fields.at("value").tensor.As<float>()[0], 7.0f);
+}
+
 TEST(ValueStore, RejectsSlotsFromAnotherStoreWithTheSameIndex) {
   ValueStore first;
   ValueStore second;

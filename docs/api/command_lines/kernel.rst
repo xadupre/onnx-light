@@ -9,7 +9,7 @@ kernel. Requires a build with kernels enabled.
     python -m onnx_light kernel --list
     python -m onnx_light kernel --help
 
-See also :doc:`../../howto/tune_kernel_thresholds`.
+See also :doc:`../../howto/command_line/tune_kernel_thresholds`.
 
 Command-line reference
 ----------------------

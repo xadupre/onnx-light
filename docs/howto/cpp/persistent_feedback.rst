@@ -452,8 +452,8 @@ for this example.
 Custom kernels use ``context.get_value(name)`` and
 ``context.put_value(name, value)`` to exchange structured values; ordinary
 tensor kernels continue to use the existing tensor API. In C++, structured
-and encoded edges live in ``RuntimeContext::values()`` as ``RuntimeValue``
-objects containing existing tensors or ``EncodedValueProto`` payloads.
+and encoded edges are stored in ``RuntimeContext`` slots as ``RuntimeValue``
+objects (``GetValue``/``PutValue``) containing existing tensors or ``EncodedValueProto`` payloads.
 Inline structured encoded payloads can be retained as whole values; external
 payloads must first be loaded. The native API supports tensors, named
 structs, typed sequences and inline structured or affine encodings. Affine
@@ -936,12 +936,12 @@ format identity, scales and zero points, independently for K, V and each block.
 There are no persistent flags or new quantization layouts.
 
 A root persistent sequence containing only dense tensors is bridged to the
-standard ``RuntimeContext::sequences()`` representation while the graph runs,
+standard ``Sequence`` representation (``GetSequence``/``PutSequence``) while the graph runs,
 then converted back to ``RuntimeValue`` at the persistent output boundary.
 Standard sequence operators such as ``SequenceInsert`` can therefore consume
 and produce persistent tensor sequences. A root sequence containing encoded
-tensor values remains in ``RuntimeContext::values()`` for consumers that support
-those encodings, and outputs are accepted symmetrically from either store.
+tensor values remains a ``RuntimeValue`` for consumers that support those
+encodings, and outputs are accepted symmetrically in either representation.
 Nested sequences, including the ``blocks`` field above, remain part of their
 enclosing structured ``RuntimeValue``.
 

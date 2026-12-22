@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <optional>
+#include <sstream>
 #include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -17,6 +18,26 @@ namespace {
 utils::PrintOptions make_options() { return utils::PrintOptions(); }
 
 } // namespace
+
+TEST(stream_class_print, SkipsAbsentFieldsAndKeepsPresentEmptyStrings) {
+  StringStringEntryProto entry;
+  entry.set_value("");
+  std::stringstream stream;
+  auto options = make_options();
+  entry.PrintToStringStream(stream, options);
+  EXPECT_EQ(stream.str(), "{ value: \"\" }");
+}
+
+TEST(stream_class_print, TruncationStopsBeforeFollowingFieldsAndClosingBrace) {
+  StringStringEntryProto entry;
+  entry.set_key("abcdef");
+  entry.set_value("value");
+  std::stringstream stream;
+  auto options = make_options();
+  options.max_short_repr_length = 14;
+  entry.PrintToStringStream(stream, options);
+  EXPECT_EQ(stream.str(), "{ key: \"abc...");
+}
 
 TEST(stream_class_print, WriteAsStringScalar) {
   utils::PrintOptions options = make_options();

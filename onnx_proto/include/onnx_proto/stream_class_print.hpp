@@ -1,8 +1,10 @@
 #pragma once
 
 #include "stream_class.h"
+#include <array>
 #include <cstddef>
 #include <cstring>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <stdint.h>
@@ -405,22 +407,45 @@ void write_into_stream(std::stringstream &ss, utils::PrintOptions &options, cons
   }
 }
 
+namespace print_detail {
+
+struct FieldDescriptor {
+  const char *name;
+  const void *value;
+  void (*write)(std::stringstream &, utils::PrintOptions &, const char *, const void *);
+};
+
+template <typename T>
+void WriteField(std::stringstream &ss, utils::PrintOptions &options, const char *name,
+                const void *value) {
+  write_into_stream(ss, options, name, *static_cast<const T *>(value));
+}
+
+template <typename T> FieldDescriptor DescribeField(const name_exist_value<T> &field) {
+  return {field.name, field.value, field.exist ? WriteField<T> : nullptr};
+}
+
+ONNX_LIGHT_NOINLINE inline void PrintFields(std::stringstream &ss, utils::PrintOptions &options,
+                                            std::span<const FieldDescriptor> fields) {
+  ss << "{ ";
+  for (const auto &field : fields) {
+    if (!field.write)
+      continue;
+    field.write(ss, options, field.name, field.value);
+    if (utils::enforce_short_repr_length(ss, options))
+      return;
+  }
+  ss << "}";
+}
+
+} // namespace print_detail
+
 template <typename... Args>
 void write_proto_into_vector_string(std::stringstream &ss, utils::PrintOptions &options,
                                     const Args &...args) {
-  ss << "{ ";
-  bool truncated = false;
-  auto append_arg = [&ss, &options, &truncated](const auto &arg) mutable {
-    if (truncated || !arg.exist) {
-      return;
-    }
-    write_into_stream(ss, options, arg.name, *arg.value);
-    truncated = utils::enforce_short_repr_length(ss, options);
-  };
-  (append_arg(args), ...);
-  if (!truncated) {
-    ss << "}";
-  }
+  const std::array<print_detail::FieldDescriptor, sizeof...(Args)> fields{
+      print_detail::DescribeField(args)...};
+  print_detail::PrintFields(ss, options, fields);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE

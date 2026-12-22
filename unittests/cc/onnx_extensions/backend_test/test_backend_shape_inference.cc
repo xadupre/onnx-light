@@ -3205,7 +3205,7 @@ TEST(BackendTestCaseShapeInference, BigModelsInplaceInfo) {
       EXPECT_EQ(expected_node_meta.size(), paged_qwen ? 170u : 193u);
     }
     if (whisper || fused_whisper) {
-      ASSERT_EQ(expected_inplace_count, fused_whisper ? 123u : 257u);
+      ASSERT_EQ(expected_inplace_count, fused_whisper ? 123u : 255u);
       verified_whisper |= whisper;
       verified_fused_whisper |= fused_whisper;
     }

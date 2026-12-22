@@ -73,7 +73,7 @@ public:
   }
 
   std::string Attention(const std::string &input, const std::string &memory,
-                        const std::string &name, bool causal) {
+                        const std::string &name, bool causal, bool final_cross_attention = false) {
     const bool self_attention = input == memory;
     // The local norm result dies at Q in cross-attention and at V in self-attention.
     const std::string query =
@@ -117,10 +117,15 @@ public:
       auto &merge = AddNode(graph, "Transpose", {name + ".context"}, {name + ".context_t"});
       AddAttribute(merge, "perm", std::vector<int64_t>{0, 2, 1, 3});
       ExpectEqualReuse(merge);
-      ExpectEqualReuse(
-          AddNode(graph, "Reshape", {name + ".context_t", "merge_heads"}, {name + ".attention"}));
+      // The final unfused cross-attention keeps this Reshape as a view, so neither it nor its
+      // immediate consumer can reuse that storage.
+      auto &reshape =
+          AddNode(graph, "Reshape", {name + ".context_t", "merge_heads"}, {name + ".attention"});
+      if (!final_cross_attention)
+        ExpectEqualReuse(reshape);
     }
-    return Linear(name + ".attention", name + ".out_proj", kHidden, kHidden, true, true);
+    return Linear(name + ".attention", name + ".out_proj", kHidden, kHidden, true,
+                  !final_cross_attention);
   }
 
   std::string Layer(const std::string &input, const std::string &memory, const std::string &name,
@@ -131,7 +136,9 @@ public:
     std::string residual = name + ".self_residual";
     if (decoder) {
       const std::string cross_norm = Norm(residual, name + ".encoder_attn_layer_norm");
-      const std::string cross = Attention(cross_norm, memory, name + ".encoder_attn", false);
+      const bool final_cross_attention = !fused && name == "decoder.layers.3";
+      const std::string cross =
+          Attention(cross_norm, memory, name + ".encoder_attn", false, final_cross_attention);
       ExpectEqualReuse(AddNode(graph, "Add", {residual, cross}, {name + ".cross_residual"}));
       residual = name + ".cross_residual";
     }

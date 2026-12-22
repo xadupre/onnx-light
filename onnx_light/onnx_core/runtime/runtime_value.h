@@ -9,6 +9,7 @@
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -153,6 +154,15 @@ struct RuntimeValue {
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters;
 
   RuntimeValue() = default;
+  RuntimeValue(const RuntimeValue &) = default;
+  // Containers move their elements on reallocation only when the move cannot
+  // throw. MSVC's unordered_map move is not noexcept, which would make
+  // std::vector<RuntimeValue> copy its elements, and copying fails for device
+  // storage adopted from outside a DeviceArena.
+  RuntimeValue(RuntimeValue &&) noexcept = default;
+  RuntimeValue &operator=(const RuntimeValue &) = default;
+  RuntimeValue &operator=(RuntimeValue &&) noexcept = default;
+  ~RuntimeValue() = default;
   explicit RuntimeValue(Tensor value) : kind(Kind::kTensor), tensor(std::move(value)) {}
   explicit RuntimeValue(std::unordered_map<std::string, RuntimeValue> value)
       : kind(Kind::kStruct), fields(std::move(value)) {}
@@ -204,6 +214,9 @@ private:
   void RetainAtDepth(size_t depth, const StructTypeCatalogue &catalogue);
   RuntimeValue CopyAtDepth(size_t depth, CopyMode mode) const;
 };
+
+static_assert(std::is_nothrow_move_constructible_v<RuntimeValue> &&
+              std::is_nothrow_move_assignable_v<RuntimeValue>);
 
 using RuntimeValueMap = std::unordered_map<std::string, RuntimeValue>;
 

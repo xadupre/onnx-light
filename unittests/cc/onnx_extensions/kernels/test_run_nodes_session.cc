@@ -198,7 +198,7 @@ TEST(RuntimeSession, ViewOperatorsKeepTheirInputAliveWhenReleasingIntermediates)
   const GraphProto graph = MakeViewChainGraph();
   CountingAllocator alloc(/*capacity=*/16);
   {
-    RuntimeContext rt(KernelContext(DefaultOpset(18)), {},
+    RuntimeContext rt(KernelContext(DefaultOpset(18)),
                       core::runtime::RuntimeContextOptions{.allocator = &alloc});
     rt.set_release_intermediates(true);
     SetViewChainInputs(rt);

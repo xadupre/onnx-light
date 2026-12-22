@@ -420,6 +420,57 @@ TEST(GraphBuilderStructured, InliningRenamesTheInitializersOfViews) {
             builder.Initializers()[1].name());
 }
 
+TEST(GraphBuilderStructured, InliningReservesViewNamesAfterTheOtherInitializers) {
+  core::builder::GraphBuilder builder("inline", SchemaLookup(), {{"", 28}, {"local", 1}});
+  builder.MakeStructType(BuilderRecord());
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({1, 2}));
+  builder.MakeInitializer(MakeInitializer<float>("F_table", {1, 2}, {5.f, 6.f}));
+  auto &function = builder.MakeLocalFunction("F", "local");
+  function.MakeInput("a", core::symbolic::TensorType::kFloat, MakeShape({1, 2}));
+  function.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
+  function.MakeViewInitializer(BuilderView("table", "values"));
+  function.MakeEncodedInitializer(BuilderEncoded("table_0"));
+  function.MakeNode("Add", {"a", "values"}, {"b"});
+  function.MakeOutput("b");
+  builder.MakeNode("F", {"x"}, {"y"}, "local");
+  builder.MakeNode("Add", {"y", "F_table"}, {"z"});
+  builder.MakeOutput("z");
+  EXPECT_EQ(builder.InlineLocalFunctions(), 1u);
+  std::size_t views = 0;
+  for (const auto &initializer : builder.ExtendedInitializers()) {
+    if (initializer.has_view()) {
+      ++views;
+      EXPECT_EQ(initializer.name(), "F_table_1");
+    }
+  }
+  EXPECT_EQ(views, 1u);
+}
+
+TEST(GraphBuilderStructured, RewritingValidatesTheViewsOfReplacedInitializers) {
+  const auto replace = [](const TensorProto &replacement, bool remove_view) {
+    core::builder::GraphBuilder builder("rewrite", SchemaLookup(), {{"", 28}});
+    builder.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
+    builder.MakeViewInitializer(BuilderView("table", "values"));
+    builder.MakeNode("Shape", {"values"}, {"y"});
+    builder.MakeOutput("y");
+    RewritingProto plan;
+    auto &edit = *plan.add_rewrites();
+    edit.add_removed_initializers(0);
+    if (remove_view)
+      edit.add_removed_extended_initializers(0);
+    *edit.add_added_initializers() = replacement;
+    edit.add_added_initializer_positions(0);
+    builder.ApplyRewritings(builder.CaptureRewritings(plan));
+    ASSERT_EQ(builder.ExtendedInitializers().size(), 1u);
+    EXPECT_NO_THROW(VerifyModel(builder.ToModel()));
+  };
+  const auto same_type = MakeInitializer<float>("values", {1, 2}, {3.f, 4.f});
+  EXPECT_NO_THROW(replace(same_type, false));
+  EXPECT_THROW(replace(same_type, true), core::builder::BuilderError);
+  EXPECT_THROW(replace(MakeInitializer<int32_t>("values", {1, 2}, {3, 4}), false),
+               std::invalid_argument);
+}
+
 TEST(GraphBuilderStructured, RewritingKeepsTheInitializersOfViews) {
   core::builder::GraphBuilder builder("rewrite", SchemaLookup(), {{"", 28}});
   builder.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));

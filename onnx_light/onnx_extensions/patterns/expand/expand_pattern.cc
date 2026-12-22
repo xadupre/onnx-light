@@ -232,7 +232,7 @@ bool BroadcastsTo(const core::symbolic::SymShape &left, const core::symbolic::Sy
   if (rank != output.Rank()) {
     return false;
   }
-  const core::symbolic::SymDim one(1);
+  static const core::symbolic::SymDim one(1);
   for (std::size_t i = 0; i < rank; ++i) {
     const core::symbolic::SymDim &l = AlignedDim(left, rank, i, one);
     const core::symbolic::SymDim &r = AlignedDim(right, rank, i, one);
@@ -421,7 +421,7 @@ bool CompatibleCastWhereShapes(const core::symbolic::SymShape &condition,
   if (!broadcast.has_value() || broadcast->Rank() != output.Rank()) {
     return false;
   }
-  const core::symbolic::SymDim one(1);
+  static const core::symbolic::SymDim one(1);
   for (std::size_t i = 0; i < output.Rank(); ++i) {
     const core::symbolic::SymDim &before_dim = AlignedDim(before, output.Rank(), i, one);
     if ((*broadcast)[i] != output[i] && (*broadcast)[i] != before_dim) {

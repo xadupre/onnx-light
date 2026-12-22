@@ -2979,6 +2979,10 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
                          "the graph.");
     if (!removed_extended.insert(position).second)
       throw BuilderError("ApplyRewriting: duplicate removed extended initializer position.");
+    const auto &initializer = extended_initializers_[position];
+    if (initializer.has_view() || initializer.has_chart())
+      throw BuilderError("ApplyRewriting: view or chart '" + initializer.name().value() +
+                         "' cannot be removed.");
   }
   utils::RepeatedProtoField<ExtendedInitializerProto> rebuilt_extended_initializers;
   if (!removed_extended.empty()) {
@@ -3216,9 +3220,19 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
     auto view_references = ViewNamesAndReferences(remaining_extended_initializers);
     for (const auto &initializer : remaining_extended_initializers)
       view_references.erase(initializer.name().value());
-    for (const auto &name : view_references)
+    bool replaced = false;
+    for (const auto &name : view_references) {
       if (initializer_names.count(name) == 0)
         throw BuilderError("ApplyRewriting: initializer '" + name + "' is used by a view.");
+      replaced |= std::any_of(
+          added_initializers.begin(), added_initializers.end(),
+          [&](const auto &addition) { return addition.initializer->name().value() == name; });
+    }
+    if (replaced)
+      for (const auto &initializer : remaining_extended_initializers)
+        if (initializer.has_view() || initializer.has_chart())
+          ValidateViewInitializer(initializer, rebuilt_initializers,
+                                  remaining_extended_initializers);
   }
 
   for (const auto &addition : added_initializers) {

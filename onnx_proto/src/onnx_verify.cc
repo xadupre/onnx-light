@@ -1262,8 +1262,44 @@ private:
     Check(rows == static_cast<uint64_t>(rows_), "has blocks with different numbers of rows.");
   }
 
-  /** Checks an unnamed or named dense tensor, including the exact extent of an inline payload. */
-  std::vector<uint64_t> CheckTensor(const TensorProto &tensor) const {
+  /** Checks the external metadata of a tensor embedded in a view, without opening any file. */
+  void CheckExternalMetadata(const TensorProto &tensor, uint64_t bytes) const {
+    Check(tensor.data_type() != TensorProto::STRING, "stores a STRING tensor externally.");
+    const utils::OptionalString *location = nullptr, *offset = nullptr, *length = nullptr;
+    std::unordered_set<std::string> keys;
+    for (const auto &entry : tensor.ref_external_data()) {
+      const std::string key = ToStdString(entry.key());
+      Check(!key.empty() && keys.insert(key).second,
+            "has a tensor with an empty or repeated external_data key.");
+      if (key == "location")
+        location = &entry.ref_value();
+      else if (key == "offset")
+        offset = &entry.ref_value();
+      else if (key == "length")
+        length = &entry.ref_value();
+    }
+    // Backslashes and drive letters are path syntax on some platforms only.
+    std::string path = location == nullptr ? std::string() : std::string(location->sv());
+    std::replace(path.begin(), path.end(), '\\', '/');
+    Check(IsSafeExternalDataLocation(path) && !(path.size() >= 2 && path[1] == ':'),
+          "has a tensor whose external 'location' is not a relative path inside the model "
+          "directory.");
+    uint64_t start = 0, extent = bytes, end = 0;
+    Check(offset == nullptr || ParseExternalInteger(offset, start),
+          "has a tensor whose external 'offset' is not a non-negative integer.");
+    Check(length == nullptr || ParseExternalInteger(length, extent),
+          "has a tensor whose external 'length' is not a non-negative integer.");
+    Check(extent >= bytes, "has a tensor whose external 'length' is too small for its shape.");
+    Check(CheckedAdd(start, extent, end) &&
+              end <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+          "has a tensor whose external data exceeds the addressable file range.");
+  }
+
+  /**
+   * Checks a dense tensor, including the exact extent of an inline payload. The external metadata
+   * is only checked for a tensor the view owns, an initializer follows the rules of its graph.
+   */
+  std::vector<uint64_t> CheckTensor(const TensorProto &tensor, bool owned) const {
     const auto dims =
         ParameterDims(tensor, "ViewProto", *name_, "has a tensor with a negative dimension.");
     Check(!tensor.has_segment(), "has a segmented tensor.");
@@ -1276,9 +1312,12 @@ private:
               bits <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
           "has a tensor whose size overflows.");
     VerifyTensor(tensor);
-    if (tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL)
-      return dims;
     const uint64_t bytes = CeilBytes(count * width);
+    if (tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL) {
+      if (owned)
+        CheckExternalMetadata(tensor, bytes);
+      return dims;
+    }
     uint64_t expected = count, actual = 0;
     if (!tensor.raw_data().empty()) {
       expected = bytes;
@@ -1352,7 +1391,7 @@ private:
     int64_t categories = -1;
     if (block.has_dictionary()) {
       Check(element == TensorProto::STRING, "has a dictionary for a block which is not STRING.");
-      const auto dims = CheckTensor(block.dictionary());
+      const auto dims = CheckTensor(block.dictionary(), true);
       Check(block.dictionary().data_type() == TensorProto::STRING && dims.size() == 1,
             "has a dictionary which is not a 1-D STRING tensor.");
       categories = static_cast<int64_t>(dims[0]);
@@ -1363,7 +1402,7 @@ private:
       const auto &validity = block.validity();
       Check(validity.data_type() == TensorProto::BOOL || validity.data_type() == TensorProto::UINT8,
             "has a validity mask which is neither BOOL nor UINT8.");
-      CheckShape(CheckTensor(validity), columns);
+      CheckShape(CheckTensor(validity, true), columns);
     }
   }
 
@@ -1402,7 +1441,7 @@ private:
     if (tensor != nullptr) {
       Check(tensor->data_type() == element && element != TensorProto::UNDEFINED,
             "has data whose type is not the type of the block.");
-      CheckShape(CheckTensor(*tensor), columns);
+      CheckShape(CheckTensor(*tensor, block.has_tensor()), columns);
       if (categories >= 0)
         CheckCodes(*tensor, categories);
     } else if (encoded != nullptr) {

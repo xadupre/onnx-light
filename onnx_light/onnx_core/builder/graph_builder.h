@@ -1021,8 +1021,11 @@ private:
   static std::unordered_set<std::string>
   ViewNamesAndReferences(const utils::RepeatedProtoField<ExtendedInitializerProto> &initializers);
 
-  // Validates a view or a chart against the catalogue and the initializers of this builder.
-  void ValidateViewInitializer(const ExtendedInitializerProto &value) const;
+  // Validates a view or a chart against the catalogue of this builder and the given initializers.
+  void ValidateViewInitializer(
+      const ExtendedInitializerProto &value,
+      const utils::RepeatedProtoField<TensorProto> &initializers,
+      const utils::RepeatedProtoField<ExtendedInitializerProto> &extended_initializers) const;
 
   // Appends a view or a chart without validating its content.
   const std::string &AppendViewInitializer(ExtendedInitializerProto &&value);

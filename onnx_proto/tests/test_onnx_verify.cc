@@ -216,6 +216,46 @@ TEST(onnx_verify, ViewShapesAndPayloads) {
   EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
 }
 
+TEST(onnx_verify, ViewExternalTensors) {
+  // INT32 data and a BOOL mask, both of shape [2, 3].
+  for (const bool mask : {false, true}) {
+    const auto check = [&](const std::string &location, const std::string &offset,
+                           const std::string &length, const std::string &message) {
+      ViewProto view = MakeView();
+      auto *block = view.mutable_blocks(0);
+      auto *tensor = mask ? block->mutable_validity() : block->mutable_tensor();
+      *tensor = MakeCodes({2, 3}, {});
+      if (mask)
+        tensor->set_data_type(TensorProto::BOOL);
+      tensor->set_data_location(TensorProto::EXTERNAL);
+      const std::vector<std::pair<std::string, std::string>> entries = {
+          {"location", location}, {"offset", offset}, {"length", length}};
+      for (const auto &[key, value] : entries) {
+        if (value.empty())
+          continue;
+        auto *entry = tensor->add_external_data();
+        entry->set_key(key);
+        entry->set_value(value);
+      }
+      if (message.empty())
+        EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
+      else
+        ExpectViewError(view, message);
+    };
+    const std::string bytes = mask ? "6" : "24";
+    check("weights.bin", "", "", "");
+    check("weights.bin", "8", bytes, "");
+    check("../weights.bin", "", "", "'location'");
+    check("..\\weights.bin", "", "", "'location'");
+    check("/weights.bin", "", "", "'location'");
+    check("C:/weights.bin", "", "", "'location'");
+    check("weights.bin", "-1", "", "'offset'");
+    check("weights.bin", "", "-1", "'length' is not");
+    check("weights.bin", "", mask ? "5" : "23", "'length' is too small");
+    check("weights.bin", "9223372036854775807", "", "addressable file range");
+  }
+}
+
 TEST(onnx_verify, ViewValidityAndDictionary) {
   ViewProto view = MakeView();
   auto *validity = view.mutable_blocks(0)->mutable_validity();

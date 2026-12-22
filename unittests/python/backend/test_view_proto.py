@@ -64,7 +64,7 @@ class TestViewProto(ExtTestCase):
         block = entry.view.blocks[0]
         self.assertEqual(list(block.column_names), ["a", "b"])
         self.assertEqual(block.WhichOneof("data"), "initializer")
-        block.tensor.CopyFrom(make_values())
+        block.tensor = make_values()
         self.assertEqual(block.WhichOneof("data"), "tensor")
         self.assertFalse(block.has_initializer())
 

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests optimization callbacks without requiring operator kernels."""
 
+import importlib.util
 import subprocess
 import sys
 import textwrap
@@ -14,6 +15,8 @@ from onnx_light.onnx import TensorProto
 from onnx_light.onnx_lib import parser
 from onnx_light.onnx_py import _onnxpycore
 from onnx_light.onnx_core import optimization as optim
+
+HAS_KERNELS = importlib.util.find_spec("onnx_light.onnx_py._onnxpykernels") is not None
 
 
 def _double_neg_model():
@@ -78,34 +81,45 @@ class TestOptimizationCallback(ExtTestCase):
                 self.assertNotIn("nanobind: leaked", completed.stderr)
 
     def test_python_callbacks_in_reference_cycles_do_not_leak_at_shutdown(self):
-        for code in (
-            """
-            import numpy as np
-            from onnx_light.onnx_lib import parser
-            from onnx_light.onnx.reference import ReferenceEvaluator
+        cases = [
+            (
+                "parse callback",
+                """
+                import onnx_light.onnx as onnxl
 
-            model = parser.parse_model(
-                '<ir_version: 10, opset_import: ["" : 18]>'
-                "agraph (float[4] x) => (float[4] y) { y = Abs(x) }"
+                options = onnxl.ParseOptions()
+                visited = []
+
+                def on_node(node, graph):
+                    visited.append((node.op_type, options))
+
+                options.node_callback = on_node
+                """,
             )
-            sess = ReferenceEvaluator(model)
-            sess.register_custom_kernel("", "Abs", lambda node, x: np.abs(x))
-            (y,) = sess.run(None, {"x": np.array([-1, 2, -3, 0], dtype=np.float32)})
-            assert y.tolist() == [1, 2, 3, 0]
-            """,
-            """
-            import onnx_light.onnx as onnxl
+        ]
+        if HAS_KERNELS:
+            cases.append(
+                (
+                    "custom kernel",
+                    """
+                    import numpy as np
+                    from onnx_light.onnx_lib import parser
+                    from onnx_light.onnx.reference import ReferenceEvaluator
 
-            options = onnxl.ParseOptions()
-            visited = []
+                    model = parser.parse_model(
+                        '<ir_version: 10, opset_import: ["" : 18]>'
+                        "agraph (float[4] x) => (float[4] y) { y = Abs(x) }"
+                    )
+                    sess = ReferenceEvaluator(model)
+                    sess.register_custom_kernel("", "Abs", lambda node, x: np.abs(x))
+                    (y,) = sess.run(None, {"x": np.array([-1, 2, -3, 0], dtype=np.float32)})
+                    assert y.tolist() == [1, 2, 3, 0]
+                    """,
+                )
+            )
 
-            def on_node(node, graph):
-                visited.append((node.op_type, options))
-
-            options.node_callback = on_node
-            """,
-        ):
-            with self.subTest(code=code):
+        for name, code in cases:
+            with self.subTest(callback=name):
                 completed = subprocess.run(
                     [sys.executable, "-c", textwrap.dedent(code)],
                     capture_output=True,

@@ -194,8 +194,8 @@ TEST(PagedAttentionFeedback, NativePublicationReplacesOtherValueKinds) {
   kernel.set_node(model.graph().node(0));
   kernel.Run(context);
   EXPECT_FALSE(context.Has("present"));
-  ASSERT_EQ(context.values().count("present"), 1u);
-  EXPECT_EQ(Blocks(context.values().at("present")).size(), 1u);
+  ASSERT_EQ(context.HasStructuredValue("present"), 1u);
+  EXPECT_EQ(Blocks(context.GetValue("present")).size(), 1u);
 }
 
 TEST(PagedAttentionFeedback, KernelSelectsFormatsForEachExecution) {
@@ -266,7 +266,7 @@ TEST(PagedAttentionFeedback, CancellationAndFailureNeverPublishAppendedBlocks) {
     context.RegisterCustomKernel(
         "onnx_light", "Gate", [&](const NodeProto &node, RuntimeContext &rt) {
           if (fail) {
-            leaked = rt.values().at("present").BorrowView();
+            leaked = rt.GetValue("present").BorrowView();
             if (cancel)
               completion.Cancel();
             else
@@ -417,7 +417,7 @@ TEST(PagedAttentionFeedback, IntermediateCachesKeepOwnersAcrossArenaRouting) {
     });
     context.RegisterCustomKernel(
         "onnx_light", "Forward", [](const NodeProto &node, RuntimeContext &rt) {
-          rt.PutValue(node.output(0), rt.values().at(node.input(0)).BorrowView());
+          rt.PutValue(node.output(0), rt.GetValue(node.input(0)).BorrowView());
         });
     auto state_session = std::make_unique<RuntimeSession>(
         model, RuntimeValueMap{{"past", PagedAttention::EmptyCache()}});

@@ -321,6 +321,9 @@ public:
    */
   void Run(RuntimeContext &rt);
 
+  /// Resolves an external feed or fetch name against this session's invocation slots.
+  uint32_t FindInvocationSlot(RuntimeContext &rt, std::string_view name);
+
   /// Returns additional memory for a resolved node's implementation.
   /// Requires Prepare, DeclarePreparations or Run first. Later global or local
   /// registration changes do not affect this estimate. Uses the resolution device.
@@ -556,6 +559,7 @@ protected:
                     const std::unordered_set<std::string> &preparable_inputs) const;
 
 private:
+  friend class SubgraphSession;
   RuntimeSession(std::unique_ptr<ModelProto> model, RuntimeSessionOptions options);
   RuntimeSession(const ModelProto &model, RuntimeSessionOptions options, GraphProto *consumable);
   RuntimeSession(const GraphProto &graph, RuntimeSessionOptions options,
@@ -572,6 +576,8 @@ private:
     std::unique_ptr<KernelBase> instance;
     std::vector<uint32_t> input_slots;
     std::vector<uint32_t> output_slots;
+    std::vector<bool> output_io_roles;
+    bool produces_io_output = false;
     size_t preparation_begin = 0;
     size_t preparation_end = 0;
     bool tuning_deferred = false;
@@ -602,7 +608,9 @@ private:
   void ResolveDeferredTuning(size_t node_index, RuntimeContext &rt,
                              const std::unordered_set<std::string> &available_outputs,
                              bool at_consumer = false);
-  void ResolveKernelValueSlots(RuntimeContext &rt);
+  void BindInvocationSlots(RuntimeContext &rt);
+  void ResolveKernelValueSlots();
+  uint32_t InvocationSlot(std::string_view name) const;
   const OpsetImports *EffectiveOpsetImports() const noexcept;
   const FunctionMap *EffectiveModelFunctions() const noexcept;
 
@@ -620,12 +628,6 @@ private:
   void VerifyOutputAllocators(const NodeProto &node, const PreparedKernel &prepared,
                               RuntimeContext &rt) const;
 
-  /// Returns whether ``node`` produces at least one declared graph output
-  /// (a name present in :cpp:member:`output_names_`). Used by
-  /// :cpp:func:`Run` to route that node's kernel invocation through the
-  /// I/O allocator instead of the execution allocator.
-  bool ProducesDeclaredOutput(const NodeProto &node) const;
-
   /// Verifies, when :cpp:func:`check_shapes` is enabled, that the concrete
   /// shape of the tensor stored under ``name`` in ``rt`` (if any) matches the
   /// declared :cpp:class:`core::symbolic::SymShape` recorded in
@@ -636,7 +638,7 @@ private:
   /// :cpp:func:`Run`), so an inconsistent reuse of the same symbol is rejected.
   /// Names without a recorded declaration, or not currently present as a
   /// tensor, are ignored.
-  void VerifyDeclaredShape(const std::string &name, const RuntimeContext &rt,
+  void VerifyDeclaredShape(uint32_t slot, const RuntimeContext &rt,
                            core::shapes::ShapesContext &bindings) const;
 
   /// Detaches graph outputs in ``rt`` that borrow from storage without a
@@ -713,6 +715,20 @@ private:
   /// Stable RuntimeContext slot for each action's primary name. Nameless
   /// actions carry ``UINT32_MAX``.
   std::vector<uint32_t> action_value_slots_;
+  std::unordered_map<std::string_view, uint32_t> invocation_slots_;
+  std::vector<uint32_t> keep_slots_;
+  std::vector<uint32_t> required_input_slots_;
+  std::vector<uint32_t> output_slots_;
+  std::vector<uint32_t> node_output_slots_;
+  std::vector<uint32_t> ranged_input_slots_;
+  std::vector<uint32_t> initializer_slots_;
+  std::vector<uint32_t> extended_initializer_slots_;
+  std::vector<uint32_t> constant_initializer_slots_;
+  std::vector<std::vector<size_t>> executor_dependencies_;
+  std::vector<std::vector<const TypeProto *>> ranged_types_by_slot_;
+  std::vector<const core::symbolic::SymShape *> declared_shapes_by_slot_;
+  std::vector<std::pair<const TypeProto::Tensor *, bool>> ranged_arena_targets_;
+  bool kernel_slots_bound_ = false;
   uint64_t value_directory_identity_ = 0;
   /// Declared (possibly symbolic) shapes keyed by tensor name, populated by
   /// :cpp:func:`SetDeclaredShapes` and consulted by :cpp:func:`Run` when

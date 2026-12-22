@@ -87,7 +87,7 @@ double Measure(bool extracted, size_t unrelated_values) {
     const auto elapsed = std::chrono::steady_clock::now() - start;
     samples.push_back(std::chrono::duration<double, std::nano>(elapsed).count() / iterations);
   }
-  if (rt.Get("y").AsFloat()[0] != 2 || std::as_const(rt).tensors().size() != unrelated_values + 2)
+  if (rt.Get("y").AsFloat()[0] != 2 || std::as_const(rt).Count<Tensor>() != unrelated_values + 2)
     throw std::runtime_error("incorrect benchmark result or caller values lost");
   std::sort(samples.begin(), samples.end());
   return samples[samples.size() / 2];

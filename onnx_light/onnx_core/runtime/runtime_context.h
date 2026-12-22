@@ -20,6 +20,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -28,6 +29,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 /**
@@ -41,61 +43,11 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 class ValueStore;
 class DeviceArena;
+class RuntimeSession;
 
 // Forward declaration: a RuntimeContext only carries a non-owning view on the
 // CPU executor leased by the session (see onnx_core/runtime/tuning/cpu_executor.h).
 class CpuExecutor;
-
-/**
- * Name-keyed map of tensors carrying both the graph inputs/initializers
- * and the intermediate values produced by previously executed nodes.
- * Owned by :cpp:class:`RuntimeContext`; the dispatcher reads a node's
- * inputs from this map by name (matching ``node.input(i)``) and inserts
- * every produced output under the name declared by ``node.output(i)``.
- */
-using TensorMap = std::unordered_map<std::string, Tensor>;
-
-/**
- * Name-keyed map of sequences carrying the sequence-typed graph
- * values produced or consumed by sequence operators
- * (``SequenceConstruct``, ``SequenceEmpty``, ``SequenceInsert``,
- * ``SequenceErase``, ``SequenceAt``, ``SequenceLength``,
- * ``ConcatFromSequence``, ``SplitToSequence``, ``SequenceMap``).
- *
- * Sequences are stored separately from tensors because their runtime
- * representation (:cpp:struct:`Sequence`) is a list of tensors and not
- * a single tensor: the dispatcher therefore keeps a sibling map of
- * sequence-typed edges, looked up by the same ``NodeProto::input`` /
- * ``NodeProto::output`` names.
- */
-using SequenceMap = std::unordered_map<std::string, Sequence>;
-
-/**
- * Name-keyed map of maps carrying the map-typed graph values produced or
- * consumed by map operators (``CastMap``, ``DictVectorizer``, ``ZipMap``).
- *
- * Maps are stored separately from tensors because their runtime
- * representation (:cpp:struct:`Map`) is a keys+values tensor pair and not
- * a single tensor: the dispatcher therefore keeps a sibling map of
- * map-typed edges, looked up by the same ``NodeProto::input`` /
- * ``NodeProto::output`` names.
- */
-using OnnxMapMap = std::unordered_map<std::string, Map>;
-
-/**
- * Name-keyed map of :cpp:struct:`Shape` values carrying the shape-typed
- * graph edges (values tagged ``"shape"`` by
- * :cpp:class:`compute::ComputeContext`) produced or consumed while a
- * graph is executed.
- *
- * Shapes are stored separately from tensors because a shape-tagged value is
- * pure metadata (a rank-sized list of dimensions) with no data buffer: the
- * runtime keeps a sibling map of shape-typed edges, looked up by the same
- * ``NodeProto::input`` / ``NodeProto::output`` names, so a value can be
- * released as a shape (:cpp:enumerator:`ExecuteActionKind::kRemoveShape`)
- * independently of the tensor map.
- */
-using ShapeMap = std::unordered_map<std::string, Shape>;
 
 /**
  * Factory signature for global and context-local kernel registrations.
@@ -128,9 +80,8 @@ NodeKernelFn MakeKernelFactory(KernelRegistration registration);
 /**
  * Signature of a user-provided custom kernel callback. Registration adapts
  * callbacks to :cpp:type:`NodeKernelFn` factories, using the same session-owned
- * lifecycle. Implementations read their inputs
- * from ``rt.tensors()`` (or ``rt.sequences()``) by name and insert produced
- * outputs under the names declared by ``node.output(i)``.
+ * lifecycle. Implementations use :cpp:func:`GetInput` and :cpp:func:`SetOutput`
+ * to read and publish values at prepared slots.
  *
  * Custom kernels are looked up by the canonical
  * ``"<domain>:<op_type>"`` key (the default ONNX domain — the empty
@@ -201,7 +152,7 @@ struct RuntimeThreadStatistics {
 };
 
 /**
- * Kind of tensor map mutation recorded in the :cpp:class:`RuntimeContext`
+ * Kind of tensor slot mutation recorded in the :cpp:class:`RuntimeContext`
  * event log.
  *
  *  * ``kAdd``     — a new entry was inserted (e.g. via :cpp:func:`RuntimeContext::Set`
@@ -214,7 +165,7 @@ struct RuntimeThreadStatistics {
  *                   ``op_domain`` / ``op_type``, the list of ``inputs``
  *                   it consumed, and the wall-clock ``duration_ns`` of
  *                   the dispatch (start time stored in ``timestamp_ns``).
- *                   Does not mutate the tensor map by itself.
+ *                   Does not mutate value slots by itself.
  *  * ``kPersistentStorage`` — reports allocation, copies or reuse of persistent-capable storage.
  */
 enum class RuntimeEventAction : int32_t {
@@ -227,7 +178,7 @@ enum class RuntimeEventAction : int32_t {
 
 /**
  * Role of the tensor at the moment the event was recorded. Set by the
- * call site that performs the mutation; not derived from the tensor map
+ * call site that performs the mutation; not derived from the slot
  * itself.
  *
  *  * ``kUnknown``      — origin not specified.
@@ -237,7 +188,7 @@ enum class RuntimeEventAction : int32_t {
  *                        value injected by the caller before running.
  *  * ``kIntermediate`` — an intermediate value produced by a node kernel.
  *  * ``kOutput``       — a subgraph / function output propagated back to
- *                        the caller's tensor map.
+ *                        the caller's value slots.
  */
 enum class RuntimeEventKind : int32_t {
   kUnknown = 0,
@@ -291,7 +242,7 @@ inline constexpr const char *RuntimeEventKindName(RuntimeEventKind kind) noexcep
 /**
  * Single entry of the :cpp:class:`RuntimeContext` event log.
  *
- * Each mutation of the underlying ``TensorMap`` performed through
+ * Each tensor slot mutation performed through
  * :cpp:func:`RuntimeContext::Set`, :cpp:func:`RuntimeContext::Put` or
  * :cpp:func:`RuntimeContext::Remove` produces one ``RuntimeEvent`` capturing
  * the action, the role (``kind``), the name of the tensor, the wall-clock
@@ -326,7 +277,7 @@ struct RuntimeEvent {
   /// epoch (``std::chrono::system_clock``).
   int64_t timestamp_ns = 0;
   /// Name under which the tensor is (or was) stored in the
-  /// :cpp:class:`RuntimeContext` tensor map.
+  /// :cpp:class:`RuntimeContext` value slots.
   std::string name{};
   /// Element data type of the tensor at the moment of the event, encoded
   /// as a ``TensorProto::DataType`` integer value. Set to
@@ -473,7 +424,7 @@ struct RuntimeEvent {
 };
 
 /**
- * Append-only log of tensor map mutations recorded by
+ * Append-only log of tensor slot mutations recorded by
  * :cpp:class:`RuntimeContext`.
  */
 using RuntimeEventLog = std::vector<RuntimeEvent>;
@@ -537,9 +488,8 @@ struct RuntimeContextOptions {
  * :cpp:class:`RuntimeSession`.
  *
  * Bundles together everything a chain of nodes needs to execute:
- *  * a :cpp:type:`TensorMap` carrying the graph inputs / initializers
- *    and every intermediate value produced by previously executed
- *    nodes (accessed through :cpp:func:`tensors`);
+ *  * indexed value storage carrying graph inputs, initializers, intermediate
+ *    values and outputs;
  *  * the :cpp:class:`KernelContext` used for standalone node and legacy
  *    graph/plan execution; model and function sessions replace its opset
  *    from their own imports for each node (accessed through
@@ -550,9 +500,8 @@ struct RuntimeContextOptions {
  * profiling hooks, …) is added in the future without forcing every
  * trampoline or call site to take an extra argument.
  *
- * Convenience accessors (:cpp:func:`Set`, :cpp:func:`Get`,
- * :cpp:func:`Has`, :cpp:func:`Remove`) wrap the underlying map so
- * callers do not have to reach for ``rt.tensors()[name]`` directly.
+ * Named accessors are for caller-facing feeds and fetches. Prepared nodes use
+ * slots without resolving names again.
  *
  * A context is not thread-safe for concurrent execution. The caller must
  * serialize RunNode, RuntimeSession::Run and Generate calls using the same
@@ -572,7 +521,6 @@ public:
   RuntimeContext();
   ~RuntimeContext();
   explicit RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions options = {});
-  RuntimeContext(KernelContext kernel_ctx, TensorMap tensors, RuntimeContextOptions options = {});
   explicit RuntimeContext(RuntimeContextOptions options);
   /// Copies execution configuration with independent values and a shared event log.
   RuntimeContext(const RuntimeContext &source, RuntimeContextOptions options);
@@ -643,14 +591,25 @@ public:
   void set_current_node_index(int64_t index) noexcept { current_node_index_ = index; }
   int64_t current_node_index() const noexcept { return current_node_index_; }
 
-  /// Returns the tensor map shared across every node in a chain. Publication through
-  /// Set/Put/PutValue/PutMap/PutShape keeps each name in exactly one store.
-  /// PutSequence and direct store mutations require callers to preserve this invariant.
-  TensorMap &tensors() noexcept {
-    tensor_map_may_be_modified_ = true;
-    return tensors_;
+  static constexpr uint32_t kMissingSlot = std::numeric_limits<uint32_t>::max();
+  using SlotValue = std::variant<std::monostate, Tensor, Sequence, Map, Shape, RuntimeValue>;
+
+  template <class T> const T *Find(uint32_t slot) const noexcept {
+    return slot < slots_.size() ? std::get_if<T>(&slots_[slot].value) : nullptr;
   }
-  const TensorMap &tensors() const noexcept { return tensors_; }
+  template <class T> T *Find(uint32_t slot) noexcept {
+    return slot < slots_.size() ? std::get_if<T>(&slots_[slot].value) : nullptr;
+  }
+  template <class T> size_t Count() const noexcept {
+    size_t count = 0;
+    for (const auto &slot : slots_)
+      count += std::holds_alternative<T>(slot.value);
+    return count;
+  }
+
+  /// Extracts or restores a scoped binding without logging a tensor removal.
+  SlotValue TakeSlot(uint32_t slot);
+  void RestoreSlot(uint32_t slot, SlotValue value);
 
   /// Returns a tensor directly from its stable value slot.
   const Tensor &GetTensor(uint32_t slot) const;
@@ -666,10 +625,6 @@ public:
   void PutView(uint32_t slot, Tensor view);
   void PutView(const std::string &name, Tensor view);
 
-  /** Returns the structured and encoded graph edges used by custom kernels. */
-  RuntimeValueMap &values() noexcept { return values_; }
-  const RuntimeValueMap &values() const noexcept { return values_; }
-
   /** Borrows a model's validated catalogue; the declarations must outlive this context. */
   void set_struct_type_catalogue(const StructTypeCatalogue &catalogue);
   const StructTypeCatalogue &struct_type_catalogue() const noexcept {
@@ -683,11 +638,10 @@ public:
   }
 
   /** Selects whole graph outputs whose storage will be moved to an external owner. */
-  void set_retained_outputs(std::unordered_set<std::string> names) {
-    retained_outputs_ = std::move(names);
-  }
-  bool retains_output(const std::string &name) const noexcept {
-    return retained_outputs_.count(name) != 0;
+  void set_retained_outputs(const std::unordered_set<std::string> &names);
+  bool retains_output(const std::string &name) const noexcept;
+  bool retains_output(uint32_t slot) const noexcept {
+    return slot < slots_.size() && slots_[slot].retained;
   }
 
   /// Kernel construction context (opset + allocator).
@@ -814,7 +768,13 @@ public:
 
   /// Per-output-slot I/O roles recorded for the node currently being
   /// dispatched. See :cpp:func:`set_output_slot_io_roles`.
-  const std::vector<bool> &output_slot_io_roles() const noexcept { return output_slot_io_roles_; }
+  const std::vector<bool> &output_slot_io_roles() const noexcept {
+    return prepared_output_roles_ ? *prepared_output_roles_ : output_slot_io_roles_;
+  }
+  const std::vector<bool> *prepared_output_roles() const noexcept { return prepared_output_roles_; }
+  void SetPreparedOutputRoles(const std::vector<bool> *roles) noexcept {
+    prepared_output_roles_ = roles;
+  }
 
   /// Returns the allocator a kernel should use to materialize output ``slot``
   /// of the node currently being dispatched. When per-slot roles have been
@@ -826,8 +786,8 @@ public:
   /// without a recorded role.
   RawBufferAllocator *AllocatorForOutput(int slot) const noexcept {
     if (io_allocator_ != nullptr && slot >= 0 &&
-        static_cast<size_t>(slot) < output_slot_io_roles_.size()) {
-      return output_slot_io_roles_[static_cast<size_t>(slot)] ? io_allocator_ : allocator_;
+        static_cast<size_t>(slot) < output_slot_io_roles().size()) {
+      return output_slot_io_roles()[static_cast<size_t>(slot)] ? io_allocator_ : allocator_;
     }
     return active_allocator_;
   }
@@ -966,18 +926,14 @@ public:
   void ClearCustomKernels();
 
   /// Returns ``true`` if a tensor named ``name`` is currently held.
-  bool Has(const std::string &name) const { return tensors_.find(name) != tensors_.end(); }
+  bool Has(const std::string &name) const;
+  bool Has(uint32_t slot) const noexcept { return Find<Tensor>(slot) != nullptr; }
 
   /// Returns ``true`` if any value category is stored under ``name``.
-  bool HasValue(const std::string &name) const {
-    return Has(name) || values_.count(name) != 0 || HasSequence(name) || HasMap(name) ||
-           HasShape(name);
+  bool HasValue(const std::string &name) const;
+  bool HasValue(uint32_t slot) const noexcept {
+    return slot < slots_.size() && slots_[slot].value.index() != 0;
   }
-
-  /// Resolves ``name`` to its stable invocation-wide value slot, inserting it
-  /// into the directory on first use. Slots are never recycled or renumbered
-  /// within a value scope, including during nested graph execution.
-  uint32_t ResolveValueSlot(const std::string &name);
 
   /// Exchanges all value stores and their stable slot directory in constant time.
   /// Active node-slot bindings follow their directory.
@@ -987,26 +943,26 @@ public:
   /// values are restored or destroyed.
   void SwapValues(RuntimeContext &other) noexcept;
 
-  /// Seeds the stable value directory from a reusable execution plan.
-  void RegisterValueNames(const std::vector<std::string> &names);
-
   /// Returns the name assigned to ``slot``.
   const std::string &ValueName(uint32_t slot) const;
 
   /// Returns the number of stable names registered in this context.
-  size_t value_slot_count() const noexcept { return value_slot_names_.size(); }
+  size_t value_slot_count() const noexcept { return slots_.size(); }
 
   /// Returns a stable identity for this context's slot directory.
-  uint64_t value_directory_identity() const noexcept { return value_directory_identity_; }
+  uint64_t value_directory_identity() const noexcept { return value_directory_identity_.id; }
 
   /// Installs the pre-resolved slots of the node currently being dispatched.
   /// The vectors are owned by RuntimeSession's prepared kernel entry.
   void SetCurrentNodeValueSlots(const std::vector<uint32_t> *inputs,
-                                const std::vector<uint32_t> *outputs) noexcept {
+                                const std::vector<uint32_t> *outputs,
+                                const RuntimeSession *session = nullptr) noexcept {
     current_input_slots_ = inputs;
     current_output_slots_ = outputs;
+    dispatch_session_ = session;
   }
 
+  const RuntimeSession *dispatch_session() const noexcept { return dispatch_session_; }
   const std::vector<uint32_t> *current_input_slots() const noexcept { return current_input_slots_; }
   const std::vector<uint32_t> *current_output_slots() const noexcept {
     return current_output_slots_;
@@ -1024,7 +980,7 @@ public:
   bool Remove(const std::string &name);
 
   /// Removes the value held by the stable directory slot ``slot``.
-  bool Remove(uint32_t slot) { return Remove(ValueName(slot)); }
+  bool Remove(uint32_t slot);
 
   /// Inserts the tensor under ``name``. The name must not already
   /// be present in any value store; :cpp:func:`Put` supports overwriting.
@@ -1037,6 +993,7 @@ public:
   /// use by this context.
   void Set(const std::string &name, Tensor tensor,
            RuntimeEventKind kind = RuntimeEventKind::kInput);
+  void Set(uint32_t slot, Tensor tensor, RuntimeEventKind kind = RuntimeEventKind::kInput);
 
   /// Inserts or overwrites the tensor stored under ``name``. Appends a
   /// :cpp:class:`RuntimeEvent` describing the new state with action
@@ -1057,6 +1014,12 @@ public:
   /// values only emit a removal event when they replace an ordinary tensor.
   void PutValue(std::string name, RuntimeValue value,
                 RuntimeEventKind kind = RuntimeEventKind::kIntermediate);
+  void PutValue(uint32_t slot, RuntimeValue value,
+                RuntimeEventKind kind = RuntimeEventKind::kIntermediate);
+  const RuntimeValue &GetValue(const std::string &name) const;
+  RuntimeValue &GetValue(const std::string &name);
+  const RuntimeValue &GetValue(uint32_t slot) const;
+  bool HasStructuredValue(const std::string &name) const;
 
   /**
    * Returns the tensor stored under ``name``.
@@ -1072,7 +1035,7 @@ public:
   const RuntimeEventLog &events() const noexcept;
   RuntimeEventLog &events() noexcept;
 
-  /// Empties the shared event log without changing any context's tensor map.
+  /// Empties the shared event log without changing any context's values.
   void ClearEvents() noexcept;
   /// Moves every recorded event out of this context's shared event log.
   RuntimeEventLog TakeEvents();
@@ -1083,7 +1046,7 @@ public:
   /// ``then_branch`` or ``else_branch`` of ``If``, or the ``body`` of
   /// ``Loop`` / ``Scan``). The child context inherits the parent's
   /// kernel context, execution and I/O allocators, function and local factory
-  /// registries, tensor map, sequence map, verbosity, runtime parameters and
+  /// registries, value slots, verbosity, runtime parameters and
   /// event-logging flag so outer-scope values are visible inside the subgraph.
   /// :cpp:func:`current_subgraph`
   /// is set to ``(current_node_index(), attr_name)`` on the child.
@@ -1097,8 +1060,7 @@ public:
   /// Creates a fresh child context for executing a model-local function.
   /// The child inherits the parent's kernel context, allocator, function
   /// and local factory registries, event-logging flag, verbosity and runtime parameters,
-  /// but starts with an empty
-  /// tensor and sequence map so the function's formal inputs are bound
+  /// but starts without values so the function's formal inputs are bound
   /// explicitly by the caller.
   /// Events and kernel usage recording share the parent's diagnostic state.
   ///
@@ -1187,7 +1149,7 @@ public:
   /// node-list entry point). When enabled, a
   /// name whose last reference (declared input of a node, or captured
   /// input of a subgraph attribute) appears at node ``i`` is removed
-  /// from :cpp:func:`tensors` (and :cpp:func:`sequences`) right after
+  /// from its slot right after
   /// node ``i`` finishes — emitting a
   /// :cpp:enumerator:`RuntimeEventAction::kRemove` event when event
   /// logging is on. Graph / function outputs are always preserved.
@@ -1196,50 +1158,40 @@ public:
   void set_release_intermediates(bool enabled) noexcept { release_intermediates_ = enabled; }
   bool release_intermediates() const noexcept { return release_intermediates_; }
 
-  /// In/out sequence map shared across every node in a chain. Only
-  /// sequence-typed graph edges are stored here; tensor-typed edges
-  /// live in :cpp:func:`tensors`.
-  SequenceMap &sequences() noexcept { return sequences_; }
-  const SequenceMap &sequences() const noexcept { return sequences_; }
-
   /// Returns ``true`` if a sequence named ``name`` is currently held.
-  bool HasSequence(const std::string &name) const {
-    return sequences_.find(name) != sequences_.end();
-  }
+  bool HasSequence(const std::string &name) const;
+  bool HasSequence(uint32_t slot) const noexcept { return Find<Sequence>(slot) != nullptr; }
 
   /// Inserts or overwrites the sequence stored under ``name``. The
   /// stored sequence's ``name`` field is updated to ``name``.
-  /// Leaves other value stores unchanged; callers must use a name that is
-  /// absent from those stores. Existing sequences may be overwritten on repeated runs.
+  /// Replaces any previous value category in the slot.
   void PutSequence(const std::string &name, Sequence sequence);
+  void PutSequence(uint32_t slot, Sequence sequence);
 
   /// Removes the sequence stored under ``name`` if present. Returns
   /// ``true`` if an entry was erased, ``false`` otherwise.
-  bool RemoveSequence(const std::string &name) { return sequences_.erase(name) > 0; }
+  bool RemoveSequence(const std::string &name);
 
   /**
    * Returns the sequence stored under ``name``.
    *
-   * @throws std::out_of_range if ``name`` is not in the sequence map.
+   * @throws std::out_of_range if the slot does not contain a sequence.
    */
   const Sequence &GetSequence(const std::string &name) const;
   Sequence &GetSequence(const std::string &name);
-
-  /// In/out map store shared across every node in a chain. Only
-  /// map-typed graph edges are stored here; tensor-typed edges
-  /// live in :cpp:func:`tensors`.
-  OnnxMapMap &maps() noexcept { return maps_; }
-  const OnnxMapMap &maps() const noexcept { return maps_; }
+  const Sequence &GetSequence(uint32_t slot) const;
 
   /// Returns ``true`` if a map named ``name`` is currently held.
-  bool HasMap(const std::string &name) const { return maps_.find(name) != maps_.end(); }
+  bool HasMap(const std::string &name) const;
+  bool HasMap(uint32_t slot) const noexcept { return Find<Map>(slot) != nullptr; }
 
   /// Inserts or overwrites the map under ``name``, replacing any previous category.
   /// Only removal of an ordinary tensor is logged.
   void PutMap(std::string name, Map map);
+  void PutMap(uint32_t slot, Map map);
 
   /// Removes the map stored under ``name`` if present.
-  bool RemoveMap(const std::string &name) { return maps_.erase(name) > 0; }
+  bool RemoveMap(const std::string &name);
 
   /**
    * Returns the map stored under ``name``.
@@ -1247,23 +1199,20 @@ public:
    * @throws std::out_of_range if ``name`` is not in the map store.
    */
   const Map &GetMap(const std::string &name) const;
-
-  /// In/out shape store shared across every node in a chain. Only
-  /// shape-typed graph edges are stored here; tensor-typed edges live in
-  /// :cpp:func:`tensors`.
-  ShapeMap &shapes() noexcept { return shapes_; }
-  const ShapeMap &shapes() const noexcept { return shapes_; }
+  const Map &GetMap(uint32_t slot) const;
 
   /// Returns ``true`` if a shape named ``name`` is currently held.
-  bool HasShape(const std::string &name) const { return shapes_.find(name) != shapes_.end(); }
+  bool HasShape(const std::string &name) const;
+  bool HasShape(uint32_t slot) const noexcept { return Find<Shape>(slot) != nullptr; }
 
   /// Inserts or overwrites the shape under ``name``, replacing any previous category.
   /// Only removal of an ordinary tensor is logged.
   void PutShape(std::string name, Shape shape);
+  void PutShape(uint32_t slot, Shape shape);
 
   /// Removes the shape stored under ``name`` if present. Returns ``true`` if
   /// an entry was erased, ``false`` otherwise.
-  bool RemoveShape(const std::string &name) { return shapes_.erase(name) > 0; }
+  bool RemoveShape(const std::string &name);
 
   /**
    * Returns the shape stored under ``name``.
@@ -1271,11 +1220,14 @@ public:
    * @throws std::out_of_range if ``name`` is not in the shape store.
    */
   const Shape &GetShape(const std::string &name) const;
+  const Shape &GetShape(uint32_t slot) const;
 
 private:
+  friend class ValueSlotResolver;
+  friend uint32_t BindValueSlot(RuntimeContext &rt, std::string_view name);
+  uint32_t AppendValueSlot(std::string name);
   void BindExecutionPlan(const ExecutionPlan &plan, bool custom_execution);
   /// Stores a tensor; ``migrate`` copies host storage into the execution allocator.
-  void PutTensor(const std::string &name, Tensor tensor, RuntimeEventKind kind, bool migrate);
   void PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind kind, bool migrate);
   Tensor MakeSubmittedWorkspace(int32_t data_type, const Shape &shape, size_t n_bytes);
   Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
@@ -1283,7 +1235,7 @@ private:
   void ValidateValueDevices(const RuntimeValue &value, size_t depth = 0) const;
   void ValidateSequenceDevices(const Sequence &sequence) const;
   void ValidateMapDevices(const Map &map) const;
-  void ValidateStoredValueDevices(const std::string &name) const;
+  void ValidateStoredValueDevices(uint32_t slot) const;
   std::shared_ptr<DeviceArena> device_arena_;
   bool allow_host_tensors_ = false;
   friend class RuntimeSession;
@@ -1292,10 +1244,10 @@ private:
   std::vector<std::shared_ptr<const void>> *async_workspaces_ = nullptr;
   friend void RunNode(const NodeProto &node, RuntimeContext &rt);
   size_t persistent_tensor_initial_capacity_ = 0;
-  const GraphProto *persistent_graph_ = nullptr;
+  const RuntimeSession *persistent_session_ = nullptr;
   struct PersistentTensorBinding {
-    std::string input;
-    std::string output;
+    uint32_t input;
+    uint32_t output;
     const Tensor *input_view = nullptr;
     PersistentTensor::AppendLease append;
     std::optional<PersistentTensor> candidate;
@@ -1311,7 +1263,6 @@ private:
   /// Returns the host allocator, the I/O allocator (owned or caller-supplied)
   /// and the scheduled I/O arena, each once; the other entries are null.
   std::array<const RawBufferAllocator *, 3> DistinctHostArenas() const noexcept;
-  void SynchronizeTensorMap();
 
   /// Owns the fixed-capacity arena installed from an ExecutionPlan when the
   /// caller did not provide an allocator. Declared before value containers so
@@ -1342,12 +1293,13 @@ private:
   std::shared_ptr<IOArena> scheduled_arena_owner_;
   /// Owns the growable I/O arena installed when the caller did not provide one.
   std::shared_ptr<IOArena> io_arena_owner_;
-  TensorMap tensors_;
-  /// Direct pointers into ``tensors_``. Unordered-map element addresses remain
-  /// stable across rehashes, while the map retains allocator ownership.
-  std::vector<Tensor *> tensor_slots_;
-  bool tensor_map_may_be_modified_ = false;
-  RuntimeValueMap values_;
+  struct Slot {
+    std::string name;
+    SlotValue value;
+    bool retained = false;
+  };
+  // Appending bindings must not invalidate references to existing values.
+  std::deque<Slot> slots_;
   StructTypeCatalogue struct_type_catalogue_;
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters_;
   KernelContext kernel_ctx_;
@@ -1355,20 +1307,21 @@ private:
   CustomKernelMap custom_kernels_;
   std::shared_ptr<KernelUsageState> kernel_usage_;
   std::shared_ptr<EventState> events_;
-  SequenceMap sequences_;
-  OnnxMapMap maps_;
-  ShapeMap shapes_;
-  std::unordered_map<std::string, uint32_t> value_slots_;
-  std::vector<std::string> value_slot_names_;
-  uint64_t value_directory_identity_;
+  struct ValueDirectoryIdentity {
+    ValueDirectoryIdentity();
+    ValueDirectoryIdentity(const ValueDirectoryIdentity &);
+    ValueDirectoryIdentity &operator=(const ValueDirectoryIdentity &);
+    uint64_t id;
+  };
+  ValueDirectoryIdentity value_directory_identity_;
   const std::vector<uint32_t> *current_input_slots_ = nullptr;
   const std::vector<uint32_t> *current_output_slots_ = nullptr;
+  const RuntimeSession *dispatch_session_ = nullptr;
   bool events_enabled_ = false;
   int verbose_ = 0;
   /// Non-owning view on the CPU executor leased by the running session.
   CpuExecutor *cpu_executor_ = nullptr;
   bool release_intermediates_ = false;
-  std::unordered_set<std::string> retained_outputs_;
   int64_t current_node_index_ = -1;
   /// Index of the control-flow node in the parent graph currently being
   /// executed (see :cpp:func:`set_current_subgraph`). ``-1`` for the
@@ -1405,8 +1358,24 @@ private:
   /// :cpp:class:`RuntimeSession` before each kernel runs. Empty when no roles
   /// are known. See :cpp:func:`set_output_slot_io_roles`.
   std::vector<bool> output_slot_io_roles_;
+  const std::vector<bool> *prepared_output_roles_ = nullptr;
   /// Logical device the graph is evaluated on. See :cpp:func:`device`.
   symbolic::Device device_ = symbolic::Device::kUndefined;
+};
+
+/// Resolves names at a named API boundary, not during prepared node dispatch.
+uint32_t FindValueSlot(const RuntimeContext &rt, std::string_view name) noexcept;
+uint32_t BindValueSlot(RuntimeContext &rt, std::string_view name);
+
+/// Temporary reverse directory for preparing many bindings in one pass.
+class ValueSlotResolver {
+public:
+  explicit ValueSlotResolver(RuntimeContext &rt, size_t additional_names = 0);
+  uint32_t Bind(std::string_view name);
+
+private:
+  RuntimeContext &rt_;
+  std::unordered_map<std::string_view, uint32_t> slots_;
 };
 
 /**

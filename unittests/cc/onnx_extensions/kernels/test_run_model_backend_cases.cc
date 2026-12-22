@@ -554,14 +554,9 @@ TEST(BackendRunModelAllCases, RunEveryModelTwiceWithStableMemoryPeak) {
         // next run rebuilds them would inflate the second run's peak, so the
         // second run of the same session starts from the identical state and
         // reaches the identical peak when there is no leak.
-        std::vector<std::string> produced_names;
-        for (const auto &named_tensor : rt.tensors()) {
-          if (seeded_names.count(named_tensor.first) == 0) {
-            produced_names.push_back(named_tensor.first);
-          }
-        }
-        for (const std::string &name : produced_names) {
-          rt.Remove(name);
+        for (uint32_t slot = 0; slot < rt.value_slot_count(); ++slot) {
+          if (rt.Has(slot) && !seeded_names.contains(rt.ValueName(slot)))
+            rt.Remove(slot);
         }
       }
 

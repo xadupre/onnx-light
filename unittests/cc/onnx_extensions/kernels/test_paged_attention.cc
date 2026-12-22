@@ -402,7 +402,7 @@ TEST(PagedAttention, RunRejectsUnsupportedAttributesWithoutPublishing) {
     node.add_input(name);
   node.add_output("Y");
   node.add_output("present");
-  context.values().emplace("past", PagedAttention::EmptyCache());
+  context.PutValue("past", PagedAttention::EmptyCache());
   for (const char *name : {"Q", "K", "V"})
     context.Put(name, Input(1, 2));
   auto *attribute = node.add_attribute();
@@ -412,12 +412,12 @@ TEST(PagedAttention, RunRejectsUnsupportedAttributesWithoutPublishing) {
   PagedAttention kernel(context.kernel_ctx());
   kernel.set_node(node);
   EXPECT_THROW(kernel.Run(context), std::invalid_argument);
-  EXPECT_EQ(context.tensors().count("Y"), 0u);
-  EXPECT_EQ(context.values().count("present"), 0u);
+  EXPECT_EQ(context.Has("Y"), 0u);
+  EXPECT_EQ(context.HasStructuredValue("present"), 0u);
   node.clear_attribute();
   kernel.Run(context);
-  EXPECT_EQ(context.tensors().count("Y"), 1u);
-  EXPECT_EQ(Pages(context.values().at("present")).size(), 1u);
+  EXPECT_EQ(context.Has("Y"), 1u);
+  EXPECT_EQ(Pages(context.GetValue("present")).size(), 1u);
 }
 
 TEST(PagedAttention, EmptyAppendPreservesRetainedPages) {

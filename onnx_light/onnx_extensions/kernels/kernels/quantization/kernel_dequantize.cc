@@ -23,22 +23,19 @@ void Dequantize::Run(RuntimeContext &rt) {
   EXT_ENFORCE_INVALID(dtype == TensorProto::FLOAT || dtype == TensorProto::DOUBLE ||
                           dtype == TensorProto::FLOAT16 || dtype == TensorProto::BFLOAT16,
                       "Dequantize dtype must be FLOAT, DOUBLE, FLOAT16 or BFLOAT16.");
-  const auto value = rt.values().find(node.input(0));
-  EXT_ENFORCE_INVALID(value != rt.values().end() &&
-                          value->second.kind == RuntimeValue::Kind::kEncoded,
+  const auto *value = rt.Find<RuntimeValue>(InputValueSlot(node, 0, rt));
+  EXT_ENFORCE_INVALID(value != nullptr && value->kind == RuntimeValue::Kind::kEncoded,
                       "Dequantize requires an EncodedValueProto input.");
-  if (value->second.Encoded().has_parameter_ref()) {
-    const auto &parameters = value->second.quantization_parameters
-                                 ? value->second.quantization_parameters
-                                 : rt.quantization_parameters();
-    auto materialized = MaterializeQuantizedValue(value->second.Encoded(), parameters.get(),
-                                                  rt.struct_type_catalogue());
+  if (value->Encoded().has_parameter_ref()) {
+    const auto &parameters = value->quantization_parameters ? value->quantization_parameters
+                                                            : rt.quantization_parameters();
+    auto materialized =
+        MaterializeQuantizedValue(value->Encoded(), parameters.get(), rt.struct_type_catalogue());
     SetOutput(node, 0, (*this)(materialized, static_cast<int32_t>(dtype), {}, &rt), rt);
     return;
   }
   SetOutput(node, 0,
-            (*this)(value->second.Encoded(), static_cast<int32_t>(dtype),
-                    rt.struct_type_catalogue(), &rt),
+            (*this)(value->Encoded(), static_cast<int32_t>(dtype), rt.struct_type_catalogue(), &rt),
             rt);
 }
 

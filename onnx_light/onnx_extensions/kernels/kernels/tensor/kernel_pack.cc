@@ -339,10 +339,10 @@ void Unpack::Run(RuntimeContext &rt) {
   const auto &node = *node_;
   RequireInputCount(node, 2);
   RequireOutputCount(node, 1);
-  const auto value = rt.values().find(node.input(0));
-  if (value != rt.values().end() && value->second.kind == RuntimeValue::Kind::kEncoded) {
+  const auto *value = rt.Find<RuntimeValue>(InputValueSlot(node, 0, rt));
+  if (value != nullptr && value->kind == RuntimeValue::Kind::kEncoded) {
     SetOutput(node, 0,
-              (*this)(value->second.Encoded(), GetInput(node, 1, rt), OptionalInt(node, "bits"),
+              (*this)(value->Encoded(), GetInput(node, 1, rt), OptionalInt(node, "bits"),
                       OptionalInt(node, "radix"), OptionalInt(node, "group_size"),
                       OptionalInt(node, "axis").value_or(-1), rt.struct_type_catalogue(), &rt),
               rt);

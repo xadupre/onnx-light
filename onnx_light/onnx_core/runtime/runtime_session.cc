@@ -70,16 +70,17 @@ class NodeDispatchScope {
 public:
   explicit NodeDispatchScope(RuntimeContext &rt)
       : rt_(rt), node_index_(rt.current_node_index()), input_slots_(rt.current_input_slots()),
-        output_slots_(rt.current_output_slots()), output_slot_io_roles_(rt.output_slot_io_roles()),
-        allocator_(rt.allocator()), execution_allocator_(rt.execution_allocator()) {}
+        output_slots_(rt.current_output_slots()), dispatch_session_(rt.dispatch_session()),
+        output_slot_io_roles_(rt.prepared_output_roles()), allocator_(rt.allocator()),
+        execution_allocator_(rt.execution_allocator()) {}
 
   NodeDispatchScope(const NodeDispatchScope &) = delete;
   NodeDispatchScope &operator=(const NodeDispatchScope &) = delete;
 
   ~NodeDispatchScope() {
     rt_.set_current_node_index(node_index_);
-    rt_.SetCurrentNodeValueSlots(input_slots_, output_slots_);
-    rt_.set_output_slot_io_roles(std::move(output_slot_io_roles_));
+    rt_.SetCurrentNodeValueSlots(input_slots_, output_slots_, dispatch_session_);
+    rt_.SetPreparedOutputRoles(output_slot_io_roles_);
     RawBufferAllocator *allocator =
         rt_.execution_allocator() == execution_allocator_ ? allocator_ : rt_.execution_allocator();
     if (allocator != nullptr)
@@ -91,7 +92,8 @@ private:
   int64_t node_index_;
   const std::vector<uint32_t> *input_slots_;
   const std::vector<uint32_t> *output_slots_;
-  std::vector<bool> output_slot_io_roles_;
+  const RuntimeSession *dispatch_session_;
+  const std::vector<bool> *output_slot_io_roles_;
   RawBufferAllocator *allocator_;
   RawBufferAllocator *execution_allocator_;
 };
@@ -103,35 +105,15 @@ public:
   using Invoke = std::function<void(size_t, const Launch *, Workspaces *, bool)>;
   using Verify = std::function<void(size_t)>;
 
-  ExecutorDispatch(const ExecutionPlan &plan, const Invoke &invoke, const Verify &verify,
-                   bool device_dependencies)
+  ExecutorDispatch(const std::vector<std::vector<size_t>> &dependencies, const Invoke &invoke,
+                   const Verify &verify, bool device_dependencies)
       : invoke_(invoke), verify_(verify), device_dependencies_(device_dependencies),
-        nodes_(plan.num_nodes()) {
-    std::unordered_map<std::string, size_t> producers;
-    for (size_t i = 0; i < nodes_.size(); ++i)
-      for (const auto &name : plan.nodes()[i]->output())
-        EXT_ENFORCE_INVALID(name.empty() || producers.emplace(name, i).second,
-                            "RuntimeExecutor: multiple producers for '", name, "'.");
-    for (size_t i = 0; i < nodes_.size(); ++i) {
-      auto &dependencies = nodes_[i].dependencies;
-      for (const auto &name : plan.nodes()[i]->input()) {
-        const auto producer = producers.find(name);
-        if (producer == producers.end())
-          continue;
-        EXT_ENFORCE_INVALID(producer->second < i, "RuntimeExecutor: non-topological input '", name,
-                            "'.");
-        dependencies.push_back(producer->second);
-      }
-      std::sort(dependencies.begin(), dependencies.end());
-      dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
-    }
-  }
+        dependencies_(dependencies), nodes_(dependencies.size()) {}
 
   bool CanDispatch(size_t index) const noexcept override {
     return !failure_ && !dispatching_ && index < nodes_.size() && !nodes_[index].submitted &&
            std::ranges::all_of(
-               nodes_[index].dependencies,
-               [&](size_t producer) { return nodes_[producer].submitted; });
+               dependencies_[index], [&](size_t producer) { return nodes_[producer].submitted; });
   }
 
   void Dispatch(size_t index, const Submit &submit) override {
@@ -142,7 +124,7 @@ public:
       dispatching_ = true;
       Node &node = nodes_[index];
       std::vector<RuntimeCompletion *> dependencies;
-      for (size_t producer : node.dependencies) {
+      for (size_t producer : dependencies_[index]) {
         if (submit && device_dependencies_) {
           if (auto *fence = nodes_[producer].completion.get())
             dependencies.push_back(fence);
@@ -202,7 +184,6 @@ public:
 
 private:
   struct Node {
-    std::vector<size_t> dependencies;
     Workspaces workspaces;
     std::unique_ptr<RuntimeCompletion> completion;
     bool submitted = false;
@@ -238,6 +219,7 @@ private:
   const Invoke &invoke_;
   const Verify &verify_;
   bool device_dependencies_;
+  const std::vector<std::vector<size_t>> &dependencies_;
   std::vector<Node> nodes_;
   std::exception_ptr failure_;
   size_t submitted_ = 0;
@@ -502,6 +484,7 @@ const std::shared_ptr<CpuExecutor> &RuntimeSession::cpu_executor() {
 }
 
 void RuntimeSession::SetDeclaredShapes(const GraphProto &graph) {
+  value_directory_identity_ = 0;
   // Records the declared shape of every tensor-typed value the graph exposes
   // (inputs, outputs and value_info). A value contributes an entry only when
   // its type carries a shape; a missing shape means the rank is unknown and
@@ -554,6 +537,7 @@ void RuntimeSession::SetDeclaredShapes(const GraphProto &graph) {
 }
 
 void RuntimeSession::SetInitializers(const GraphProto &graph) {
+  value_directory_identity_ = 0;
   initializer_graph_ = &graph;
   immutable_initializer_names_.clear();
   std::unordered_set<std::string> overridable;
@@ -629,11 +613,15 @@ void RuntimeSession::ConsumePreparationSources(size_t index, RuntimeContext &rt)
     consumed_initializer_names_.insert(name);
     if (required_index != required_inputs_.size() - 1) {
       required_inputs_[required_index] = std::move(required_inputs_.back());
+      if (kernel_slots_bound_)
+        required_input_slots_[required_index] = required_input_slots_.back();
       const auto moved = consumable_initializers_.find(required_inputs_[required_index]);
       if (moved != consumable_initializers_.end())
         moved->second.required_input_index = required_index;
     }
     required_inputs_.pop_back();
+    if (kernel_slots_bound_)
+      required_input_slots_.pop_back();
   }
 }
 
@@ -644,21 +632,25 @@ std::unordered_set<std::string> RuntimeSession::SeedInitializers(RuntimeContext 
   if (quantization_parameters_)
     rt.set_quantization_parameters(quantization_parameters_);
   if (initializer_graph_ != nullptr) {
-    for (const TensorProto &initializer : initializer_graph_->initializer())
-      if (!consumed_initializer_names_.contains(initializer.name()) &&
-          !rt.HasValue(initializer.name()) &&
+    for (size_t i = 0; i < initializer_slots_.size(); ++i) {
+      const auto &initializer = initializer_graph_->initializer(i);
+      const auto slot = initializer_slots_[i];
+      if (!consumed_initializer_names_.contains(initializer.name()) && !rt.HasValue(slot) &&
           (initializer.HasDeferredWeight() ||
            initializer.data_location() != TensorProto::EXTERNAL || initializer.is_raw_data())) {
-        rt.Set(initializer.name(), Tensor::BorrowInitializer(initializer),
-               RuntimeEventKind::kInitializer);
-        seeded.insert(initializer.name());
+        rt.Set(slot, Tensor::BorrowInitializer(initializer), RuntimeEventKind::kInitializer);
+        if (!kernels_initialized_)
+          seeded.insert(initializer.name());
       }
-    for (const auto &extended : initializer_graph_->extended_initializer()) {
+    }
+    for (size_t i = 0; i < extended_initializer_slots_.size(); ++i) {
+      const auto &extended = initializer_graph_->extended_initializer(i);
+      const auto slot = extended_initializer_slots_[i];
       EXT_ENFORCE_INVALID(extended.has_value(), "Extended initializer has no payload.");
       if (!extended.has_encoded_value())
         continue;
       const auto &initializer = extended.encoded_value();
-      if (!rt.HasValue(initializer.name())) {
+      if (!rt.HasValue(slot)) {
         rt.struct_type_catalogue().ValidateEncodedValue(initializer);
         RuntimeValue value;
         if (initializer.has_parameter_ref()) {
@@ -674,20 +666,24 @@ std::unordered_set<std::string> RuntimeSession::SeedInitializers(RuntimeContext 
         } else {
           value = RuntimeValue::FromEncodedView(initializer);
         }
-        rt.PutValue(initializer.name(), std::move(value), RuntimeEventKind::kInitializer);
-        seeded.insert(initializer.name());
+        rt.PutValue(slot, std::move(value), RuntimeEventKind::kInitializer);
+        if (!kernels_initialized_)
+          seeded.insert(initializer.name());
       }
     }
-    for (const auto &extended : initializer_graph_->extended_initializer()) {
+    for (size_t i = 0; i < extended_initializer_slots_.size(); ++i) {
+      const auto &extended = initializer_graph_->extended_initializer(i);
       if (!extended.has_paged_cache())
         continue;
       const auto &initializer = extended.paged_cache();
-      if (!rt.HasValue(initializer.name())) {
-        rt.PutValue(initializer.name(),
+      const auto slot = extended_initializer_slots_[i];
+      if (!rt.HasValue(slot)) {
+        rt.PutValue(slot,
                     RuntimeValue::FromPagedCache(initializer, rt.struct_type_catalogue(),
                                                  rt.quantization_parameters()),
                     RuntimeEventKind::kInitializer);
-        seeded.insert(initializer.name());
+        if (!kernels_initialized_)
+          seeded.insert(initializer.name());
       }
     }
   }
@@ -988,29 +984,150 @@ void RuntimeSession::InitializeKernels(RuntimeContext &rt,
   kernels_initialized_ = true;
 }
 
-void RuntimeSession::ResolveKernelValueSlots(RuntimeContext &rt) {
+void RuntimeSession::BindInvocationSlots(RuntimeContext &rt) {
+  if (value_directory_identity_ == rt.value_directory_identity())
+    return;
+  value_directory_identity_ = 0;
+  kernel_slots_bound_ = false;
+  ValueSlotResolver resolver(rt, plan_.value_names().size());
+  invocation_slots_.clear();
+  const auto bind = [&](const std::string &name) {
+    const auto slot = resolver.Bind(name);
+    if (slot != RuntimeContext::kMissingSlot)
+      invocation_slots_.emplace(name, slot);
+    return slot;
+  };
+  for (const auto &name : plan_.value_names())
+    bind(name);
+  initializer_slots_.clear();
+  extended_initializer_slots_.clear();
+  if (initializer_graph_) {
+    for (const auto &input : initializer_graph_->input())
+      bind(input.name());
+    for (const auto &tensor : initializer_graph_->initializer())
+      initializer_slots_.push_back(bind(tensor.name()));
+    for (const auto &value : initializer_graph_->extended_initializer()) {
+      extended_initializer_slots_.push_back(bind(value.name()));
+    }
+  }
+  action_value_slots_.clear();
+  for (const auto &action : plan_.actions())
+    action_value_slots_.push_back(bind(action.name()));
+  keep_slots_.clear();
+  for (const auto &name : plan_.keep())
+    keep_slots_.push_back(bind(name));
+  output_slots_.clear();
+  for (const auto &name : output_names_)
+    output_slots_.push_back(bind(name));
+  node_output_slots_.clear();
+  for (const auto *node : plan_.nodes())
+    for (const auto &name : node->output())
+      if (!name.empty())
+        node_output_slots_.push_back(bind(name));
+  ranged_input_slots_.clear();
+  for (const auto &name : plan_.ranged_inputs())
+    ranged_input_slots_.push_back(bind(name));
+  ranged_types_by_slot_.clear();
+  ranged_arena_targets_.clear();
+  for (const auto &[name, type] : plan_.ranged_values()) {
+    const auto slot = bind(name);
+    if (slot == RuntimeContext::kMissingSlot)
+      continue;
+    if (slot >= ranged_types_by_slot_.size())
+      ranged_types_by_slot_.resize(static_cast<size_t>(slot) + 1);
+    ranged_types_by_slot_[slot].push_back(&type);
+    if (type.has_tensor_type() && !plan_.ranged_inputs().contains(name))
+      ranged_arena_targets_.emplace_back(&type.tensor_type(), route_declared_outputs_to_io_ &&
+                                                                  output_names_set_.contains(name));
+  }
+  declared_shapes_by_slot_.clear();
+  for (const auto &[name, shape] : declared_shapes_) {
+    const auto slot = bind(name);
+    if (slot == RuntimeContext::kMissingSlot)
+      continue;
+    if (slot >= declared_shapes_by_slot_.size())
+      declared_shapes_by_slot_.resize(static_cast<size_t>(slot) + 1);
+    declared_shapes_by_slot_[slot] = &shape;
+  }
+  value_directory_identity_ = rt.value_directory_identity();
+}
+
+uint32_t RuntimeSession::InvocationSlot(std::string_view name) const {
+  if (name.empty())
+    return RuntimeContext::kMissingSlot;
+  const auto found = invocation_slots_.find(name);
+  EXT_ENFORCE_INVALID(found != invocation_slots_.end(), "RuntimeSession: unbound value '",
+                      std::string(name), "'.");
+  return found->second;
+}
+
+uint32_t RuntimeSession::FindInvocationSlot(RuntimeContext &rt, std::string_view name) {
+  BindInvocationSlots(rt);
+  if (const auto found = invocation_slots_.find(name); found != invocation_slots_.end())
+    return found->second;
+  return FindValueSlot(rt, name);
+}
+
+void RuntimeSession::ResolveKernelValueSlots() {
   const std::vector<const NodeProto *> &nodes = plan_.nodes();
+  required_input_slots_.clear();
+  for (const auto &name : required_inputs_)
+    required_input_slots_.push_back(InvocationSlot(name));
   for (size_t index = 0; index < kernels_.size(); ++index) {
     PreparedKernel &prepared = kernels_[index];
-    if (prepared.constant_initializer)
-      continue;
     const NodeProto &node = *nodes[index];
     prepared.input_slots.clear();
     prepared.input_slots.reserve(node.input_size());
     for (const auto &name : node.input()) {
-      prepared.input_slots.push_back(name.empty() ? std::numeric_limits<uint32_t>::max()
-                                                  : rt.ResolveValueSlot(name));
+      prepared.input_slots.push_back(InvocationSlot(name));
     }
     prepared.output_slots.clear();
     prepared.output_slots.reserve(node.output_size());
     for (const auto &name : node.output()) {
-      prepared.output_slots.push_back(name.empty() ? std::numeric_limits<uint32_t>::max()
-                                                   : rt.ResolveValueSlot(name));
+      prepared.output_slots.push_back(InvocationSlot(name));
+    }
+    prepared.output_io_roles.clear();
+    prepared.produces_io_output = false;
+    if (route_declared_outputs_to_io_) {
+      for (const auto &name : node.output()) {
+        const bool to_io = !name.empty() && output_names_set_.contains(name);
+        prepared.output_io_roles.push_back(to_io);
+        prepared.produces_io_output |= to_io;
+      }
     }
     const bool view_node = compute::IsInPlaceViewNode(node);
     prepared.aliased_view_output = view_node && plan_.alias_views().count(node.output(0)) != 0;
     prepared.owned_view_output = view_node && !prepared.aliased_view_output;
   }
+  constant_initializer_slots_.clear();
+  for (const auto &constant : constant_initializers_)
+    constant_initializer_slots_.push_back(InvocationSlot(constant.node->output(0)));
+  if (execution_executor_) {
+    executor_dependencies_.clear();
+    executor_dependencies_.resize(kernels_.size());
+    std::unordered_map<uint32_t, size_t> producers;
+    for (size_t i = 0; i < kernels_.size(); ++i)
+      for (size_t j = 0; j < kernels_[i].output_slots.size(); ++j) {
+        const auto slot = kernels_[i].output_slots[j];
+        EXT_ENFORCE_INVALID(slot == RuntimeContext::kMissingSlot ||
+                                producers.emplace(slot, i).second,
+                            "RuntimeExecutor: multiple producers for '", nodes[i]->output(j), "'.");
+      }
+    for (size_t i = 0; i < kernels_.size(); ++i) {
+      auto &dependencies = executor_dependencies_[i];
+      for (size_t j = 0; j < kernels_[i].input_slots.size(); ++j) {
+        const auto producer = producers.find(kernels_[i].input_slots[j]);
+        if (producer == producers.end())
+          continue;
+        EXT_ENFORCE_INVALID(producer->second < i, "RuntimeExecutor: non-topological input '",
+                            nodes[i]->input(j), "'.");
+        dependencies.push_back(producer->second);
+      }
+      std::ranges::sort(dependencies);
+      dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
+    }
+  }
+  kernel_slots_bound_ = true;
 }
 
 size_t RuntimeSession::prepared_bytes() const noexcept { return value_store_->prepared_bytes(); }
@@ -1050,9 +1167,12 @@ void RuntimeSession::DeclarePreparations(RuntimeContext &rt) {
 void RuntimeSession::Prepare(RuntimeContext &rt) {
   if (preparation_failure_)
     std::rethrow_exception(preparation_failure_);
+  BindInvocationSlots(rt);
   const auto seeded = SeedInitializers(rt);
   seeded_initializer_names_.insert(seeded.begin(), seeded.end());
   DeclarePreparations(rt);
+  if (!kernel_slots_bound_)
+    ResolveKernelValueSlots();
   const auto available = SeedConstants(rt);
   for (size_t index = 0; index < preparations_.size(); ++index)
     QueuePreparation(index);
@@ -1086,8 +1206,10 @@ std::unordered_set<std::string> RuntimeSession::SeedConstants(RuntimeContext &rt
   std::unordered_set<std::string> available;
   for (size_t index = 0; index < constant_initializers_.size(); ++index) {
     const auto &name = constant_initializers_[index].node->output(0);
-    rt.Put(name, ConstantInitializerView(index), RuntimeEventKind::kInitializer);
-    available.insert(name);
+    rt.Put(constant_initializer_slots_[index], ConstantInitializerView(index),
+           RuntimeEventKind::kInitializer);
+    if (pending_preparation_count_ || pending_tuning_count_)
+      available.insert(name);
   }
   return available;
 }
@@ -1133,49 +1255,23 @@ void RuntimeSession::ExecutePreparationsImpl(
     RuntimeContext &rt;
     struct SavedValue {
       uint32_t slot;
-      decltype(rt.tensors_)::node_type tensor;
-      decltype(rt.values_)::node_type value;
-      decltype(rt.sequences_)::node_type sequence;
-      decltype(rt.maps_)::node_type map;
-      decltype(rt.shapes_)::node_type shape;
+      RuntimeContext::SlotValue value;
     };
     std::vector<SavedValue> saved;
     std::unordered_set<std::string> available;
 
     void Put(const std::string &name, Tensor tensor) {
-      const auto slot = rt.ResolveValueSlot(name);
+      const auto slot = BindValueSlot(rt, name);
       auto &entry = saved.emplace_back();
       entry.slot = slot;
-      entry.tensor = rt.tensors_.extract(name);
-      entry.value = rt.values_.extract(name);
-      entry.sequence = rt.sequences_.extract(name);
-      entry.map = rt.maps_.extract(name);
-      entry.shape = rt.shapes_.extract(name);
-      rt.tensor_slots_[slot] = nullptr;
+      entry.value = rt.TakeSlot(slot);
       rt.Put(slot, std::move(tensor), RuntimeEventKind::kInitializer);
       available.insert(name);
     }
 
     ~ScopedConstants() {
-      for (auto &entry : saved) {
-        const auto &name = rt.ValueName(entry.slot);
-        rt.tensors_.erase(name);
-        rt.values_.erase(name);
-        rt.sequences_.erase(name);
-        rt.maps_.erase(name);
-        rt.shapes_.erase(name);
-        rt.tensor_slots_[entry.slot] =
-            entry.tensor.empty() ? nullptr
-                                 : &rt.tensors_.insert(std::move(entry.tensor)).position->second;
-        if (!entry.value.empty())
-          rt.values_.insert(std::move(entry.value));
-        if (!entry.sequence.empty())
-          rt.sequences_.insert(std::move(entry.sequence));
-        if (!entry.map.empty())
-          rt.maps_.insert(std::move(entry.map));
-        if (!entry.shape.empty())
-          rt.shapes_.insert(std::move(entry.shape));
-      }
+      for (auto &entry : saved)
+        rt.RestoreSlot(entry.slot, std::move(entry.value));
     }
   } constants{rt, {}, {}};
   const auto &available = seed_constants ? constants.available : available_outputs;
@@ -1300,26 +1396,13 @@ std::vector<std::string> RuntimeSession::used_kernels() const {
   return result;
 }
 
-bool RuntimeSession::ProducesDeclaredOutput(const NodeProto &node) const {
-  if (!route_declared_outputs_to_io_ || output_names_set_.empty()) {
-    return false;
-  }
-  for (int i = 0; i < node.output_size(); ++i) {
-    const std::string &name = node.output(i);
-    if (!name.empty() && output_names_set_.find(name) != output_names_set_.end()) {
-      return true;
-    }
-  }
-  return false;
-}
-
 void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const PreparedKernel &prepared,
                                             RuntimeContext &rt) const {
   if (session_allocator_ == nullptr && session_io_allocator_ == nullptr)
     return;
   for (int i = 0; i < node.output_size(); ++i) {
-    const std::string &name = node.output(i);
-    if (name.empty()) {
+    const uint32_t slot = prepared.output_slots[i];
+    if (slot == RuntimeContext::kMissingSlot) {
       continue;
     }
     // Resolve the allocation role of this individual output slot rather than of
@@ -1332,21 +1415,19 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
     // the declared outputs are already in the I/O arena (no copy); only the
     // intermediates of such a mixed node are migrated back to the execution
     // arena here.
-    const bool declared_output =
-        route_declared_outputs_to_io_ && output_names_set_.find(name) != output_names_set_.end();
+    const bool declared_output = !prepared.output_io_roles.empty() && prepared.output_io_roles[i];
     const bool slot_to_io = session_io_allocator_ != nullptr && declared_output;
     RawBufferAllocator *expected = slot_to_io ? session_io_allocator_ : session_allocator_;
     // A view shares a buffer the plan keeps alive; migrating it would copy it.
     if (i == 0 && prepared.aliased_view_output)
       continue;
-    const bool retained_output = rt.retains_output(name);
+    const bool retained_output = rt.retains_output(slot);
     const auto needs_migration = [&](const Tensor &tensor) {
       return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&
              tensor.borrowed_owner().use_count() == 0 &&
              (!retained_output || rt.OwnsExecutionAllocation(tensor));
     };
-    auto value = rt.values().find(name);
-    if (value != rt.values().end()) {
+    if (auto *value = rt.Find<RuntimeValue>(slot)) {
       const auto migrate = [&](auto &&self, RuntimeValue &item, size_t depth) -> void {
         EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                             "RuntimeSession: maximum structured output depth exceeded.");
@@ -1377,13 +1458,12 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
               [&](RuntimeValue &child) { self(self, child, depth + 1); });
         }
       };
-      migrate(migrate, value->second, 0);
+      migrate(migrate, *value, 0);
     }
-    const auto &tensors = std::as_const(rt).tensors();
-    const auto tensor = tensors.find(name);
-    if (tensor == tensors.end())
+    const auto *tensor = rt.Find<Tensor>(slot);
+    if (!tensor)
       continue;
-    const Tensor &output = tensor->second;
+    const Tensor &output = *tensor;
     rt.ValidateTensorDevice(output);
     if (output.is_device_resident() || expected == nullptr ||
         (output.has_allocation() && output.allocation_owner() == expected)) {
@@ -1404,8 +1484,8 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
       std::memcpy(migrated.mutable_bytes(), output_bytes, output_size_bytes);
       const RuntimeEventKind migrated_kind =
           declared_output ? RuntimeEventKind::kOutput : RuntimeEventKind::kIntermediate;
-      rt.Put(name, std::move(migrated), migrated_kind);
-      verified_output = &rt.Get(name);
+      rt.Put(slot, std::move(migrated), migrated_kind);
+      verified_output = &rt.GetTensor(slot);
     }
     if (verified_output->data_type == DataType::STRING || !verified_output->has_allocation() ||
         verified_output->size_bytes() == 0) {
@@ -1413,24 +1493,24 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
     }
     EXT_ENFORCE_INVALID(
         verified_output->allocation_owner() == expected, "RuntimeSession: op '", node.op_type(),
-        "' produced output '", name, "' backed by an allocator other than ",
+        "' produced output '", rt.ValueName(slot), "' backed by an allocator other than ",
         slot_to_io ? "the session's I/O allocator" : "the session's execution allocator", ".");
   }
 }
 
-void RuntimeSession::VerifyDeclaredShape(const std::string &name, const RuntimeContext &rt,
+void RuntimeSession::VerifyDeclaredShape(uint32_t slot, const RuntimeContext &rt,
                                          core::shapes::ShapesContext &bindings) const {
-  auto it = declared_shapes_.find(name);
-  if (it == declared_shapes_.end() || !rt.Has(name)) {
+  if (slot >= declared_shapes_by_slot_.size() || !declared_shapes_by_slot_[slot] || !rt.Has(slot)) {
     return;
   }
-  VerifyConcreteShape(name, it->second, rt.Get(name).shape, bindings);
+  VerifyConcreteShape(rt.ValueName(slot), *declared_shapes_by_slot_[slot], rt.GetTensor(slot).shape,
+                      bindings);
 }
 
 void RuntimeSession::Run(RuntimeContext &rt) {
   CheckKernelDevice(rt.device());
   if (execution_executor_) {
-    EXT_ENFORCE_INVALID(rt.persistent_graph_ == nullptr,
+    EXT_ENFORCE_INVALID(rt.persistent_session_ == nullptr,
                         "RuntimeExecutor: persistent append bindings are not supported.");
     for (const NodeProto *node : plan_.nodes()) {
       const auto &domain = NormaliseDispatchDomain(*node);
@@ -1461,15 +1541,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
           ? scheduled_allocator
           : nullptr);
   const ArenaRunScope<DeviceArena> device_run(rt.device_arena().get());
-  const bool resolve_value_slots = value_directory_identity_ != rt.value_directory_identity();
-  if (resolve_value_slots) {
-    action_value_slots_.clear();
-    action_value_slots_.reserve(plan_.actions().size());
-    for (const ExecuteAction &action : plan_.actions()) {
-      action_value_slots_.push_back(action.name().empty() ? std::numeric_limits<uint32_t>::max()
-                                                          : rt.ResolveValueSlot(action.name()));
-    }
-  }
+  BindInvocationSlots(rt);
   if (owned_opset_imports_ && inherited_opset_imports_ == nullptr &&
       rt.kernel_ctx().opset.version != 0) {
     const std::string domain = NormaliseDomain(rt.kernel_ctx().opset.domain);
@@ -1529,20 +1601,21 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       current = &current->optional_type().elem_type();
     return *current;
   };
-  const auto verify_value_type = [&](const std::string &name, const TypeProto &declared) {
+  const auto verify_value_type = [&](uint32_t slot, const TypeProto &declared) {
+    const auto &name = rt.ValueName(slot);
     const auto &type = unwrap_optional(declared);
     const auto &context = std::as_const(rt);
-    if (context.Has(name)) {
-      verify_ranges(name, type, context.Get(name).shape);
-    } else if (context.HasShape(name)) {
-      const int64_t length = static_cast<int64_t>(context.GetShape(name).size());
+    if (context.Has(slot)) {
+      verify_ranges(name, type, context.GetTensor(slot).shape);
+    } else if (context.HasShape(slot)) {
+      const int64_t length = static_cast<int64_t>(context.GetShape(slot).size());
       verify_ranges(name, type, {&length, 1});
-    } else if (context.HasSequence(name)) {
+    } else if (const auto *sequence = context.Find<Sequence>(slot)) {
       EXT_ENFORCE_INVALID(type.has_sequence_type(),
                           "RuntimeSession: unexpected sequence for ranged value '", name, "'.");
-      for (const auto &tensor : context.GetSequence(name).values)
+      for (const auto &tensor : sequence->values)
         verify_ranges(name, unwrap_optional(type.sequence_type().elem_type()), tensor.shape);
-    } else if (const auto value = context.values().find(name); value != context.values().end()) {
+    } else if (const auto *value = context.Find<RuntimeValue>(slot)) {
       const auto visit = [&](const auto &self, const RuntimeValue &item,
                              const TypeProto &decl) -> void {
         const auto &expected = unwrap_optional(decl);
@@ -1571,36 +1644,38 @@ void RuntimeSession::Run(RuntimeContext &rt) {
             self(self, element, expected.sequence_type().elem_type());
         }
       };
-      visit(visit, value->second, type);
-    } else if (context.HasMap(name)) {
+      visit(visit, *value, type);
+    } else if (context.HasMap(slot)) {
       // Runtime maps store scalar values. A declared tensor axis is incompatible with them.
       EXT_THROW_INVALID("RuntimeSession: map cannot supply a ranged tensor axis for '", name, "'.");
-    } else if (const auto source = consumable_initializers_.find(name);
-               source != consumable_initializers_.end()) {
-      verify_ranges(name, type, source->second.tensor->dims().values());
     }
   };
-  const auto verify_value_ranges = [&](const std::string &name) {
-    const auto [begin, end] = plan_.ranged_values().equal_range(name);
-    for (auto it = begin; it != end; ++it)
-      verify_value_type(name, it->second);
+  const auto verify_value_ranges = [&](uint32_t slot) {
+    if (slot < ranged_types_by_slot_.size())
+      for (const auto *type : ranged_types_by_slot_[slot])
+        verify_value_type(slot, *type);
   };
   if (!plan_.ranged_values().empty()) {
-    for (const auto &name : plan_.ranged_inputs())
-      verify_value_ranges(name);
+    for (auto slot : ranged_input_slots_) {
+      if (slot == RuntimeContext::kMissingSlot)
+        continue;
+      verify_value_ranges(slot);
+      if (!rt.HasValue(slot) && slot < ranged_types_by_slot_.size()) {
+        const auto &name = rt.ValueName(slot);
+        const auto source = consumable_initializers_.find(name);
+        if (source != consumable_initializers_.end())
+          for (const auto *type : ranged_types_by_slot_[slot])
+            verify_ranges(name, unwrap_optional(*type), source->second.tensor->dims().values());
+      }
+    }
 
     // Warm one reusable buffer per owned CPU arena.
     size_t execution_bytes = 0;
     size_t io_bytes = 0;
     if (!rt.device_arena()) {
-      for (const auto &[name, type] : plan_.ranged_values()) {
-        if (!type.has_tensor_type() || plan_.ranged_inputs().contains(name))
-          continue;
-        const size_t bytes =
-            EstimateRangeBytes(type.tensor_type(), plan_.dim_ranges(), observed_dims);
-        size_t &target = route_declared_outputs_to_io_ && output_names_set_.contains(name)
-                             ? io_bytes
-                             : execution_bytes;
+      for (const auto &[type, to_io] : ranged_arena_targets_) {
+        const size_t bytes = EstimateRangeBytes(*type, plan_.dim_ranges(), observed_dims);
+        size_t &target = to_io ? io_bytes : execution_bytes;
         target = std::max(target, bytes);
       }
     }
@@ -1630,10 +1705,12 @@ void RuntimeSession::Run(RuntimeContext &rt) {
   }
   if (preparation_failure_)
     std::rethrow_exception(preparation_failure_);
+  if (!kernel_slots_bound_)
+    ResolveKernelValueSlots();
   auto available_preparation_outputs = SeedConstants(rt);
   if (!plan_.ranged_values().empty())
-    for (const auto &name : available_preparation_outputs)
-      verify_value_ranges(name);
+    for (auto slot : constant_initializer_slots_)
+      verify_value_ranges(slot);
   if (pending_preparation_count_ != 0) {
     for (size_t index = 0; index < preparations_.size(); ++index)
       QueuePreparation(index);
@@ -1642,10 +1719,6 @@ void RuntimeSession::Run(RuntimeContext &rt) {
   if (execution_executor_)
     EXT_ENFORCE_INVALID(pending_preparation_count_ == 0,
                         "RuntimeExecutor: execution-dependent preparations are not supported.");
-  if (resolve_value_slots) {
-    ResolveKernelValueSlots(rt);
-    value_directory_identity_ = rt.value_directory_identity();
-  }
   // Use the session's construction-time verbosity when it is non-zero;
   // otherwise fall back to the RuntimeContext's own verbosity. The context
   // itself is left untouched.
@@ -1659,11 +1732,9 @@ void RuntimeSession::Run(RuntimeContext &rt) {
   // before Run and graph inputs are supplied by the caller. Surface a missing
   // one as a clear error before executing any kernel rather than failing
   // partway through the plan.
-  for (const std::string &name : required_inputs_) {
-    EXT_ENFORCE_INVALID(rt.Has(name) || rt.HasSequence(name) || rt.HasMap(name) ||
-                            rt.values().count(name) != 0,
-                        "RuntimeSession: required input '", name,
-                        "' is not defined in the RuntimeContext before Run().");
+  for (const auto slot : required_input_slots_) {
+    EXT_ENFORCE_INVALID(rt.HasValue(slot) && !rt.HasShape(slot), "RuntimeSession: required input '",
+                        rt.ValueName(slot), "' is not defined in the RuntimeContext before Run().");
   }
   const std::vector<const NodeProto *> &nodes = plan_.nodes();
   // When shape validation is enabled, resolve the declared (possibly symbolic)
@@ -1675,9 +1746,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
   const bool check_shapes = check_shapes_ && !declared_shapes_.empty();
   core::shapes::ShapesContext shape_bindings;
   if (check_shapes) {
-    for (const std::string &name : required_inputs_) {
-      VerifyDeclaredShape(name, rt, shape_bindings);
-    }
+    for (const auto slot : required_input_slots_)
+      VerifyDeclaredShape(slot, rt, shape_bindings);
     for (const std::string &name : consumed_initializer_names_) {
       const auto declared = declared_shapes_.find(name);
       if (declared != declared_shapes_.end()) {
@@ -1713,10 +1783,10 @@ void RuntimeSession::Run(RuntimeContext &rt) {
                         "RuntimeSession: kernel for node index ", index,
                         " was not initialized before Run().");
     rt.set_current_node_index(static_cast<int64_t>(plan_.original_node_index(index)));
-    rt.SetCurrentNodeValueSlots(&prepared.input_slots, &prepared.output_slots);
+    rt.SetCurrentNodeValueSlots(&prepared.input_slots, &prepared.output_slots, this);
     const NodeProto &node = *nodes[index];
-    for (const auto &name : node.input())
-      rt.ValidateStoredValueDevices(name);
+    for (auto slot : prepared.input_slots)
+      rt.ValidateStoredValueDevices(slot);
     const std::string &domain = ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node);
     const std::string &op_type = node.op_type().value();
     detail::PrintNodeProgress(rt, node, domain, op_type, effective_verbose);
@@ -1726,7 +1796,7 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     // graph output and an I/O allocator is attached to ``rt``. This lets a
     // kernel's zero-copy MakeOutputTensor call allocate the final result
     // directly from the I/O arena, with no promotion copy afterwards.
-    const bool routed_to_io = session_io_allocator_ != nullptr && ProducesDeclaredOutput(node);
+    const bool routed_to_io = session_io_allocator_ != nullptr && prepared.produces_io_output;
     if (!rt.device_arena())
       rt.SetActiveAllocator(routed_to_io ? session_io_allocator_ : session_allocator_);
 
@@ -1736,17 +1806,9 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     // avoiding the migration copy VerifyOutputAllocators would otherwise
     // perform for a mixed-output node. Kernels that do not use the slot-aware
     // MakeOutputTensor API are unaffected and keep node-scoped routing.
-    if (session_io_allocator_ != nullptr && route_declared_outputs_to_io_) {
-      std::vector<bool> io_roles(static_cast<size_t>(node.output_size()), false);
-      for (int slot = 0; slot < node.output_size(); ++slot) {
-        const std::string &output_name = node.output(slot);
-        io_roles[static_cast<size_t>(slot)] =
-            !output_name.empty() && output_names_set_.find(output_name) != output_names_set_.end();
-      }
-      rt.set_output_slot_io_roles(std::move(io_roles));
-    } else {
-      rt.clear_output_slot_io_roles();
-    }
+    static const std::vector<bool> no_roles;
+    rt.SetPreparedOutputRoles(session_io_allocator_ != nullptr ? &prepared.output_io_roles
+                                                               : &no_roles);
 
     // Measures the dispatch only when event logging is active.
     NodeDispatchProfiler profiler(rt);
@@ -1769,11 +1831,11 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       if (prepared.owned_view_output)
         OwnViewOutput(node, rt);
     }
-    for (const auto &name : node.output())
-      rt.ValidateStoredValueDevices(name);
+    for (auto slot : prepared.output_slots)
+      rt.ValidateStoredValueDevices(slot);
     if (!plan_.ranged_values().empty())
-      for (const auto &name : node.output())
-        verify_value_ranges(name);
+      for (auto slot : prepared.output_slots)
+        verify_value_ranges(slot);
     if (pending_preparation_count_ != 0 || pending_tuning_count_ != 0)
       for (const auto &output : node.output()) {
         available_preparation_outputs.insert(output);
@@ -1785,16 +1847,14 @@ void RuntimeSession::Run(RuntimeContext &rt) {
       VerifyOutputAllocators(*nodes[index], kernels_[index], rt);
     }
     if (check_shapes) {
-      const NodeProto &executed = *nodes[index];
-      for (int i = 0; i < executed.output_size(); ++i) {
-        VerifyDeclaredShape(executed.output(i), rt, shape_bindings);
-      }
+      for (auto slot : prepared.output_slots)
+        VerifyDeclaredShape(slot, rt, shape_bindings);
     }
   };
   const auto finalize_outputs = [&] {
     // The plan also keeps pass-through outputs that no node produces.
-    for (const std::string &name : plan_.keep())
-      rt.ValidateStoredValueDevices(name);
+    for (auto slot : keep_slots_)
+      rt.ValidateStoredValueDevices(slot);
     if (materialize_outputs_)
       MaterializeBorrowedOutputs(rt);
   };
@@ -1809,7 +1869,8 @@ void RuntimeSession::Run(RuntimeContext &rt) {
         VerifyOutputAllocators(*nodes[index], kernels_[index], rt);
       };
     }
-    ExecutorDispatch(plan_, dispatch, verify, device_dependencies).Run(plan_, execution_executor_);
+    ExecutorDispatch(executor_dependencies_, dispatch, verify, device_dependencies)
+        .Run(plan_, execution_executor_);
     // A borrowed output can alias an intermediate that the release actions destroy.
     finalize_outputs();
   }
@@ -1821,12 +1882,15 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     case ExecuteActionKind::kExecuteNode:
       if (kernels_[action.node_index()].constant_initializer) {
         if (check_shapes)
-          VerifyDeclaredShape(nodes[action.node_index()]->output(0), rt, shape_bindings);
+          VerifyDeclaredShape(kernels_[action.node_index()].output_slots[0], rt, shape_bindings);
       } else if (!execution_executor_) {
         invoke(action.node_index(), nullptr, nullptr, false);
       }
       break;
     case ExecuteActionKind::kRemoveBuffer:
+    case ExecuteActionKind::kRemoveShape:
+    case ExecuteActionKind::kRemoveSequence:
+    case ExecuteActionKind::kRemoveMap:
       // Releasing intermediates is opt-in (RuntimeContext::release_intermediates);
       // when it is disabled every intermediate stays observable in ``rt`` after
       // Run() returns, so the scheduled delete actions are skipped entirely.
@@ -1837,24 +1901,6 @@ void RuntimeSession::Run(RuntimeContext &rt) {
         break;
       }
       rt.Remove(action_value_slots_[action_index]);
-      break;
-    case ExecuteActionKind::kRemoveShape:
-      if (!rt.release_intermediates()) {
-        break;
-      }
-      rt.RemoveShape(rt.ValueName(action_value_slots_[action_index]));
-      break;
-    case ExecuteActionKind::kRemoveSequence:
-      if (!rt.release_intermediates()) {
-        break;
-      }
-      rt.Remove(action_value_slots_[action_index]);
-      break;
-    case ExecuteActionKind::kRemoveMap:
-      if (!rt.release_intermediates()) {
-        break;
-      }
-      rt.RemoveMap(rt.ValueName(action_value_slots_[action_index]));
       break;
     // Actions this session performs no explicit work for: the kernels manage
     // their own buffers, so locks/unlocks, (temporary-)buffer allocations,
@@ -1885,16 +1931,15 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
     if (tensor.data_type != DataType::STRING && rt.OwnsIOAllocation(tensor))
       tensor = std::move(tensor).RetainStorage();
   };
-  for (const std::string &name : output_names_) {
-    if (rt.retains_output(name))
+  for (auto slot : output_slots_) {
+    if (rt.retains_output(slot))
       continue;
-    if (rt.HasShape(name)) {
-      const Shape shape = rt.GetShape(name);
-      rt.Put(name, Tensor::FromInt64(name, {static_cast<int64_t>(shape.size())}, shape),
+    if (const auto *shape = rt.Find<Shape>(slot)) {
+      rt.Put(slot,
+             Tensor::FromInt64(rt.ValueName(slot), {static_cast<int64_t>(shape->size())}, *shape),
              RuntimeEventKind::kOutput);
     }
-    auto value = rt.values().find(name);
-    if (value != rt.values().end()) {
+    if (auto *value = rt.Find<RuntimeValue>(slot)) {
       const auto detach = [&](auto &&self, RuntimeValue &item, size_t depth) -> void {
         EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                             "RuntimeSession: maximum structured output depth exceeded.");
@@ -1912,10 +1957,10 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
               [&](RuntimeValue &child) { self(self, child, depth + 1); });
         }
       };
-      detach(detach, value->second, 0);
+      detach(detach, *value, 0);
     }
-    if (rt.Has(name))
-      materialize_tensor(rt.Get(name));
+    if (rt.Has(slot))
+      materialize_tensor(rt.GetTensor(slot));
   }
 }
 

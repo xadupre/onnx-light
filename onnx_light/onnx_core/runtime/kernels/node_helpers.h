@@ -59,7 +59,20 @@ public:
   ParamStrings(std::vector<std::string> &&values) : std::vector<std::string>(std::move(values)) {}
 };
 
-const Tensor &GetInput(const NodeProto &node, int index, const TensorMap &tensors);
+uint32_t InputValueSlot(const NodeProto &node, int index, const RuntimeContext &rt);
+uint32_t OutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt);
+
+inline Tensor CopyTensorPreservingDeviceStorage(const Tensor &input) {
+  return input.is_device_resident() ? input.BorrowView() : Tensor(input);
+}
+
+inline Sequence CopySequencePreservingDeviceStorage(const Sequence &input) {
+  Tensors values;
+  values.reserve(input.values.size());
+  for (const Tensor &value : input.values)
+    values.push_back(CopyTensorPreservingDeviceStorage(value));
+  return Sequence(input.name, input.elem_type, std::move(values));
+}
 
 /// Reads a tensor through the current node's pre-resolved uint32_t input slot.
 const Tensor &GetInput(const NodeProto &node, int index, const RuntimeContext &rt);
@@ -68,15 +81,12 @@ const Tensor &GetInput(const NodeProto &node, int index, const RuntimeContext &r
 // is either absent (``index >= node.input_size()``) or declared with
 // an empty name (the ONNX convention for an unconnected optional
 // input). Throws if the slot has a non-empty name but the tensor is
-// missing from ``tensors``, since that indicates a graph-wiring bug
+// missing from the context, since that indicates a graph-wiring bug
 // rather than an "absent" optional input.
-const Tensor *GetOptionalInput(const NodeProto &node, int index, const TensorMap &tensors);
-
 /// Optional-input counterpart using the current node's pre-resolved slot.
 const Tensor *GetOptionalInput(const NodeProto &node, int index, const RuntimeContext &rt);
 
-// Routes the assignment through :cpp:func:`RuntimeContext::Put` so the tensor
-// map mutation is recorded in the context's event log.
+// Publishes a tensor at the prepared output slot and records the event.
 void SetOutput(const NodeProto &node, int index, Tensor result, RuntimeContext &rt);
 
 /// Publishes output ``index`` of a view node (:cpp:func:`compute::IsInPlaceViewNode`)
@@ -91,8 +101,7 @@ void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape 
 /// allocator migration, a view without an owner is copied into its own buffer.
 void OwnViewOutput(const NodeProto &node, RuntimeContext &rt);
 
-// Looks up the sequence-typed input at slot ``index`` in
-// ``rt.sequences()``. Throws when the input name is empty (unset
+// Looks up the sequence-typed input at slot ``index``. Throws when the input name is empty (unset
 // optional sequence input) or when no sequence with that name has been
 // produced by an earlier node / supplied by the caller.
 const Sequence &GetInputSequence(const NodeProto &node, int index, const RuntimeContext &rt);

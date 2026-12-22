@@ -31,6 +31,78 @@ namespace Test {
 using run_nodes_test::AddOpsetImport;
 using run_nodes_test::MakeNode;
 
+namespace {
+class ExternalFloatStorage final : public core::runtime::DeviceStorage {
+public:
+  core::symbolic::Device device() const noexcept override { return core::symbolic::Device::kGPU0; }
+  void *data() const noexcept override { return &value_; }
+  size_t size_bytes() const noexcept override { return sizeof(value_); }
+
+private:
+  mutable float value_ = 0;
+};
+} // namespace
+
+TEST(SubgraphSession, PassThroughBindingPreservesExternalDeviceStorage) {
+  const auto storage = std::make_shared<ExternalFloatStorage>();
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.device = storage->device()});
+  GraphProto graph;
+  graph.add_input()->set_name("value");
+  graph.add_output()->set_name("value");
+  core::runtime::SubgraphSession session(graph);
+  rt.Set("value", Tensor::FromFloat("", {1}, {9}));
+
+  std::vector<std::pair<std::string, Tensor>> bindings;
+  bindings.emplace_back("value", Tensor::FromDeviceStorage("", DataType::FLOAT, {1}, storage));
+  const auto outputs = session.Run(std::move(bindings), rt);
+
+  ASSERT_EQ(outputs.size(), 1u);
+  EXPECT_EQ(outputs.front().device_storage(), storage);
+  EXPECT_EQ(rt.Get("value").AsFloat()[0], 9);
+}
+
+TEST(RunNodes, IfPassThroughCapturesPreserveExternalDeviceStorage) {
+  using core::runtime::Map;
+  using core::runtime::RuntimeValue;
+  const auto storage = std::make_shared<ExternalFloatStorage>();
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{.device = storage->device()});
+  auto make_device_tensor = [&] {
+    return Tensor::FromDeviceStorage("", DataType::FLOAT, {1}, storage);
+  };
+  float host = 7;
+  std::vector<RuntimeValue> elements;
+  elements.emplace_back(make_device_tensor());
+  elements.emplace_back(Tensor::Borrow("", DataType::FLOAT, {1},
+                                       reinterpret_cast<const uint8_t *>(&host), sizeof(host)));
+  RuntimeValue capture;
+  capture.fields.emplace("sequence", RuntimeValue(std::move(elements)));
+  rt.PutValue("capture", std::move(capture));
+  rt.PutMap("map", Map("", Tensor::FromInt64("", {1}, {1}), make_device_tensor()));
+  rt.Set("cond", Tensor::FromBool("", {}, {true}));
+  NodeProto node = MakeNode("If", {"cond"}, {"result", "map_result"});
+  for (const char *name : {"then_branch", "else_branch"}) {
+    auto *attribute = node.add_attribute();
+    attribute->set_name(name);
+    attribute->set_type(AttributeProto::GRAPH);
+    auto *branch = attribute->mutable_g();
+    branch->add_output()->set_name("capture");
+    branch->add_output()->set_name("map");
+  }
+
+  core::runtime::RunNode(node, rt);
+
+  const auto &source = rt.GetValue("capture");
+  EXPECT_EQ(source.fields.at("sequence").elements.at(0).tensor.device_storage(), storage);
+  EXPECT_THROW(source.DeepCopy(), std::invalid_argument);
+  host = -1;
+  const auto &result = rt.GetValue("result").fields.at("sequence").elements;
+  EXPECT_EQ(result.at(0).tensor.device_storage(), storage);
+  EXPECT_EQ(result.at(1).tensor.AsFloat()[0], 7);
+  EXPECT_EQ(rt.GetMap("map_result").values.device_storage(), storage);
+}
+
 TEST(RuntimeSession, DeviceAgnosticKernelsShareGpuStorage) {
   using core::symbolic::Device;
   class SyntheticStorage : public core::runtime::DeviceStorage {

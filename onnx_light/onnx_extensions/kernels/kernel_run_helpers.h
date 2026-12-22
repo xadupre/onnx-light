@@ -30,19 +30,6 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_kernels {
 // bodies below can keep referring to them unqualified.
 using namespace ::onnx_light::core::runtime;
 
-inline Tensor CopyTensorPreservingDeviceStorage(const Tensor &input) {
-  return input.is_device_resident() ? input.BorrowView() : Tensor(input);
-}
-
-inline Sequence CopySequencePreservingDeviceStorage(const Sequence &input) {
-  Tensors values;
-  values.reserve(input.values.size());
-  for (const Tensor &value : input.values) {
-    values.push_back(CopyTensorPreservingDeviceStorage(value));
-  }
-  return Sequence(input.name, input.elem_type, std::move(values));
-}
-
 // Prototype for an empty (zero-element) tensor; its shape/data are copied when
 // building a concrete empty tensor of a requested element type.
 inline const Tensor &EmptyTensorPrototype() {

@@ -334,7 +334,7 @@ TEST(RuntimeContext, ReplacementPreservesSingleValueCategory) {
       publish(after, "value");
       EXPECT_TRUE(context.HasValue("value"));
       EXPECT_EQ(context.Has("value"), after <= 1);
-      EXPECT_EQ(context.values().count("value"), after == 2 || after == 3 ? 1u : 0u);
+      EXPECT_EQ(context.HasStructuredValue("value"), after == 2 || after == 3 ? 1u : 0u);
       EXPECT_EQ(context.HasSequence("value"), after == 4);
       EXPECT_EQ(context.HasMap("value"), after == 5);
       EXPECT_EQ(context.HasShape("value"), after == 6);
@@ -369,8 +369,8 @@ TEST(RuntimeContext, ReplacementPreservesAllocatorOwnershipAndTensorEvents) {
   structure.fields.emplace("field", RuntimeValue(context.Get("value")));
   context.PutValue("value", std::move(structure));
   EXPECT_FALSE(context.Has("value"));
-  context.PutValue("value", context.values().at("value").fields.at("field"));
-  EXPECT_TRUE(context.values().empty());
+  context.PutValue("value", context.GetValue("value").fields.at("field"));
+  EXPECT_TRUE((context.Count<RuntimeValue>() == 0));
   EXPECT_EQ(context.Get("value").allocation_owner(), &allocator);
   EXPECT_FLOAT_EQ(context.Get("value").AsFloat()[0], 42);
   EXPECT_EQ(allocator.TotalAllocatedSize(), sizeof(float));

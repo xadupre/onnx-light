@@ -4525,7 +4525,7 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
         if (output.empty()) {
           continue;
         }
-        if (rt.tensors().at(output).element_count() > options.max_element_count) {
+        if (rt.Get(output).element_count() > options.max_element_count) {
           within_threshold = false;
           break;
         }
@@ -4543,8 +4543,7 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
       if (output.empty()) {
         continue;
       }
-      TensorProto proto =
-          ProtoFromRuntimeTensor(rt.tensors().at(output), output, forwarded_storage);
+      TensorProto proto = ProtoFromRuntimeTensor(rt.Get(output), output, forwarded_storage);
       const auto inserted = folded.emplace(output, std::move(proto));
       const_tensors[output] = &inserted.first->second;
       folded_order.push_back(output);

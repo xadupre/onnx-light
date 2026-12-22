@@ -398,9 +398,13 @@ PagedCacheProto RuntimeValue::ToPagedCache(const std::string &name,
   return result;
 }
 
-RuntimeValue RuntimeValue::BorrowView() const { return CopyAtDepth(0, false); }
+RuntimeValue RuntimeValue::BorrowView() const { return CopyAtDepth(0, CopyMode::kBorrow); }
 
-RuntimeValue RuntimeValue::DeepCopy() const { return CopyAtDepth(0, true); }
+RuntimeValue RuntimeValue::DeepCopy() const { return CopyAtDepth(0, CopyMode::kDeep); }
+
+RuntimeValue RuntimeValue::CopyPreservingDeviceStorage() const {
+  return CopyAtDepth(0, CopyMode::kPreserveDevice);
+}
 
 RuntimeValue RuntimeValue::Retain(const StructTypeCatalogue &catalogue) && {
   RetainAtDepth(0, catalogue);
@@ -447,13 +451,15 @@ void RuntimeValue::RetainAtDepth(size_t depth, const StructTypeCatalogue &catalo
       value.RetainAtDepth(depth + 1, catalogue);
 }
 
-RuntimeValue RuntimeValue::CopyAtDepth(size_t depth, bool owned) const {
+RuntimeValue RuntimeValue::CopyAtDepth(size_t depth, CopyMode mode) const {
   EXT_ENFORCE_INVALID(depth <= kMaxDepth, "RuntimeValue: maximum nesting depth exceeded.");
-  if (kind == Kind::kTensor)
-    return RuntimeValue(owned || tensor.data_type == DataType::STRING ? tensor.ToOwned()
-                                                                      : tensor.BorrowView());
+  if (kind == Kind::kTensor) {
+    const bool borrow = (mode == CopyMode::kBorrow && tensor.data_type != DataType::STRING) ||
+                        (mode == CopyMode::kPreserveDevice && tensor.is_device_resident());
+    return RuntimeValue(borrow ? tensor.BorrowView() : tensor.ToOwned());
+  }
   if (kind == Kind::kEncoded) {
-    if (!owned) {
+    if (mode == CopyMode::kBorrow) {
       RuntimeValue result;
       result.kind = kind;
       result.encoded = encoded;
@@ -471,13 +477,14 @@ RuntimeValue RuntimeValue::CopyAtDepth(size_t depth, bool owned) const {
   if (kind == Kind::kSequence) {
     EXT_ENFORCE_INVALID(elements.empty() || depth + 1 + elements.depth() <= kMaxDepth,
                         "RuntimeValue: maximum nesting depth exceeded.");
-    result.elements = owned ? elements.Transform([depth](const RuntimeValue &value) {
-      return value.CopyAtDepth(depth + 1, true);
-    })
-                            : elements;
+    result.elements = mode == CopyMode::kBorrow
+                          ? elements
+                          : elements.Transform([depth, mode](const RuntimeValue &value) {
+                              return value.CopyAtDepth(depth + 1, mode);
+                            });
   } else {
     for (const auto &[name, value] : fields)
-      result.fields.emplace(name, value.CopyAtDepth(depth + 1, owned));
+      result.fields.emplace(name, value.CopyAtDepth(depth + 1, mode));
   }
   return result;
 }

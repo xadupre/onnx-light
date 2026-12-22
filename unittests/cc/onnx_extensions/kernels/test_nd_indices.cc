@@ -145,17 +145,17 @@ TEST(NDIndicesKernels, RejectsInvalidTypesEvenForEmptyIndices) {
 TEST(NDIndicesKernels, DispatchesInt32Indices) {
   onnx_kernels::RegisterKernelFunctions();
   RuntimeContext rt{KernelContext(DefaultOpset(29))};
-  rt.tensors()["data"] = Tensor::FromFloat("", {2, 3}, {0, 1, 2, 3, 4, 5});
-  rt.tensors()["indices"] = Tensor::FromInt32("", {1, 1}, {-1});
+  rt.Put("data", Tensor::FromFloat("", {2, 3}, {0, 1, 2, 3, 4, 5}));
+  rt.Put("indices", Tensor::FromInt32("", {1, 1}, {-1}));
   NodeProto gather;
   gather.set_op_type("GatherND");
   gather.add_input("data");
   gather.add_input("indices");
   gather.add_output("selected");
   RunNode(gather, rt);
-  ExpectNDValues(rt.tensors().at("selected"), {1, 3}, {3, 4, 5});
+  ExpectNDValues(rt.Get("selected"), {1, 3}, {3, 4, 5});
 
-  rt.tensors()["updates"] = Tensor::FromFloat("", {1, 3}, {7, 8, 9});
+  rt.Put("updates", Tensor::FromFloat("", {1, 3}, {7, 8, 9}));
   NodeProto scatter;
   scatter.set_op_type("ScatterND");
   scatter.add_input("data");
@@ -163,5 +163,5 @@ TEST(NDIndicesKernels, DispatchesInt32Indices) {
   scatter.add_input("updates");
   scatter.add_output("updated");
   RunNode(scatter, rt);
-  ExpectNDValues(rt.tensors().at("updated"), {2, 3}, {0, 1, 2, 7, 8, 9});
+  ExpectNDValues(rt.Get("updated"), {2, 3}, {0, 1, 2, 7, 8, 9});
 }

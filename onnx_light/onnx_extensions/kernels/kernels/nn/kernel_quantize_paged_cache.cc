@@ -173,12 +173,12 @@ void QuantizePagedCache::Run(RuntimeContext &rt) {
   const NodeProto &node = *node_;
   RequireInputCount(node, 6);
   RequireOutputCount(node, 1);
-  const auto cache = rt.values().find(node.input(0));
-  EXT_ENFORCE_INVALID(cache != rt.values().end(), "QuantizePagedCache: missing paged cache input.");
+  const auto *cache = rt.Find<RuntimeValue>(InputValueSlot(node, 0, rt));
+  EXT_ENFORCE_INVALID(cache != nullptr, "QuantizePagedCache: missing paged cache input.");
   RuntimeValue result =
-      (*this)(cache->second, GetInput(node, 1, rt), GetInput(node, 2, rt), GetInput(node, 3, rt),
+      (*this)((*cache), GetInput(node, 1, rt), GetInput(node, 2, rt), GetInput(node, 3, rt),
               GetInput(node, 4, rt), GetInput(node, 5, rt), rt.struct_type_catalogue(), &rt);
-  rt.PutValue(node.output(0), std::move(result));
+  rt.PutValue(OutputValueSlot(node, 0, rt), std::move(result));
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel

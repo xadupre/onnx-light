@@ -118,14 +118,16 @@ void CheckStructuredIdentityLifetime(bool retained) {
     context.RegisterCustomKernel(
         "test.feedback", "Produce", [&](const NodeProto &node, RuntimeContext &rt) {
           ++iteration;
-          rt.values()[node.output(0)] = RuntimeValue(RuntimeValueMap{
-              {"inline", RuntimeValue(Tensor::FromFloat("", {1}, {iteration}))},
-              {"shared", RuntimeValue(Tensor::FromFloat("", {1}, {iteration + 10})).Retain()}});
+          rt.PutValue(node.output(0),
+                      RuntimeValue(RuntimeValueMap{
+                          {"inline", RuntimeValue(Tensor::FromFloat("", {1}, {iteration}))},
+                          {"shared",
+                           RuntimeValue(Tensor::FromFloat("", {1}, {iteration + 10})).Retain()}}));
         });
     context.RegisterCustomKernel(
         "test.feedback", "Consume", [](const NodeProto &node, RuntimeContext &rt) {
-          const auto &source = rt.values().at(node.input(0));
-          const auto &forwarded = rt.values().at(node.input(1));
+          const auto &source = rt.GetValue(node.input(0));
+          const auto &forwarded = rt.GetValue(node.input(1));
           const Tensor &inline_source = source.fields.at("inline").tensor;
           const Tensor &inline_result = forwarded.fields.at("inline").tensor;
           EXPECT_FALSE(inline_source.is_borrowed());
@@ -134,19 +136,19 @@ void CheckStructuredIdentityLifetime(bool retained) {
           EXPECT_EQ(inline_source.AsFloat()[0], inline_result.AsFloat()[0]);
           EXPECT_EQ(source.fields.at("shared").tensor.bytes(),
                     forwarded.fields.at("shared").tensor.bytes());
-          rt.values()[node.output(0)] = source;
+          rt.PutValue(node.output(0), source);
         });
     for (int run = 0; run < 3; ++run) {
       session.Run(context);
-      EXPECT_EQ(context.values().count("mid"), 0u);
-      EXPECT_EQ(context.values().count("checked"), 0u);
+      EXPECT_EQ(context.HasStructuredValue("mid"), 0u);
+      EXPECT_EQ(context.HasStructuredValue("checked"), 0u);
       RuntimeValueMap outputs;
       for (const char *name : {"first", "second"}) {
-        auto &value = context.values().at(name);
+        auto &value = context.GetValue(name);
         outputs.emplace(name, retained ? std::move(value).Retain() : std::move(value));
       }
       results.push_back(std::move(outputs));
-      context.values().clear();
+      context.ResetInvocation();
     }
   }
   for (size_t run = 0; run < results.size(); ++run) {
@@ -794,7 +796,7 @@ TEST(KernelClass, DeviceSequenceAndOptionalOperatorsShareStorage) {
   record_node.add_output("record_out");
   identity.set_node(record_node);
   identity.Run(rt);
-  const auto &result = rt.values().at("record_out");
+  const auto &result = rt.GetValue("record_out");
   EXPECT_EQ(result.fields.at("device").tensor.device_storage().get(), storage.get());
   EXPECT_FLOAT_EQ(result.fields.at("host").tensor.AsFloat()[0], 42.f);
 }

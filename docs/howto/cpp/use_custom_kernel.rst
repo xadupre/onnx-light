@@ -28,11 +28,15 @@ Register a custom kernel
 Register a
 :cpp:type:`onnx_light::core::runtime::CustomKernelFn` that reads its inputs from
 the :cpp:class:`onnx_light::core::runtime::RuntimeContext` and writes the outputs
-back through :cpp:func:`onnx_light::core::runtime::RuntimeContext::Put`.
+back through ``SetOutput``. Kernel helpers take the context directly and use
+the node's prepared slots. Plugins that previously passed ``rt.tensors()`` to
+``GetInput`` or ``GetOptionalInput`` must pass ``rt`` instead and rebuild against
+the current headers.
 
 
 .. code-block:: cpp
 
+    #include "onnx_core/runtime/kernels/node_helpers.h"
     #include "onnx_core/runtime/kernels/run_nodes.h"
     #include "onnx_core/runtime/runtime_context.h"
 
@@ -54,14 +58,13 @@ back through :cpp:func:`onnx_light::core::runtime::RuntimeContext::Put`.
               factor = node.attribute(i).f();
             }
           }
-          const Tensor &in = ctx.Get(node.input(0));
+          const Tensor &in = GetInput(node, 0, ctx);
           std::vector<float> out(static_cast<size_t>(in.element_count()));
           const float *src = in.AsFloat();
           for (size_t i = 0; i < out.size(); ++i) {
             out[i] = src[i] * factor;
           }
-          ctx.Put(node.output(0),
-                  Tensor::FromFloat(node.output(0), in.shape, out));
+          SetOutput(node, 0, Tensor::FromFloat("", in.shape, out), ctx);
         });
 
     // node has op_type="Scale", domain="my.domain", input "x", output "y".
@@ -76,25 +79,18 @@ register the replacement on its context before its first run.
 Publishing and replacing values
 -------------------------------
 
-A ``RuntimeContext`` is expected to have one value category per name. ``Put`` (Python ``put``),
-``PutValue`` (``put_value``), ``PutMap`` (``put_map``), and ``PutShape`` replace
-any previous category under that name. ``PutSequence`` (``put_sequence``)
-overwrites an existing sequence without first removing it, which allows a runtime
-context to execute the same graph repeatedly. It neither checks nor modifies other
-value stores: callers must ensure the sequence name is absent from those stores.
-``PutValue`` routes ordinary tensors
-to the tensor store and structures or encoded values to the structured-value store.
-``Set`` (``set``) rejects a name already present in any store. ``Remove``
-(``remove``) removes any category, and ``Clear`` (``clear``) clears all value stores.
+A ``RuntimeContext`` stores one value per slot. ``Put`` (Python ``put``),
+``PutValue`` (``put_value``), ``PutMap`` (``put_map``), ``PutShape``, and
+``PutSequence`` (``put_sequence``) replace any previous value in that slot.
+``PutValue`` stores ordinary tensors as tensors and keeps structures or encoded
+values as structured values. ``Set`` (``set``) rejects an occupied slot.
+``Remove`` (``remove``) removes any category, and ``Clear`` (``clear``) clears
+all values. Name-based access remains available at invocation boundaries.
 
 Kernels must finish computing their result before publishing it: replacing a name
 invalidates references to its previous value, including potentially aliased inputs.
-C++ kernels should use these publication APIs or ``SetOutput``, which takes
-a ``RuntimeContext``, rather than inserting into the mutable maps directly.
-Callers of ``PutSequence`` and low-level map mutations must preserve the
-single-category invariant. With that invariant maintained, Python
-``get_value`` and native consumers such as ``Identity`` cannot select different
-values based on lookup order.
+C++ kernels should use ``SetOutput`` or the corresponding slot-based
+publication APIs.
 
 Tensor publication retains its allocator handling and add/replace events; changing
 from another category to a tensor records a replacement. Non-tensor publication
@@ -123,6 +119,7 @@ the current input shape on each run:
 .. code-block:: cpp
 
     #include "onnx_core/runtime/kernels/kernel_dispatch_table.h"
+    #include "onnx_core/runtime/kernels/node_helpers.h"
     #include "onnx_core/runtime/runtime_session.h"
 
     using namespace onnx_light;
@@ -136,12 +133,11 @@ the current input shape on each run:
       }
 
       void Run(RuntimeContext &rt) override {
-        const Tensor &x = rt.Get(node_->input(0));
+        const Tensor &x = GetInput(*node_, 0, rt);
         std::vector<float> values(static_cast<size_t>(x.element_count()));
         for (size_t i = 0; i < values.size(); ++i)
           values[i] = x.AsFloat()[i] * factor_;
-        rt.Put(node_->output(0),
-               Tensor::FromFloat(node_->output(0), x.shape, values, rt.allocator()));
+        SetOutput(*node_, 0, Tensor::FromFloat("", x.shape, values, rt.allocator()), rt);
       }
 
     private:

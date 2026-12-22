@@ -75,7 +75,7 @@ public:
     }
     core::runtime::RegisterGlobalCustomKernel(
         "", "Transpose", [](const NodeProto &node, core::runtime::RuntimeContext &runtime) {
-          const core::runtime::Tensor &input = runtime.tensors().at(node.input()[0].value());
+          const core::runtime::Tensor &input = runtime.Get(node.input()[0].value());
           std::vector<int64_t> perm = AttributeInts(node, "perm");
           if (perm.empty()) {
             perm.resize(input.shape.size());
@@ -104,9 +104,9 @@ public:
             }
             return core::runtime::Tensor::From<Value>(node.output()[0].value(), shape, result);
           };
-          runtime.tensors()[node.output()[0].value()] =
-              input.data_type == TensorProto::DataType::FLOAT ? transpose(input.AsFloat())
-                                                              : transpose(input.AsInt64());
+          runtime.Put(node.output()[0].value(), input.data_type == TensorProto::DataType::FLOAT
+                                                    ? transpose(input.AsFloat())
+                                                    : transpose(input.AsInt64()));
         });
   }
 

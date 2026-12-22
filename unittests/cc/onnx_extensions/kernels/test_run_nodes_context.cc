@@ -807,11 +807,65 @@ TEST(RunNodes, ExecutionPlanSeedsStableSlotsAcrossNestedGraphs) {
   EXPECT_EQ(plan.arena_capacity(), 14u);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.RegisterValueNames(plan.value_names());
-  const uint32_t captured_slot = rt.ResolveValueSlot("captured");
-  EXPECT_EQ(captured_slot, rt.ResolveValueSlot("captured"));
+  core::runtime::ValueSlotResolver resolver(rt, plan.value_names().size());
+  for (const auto &name : plan.value_names())
+    resolver.Bind(name);
+  const uint32_t captured_slot = resolver.Bind("captured");
+  EXPECT_EQ(captured_slot, resolver.Bind("captured"));
   EXPECT_EQ(rt.ValueName(captured_slot), "captured");
   EXPECT_EQ(rt.value_slot_count(), plan.value_slot_count());
+}
+
+TEST(RunNodes, ReusesPreparedSlotsForThousandNodeAbsChain) {
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("v1000");
+  for (int i = 1; i <= 1000; ++i) {
+    const std::string input = i == 1 ? "x" : "v" + std::to_string(i - 1);
+    *graph.add_node() = MakeNode("Abs", {input}, {"v" + std::to_string(i)});
+  }
+  RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+  RuntimeContext first(KernelContext(DefaultOpset(18)));
+  RuntimeContext second(KernelContext(DefaultOpset(18)));
+  second.Set("unrelated", Tensor::FromFloat("", {1}, {99}));
+
+  for (RuntimeContext *context : {&first, &first, &second, &first}) {
+    auto &rt = *context;
+    rt.ResetInvocation();
+    rt.set_release_intermediates(true);
+    const auto input = session.FindInvocationSlot(rt, "x");
+    const auto middle = session.FindInvocationSlot(rt, "v500");
+    const auto output = session.FindInvocationSlot(rt, "v1000");
+    rt.Set(input, Tensor::FromFloat("", {2}, {-3, 5}));
+    session.Run(rt);
+    ASSERT_TRUE(rt.Has(output));
+    EXPECT_EQ(rt.GetTensor(output).AsFloat()[0], 3);
+    EXPECT_EQ(rt.GetTensor(output).AsFloat()[1], 5);
+    EXPECT_GT(rt.GetTensor(output).borrowed_owner().use_count(), 0);
+    EXPECT_FALSE(rt.HasValue(middle));
+    EXPECT_EQ(rt.GetTensor(input).AsFloat()[0], -3);
+  }
+  EXPECT_NE(core::runtime::FindValueSlot(first, "x"), core::runtime::FindValueSlot(second, "x"));
+}
+
+TEST(RunNodes, IfPassThroughOutputDoesNotConsumeCapturedSlot) {
+  GraphProto branch;
+  branch.add_output()->set_name("captured");
+  NodeProto node = MakeNode("If", {"cond"}, {"result"});
+  for (const char *name : {"then_branch", "else_branch"}) {
+    auto *attr = node.add_attribute();
+    attr->set_name(name);
+    attr->set_type(AttributeProto::GRAPH);
+    *attr->mutable_g() = branch;
+  }
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.Set("cond", Tensor::FromBool("", {}, {true}));
+  const auto captured = core::runtime::BindValueSlot(rt, "captured");
+  rt.Set(captured, Tensor::FromFloat("", {1}, {7}));
+
+  RunNode(node, rt);
+  EXPECT_EQ(rt.GetTensor(captured).AsFloat()[0], 7);
+  EXPECT_EQ(rt.Get("result").AsFloat()[0], 7);
 }
 
 TEST(RunNodes, ExecutionPlanShapeTagActions) {

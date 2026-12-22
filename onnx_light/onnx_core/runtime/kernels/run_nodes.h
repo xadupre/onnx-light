@@ -23,8 +23,8 @@
  *        :cpp:func:`core::shapes::ShapesContext::ComputeShapes` pair used
  *        by ``onnx_shapes`` for shape inference.
  *
- * Inputs and outputs are exchanged through a name-keyed
- * :cpp:type:`TensorMap` (owned by :cpp:class:`RuntimeContext`). A node is
+ * Inputs and outputs are exchanged through slots owned by
+ * :cpp:class:`RuntimeContext`. A node is
  * dispatched by its ``(domain, op_type)`` pair through
  * :cpp:func:`KernelDispatchTable`; new operators are added by
  * registering a single new entry in that table without changing
@@ -82,20 +82,16 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
  */
 
 /**
- * Runs the kernel registered for ``node`` and stores its outputs in
- * ``rt.tensors()``.
+ * Runs the kernel registered for ``node`` and stores its outputs in ``rt``.
  *
- * The node's input descriptors are read from ``rt.tensors()`` by
- * name (so every non-empty input must already be present), and the
- * output descriptors are inserted into ``rt.tensors()`` under the
- * names declared by ``node.output(i)``.
+ * Resolves the node's input and output names before invoking the kernel.
  *
  * In addition to table-dispatched kernels and model-local functions,
  * this dispatcher also evaluates control-flow nodes (``If``, ``Loop``,
  * ``Scan``) by recursively executing their embedded subgraphs.
  *
  * @param node The node to execute.
- * @param rt   In/out runtime context. ``rt.tensors()`` must already
+ * @param rt   In/out runtime context. ``rt`` must already
  *             contain entries for every input referenced by ``node``;
  *             on return it also contains entries for every output
  *             declared by ``node``. ``rt.kernel_ctx()`` is used to
@@ -103,7 +99,7 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
  *
  * @throws std::invalid_argument if ``node.op_type()`` is not
  *         registered in :cpp:func:`KernelDispatchTable`, if a required
- *         input is missing from ``rt.tensors()``, or if the per-operator
+ *         input is missing from ``rt``, or if the per-operator
  *         factory / resolved kernel rejects the node.
  */
 void RunNode(const NodeProto &node, RuntimeContext &rt);
@@ -268,26 +264,26 @@ public:
    *                           events and to record the caller-visible allocator.
    * @param consume_outputs    Callback that transfers declared outputs from
    *                           ``rt`` before local bindings are restored.
-   * @param preserved_outputs  Caller-visible names produced by
-   *                           ``consume_outputs`` that must survive restoration.
    * @param attr_name          Attribute name identifying the subgraph within
    *                           its owning control-flow node.
    */
   void RunChild(std::vector<std::pair<std::string, Tensor>> bindings,
                 std::vector<std::pair<std::string, Sequence>> sequence_bindings, RuntimeContext &rt,
-                const std::function<void()> &consume_outputs,
-                const std::vector<std::string> &preserved_outputs = {},
-                const std::string &attr_name = "");
+                const std::function<void()> &consume_outputs, const std::string &attr_name = "");
 
   /// ``Tensor``-bindings-only overload of :cpp:func:`RunChild`.
   void RunChild(std::vector<std::pair<std::string, Tensor>> bindings, RuntimeContext &rt,
-                const std::function<void()> &consume_outputs,
-                const std::vector<std::string> &preserved_outputs = {},
-                const std::string &attr_name = "");
+                const std::function<void()> &consume_outputs, const std::string &attr_name = "");
+
+  uint32_t ChildOutputSlot(size_t index) const { return output_slots_.at(index); }
+  bool CanTakeOutput(size_t index) const { return take_outputs_.at(index); }
 
 private:
   std::vector<std::string> output_names_;
   std::vector<std::string> local_names_;
+  std::vector<uint32_t> local_slots_;
+  std::vector<bool> take_outputs_;
+  uint64_t binding_directory_identity_ = 0;
 };
 
 /**

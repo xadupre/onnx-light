@@ -315,10 +315,11 @@ public:
     }
     core::runtime::RegisterGlobalCustomKernel(
         "", "Add", [](const NodeProto &node, core::runtime::RuntimeContext &runtime) {
-          const core::runtime::Tensor &left = runtime.tensors().at(node.input()[0].value());
-          const core::runtime::Tensor &right = runtime.tensors().at(node.input()[1].value());
-          runtime.tensors()[node.output()[0].value()] = core::runtime::Tensor::FromFloat(
-              node.output()[0].value(), left.shape, {left.AsFloat()[0] + right.AsFloat()[0]});
+          const core::runtime::Tensor &left = runtime.Get(node.input()[0].value());
+          const core::runtime::Tensor &right = runtime.Get(node.input()[1].value());
+          runtime.Put(node.output()[0].value(),
+                      core::runtime::Tensor::FromFloat(node.output()[0].value(), left.shape,
+                                                       {left.AsFloat()[0] + right.AsFloat()[0]}));
         });
   }
 

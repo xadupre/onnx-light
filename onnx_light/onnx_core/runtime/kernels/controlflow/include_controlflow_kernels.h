@@ -91,9 +91,9 @@ public:
   /// BOOL ``cond`` is true and ``else_branch`` otherwise, then executes
   /// the selected subgraph through a :cpp:class:`onnx_kernels::SubgraphSession`
   /// using ``rt`` (a child :cpp:class:`RuntimeContext` is created
-  /// internally so the caller's tensor map is left untouched apart from
+  /// internally so the caller's value slots are left untouched apart from
   /// being inherited as the outer scope of the subgraph). The child
-  /// context also inherits ``rt.sequences()`` and ``rt.verbose()`` so
+  /// context also inherits captured values and ``rt.verbose()`` so
   /// that outer-scope sequence values and diagnostic verbosity are
   /// visible inside the branch. The returned vector contains the
   /// subgraph outputs in the order declared by ``branch.output()``.
@@ -219,7 +219,7 @@ public:
   /// @param rt         Runtime context used to build the body's
   ///                   :cpp:class:`SubgraphSession` and to evaluate it. The
   ///                   body is executed in a fresh child context per
-  ///                   iteration so it cannot mutate ``rt.tensors()``.
+  ///                   iteration so it cannot mutate the caller's values.
   /// @param body       The Loop body subgraph. Its first two formal inputs
   ///                   are the iteration number (INT64 scalar) and the
   ///                   incoming condition (BOOL scalar); its next ``N``
@@ -312,7 +312,7 @@ public:
   /// @param rt                      Runtime context used to evaluate
   ///                                ``body``. The body is executed in a
   ///                                fresh child context per iteration so
-  ///                                it cannot mutate ``rt.tensors()``.
+  ///                                it cannot mutate the caller's values.
   /// @param scan_input_axes         Per-scan-input axis along which the
   ///                                input is sliced. When empty, axis 0
   ///                                is used for every scan input.

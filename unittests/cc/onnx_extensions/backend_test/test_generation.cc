@@ -2199,11 +2199,11 @@ TEST(Generation, PipelineSeedsExtensionInitializersAndHonorsFeedOverrides) {
         if (override_weights) {
           EXPECT_FLOAT_EQ(rt.Get("weights").AsFloat()[0], 7);
         } else {
-          const auto &value = rt.values().at("weights");
+          const auto &value = rt.GetValue("weights");
           EXPECT_EQ(value.kind, RuntimeValue::Kind::kEncoded);
           EXPECT_EQ(value.Encoded().raw_data().size(), 1u);
         }
-        const auto &value = rt.values().at("cache");
+        const auto &value = rt.GetValue("cache");
         EXPECT_TRUE(value.HasPagedCacheStructure());
         EXPECT_FLOAT_EQ(value.fields.at("blocks").elements[0].fields.at("key").tensor.AsFloat()[0],
                         5);
@@ -2253,7 +2253,7 @@ TEST(Generation, PipelinePreservesStructuredSequenceFeeds) {
       "test.pipeline", "Embed", [&](const NodeProto &node, RuntimeContext &rt) {
         ++calls;
         EXPECT_FALSE(rt.HasSequence("features"));
-        const auto &value = rt.values().at("features");
+        const auto &value = rt.GetValue("features");
         EXPECT_EQ(value.kind, RuntimeValue::Kind::kSequence);
         EXPECT_EQ(value.elements.size(), count);
         if (count) {

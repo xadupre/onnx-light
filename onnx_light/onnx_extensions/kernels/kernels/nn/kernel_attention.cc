@@ -893,8 +893,7 @@ void Attention::Run(RuntimeContext &rt) {
     if (name.empty()) {
       return;
     }
-    output.name = name;
-    rt.Put(name, std::move(output), RuntimeEventKind::kIntermediate);
+    SetOutput(node, index, std::move(output), rt);
   };
   set_optional_output(1, std::move(result.present_key));
   set_optional_output(2, std::move(result.present_value));

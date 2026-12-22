@@ -4,9 +4,34 @@
 
 #include "onnx_core/compute/result_lifetime.h"
 
+#include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/graph/graph_manipulations.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {
+
+const std::string &AliasRoot(const AliasParentMap &alias_parent, const std::string &name) {
+  const std::string *current = &name;
+  for (auto parent = alias_parent.find(*current); parent != alias_parent.end();
+       parent = alias_parent.find(*current))
+    current = &parent->second;
+  return *current;
+}
+
+std::vector<std::string> ExtendAliasReferences(const std::vector<std::string> &references,
+                                               const AliasParentMap &alias_parent) {
+  std::vector<std::string> extended = references;
+  if (alias_parent.empty())
+    return extended;
+  std::unordered_set<std::string> seen(references.begin(), references.end());
+  for (const std::string &name : references) {
+    for (auto parent = alias_parent.find(name); parent != alias_parent.end();
+         parent = alias_parent.find(parent->second)) {
+      if (seen.insert(parent->second).second)
+        extended.push_back(parent->second);
+    }
+  }
+  return extended;
+}
 
 namespace {
 
@@ -34,7 +59,8 @@ ResultLifetimeInfo ComputeResultLifetimeInfoImpl(const utils::RepeatedProtoField
   // When input overwrite is allowed, declared graph inputs are treated as
   // available before the first node (producer index ``-1``) so they can be
   // reused once they reach their last use.
-  std::vector<std::vector<std::string>> referenced_per_node(static_cast<std::size_t>(num_nodes));
+  std::vector<std::vector<std::string>> &referenced_per_node = info.references;
+  referenced_per_node.assign(static_cast<std::size_t>(num_nodes), {});
   if (allow_input_overwrite) {
     for (const std::string &name : info.graph_inputs) {
       if (!name.empty()) {
@@ -45,9 +71,14 @@ ResultLifetimeInfo ComputeResultLifetimeInfoImpl(const utils::RepeatedProtoField
   for (int i = 0; i < num_nodes; ++i) {
     const NodeProto &node = nodes[i];
     std::vector<std::string> &referenced = referenced_per_node[static_cast<std::size_t>(i)];
-    referenced = ::ONNX_LIGHT_NAMESPACE::core::graph::CollectNodeInputs(node);
+    // A view is produced before its consumers, so its parent is already known here.
+    referenced = ExtendAliasReferences(::ONNX_LIGHT_NAMESPACE::core::graph::CollectNodeInputs(node),
+                                       info.alias_parent);
     for (const std::string &name : referenced) {
       info.last_use[name] = i;
+    }
+    if (IsInPlaceViewNode(node) && info.keep.count(node.output(0)) == 0) {
+      info.alias_parent.emplace(node.output(0), node.input(0));
     }
     for (int o = 0; o < node.output_size(); ++o) {
       const std::string name = node.output(o);

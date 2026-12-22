@@ -246,8 +246,12 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
     const std::unordered_map<std::string, int> &producer,
     const std::unordered_map<std::string, int> &last_use,
     std::unordered_map<std::string, std::optional<expressions::DimType>> &byte_size_expr_cache,
-    expressions::SimplifiedExpressionCache &simplified_dim_cache) {
+    expressions::SimplifiedExpressionCache &simplified_dim_cache,
+    const AliasParentMap &alias_parent) {
   std::vector<InPlaceReuse> node_result;
+  // The output of an aliased view shares its input buffer: it allocates nothing.
+  const bool aliased_view =
+      IsInPlaceViewNode(node) && alias_parent.count(std::string(node.output(0))) != 0;
   const std::string op_type = node.op_type();
   const bool preserves_size =
       (node.domain().empty() || node.domain() == "ai.onnx") && node.output_size() == 1 &&
@@ -275,7 +279,7 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
         continue;
       }
       const std::string out_name = node.output(o);
-      if (out_name.empty()) {
+      if (out_name.empty() || (aliased_view && o == 0)) {
         continue;
       }
       const bool has_output_shape = ctx.HasShape(out_name);
@@ -303,6 +307,15 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
         }
         auto use_it = last_use.find(in_name);
         if (use_it == last_use.end() || use_it->second != i) {
+          continue;
+        }
+        // A view never owns its buffer, and a root read again through one of its
+        // views by this node must not be overwritten while being read.
+        if (alias_parent.count(in_name) != 0 ||
+            std::any_of(node.input().begin(), node.input().end(), [&](const auto &other) {
+              const std::string other_name = other;
+              return other_name != in_name && AliasRoot(alias_parent, other_name) == in_name;
+            })) {
           continue;
         }
         std::optional<InPlaceReuseKind> match;
@@ -352,9 +365,9 @@ ComputeInPlaceReuseMatchesImpl(const utils::RepeatedProtoField<NodeProto> &nodes
   std::unordered_map<std::string, std::optional<expressions::DimType>> byte_size_expr_cache;
 
   for (int i = 0; i < num_nodes; ++i) {
-    result[static_cast<std::size_t>(i)] =
-        ComputeSingleNodeReuse(nodes[i], i, ctx, lifetime.keep, lifetime.producer,
-                               lifetime.last_use, byte_size_expr_cache, expression_cache);
+    result[static_cast<std::size_t>(i)] = ComputeSingleNodeReuse(
+        nodes[i], i, ctx, lifetime.keep, lifetime.producer, lifetime.last_use, byte_size_expr_cache,
+        expression_cache, lifetime.alias_parent);
   }
   return result;
 }

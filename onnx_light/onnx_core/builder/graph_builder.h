@@ -587,11 +587,20 @@ public:
   /// producer always precedes its consumer in the insertion (topological) order,
   /// a node is only ever moved earlier, so the result stays topologically valid.
   ///
+  /// The pass also tightens alias groups: a view node
+  /// (:cpp:func:`compute::IsInPlaceViewNode`) shares the buffer of its input, so
+  /// the value it aliases stays alive until the last reader of any of its views.
+  /// When a node could overwrite that value in place but a view is still read
+  /// after it, the later readers of the group are moved right before that node
+  /// (keeping their relative order) when all their inputs are already available
+  /// there, so the in-place reuse becomes possible.
+  ///
   /// The pass is recursive: it descends into nested subgraphs and local
   /// functions to reorder their own ``Shape`` / ``Size`` nodes as well.
   ///
-  /// @return The total number of ``Shape`` / ``Size`` nodes moved, including
-  ///         those moved in nested subgraphs and local functions.
+  /// @return The total number of nodes moved (``Shape`` / ``Size`` nodes and
+  ///         alias-group readers), including those moved in nested subgraphs
+  ///         and local functions.
   std::size_t MoveShapeAndSizeNodes();
 
   /// Inlines calls to local functions into the calling graph.
@@ -951,6 +960,12 @@ private:
                            const std::unordered_set<std::string> &keep_names = {});
 
   static bool IsShapeOrSizeNode(const NodeProto &node);
+  // Moves the readers of an alias group (a value and the views sharing its
+  // buffer, see compute::AliasParentMap) placed after the last node able to
+  // overwrite the value in place right before that node, so the value can be
+  // reused. Hoisted nodes are marked in ``is_relocatable``.
+  void HoistAliasGroupReaders(std::vector<std::size_t> &order,
+                              std::vector<bool> &is_relocatable) const;
   std::size_t MoveShapeAndSizeNodesImpl(bool recursive,
                                         std::vector<std::size_t> *node_order = nullptr,
                                         std::vector<bool> *relocatable_readers = nullptr);

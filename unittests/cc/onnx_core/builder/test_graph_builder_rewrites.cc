@@ -466,6 +466,73 @@ TEST(GraphBuilder, MoveShapeAndSizeNodesHoistsToProducer) {
   EXPECT_EQ(builder.MoveShapeAndSizeNodes(), 0u);
 }
 
+// Builds the whole-graph analysis of ``builder`` and checks the incremental
+// reuse decisions and memory profile match it.
+void ExpectIncrementalAnalysisMatches(core::builder::GraphBuilder &builder) {
+  const GraphProto graph = builder.ToGraph();
+  core::compute::ComputeContext expected;
+  const auto tags = expected.ComputeValueAndNodeTags(graph);
+  expected.ComputeInPlaceReuseGraph(graph, builder.Shapes(), false, tags.first);
+  expected.ComputePeakMemory(graph, builder.device());
+  EXPECT_EQ(builder.Compute().Reuse(), expected.Reuse());
+  EXPECT_EQ(ProfileBuilderMemory(builder, graph).Memory(), expected.Memory());
+}
+
+TEST(GraphBuilder, MoveShapeAndSizeNodesHoistsAliasGroupReaders) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
+
+  // v aliases t, and Abs(v) runs after Neg(t): Neg cannot overwrite t until
+  // Abs(v) moves before it.
+  const std::vector<std::string> t = builder.MakeNode("Abs", {"x"});
+  const std::vector<std::string> v = builder.MakeNode("Identity", {t[0]});
+  const std::vector<std::string> n = builder.MakeNode("Neg", {t[0]});
+  const std::vector<std::string> w = builder.MakeNode("Abs", {v[0]});
+  const std::vector<std::string> y = builder.MakeNode("Add", {n[0], w[0]});
+  builder.MakeOutput(y[0]);
+  EXPECT_TRUE(builder.Compute().NodeReuse(2).empty());
+
+  EXPECT_EQ(builder.MoveShapeAndSizeNodes(), 1u);
+  ASSERT_EQ(builder.Nodes().size(), 5u);
+  EXPECT_EQ(builder.Nodes()[2].output(0), w[0]);
+  EXPECT_EQ(builder.Nodes()[3].output(0), n[0]);
+  ASSERT_EQ(builder.Compute().NodeReuse(3).size(), 1u);
+  EXPECT_EQ(builder.Compute().NodeReuse(3)[0].input_index, 0);
+  ExpectIncrementalAnalysisMatches(builder);
+  EXPECT_EQ(builder.MoveShapeAndSizeNodes(), 0u);
+}
+
+TEST(GraphBuilder, MoveShapeAndSizeNodesKeepsAliasReaderDependingOnTarget) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
+  const std::vector<std::string> t = builder.MakeNode("Abs", {"x"});
+  const std::vector<std::string> v = builder.MakeNode("Identity", {t[0]});
+  const std::vector<std::string> n = builder.MakeNode("Neg", {t[0]});
+  // Mul reads the output of Neg, so it cannot move before Neg.
+  const std::vector<std::string> y = builder.MakeNode("Mul", {v[0], n[0]});
+  builder.MakeOutput(y[0]);
+  EXPECT_EQ(builder.MoveShapeAndSizeNodes(), 0u);
+  EXPECT_TRUE(builder.Compute().NodeReuse(2).empty());
+  ExpectIncrementalAnalysisMatches(builder);
+}
+
+TEST(GraphBuilder, ViewDeclaredAsOutputGetsItsOwnBuffer) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
+  const std::vector<std::string> t = builder.MakeNode("Abs", {"x"});
+  const std::vector<std::string> v = builder.MakeNode("Identity", {t[0]});
+  const std::vector<std::string> n = builder.MakeNode("Neg", {t[0]});
+  const std::vector<std::string> y = builder.MakeNode("Mul", {v[0], n[0]});
+  builder.MakeOutput(y[0]);
+  EXPECT_EQ(builder.Compute().AliasParents().count(v[0]), 1u);
+  ExpectIncrementalAnalysisMatches(builder);
+  // A kept view owns a copy: t dies at Neg, which may then overwrite it.
+  builder.MakeOutput(v[0]);
+  EXPECT_EQ(builder.Compute().AliasParents().count(v[0]), 0u);
+  ASSERT_EQ(builder.Compute().NodeReuse(2).size(), 1u);
+  ExpectIncrementalAnalysisMatches(builder);
+}
+
 TEST(GraphBuilder, MoveShapeAndSizeNodesKeepsGraphInputReader) {
   core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));

@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "onnx_core/compute/constant_info.h"
+#include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/compute/value_tags.h"
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
@@ -3707,17 +3708,13 @@ std::size_t GraphBuilder::MoveShapeAndSizeNodesImpl(bool recursive,
     ++relocatable;
   }
 
-  if (relocatable == 0) {
-    return moved;
-  }
-
   // Emit node indices in order; after emitting a node, emit its attached
   // Shape/Size children (which may themselves have attached children, e.g. a
   // Size reading a Shape output), so chains are relocated in a single pass.
   std::vector<std::size_t> order;
   order.reserve(num_nodes);
   std::vector<std::size_t> stack;
-  for (std::size_t i = 0; i < num_nodes; ++i) {
+  for (std::size_t i = 0; i < num_nodes && relocatable != 0; ++i) {
     if (is_relocatable[i]) {
       continue;
     }
@@ -3733,6 +3730,11 @@ std::size_t GraphBuilder::MoveShapeAndSizeNodesImpl(bool recursive,
       }
     }
   }
+  if (relocatable == 0) {
+    order.resize(num_nodes);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+  }
+  HoistAliasGroupReaders(order, is_relocatable);
 
   // Count only relocatable nodes whose position actually changed, so a second
   // pass over an already-tightened graph reports nothing moved.
@@ -3764,6 +3766,115 @@ std::size_t GraphBuilder::MoveShapeAndSizeNodesImpl(bool recursive,
   if (relocatable_readers != nullptr)
     *relocatable_readers = std::move(is_relocatable);
   return moved + local_moved;
+}
+
+void GraphBuilder::HoistAliasGroupReaders(std::vector<std::size_t> &order,
+                                          std::vector<bool> &is_relocatable) const {
+  const compute::AliasParentMap &alias_parent = compute_.AliasParents();
+  if (alias_parent.empty() || compute_.Size() != nodes_.size() || order.size() != nodes_.size())
+    return;
+  const auto &keep = compute_.KeptValues();
+  std::unordered_map<std::string, std::size_t> producer_of;
+  for (std::size_t index = 0; index < nodes_.size(); ++index)
+    for (const std::string &output : nodes_[index].output())
+      if (!output.empty())
+        producer_of.emplace(output, index);
+  // An ordered map keeps the result independent of hash ordering.
+  std::map<std::string, std::unordered_set<std::string>> groups;
+  for (const auto &[view, parent] : alias_parent) {
+    auto &members = groups[compute::AliasRoot(alias_parent, view)];
+    members.insert(view);
+    members.insert(parent);
+  }
+  std::vector<std::size_t> position(order.size());
+  const auto reindex = [&]() {
+    for (std::size_t p = 0; p < order.size(); ++p)
+      position[order[p]] = p;
+  };
+  reindex();
+  for (const auto &[root, members] : groups) {
+    const auto produced = producer_of.find(root);
+    if (keep.count(root) != 0 || produced == producer_of.end())
+      continue;
+    // The target is the last node reading the root once and no other member:
+    // it may overwrite the root in place once no view is read after it.
+    std::size_t last_reader = 0;
+    std::optional<std::size_t> target;
+    for (std::size_t p = 0; p < order.size(); ++p) {
+      const NodeProto &node = nodes_[order[p]];
+      const auto &references = compute_.NodeReferences(order[p]);
+      const bool reads_group = std::any_of(references.begin(), references.end(),
+                                           [&](const auto &name) { return members.count(name); });
+      if (!reads_group)
+        continue;
+      last_reader = p;
+      if (compute::IsInPlaceViewNode(node) && members.count(node.output(0)) != 0)
+        continue;
+      const bool reads_other_member =
+          std::any_of(references.begin(), references.end(),
+                      [&](const auto &name) { return name != root && members.count(name) != 0; });
+      const auto direct = std::count_if(node.input().begin(), node.input().end(),
+                                        [&](const auto &name) { return name == root; });
+      if (!reads_other_member && direct == 1)
+        target = p;
+    }
+    if (!target.has_value() || *target == last_reader)
+      continue;
+    // Moving the readers only pays off when the target can overwrite the root.
+    const std::unordered_map<std::string, int> producer{
+        {root, static_cast<int>(position[produced->second])}};
+    const std::unordered_map<std::string, int> last_use{{root, static_cast<int>(*target)}};
+    std::unordered_map<std::string, std::optional<expressions::DimType>> byte_sizes;
+    const NodeProto &target_node = nodes_[order[*target]];
+    const auto reuse = compute::ComputeSingleNodeReuse(
+        target_node, static_cast<int>(*target), compute_.Shapes(), keep, producer, last_use,
+        byte_sizes, compute_.Shapes().ExpressionCache());
+    if (std::none_of(reuse.begin(), reuse.end(), [&](const compute::InPlaceReuse &r) {
+          return r.input_index >= 0 && r.input_index < target_node.input_size() &&
+                 target_node.input(static_cast<int>(r.input_index)) == root;
+        }))
+      continue;
+    // Hoist every later reader of the group right before the target. A reader
+    // depending on a value produced at or after the target (other than by an
+    // already hoisted reader) cannot move, and the group is left unchanged.
+    std::vector<std::size_t> hoisted;
+    std::unordered_set<std::string> hoisted_outputs;
+    bool movable = true;
+    for (std::size_t p = *target + 1; p <= last_reader && movable; ++p) {
+      const auto &references = compute_.NodeReferences(order[p]);
+      if (std::none_of(references.begin(), references.end(),
+                       [&](const auto &name) { return members.count(name); }))
+        continue;
+      for (const std::string &name : references) {
+        const auto producer_node = producer_of.find(name);
+        if (producer_node != producer_of.end() && position[producer_node->second] >= *target &&
+            hoisted_outputs.count(name) == 0) {
+          movable = false;
+          break;
+        }
+      }
+      if (!movable)
+        break;
+      hoisted.push_back(order[p]);
+      for (const std::string &output : nodes_[order[p]].output())
+        if (!output.empty())
+          hoisted_outputs.insert(output);
+    }
+    if (!movable || hoisted.empty())
+      continue;
+    const std::unordered_set<std::size_t> hoisted_set(hoisted.begin(), hoisted.end());
+    std::vector<std::size_t> reordered(order.begin(),
+                                       order.begin() + static_cast<std::ptrdiff_t>(*target));
+    reordered.reserve(order.size());
+    reordered.insert(reordered.end(), hoisted.begin(), hoisted.end());
+    for (std::size_t p = *target; p < order.size(); ++p)
+      if (hoisted_set.count(order[p]) == 0)
+        reordered.push_back(order[p]);
+    order = std::move(reordered);
+    for (const std::size_t index : hoisted)
+      is_relocatable[index] = true;
+    reindex();
+  }
 }
 
 GraphBuilder *GraphBuilder::FindCalledFunction(const std::vector<GraphBuilder *> &functions,

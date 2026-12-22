@@ -28,6 +28,24 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {
 
+/**
+ * Maps every value produced by a view node (:cpp:func:`IsInPlaceViewNode`)
+ * that shares its input buffer to that input. A view output declared as a
+ * kept value (graph or function output) has its own buffer and no entry.
+ * The values reachable from a root through this map form its alias group:
+ * they share one buffer, which lives until the last use of any member.
+ */
+using AliasParentMap = std::unordered_map<std::string, std::string>;
+
+/// Returns the value owning the buffer ``name`` reads, ``name`` itself when it is no view.
+const std::string &AliasRoot(const AliasParentMap &alias_parent, const std::string &name);
+
+/// Returns ``references`` followed by the alias ancestors of every listed name,
+/// each name once. Reading a view reads the buffer of each ancestor, so lifetime
+/// analyses treat a node as using the whole chain.
+std::vector<std::string> ExtendAliasReferences(const std::vector<std::string> &references,
+                                               const AliasParentMap &alias_parent);
+
 /// Holds per-node value-lifetime bookkeeping from :cpp:func:`ComputeResultLifetimeInfo`.
 struct ResultLifetimeNodeInfo {
   /// Per-node list of top-level intermediates that reach their last use at
@@ -98,9 +116,17 @@ public:
   /// ``allow_input_overwrite`` is set).
   std::unordered_map<std::string, int> producer;
 
-  /// Index of the last node that references each name, directly or through
-  /// a subgraph capture, or the producer for an unused output.
+  /// Index of the last node that references each name, directly, through
+  /// a subgraph capture or through a view of it (:cpp:type:`AliasParentMap`),
+  /// or the producer for an unused output.
   std::unordered_map<std::string, int> last_use;
+
+  /// View outputs sharing the buffer of their input, see :cpp:type:`AliasParentMap`.
+  AliasParentMap alias_parent;
+
+  /// Per-node referenced names extended with their alias ancestors
+  /// (:cpp:func:`ExtendAliasReferences`).
+  std::vector<std::vector<std::string>> references;
 
   /// Names whose buffers must never be reused in place: initializers and
   /// declared graph outputs are always kept; declared graph inputs are kept
@@ -119,7 +145,8 @@ private:
  * Computes the per-node value-lifetime information for ``graph``: which
  * values are read for the last time at each node, and which of those are
  * releasable top-level intermediates versus caller-owned inputs /
- * initializers.
+ * initializers. A view and the values it aliases share one buffer, so every
+ * member of an alias group lives until the last use of any member.
  *
  * @param graph  Graph whose nodes are analysed, in topological order.
  * @param allow_input_overwrite  When true, declared graph inputs are treated

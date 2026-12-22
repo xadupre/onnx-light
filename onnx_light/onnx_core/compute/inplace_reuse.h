@@ -132,6 +132,11 @@ ComputeInPlaceReuseMatches(const FunctionProto &function, const ShapesContext &c
  * @param last_use             Map from value name to the index of its last use.
  * @param byte_size_expr_cache Memoization cache for symbolic byte-size exprs.
  * @param simplified_dim_cache Memoization cache for simplified dimensions.
+ * @param alias_parent         View outputs sharing their input buffer (see
+ *                             :cpp:type:`AliasParentMap`); ``last_use`` must
+ *                             already cover the uses of every view. A view output
+ *                             allocates nothing and no view is ever reused; a root is
+ *                             reused only by a node reading none of its views.
  * @return The reuse opportunities for ``node``, ordered by output index.
  */
 std::vector<InPlaceReuse> ComputeSingleNodeReuse(
@@ -140,7 +145,8 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
     const std::unordered_map<std::string, int> &producer,
     const std::unordered_map<std::string, int> &last_use,
     std::unordered_map<std::string, std::optional<expressions::DimType>> &byte_size_expr_cache,
-    expressions::SimplifiedExpressionCache &simplified_dim_cache);
+    expressions::SimplifiedExpressionCache &simplified_dim_cache,
+    const AliasParentMap &alias_parent = {});
 
 /**
  * Convenience wrapper around :cpp:func:`ComputeContext::ComputeInPlaceReuseGraph`:

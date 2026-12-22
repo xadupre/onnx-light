@@ -451,6 +451,22 @@ void ExecutionPlan::ApplyNodeOrder(const ExecutionPlanner &planner) {
       }
     }
   }
+  // Overwriting a value in place also overwrites the views aliasing it, so
+  // a value read later through one of its views is still in use.
+  std::unordered_set<std::string> shape_tagged;
+  for (const NodeProto *node : sorted)
+    for (std::string &name : ReadLifetimeNames(*node, compute::kReleaseAfterShapeTagMetadataKey))
+      shape_tagged.insert(std::move(name));
+  std::unordered_map<std::string, std::string> alias_parent;
+  for (const NodeProto *node : sorted) {
+    if (!compute::IsInPlaceViewNode(*node))
+      continue;
+    const std::string input = node->input(0);
+    const std::string output = node->output(0);
+    if (keep_.count(output) == 0 && shape_tagged.count(input) == 0 &&
+        shape_tagged.count(output) == 0)
+      alias_parent.emplace(output, input);
+  }
   std::unordered_set<std::string> later_inputs;
   for (size_t i = sorted.size(); i-- > 0;) {
     const NodeProto &node = *sorted[i];
@@ -475,8 +491,12 @@ void ExecutionPlan::ApplyNodeOrder(const ExecutionPlanner &planner) {
                           "ExecutionPlanner: release_after for '", name,
                           "' precedes its producer.");
     }
-    for (std::string &name : inputs)
+    for (std::string &name : inputs) {
+      for (auto parent = alias_parent.find(name); parent != alias_parent.end();
+           parent = alias_parent.find(parent->second))
+        later_inputs.insert(parent->second);
       later_inputs.insert(std::move(name));
+    }
   }
   nodes_ = std::move(sorted);
   original_node_indices_ = std::move(order);
@@ -486,6 +506,44 @@ void ExecutionPlan::BuildValueDirectory(const utils::RepeatedProtoField<NodeProt
   std::unordered_set<std::string> seen(value_names_.begin(), value_names_.end());
   CollectNodeValueNames(nodes, seen, value_names_);
 }
+
+namespace {
+
+// Returns the root of the alias group containing ``name``.
+const std::string &PlanAliasRoot(const std::unordered_map<std::string, std::string> &alias_parent,
+                                 const std::string &name) {
+  const std::string *current = &name;
+  for (auto it = alias_parent.find(*current); it != alias_parent.end();
+       it = alias_parent.find(*current))
+    current = &it->second;
+  return *current;
+}
+
+// Tells whether ``node`` (at ``index``) may overwrite its input ``input_index``
+// in place given the alias groups: a view is never overwritten, and the root of
+// a group only by the last node reading the group when no other input of that
+// node belongs to the group.
+bool AliasedReuseAllowed(const NodeProto &node, size_t index, int input_index,
+                         const std::vector<std::string> &node_inputs,
+                         const std::unordered_map<std::string, std::string> &alias_parent,
+                         const std::unordered_map<std::string, size_t> &subtree_last) {
+  const std::string input = node.input(input_index);
+  const auto last = subtree_last.find(input);
+  if (last == subtree_last.end())
+    return true;
+  if (alias_parent.count(input) != 0 || last->second != index)
+    return false;
+  for (int other = 0; other < node.input_size(); ++other)
+    if (other != input_index && node.input(other) == input)
+      return false;
+  // Inputs captured by a subgraph are included in ``node_inputs``.
+  for (const std::string &name : node_inputs)
+    if (name != input && PlanAliasRoot(alias_parent, name) == input)
+      return false;
+  return true;
+}
+
+} // namespace
 
 void ExecutionPlan::BuildActions() {
   actions_.clear();
@@ -557,6 +615,10 @@ void ExecutionPlan::BuildActions() {
   std::vector<std::vector<std::string>> topology_unlocks;
   std::vector<std::vector<std::string>> per_node_inputs;
   std::unordered_map<std::string, size_t> last_use;
+  // Alias edges (view -> aliased input) and, for every member of an alias group,
+  // the last node reading it or one of its descendant views.
+  std::unordered_map<std::string, std::string> alias_parent;
+  std::unordered_map<std::string, size_t> subtree_last;
   {
     const size_t n = nodes_.size();
     per_node_inputs.reserve(n);
@@ -582,8 +644,9 @@ void ExecutionPlan::BuildActions() {
     // the buffer of its input 0. A kernel registered for a view operator may
     // still copy, so any name of an alias chain may own the buffer its
     // descendant views read: every name is released only after the last use of
-    // itself and of all its descendant views (never when it is kept). No node
-    // may reuse a member's buffer in place.
+    // itself and of all its descendant views (never when it is kept). A view's
+    // buffer is never reused in place; the root of a group may be reused by the
+    // last node reading the group when that node reads no other member.
     // View edges (output, input) in topological order.
     std::vector<std::pair<std::string, std::string>> alias_edges;
     std::unordered_map<std::string, size_t> producer_index;
@@ -602,11 +665,11 @@ void ExecutionPlan::BuildActions() {
           shape_tagged.count(output) != 0)
         continue;
       alias_edges.emplace_back(output, input);
+      alias_parent.emplace(output, input);
       aliased_.insert(input);
       aliased_.insert(output);
       alias_views_.insert(output);
     }
-    std::unordered_map<std::string, size_t> subtree_last;
     for (const std::string &name : aliased_) {
       size_t own_last = 0;
       if (const auto it = last_use.find(name); it != last_use.end())
@@ -709,7 +772,8 @@ void ExecutionPlan::BuildActions() {
       }
       if (match != nullptr && match->input_index >= 0 &&
           match->input_index < static_cast<int64_t>(node.input_size()) &&
-          aliased_.count(std::string(node.input(static_cast<int>(match->input_index)))) != 0) {
+          !AliasedReuseAllowed(node, i, static_cast<int>(match->input_index), per_node_inputs[i],
+                               alias_parent, subtree_last)) {
         // A view still reads this buffer, so it must not be overwritten.
         match = nullptr;
       }

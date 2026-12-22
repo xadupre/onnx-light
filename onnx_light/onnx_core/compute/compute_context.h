@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -20,6 +21,7 @@
 #include "onnx_core/compute/execution_plan.h"
 #include "onnx_core/compute/inplace_reuse_types.h"
 #include "onnx_core/compute/peak_memory.h"
+#include "onnx_core/compute/result_lifetime.h"
 #include "onnx_core/expressions/dim_sum.h"
 #include "onnx_core/expressions/expressions.h"
 #include "onnx_core/shapes/shapes_context.h"
@@ -507,6 +509,21 @@ public:
     return incr_node_references_.at(node_index);
   }
 
+  /// Returns the view outputs sharing the buffer of their input (see
+  /// :cpp:type:`AliasParentMap`), maintained with the lifetime analysis.
+  const AliasParentMap &AliasParents() const noexcept { return incr_alias_parent_; }
+
+  /// Returns the values the incremental analysis never releases nor overwrites
+  /// in place (graph inputs, initializers and outputs).
+  const std::unordered_set<std::string> &KeptValues() const noexcept { return incr_keep_; }
+
+  /// Returns the index of the last node reading ``name`` directly, through a
+  /// capture or through one of its views, or ``-1`` when unknown.
+  int LastUse(const std::string &name) const noexcept {
+    const auto found = incr_last_use_.find(name);
+    return found == incr_last_use_.end() ? -1 : found->second;
+  }
+
   /// Returns the indices of builder-owned nodes taking this value as an explicit input.
   std::span<const int> ExplicitConsumers(const std::string &name) const {
     const auto found = tag_consumers_.find(name);
@@ -802,6 +819,16 @@ private:
                          const std::vector<std::string> &initial_changes = {});
   void RefreshNodeReuse(const utils::RepeatedProtoField<NodeProto> &nodes, std::size_t index,
                         const ShapesContext &ctx);
+  // Recomputes the alias parent of each output of ``node``; returns the outputs that changed.
+  std::vector<std::string> UpdateAliasParents(const NodeProto &node);
+  // Returns the indices of the nodes reading a member of the subtree of any of ``roots``.
+  std::set<std::size_t> NodesReadingAliasSubtrees(const std::unordered_set<std::string> &roots,
+                                                  std::size_t node_count) const;
+  // Re-extends the lifetime references of ``indices`` with the current alias parents and
+  // moves the affected lifetimes, releases and reuse decisions. Memory profiles must have
+  // been prepared for a refresh starting at or before the first affected node.
+  void RefreshAliasLifetimes(const utils::RepeatedProtoField<NodeProto> &nodes,
+                             const ShapesContext &ctx, const std::set<std::size_t> &indices);
   void MarkMemoryRefresh(std::size_t node_index);
   void PrepareMemoryRefresh(const utils::RepeatedProtoField<NodeProto> &nodes,
                             std::size_t end_exclusive);
@@ -864,6 +891,9 @@ private:
   std::unordered_set<std::string> incr_graph_initializers_;
   std::unordered_set<std::string> incr_graph_outputs_;
   std::vector<std::vector<std::string>> incr_node_references_;
+  // incr_node_references_ extended with alias ancestors; lifetimes are derived from it.
+  std::vector<std::vector<std::string>> incr_lifetime_references_;
+  AliasParentMap incr_alias_parent_;
   std::unordered_map<std::string, std::optional<expressions::DimType>> incr_byte_size_expr_cache_;
   std::unordered_map<std::string, expressions::DimType> incr_allocation_bytes_;
   std::unordered_set<std::string> incr_memory_alive_;

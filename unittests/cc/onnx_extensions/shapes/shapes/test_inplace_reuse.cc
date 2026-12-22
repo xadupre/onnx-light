@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -1463,6 +1464,44 @@ TEST(OnnxOptimInPlaceReuse, ExecutionPlannerRejectsReuseBeforeViewRead) {
               std::string::npos)
         << error.what();
   }
+}
+
+// A root read again by a subgraph capture of one of its views is not reused.
+TEST(OnnxOptimInPlaceReuse, RootCapturedThroughViewIsNotReused) {
+  ShapesContext ctx;
+  for (const char *name : {"T", "V", "Y"})
+    ctx.Set(name, SymTensor(nullptr, TensorType::kFloat, SymShape{3}));
+  NodeProto node = MakeNode("Abs", {"T"}, {"Y"});
+  AttributeProto *body = node.add_attribute();
+  body->set_name("body");
+  body->set_type(AttributeProto::AttributeType::GRAPH);
+  GraphProto *graph = body->add_g();
+  *graph->add_node() = MakeNode("Neg", {"V"}, {"inner"});
+  graph->add_output()->set_name("inner");
+  std::unordered_map<std::string, std::optional<core::expressions::DimType>> cache;
+  core::expressions::SimplifiedExpressionCache simplified;
+  const auto reuse = [&](const core::compute::AliasParentMap &alias_parent) {
+    return core::compute::ComputeSingleNodeReuse(node, 2, ctx, {}, {{"T", 0}}, {{"T", 2}}, cache,
+                                                 simplified, alias_parent);
+  };
+  EXPECT_EQ(reuse({}).size(), 1u);
+  EXPECT_TRUE(reuse({{"V", "T"}}).empty());
+}
+
+// A cyclic alias chain is rejected by the planner instead of looping forever.
+TEST(OnnxOptimInPlaceReuse, ExecutionPlannerRejectsCyclicViews) {
+  GraphProto graph;
+  AddInput(graph, "X", {3, 4});
+  AddOutput(graph, "Y", {3, 4});
+  *graph.add_node() = MakeNode("Identity", {"A"}, {"B"});
+  *graph.add_node() = MakeNode("Identity", {"B"}, {"A"});
+  *graph.add_node() = MakeNode("Neg", {"A"}, {"Y"});
+  const core::runtime::ExecutionPlanner planner = [](auto nodes) {
+    std::vector<size_t> order(nodes.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    return order;
+  };
+  EXPECT_THROW((core::runtime::ExecutionPlan{graph, planner}), std::invalid_argument);
 }
 
 } // namespace Test

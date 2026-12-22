@@ -516,6 +516,23 @@ TEST(GraphBuilder, MoveShapeAndSizeNodesKeepsAliasReaderDependingOnTarget) {
   ExpectIncrementalAnalysisMatches(builder);
 }
 
+TEST(GraphBuilder, MoveShapeAndSizeNodesKeepsAliasReadersAllocatingMoreThanSaved) {
+  core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));
+  const std::vector<std::string> t = builder.MakeNode("Abs", {"x"});
+  const std::vector<std::string> v = builder.MakeNode("Identity", {t[0]});
+  const std::vector<std::string> n = builder.MakeNode("Neg", {t[0]});
+  // Hoisting both readers would keep two buffers alive to save one.
+  const std::vector<std::string> w1 = builder.MakeNode("Abs", {v[0]});
+  const std::vector<std::string> w2 = builder.MakeNode("Neg", {v[0]});
+  const std::vector<std::string> s = builder.MakeNode("Add", {w1[0], w2[0]});
+  const std::vector<std::string> y = builder.MakeNode("Add", {n[0], s[0]});
+  builder.MakeOutput(y[0]);
+  EXPECT_EQ(builder.MoveShapeAndSizeNodes(), 0u);
+  EXPECT_EQ(builder.Nodes()[2].output(0), n[0]);
+  ExpectIncrementalAnalysisMatches(builder);
+}
+
 TEST(GraphBuilder, ViewDeclaredAsOutputGetsItsOwnBuffer) {
   core::builder::GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));

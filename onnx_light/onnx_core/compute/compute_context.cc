@@ -1120,22 +1120,35 @@ std::vector<std::string> ComputeContext::UpdateAliasParents(const NodeProto &nod
   return changed;
 }
 
+std::unordered_set<std::string>
+ComputeContext::AliasSubtreeMembers(const std::unordered_set<std::string> &roots) const {
+  std::unordered_set<std::string> members(roots.begin(), roots.end());
+  if (roots.empty() || incr_alias_parent_.empty())
+    return members;
+  std::unordered_map<std::string, std::vector<std::string>> children;
+  for (const auto &[view, parent] : incr_alias_parent_)
+    children[parent].push_back(view);
+  std::vector<std::string> pending(roots.begin(), roots.end());
+  while (!pending.empty()) {
+    const std::string name = std::move(pending.back());
+    pending.pop_back();
+    const auto found = children.find(name);
+    if (found == children.end())
+      continue;
+    for (const std::string &view : found->second)
+      if (members.insert(view).second)
+        pending.push_back(view);
+  }
+  return members;
+}
+
 std::set<std::size_t>
 ComputeContext::NodesReadingAliasSubtrees(const std::unordered_set<std::string> &roots,
                                           std::size_t node_count) const {
   std::set<std::size_t> readers;
   if (roots.empty())
     return readers;
-  std::unordered_set<std::string> members(roots.begin(), roots.end());
-  for (const auto &[view, parent] : incr_alias_parent_) {
-    for (auto ancestor = incr_alias_parent_.find(view); ancestor != incr_alias_parent_.end();
-         ancestor = incr_alias_parent_.find(ancestor->second)) {
-      if (roots.count(ancestor->second) != 0) {
-        members.insert(view);
-        break;
-      }
-    }
-  }
+  const std::unordered_set<std::string> members = AliasSubtreeMembers(roots);
   const std::size_t count = std::min(node_count, incr_node_references_.size());
   for (std::size_t index = 0; index < count; ++index) {
     const auto &references = incr_node_references_[index];
@@ -1685,22 +1698,31 @@ void ComputeContext::UpdateNodes(const utils::RepeatedProtoField<NodeProto> &nod
   incr_alias_parent_.clear();
   for (const NodeProto &node : nodes)
     UpdateAliasParents(node);
+  // Only new nodes, nodes with new references and readers of a changed alias
+  // group see different extended references; the others keep their cache.
+  std::unordered_set<std::string> alias_changed;
   for (const auto &[view, parent] : previous_alias_parent) {
     const auto current = incr_alias_parent_.find(view);
-    if (current == incr_alias_parent_.end() || current->second != parent) {
-      changed_references.insert(view);
-      incr_allocation_bytes_.erase(view);
-    }
+    if (current == incr_alias_parent_.end() || current->second != parent)
+      alias_changed.insert(view);
   }
-  for (const auto &[view, parent] : incr_alias_parent_) {
-    if (previous_alias_parent.count(view) == 0) {
-      changed_references.insert(view);
-      incr_allocation_bytes_.erase(view);
-    }
-  }
+  for (const auto &[view, parent] : incr_alias_parent_)
+    if (previous_alias_parent.count(view) == 0)
+      alias_changed.insert(view);
+  const std::unordered_set<std::string> alias_members = AliasSubtreeMembers(alias_changed);
   std::vector<std::vector<std::string>> lifetime_references(nodes.size());
-  for (std::size_t index = 0; index < nodes.size(); ++index)
-    lifetime_references[index] = ExtendAliasReferences(references[index], incr_alias_parent_);
+  for (std::size_t index = 0; index < nodes.size(); ++index) {
+    if (old_indices[index] == old_count || incr_node_references_[index] != references[index] ||
+        std::any_of(references[index].begin(), references[index].end(),
+                    [&](const std::string &name) { return alias_members.count(name) != 0; }))
+      lifetime_references[index] = ExtendAliasReferences(references[index], incr_alias_parent_);
+    else
+      lifetime_references[index] = incr_lifetime_references_[index];
+  }
+  for (const std::string &view : alias_changed) {
+    changed_references.insert(view);
+    incr_allocation_bytes_.erase(view);
+  }
   for (std::size_t index = 0; index < nodes.size(); ++index) {
     if (old_indices[index] == old_count ||
         incr_lifetime_references_[index] != lifetime_references[index]) {

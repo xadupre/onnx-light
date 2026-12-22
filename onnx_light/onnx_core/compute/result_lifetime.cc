@@ -11,8 +11,10 @@ namespace ONNX_LIGHT_NAMESPACE::core::compute {
 
 const std::string &AliasRoot(const AliasParentMap &alias_parent, const std::string &name) {
   const std::string *current = &name;
-  for (auto parent = alias_parent.find(*current); parent != alias_parent.end();
-       parent = alias_parent.find(*current))
+  std::size_t steps = 0;
+  for (auto parent = alias_parent.find(*current);
+       parent != alias_parent.end() && steps < alias_parent.size();
+       parent = alias_parent.find(*current), ++steps)
     current = &parent->second;
   return *current;
 }
@@ -24,11 +26,11 @@ std::vector<std::string> ExtendAliasReferences(const std::vector<std::string> &r
     return extended;
   std::unordered_set<std::string> seen(references.begin(), references.end());
   for (const std::string &name : references) {
-    for (auto parent = alias_parent.find(name); parent != alias_parent.end();
-         parent = alias_parent.find(parent->second)) {
-      if (seen.insert(parent->second).second)
-        extended.push_back(parent->second);
-    }
+    if (alias_parent.count(name) == 0)
+      continue;
+    const std::string &root = AliasRoot(alias_parent, name);
+    if (seen.insert(root).second)
+      extended.push_back(root);
   }
   return extended;
 }
@@ -68,17 +70,31 @@ ResultLifetimeInfo ComputeResultLifetimeInfoImpl(const utils::RepeatedProtoField
       }
     }
   }
+  // Root of every view, filled in topological order so each lookup is O(1).
+  std::unordered_map<std::string, std::string> alias_root;
   for (int i = 0; i < num_nodes; ++i) {
     const NodeProto &node = nodes[i];
     std::vector<std::string> &referenced = referenced_per_node[static_cast<std::size_t>(i)];
-    // A view is produced before its consumers, so its parent is already known here.
-    referenced = ExtendAliasReferences(::ONNX_LIGHT_NAMESPACE::core::graph::CollectNodeInputs(node),
-                                       info.alias_parent);
+    // A view is produced before its consumers, so its root is already known here.
+    referenced = ::ONNX_LIGHT_NAMESPACE::core::graph::CollectNodeInputs(node);
+    if (!alias_root.empty()) {
+      std::unordered_set<std::string> seen(referenced.begin(), referenced.end());
+      const std::size_t direct = referenced.size();
+      for (std::size_t r = 0; r < direct; ++r) {
+        const auto root = alias_root.find(referenced[r]);
+        if (root != alias_root.end() && seen.insert(root->second).second)
+          referenced.push_back(root->second);
+      }
+    }
     for (const std::string &name : referenced) {
       info.last_use[name] = i;
     }
-    if (IsInPlaceViewNode(node) && info.keep.count(node.output(0)) == 0) {
-      info.alias_parent.emplace(node.output(0), node.input(0));
+    if (IsInPlaceViewNode(node) && info.keep.count(node.output(0)) == 0 &&
+        info.alias_parent.emplace(node.output(0), node.input(0)).second) {
+      const std::string input = node.input(0);
+      const auto parent_root = alias_root.find(input);
+      alias_root.emplace(node.output(0),
+                         parent_root == alias_root.end() ? input : parent_root->second);
     }
     for (int o = 0; o < node.output_size(); ++o) {
       const std::string name = node.output(o);

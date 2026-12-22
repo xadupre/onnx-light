@@ -457,7 +457,7 @@ void ExecutionPlan::ApplyNodeOrder(const ExecutionPlanner &planner) {
   for (const NodeProto *node : sorted)
     for (std::string &name : ReadLifetimeNames(*node, compute::kReleaseAfterShapeTagMetadataKey))
       shape_tagged.insert(std::move(name));
-  std::unordered_map<std::string, std::string> alias_parent;
+  compute::AliasParentMap alias_parent;
   for (const NodeProto *node : sorted) {
     if (!compute::IsInPlaceViewNode(*node))
       continue;
@@ -492,9 +492,8 @@ void ExecutionPlan::ApplyNodeOrder(const ExecutionPlanner &planner) {
                           "' precedes its producer.");
     }
     for (std::string &name : inputs) {
-      for (auto parent = alias_parent.find(name); parent != alias_parent.end();
-           parent = alias_parent.find(parent->second))
-        later_inputs.insert(parent->second);
+      if (alias_parent.count(name) != 0)
+        later_inputs.insert(compute::AliasRoot(alias_parent, name));
       later_inputs.insert(std::move(name));
     }
   }
@@ -509,23 +508,13 @@ void ExecutionPlan::BuildValueDirectory(const utils::RepeatedProtoField<NodeProt
 
 namespace {
 
-// Returns the root of the alias group containing ``name``.
-const std::string &PlanAliasRoot(const std::unordered_map<std::string, std::string> &alias_parent,
-                                 const std::string &name) {
-  const std::string *current = &name;
-  for (auto it = alias_parent.find(*current); it != alias_parent.end();
-       it = alias_parent.find(*current))
-    current = &it->second;
-  return *current;
-}
-
 // Tells whether ``node`` (at ``index``) may overwrite its input ``input_index``
 // in place given the alias groups: a view is never overwritten, and the root of
-// a group only by the last node reading the group when no other input of that
-// node belongs to the group.
+// a group only by the last node reading the group when the node reads none of
+// its views. Mirrors :cpp:func:`compute::ComputeSingleNodeReuse`.
 bool AliasedReuseAllowed(const NodeProto &node, size_t index, int input_index,
                          const std::vector<std::string> &node_inputs,
-                         const std::unordered_map<std::string, std::string> &alias_parent,
+                         const compute::AliasParentMap &alias_parent,
                          const std::unordered_map<std::string, size_t> &subtree_last) {
   const std::string input = node.input(input_index);
   const auto last = subtree_last.find(input);
@@ -533,12 +522,9 @@ bool AliasedReuseAllowed(const NodeProto &node, size_t index, int input_index,
     return true;
   if (alias_parent.count(input) != 0 || last->second != index)
     return false;
-  for (int other = 0; other < node.input_size(); ++other)
-    if (other != input_index && node.input(other) == input)
-      return false;
   // Inputs captured by a subgraph are included in ``node_inputs``.
   for (const std::string &name : node_inputs)
-    if (name != input && PlanAliasRoot(alias_parent, name) == input)
+    if (alias_parent.count(name) != 0 && compute::AliasRoot(alias_parent, name) == input)
       return false;
   return true;
 }
@@ -617,7 +603,7 @@ void ExecutionPlan::BuildActions() {
   std::unordered_map<std::string, size_t> last_use;
   // Alias edges (view -> aliased input) and, for every member of an alias group,
   // the last node reading it or one of its descendant views.
-  std::unordered_map<std::string, std::string> alias_parent;
+  compute::AliasParentMap alias_parent;
   std::unordered_map<std::string, size_t> subtree_last;
   {
     const size_t n = nodes_.size();

@@ -822,6 +822,9 @@ private:
   // Recomputes the alias parent of each output of ``node``; returns the outputs that changed.
   std::vector<std::string> UpdateAliasParents(const NodeProto &node);
   // Returns the indices of the nodes reading a member of the subtree of any of ``roots``.
+  // Returns ``roots`` and every view whose alias chain reaches one of them.
+  std::unordered_set<std::string>
+  AliasSubtreeMembers(const std::unordered_set<std::string> &roots) const;
   std::set<std::size_t> NodesReadingAliasSubtrees(const std::unordered_set<std::string> &roots,
                                                   std::size_t node_count) const;
   // Re-extends the lifetime references of ``indices`` with the current alias parents and

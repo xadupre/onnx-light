@@ -38,11 +38,15 @@ namespace ONNX_LIGHT_NAMESPACE::core::compute {
 using AliasParentMap = std::unordered_map<std::string, std::string>;
 
 /// Returns the value owning the buffer ``name`` reads, ``name`` itself when it is no view.
+/// The walk follows at most ``alias_parent.size()`` edges, so a malformed cyclic map
+/// terminates (on an arbitrary member of the cycle).
 const std::string &AliasRoot(const AliasParentMap &alias_parent, const std::string &name);
 
-/// Returns ``references`` followed by the alias ancestors of every listed name,
-/// each name once. Reading a view reads the buffer of each ancestor, so lifetime
-/// analyses treat a node as using the whole chain.
+/// Returns ``references`` followed by the alias root of every listed view, each
+/// name once. Reading a view reads the buffer its root owns, so lifetime analyses
+/// keep the root alive while any view is read. Intermediate views own no buffer
+/// and are never reused in place, so only the root is added, which keeps the
+/// result linear in the number of references.
 std::vector<std::string> ExtendAliasReferences(const std::vector<std::string> &references,
                                                const AliasParentMap &alias_parent);
 
@@ -124,8 +128,8 @@ public:
   /// View outputs sharing the buffer of their input, see :cpp:type:`AliasParentMap`.
   AliasParentMap alias_parent;
 
-  /// Per-node referenced names extended with their alias ancestors
-  /// (:cpp:func:`ExtendAliasReferences`).
+  /// Per-node referenced names extended with the alias roots of the views they
+  /// read (:cpp:func:`ExtendAliasReferences`).
   std::vector<std::vector<std::string>> references;
 
   /// Names whose buffers must never be reused in place: initializers and

@@ -3781,10 +3781,25 @@ void GraphBuilder::HoistAliasGroupReaders(std::vector<std::size_t> &order,
         producer_of.emplace(output, index);
   // An ordered map keeps the result independent of hash ordering.
   std::map<std::string, std::unordered_set<std::string>> groups;
+  std::unordered_map<std::string, std::string> group_of;
   for (const auto &[view, parent] : alias_parent) {
-    auto &members = groups[compute::AliasRoot(alias_parent, view)];
+    const std::string &root = compute::AliasRoot(alias_parent, view);
+    auto &members = groups[root];
     members.insert(view);
-    members.insert(parent);
+    members.insert(root);
+    group_of.emplace(view, root);
+    group_of.emplace(root, root);
+  }
+  // Readers of each group (node indices), indexed once so each group only
+  // inspects its own readers.
+  std::unordered_map<std::string, std::vector<std::size_t>> readers_of;
+  for (std::size_t index = 0; index < nodes_.size(); ++index) {
+    std::unordered_set<std::string> seen;
+    for (const std::string &name : compute_.NodeReferences(index)) {
+      const auto group = group_of.find(name);
+      if (group != group_of.end() && seen.insert(group->second).second)
+        readers_of[group->second].push_back(index);
+    }
   }
   std::vector<std::size_t> position(order.size());
   const auto reindex = [&]() {
@@ -3792,24 +3807,30 @@ void GraphBuilder::HoistAliasGroupReaders(std::vector<std::size_t> &order,
       position[order[p]] = p;
   };
   reindex();
+  std::unordered_map<std::string, std::optional<expressions::DimType>> byte_sizes;
+  auto &dim_cache = compute_.Shapes().ExpressionCache();
+  const auto byte_size = [&](const std::string &name) {
+    return compute::GetCachedByteSizeExpr(compute_.Shapes(), name, byte_sizes, &dim_cache);
+  };
   for (const auto &[root, members] : groups) {
     const auto produced = producer_of.find(root);
-    if (keep.count(root) != 0 || produced == producer_of.end())
+    const auto group_readers = readers_of.find(root);
+    if (keep.count(root) != 0 || produced == producer_of.end() || group_readers == readers_of.end())
       continue;
+    std::vector<std::size_t> readers;
+    readers.reserve(group_readers->second.size());
+    for (const std::size_t index : group_readers->second)
+      readers.push_back(position[index]);
+    std::sort(readers.begin(), readers.end());
     // The target is the last node reading the root once and no other member:
     // it may overwrite the root in place once no view is read after it.
-    std::size_t last_reader = 0;
+    const std::size_t last_reader = readers.back();
     std::optional<std::size_t> target;
-    for (std::size_t p = 0; p < order.size(); ++p) {
+    for (const std::size_t p : readers) {
       const NodeProto &node = nodes_[order[p]];
-      const auto &references = compute_.NodeReferences(order[p]);
-      const bool reads_group = std::any_of(references.begin(), references.end(),
-                                           [&](const auto &name) { return members.count(name); });
-      if (!reads_group)
-        continue;
-      last_reader = p;
       if (compute::IsInPlaceViewNode(node) && members.count(node.output(0)) != 0)
         continue;
+      const auto &references = compute_.NodeReferences(order[p]);
       const bool reads_other_member =
           std::any_of(references.begin(), references.end(),
                       [&](const auto &name) { return name != root && members.count(name) != 0; });
@@ -3824,15 +3845,17 @@ void GraphBuilder::HoistAliasGroupReaders(std::vector<std::size_t> &order,
     const std::unordered_map<std::string, int> producer{
         {root, static_cast<int>(position[produced->second])}};
     const std::unordered_map<std::string, int> last_use{{root, static_cast<int>(*target)}};
-    std::unordered_map<std::string, std::optional<expressions::DimType>> byte_sizes;
     const NodeProto &target_node = nodes_[order[*target]];
-    const auto reuse = compute::ComputeSingleNodeReuse(
-        target_node, static_cast<int>(*target), compute_.Shapes(), keep, producer, last_use,
-        byte_sizes, compute_.Shapes().ExpressionCache());
-    if (std::none_of(reuse.begin(), reuse.end(), [&](const compute::InPlaceReuse &r) {
+    const auto reuse =
+        compute::ComputeSingleNodeReuse(target_node, static_cast<int>(*target), compute_.Shapes(),
+                                        keep, producer, last_use, byte_sizes, dim_cache);
+    const auto root_reuse =
+        std::find_if(reuse.begin(), reuse.end(), [&](const compute::InPlaceReuse &r) {
           return r.input_index >= 0 && r.input_index < target_node.input_size() &&
+                 r.output_index >= 0 && r.output_index < target_node.output_size() &&
                  target_node.input(static_cast<int>(r.input_index)) == root;
-        }))
+        });
+    if (root_reuse == reuse.end())
       continue;
     // Hoist every later reader of the group right before the target. A reader
     // depending on a value produced at or after the target (other than by an
@@ -3840,12 +3863,10 @@ void GraphBuilder::HoistAliasGroupReaders(std::vector<std::size_t> &order,
     std::vector<std::size_t> hoisted;
     std::unordered_set<std::string> hoisted_outputs;
     bool movable = true;
-    for (std::size_t p = *target + 1; p <= last_reader && movable; ++p) {
-      const auto &references = compute_.NodeReferences(order[p]);
-      if (std::none_of(references.begin(), references.end(),
-                       [&](const auto &name) { return members.count(name); }))
+    for (const std::size_t p : readers) {
+      if (p <= *target)
         continue;
-      for (const std::string &name : references) {
+      for (const std::string &name : compute_.NodeReferences(order[p])) {
         const auto producer_node = producer_of.find(name);
         if (producer_node != producer_of.end() && position[producer_node->second] >= *target &&
             hoisted_outputs.count(name) == 0) {
@@ -3861,6 +3882,43 @@ void GraphBuilder::HoistAliasGroupReaders(std::vector<std::size_t> &order,
           hoisted_outputs.insert(output);
     }
     if (!movable || hoisted.empty())
+      continue;
+    // The hoisted outputs now live from the target on, while the reuse saves
+    // the target output's allocation: keep the order when the move may raise
+    // the peak (unknown sizes included). Views allocate nothing.
+    const auto &saved = byte_size(target_node.output(static_cast<int>(root_reuse->output_index)));
+    if (!saved.has_value())
+      continue;
+    bool affordable = true;
+    int64_t integer_cost = 0;
+    std::vector<expressions::DimType> symbolic_costs;
+    for (const std::string &output : hoisted_outputs) {
+      if (alias_parent.count(output) != 0)
+        continue;
+      const auto &size = byte_size(output);
+      if (!size.has_value()) {
+        affordable = false;
+        break;
+      }
+      if (const auto *bytes = std::get_if<int64_t>(&*size)) {
+        if (*bytes > std::numeric_limits<int64_t>::max() - integer_cost) {
+          affordable = false;
+          break;
+        }
+        integer_cost += *bytes;
+      } else {
+        symbolic_costs.push_back(*size);
+      }
+    }
+    if (affordable) {
+      if (const auto *saved_bytes = std::get_if<int64_t>(&*saved))
+        affordable = symbolic_costs.empty() && integer_cost <= *saved_bytes;
+      else
+        affordable =
+            integer_cost == 0 && (symbolic_costs.empty() ||
+                                  (symbolic_costs.size() == 1 && symbolic_costs.front() == *saved));
+    }
+    if (!affordable)
       continue;
     const std::unordered_set<std::size_t> hoisted_set(hoisted.begin(), hoisted.end());
     std::vector<std::size_t> reordered(order.begin(),

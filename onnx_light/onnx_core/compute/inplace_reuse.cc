@@ -8,6 +8,7 @@
 #include <unordered_set>
 
 #include "onnx_core/compute/compute_context.h"
+#include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_core/shapes/shape_check.h"
 #include "onnx_core/symbolic/symbolic_helper.h"
 #include "onnx_proto/onnx_helper.h"
@@ -252,6 +253,14 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
   // The output of an aliased view shares its input buffer: it allocates nothing.
   const bool aliased_view =
       IsInPlaceViewNode(node) && alias_parent.count(std::string(node.output(0))) != 0;
+  // Every name the node reads, including captures of its subgraphs, so a root
+  // is never overwritten while one of its views is still read by this node.
+  std::vector<std::string> alias_roots_read;
+  if (!alias_parent.empty()) {
+    for (const std::string &name : core::graph::CollectNodeInputs(node))
+      if (alias_parent.count(name) != 0)
+        alias_roots_read.push_back(AliasRoot(alias_parent, name));
+  }
   const std::string op_type = node.op_type();
   const bool preserves_size =
       (node.domain().empty() || node.domain() == "ai.onnx") && node.output_size() == 1 &&
@@ -312,10 +321,8 @@ std::vector<InPlaceReuse> ComputeSingleNodeReuse(
         // A view never owns its buffer, and a root read again through one of its
         // views by this node must not be overwritten while being read.
         if (alias_parent.count(in_name) != 0 ||
-            std::any_of(node.input().begin(), node.input().end(), [&](const auto &other) {
-              const std::string other_name = other;
-              return other_name != in_name && AliasRoot(alias_parent, other_name) == in_name;
-            })) {
+            std::find(alias_roots_read.begin(), alias_roots_read.end(), in_name) !=
+                alias_roots_read.end()) {
           continue;
         }
         std::optional<InPlaceReuseKind> match;

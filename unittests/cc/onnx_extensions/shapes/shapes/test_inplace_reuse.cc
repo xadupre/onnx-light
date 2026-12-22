@@ -817,7 +817,7 @@ TEST(OnnxOptimInPlaceReuse, UnusedOutputsReleaseAtProducer) {
   AddInput(graph, "X", {1});
   AddOutput(graph, "Y", {1});
   *graph.add_node() = MakeNode("Shape", {"X"}, {"dimensions"});
-  *graph.add_node() = MakeNode("Identity", {"X"}, {"unused"});
+  *graph.add_node() = MakeNode("Neg", {"X"}, {"unused"});
   *graph.add_node() = MakeNode("Abs", {"X"}, {"Y"});
 
   ComputeContext ctx;

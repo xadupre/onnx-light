@@ -2,9 +2,10 @@ runtime_value
 =============
 
 ``RuntimeValue`` represents named ``TypeProto.struct_type`` fields and
-``EncodedValueProto`` payloads. Tensor leaves reuse ``Tensor``. Ordinary tensor
-edges remain exclusively in ``RuntimeContext::tensors()``; ``values()`` is for
-structured/encoded edges, not a parallel tensor store.
+``EncodedValueProto`` payloads. Tensor leaves reuse ``Tensor``. ``RuntimeContext``
+stores one value per slot: ordinary tensor edges are stored as tensors, and
+``RuntimeValue`` is used for structured/encoded edges, not as a parallel tensor
+store.
 
 The header declares the representation and API; ``runtime_value.cc`` implements
 copying, retention and validation.

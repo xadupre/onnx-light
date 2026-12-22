@@ -4,6 +4,7 @@
 
 #include <nanobind/nanobind.h>
 
+#include "_onnxpy_callback_registry.h"
 #include "_onnxpy_device.h"
 #include "_onnxpy_node_list.h"
 #include "_onnxpy_numpy_api.h"
@@ -137,26 +138,17 @@ struct KeepBorrowedModelAlive {
 
 core::runtime::ContextualCustomKernelFn PythonCustomKernel(nb::callable fn,
                                                            bool with_opset = false) {
-  // Native sessions copy and release callbacks while the GIL is released.
-  auto callable =
-      std::shared_ptr<nb::callable>(new nb::callable(std::move(fn)), [](nb::callable *value) {
-        if (!nb::is_alive()) {
-          value->release();
-          delete value;
-          return;
-        }
-        nb::gil_scoped_acquire gil;
-        delete value;
-      });
+  onnxpy_callbacks::PythonCallback callable(std::move(fn));
   return [callable, with_opset](const NodeProto &node, RuntimeContext &context,
                                 const KernelContext &kernel_context) {
     nb::gil_scoped_acquire gil;
+    EXT_ENFORCE(callable.valid(), "The Python custom kernel was released at interpreter exit.");
+    nb::object fn = callable.get();
     if (with_opset)
-      (*callable)(nb::cast(&node, nb::rv_policy::reference),
-                  nb::cast(&context, nb::rv_policy::reference), kernel_context.opset.version);
+      fn(nb::cast(&node, nb::rv_policy::reference), nb::cast(&context, nb::rv_policy::reference),
+         kernel_context.opset.version);
     else
-      (*callable)(nb::cast(&node, nb::rv_policy::reference),
-                  nb::cast(&context, nb::rv_policy::reference));
+      fn(nb::cast(&node, nb::rv_policy::reference), nb::cast(&context, nb::rv_policy::reference));
   };
 }
 
@@ -3705,6 +3697,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
   rt_mod.def("clear_custom_kernels", &core::runtime::ClearGlobalCustomKernels,
              "Removes every process-wide custom kernel registration.");
   nb::module_::import_("atexit").attr("register")(rt_mod.attr("clear_custom_kernels"));
+  onnxpy_callbacks::InstallExitHook();
   AddOnnxPyCompressedTensors(rt_mod);
   AddOnnxPyGguf(rt_mod);
 }

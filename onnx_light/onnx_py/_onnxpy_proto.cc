@@ -224,6 +224,7 @@ void AddOnnxPyProto(nb::module_ &m) {
   m.attr("IR_VERSION") = static_cast<int>(IR_VERSION);
   const nb::object ndarray = nb::module_::import_("numpy").attr("ndarray");
 
+  onnxpy_callbacks::InstallExitHook();
   onnxpy_proto_internal::AddProtoOptions(m);
   onnxpy_proto_internal::AddProtoMessages(m);
   onnxpy_proto_internal::AddProtoTensors(m, ndarray);

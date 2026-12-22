@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Bug Fixes
 
 - The native ORT FlatBuffers writer no longer interprets operator names: `lib_onnx_proto` drops its operator type-inference table, the generated operator input-schema snapshot and its generator, and the `Constant`-to-initializer conversion. Every value must have a declared type (otherwise serialization fails), `Constant` nodes are written as nodes, and `input_arg_counts` holds one entry per actual input slot, which ONNX Runtime regroups by schema when loading (#6289).
+- Python callables retained by native objects (custom kernels, parse/serialize callbacks, shape-inference callbacks) are released by an `atexit` hook, so callbacks whose globals reach their owner no longer trigger `nanobind: leaked ...` diagnostics at interpreter shutdown ([#6308](https://github.com/xadupre/onnx-light/issues/6308)).
 - `EXT_THROW`/`EXT_ENFORCE` families and the generated parsers' invalid-field-number error now build the message once and throw through shared out-of-line `[[noreturn]]` helpers, shrinking `lib_onnx_proto` `.text` by about 274 KiB (1.97 MB to 1.69 MB, static archive) without changing exception types or messages (#6289).
 
 - Shape inference preserves declared symbolic ranges on sequence outputs while updating other inferred dimensions, including shared dimensions when `SequenceConstruct` combines tensors of different shapes ([#6264](https://github.com/xadupre/onnx-light/pull/6264), [#6267](https://github.com/xadupre/onnx-light/pull/6267)).

@@ -3,6 +3,7 @@
 
 #include <nanobind/nanobind.h>
 
+#include "_onnxpy_callback_registry.h"
 #include "_onnxpy_dlpack.h"
 #include "_onnxpy_node_list.h"
 #include "_onnxpyprotoop.h"
@@ -93,11 +94,11 @@ nb::object ReleaseTensorProtoDLPack(TensorProto &tensor);
 // The Python object is held by value so the deleter retrieved by std::function::target keeps a
 // live reference, and the GIL is reacquired around every Python call.
 struct PyRawDataCallback {
-  nb::object fn;
+  onnxpy_callbacks::PythonCallback fn;
   std::function<void()> operator()(TensorProto &tensor, GraphProto *graph) const {
     nb::gil_scoped_acquire gil;
     nb::object py_graph = graph == nullptr ? nb::none() : nb::cast(graph, nb::rv_policy::reference);
-    nb::object result = fn(nb::cast(&tensor, nb::rv_policy::reference), py_graph);
+    nb::object result = fn.get()(nb::cast(&tensor, nb::rv_policy::reference), py_graph);
     if (result.is_none()) {
       return {};
     }
@@ -120,7 +121,7 @@ struct PyRawDataCallback {
 // The Python object is held by value so the std::function target keeps the callable alive, and
 // the GIL is reacquired around every call.
 struct PySerializeRawDataCallback {
-  nb::object fn;
+  onnxpy_callbacks::PythonCallback fn;
   int64_t operator()(TensorProto &tensor, GraphProto *graph, uint8_t *buffer, size_t buffer_size,
                      bool size_only) const {
     nb::gil_scoped_acquire gil;
@@ -136,7 +137,7 @@ struct PySerializeRawDataCallback {
     }
     nb::object py_graph = graph == nullptr ? nb::none() : nb::cast(graph, nb::rv_policy::reference);
     return nb::cast<int64_t>(
-        fn(nb::cast(&tensor, nb::rv_policy::reference), py_graph, py_buffer, size_only));
+        fn.get()(nb::cast(&tensor, nb::rv_policy::reference), py_graph, py_buffer, size_only));
   }
 };
 
@@ -147,18 +148,18 @@ struct PySerializeRawDataCallback {
 // by value so the std::function target keeps the callable alive, and the GIL is reacquired around
 // every call.
 struct PyNodeCallback {
-  nb::object fn;
+  onnxpy_callbacks::PythonCallback fn;
   void operator()(NodeProto &node, GraphProto &graph) const {
     nb::gil_scoped_acquire gil;
-    fn(nb::cast(&node, nb::rv_policy::reference), nb::cast(&graph, nb::rv_policy::reference));
+    fn.get()(nb::cast(&node, nb::rv_policy::reference), nb::cast(&graph, nb::rv_policy::reference));
   }
 };
 
 template <class Proto> struct PyProtoCallback {
-  nb::object fn;
+  onnxpy_callbacks::PythonCallback fn;
   void operator()(Proto &proto) const {
     nb::gil_scoped_acquire gil;
-    fn(nb::cast(&proto, nb::rv_policy::reference));
+    fn.get()(nb::cast(&proto, nb::rv_policy::reference));
   }
 };
 

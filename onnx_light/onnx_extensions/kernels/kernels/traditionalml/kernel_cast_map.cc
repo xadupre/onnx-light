@@ -198,12 +198,12 @@ void CastMap::Run(RuntimeContext &rt) {
   const NodeProto &node = *node_;
   RequireInputCount(node, 1);
   RequireOutputCount(node, 1);
-  const std::string map_input = node.input(0);
+  const auto map_slot = InputValueSlot(node, 0, rt);
 
-  EXT_ENFORCE_INVALID(rt.HasMap(map_input), "RunNode: CastMap map input '", map_input,
+  EXT_ENFORCE_INVALID(rt.HasMap(map_slot), "RunNode: CastMap map input '", node.input(0),
                       "' not found in the runtime context. Map-typed inputs "
                       "must be stored via PutMap before executing the graph.");
-  const Map &cast_m = rt.GetMap(map_input);
+  const Map &cast_m = rt.GetMap(map_slot);
   const Tensor &x_keys = cast_m.keys;
   const Tensor &x_values = cast_m.values;
   EXT_ENFORCE_INVALID(!(x_keys.data_type != static_cast<int32_t>(DataType::INT64)),

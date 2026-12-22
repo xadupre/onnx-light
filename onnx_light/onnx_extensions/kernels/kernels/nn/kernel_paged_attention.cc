@@ -663,12 +663,12 @@ void PagedAttention::Run(RuntimeContext &rt) {
     } else
       EXT_THROW_INVALID("PagedAttention: unsupported attribute: ", name);
   }
-  const auto past = rt.values().find(node.input(3));
-  EXT_ENFORCE_INVALID(past != rt.values().end(), "PagedAttention: missing past cache.");
+  const auto *past = rt.Find<RuntimeValue>(InputValueSlot(node, 3, rt));
+  EXT_ENFORCE_INVALID(past != nullptr, "PagedAttention: missing past cache.");
   Result result = (*this)(GetInput(node, 0, rt), GetInput(node, 1, rt), GetInput(node, 2, rt),
-                          past->second, options, &rt);
+                          (*past), options, &rt);
   SetOutput(node, 0, std::move(result.Y), rt);
-  rt.PutValue(node.output(1), std::move(result.present));
+  rt.PutValue(OutputValueSlot(node, 1, rt), std::move(result.present));
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel

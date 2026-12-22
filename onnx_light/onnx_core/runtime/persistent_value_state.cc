@@ -341,6 +341,12 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
     EXT_ENFORCE_INVALID(state.execution_allocator_ == context.execution_allocator() &&
                             state.io_allocator_ == context.io_allocator(),
                         "PersistentValueState: context allocators changed between calls.");
+  BindInvocationSlots(context);
+  const auto &graph = state.model_.graph();
+  std::vector<uint32_t> input_slots;
+  input_slots.reserve(graph.input().size());
+  for (const auto &input : graph.input())
+    input_slots.push_back(InvocationSlot(input.name()));
   bool started = false;
   ScopeExit cleanup([&]() noexcept {
     if (started) {
@@ -348,39 +354,29 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
       state.io_allocator_ = context.io_allocator();
       state.allocators_captured_ = true;
     }
-    context.persistent_graph_ = nullptr;
+    context.persistent_session_ = nullptr;
     context.persistent_tensors_.reset();
-    context.retained_outputs_.clear();
     // Removes invocation borrows without allocating or recording events during unwinding.
-    const auto release = [&](const std::string &name) {
-      const auto slot = context.value_slots_.find(name);
-      if (slot != context.value_slots_.end() && slot->second < context.tensor_slots_.size())
-        context.tensor_slots_[slot->second] = nullptr;
-      context.tensors_.erase(name);
-      context.values_.erase(name);
-      context.sequences_.erase(name);
-      context.maps_.erase(name);
-      context.shapes_.erase(name);
-    };
-    for (const auto &input : state.model_.graph().input())
-      release(input.name());
-    for (const auto &output : state.model_.graph().output())
-      release(output.name());
+    for (auto slot : input_slots)
+      context.slots_[slot].value.emplace<std::monostate>();
+    for (auto slot : output_slots_) {
+      context.slots_[slot].retained = false;
+      context.slots_[slot].value.emplace<std::monostate>();
+    }
   });
-  for (const auto &input : state.model_.graph().input())
-    context.Remove(input.name());
-  for (const auto &node : state.model_.graph().node())
-    for (const auto &output : node.output())
-      if (!output.empty())
-        context.Remove(output);
+  for (auto slot : input_slots)
+    context.Remove(slot);
+  for (auto slot : node_output_slots_)
+    context.Remove(slot);
   context.persistent_tensor_initial_capacity_ = state.persistent_tensor_initial_capacity_;
-  context.persistent_graph_ = &state.model_.graph();
+  context.persistent_session_ = this;
   context.persistent_tensors_ =
       std::make_shared<std::vector<RuntimeContext::PersistentTensorBinding>>();
   for (size_t i = 0; i < state.bindings_.size(); ++i) {
     if (const auto *tensor = state.values_[i].tensor()) {
-      context.persistent_tensors_->push_back({state.bindings_[i].input, state.bindings_[i].output,
-                                              nullptr, tensor->PrepareAppend(), std::nullopt});
+      context.persistent_tensors_->push_back({InvocationSlot(state.bindings_[i].input),
+                                              InvocationSlot(state.bindings_[i].output), nullptr,
+                                              tensor->PrepareAppend(), std::nullopt});
     }
   }
   for (const auto &[name, value] : feeds) {
@@ -392,11 +388,12 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
                         "'.");
   }
   Symbols symbols;
-  std::unordered_set<std::string> retained_outputs;
+  context.set_retained_outputs({});
   for (const auto &binding : state.bindings_)
-    retained_outputs.insert(binding.output);
-  context.set_retained_outputs(std::move(retained_outputs));
-  for (const auto &input : state.model_.graph().input()) {
+    context.slots_[InvocationSlot(binding.output)].retained = true;
+  for (size_t i = 0; i < input_slots.size(); ++i) {
+    const auto &input = graph.input(i);
+    const auto slot = input_slots[i];
     const auto binding = std::find_if(state.bindings_.begin(), state.bindings_.end(),
                                       [&](const auto &item) { return item.input == input.name(); });
     const auto feed = feeds.find(input.name());
@@ -416,35 +413,35 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
             : feed->second.BorrowView();
     Validate(value, input.type(), state.catalogue_, symbols, state.sequence_validation_);
     if (IsTensorSequence(input.type()) && IsDenseTensorSequence(value))
-      context.PutSequence(input.name(),
+      context.PutSequence(slot,
                           ToTensorSequence(input.name(), value, input.type().sequence_type()));
     else
-      context.PutValue(input.name(), std::move(value), RuntimeEventKind::kInput);
+      context.PutValue(slot, std::move(value), RuntimeEventKind::kInput);
   }
   for (auto &binding : *context.persistent_tensors_)
-    binding.input_view = &context.Get(binding.input);
+    binding.input_view = &context.GetTensor(binding.input);
   started = true;
   Run(context);
   RuntimeValueMap outputs;
   for (const auto &output : state.model_.graph().output()) {
     RuntimeValue value;
-    if (context.Has(output.name()))
-      value = RuntimeValue(std::move(context.Get(output.name())));
+    const auto slot = InvocationSlot(output.name());
+    if (context.Has(slot))
+      value = RuntimeValue(std::move(context.GetTensor(slot)));
     else if (IsTensorSequence(output.type())) {
-      auto sequence = context.sequences().find(output.name());
-      if (sequence != context.sequences().end())
-        value = FromTensorSequence(std::move(sequence->second));
+      if (auto *sequence = context.Find<Sequence>(slot))
+        value = FromTensorSequence(std::move(*sequence));
       else {
-        auto structured = context.values().find(output.name());
-        EXT_ENFORCE_INVALID(structured != context.values().end(),
-                            "PersistentValueState: missing output '", output.name(), "'.");
-        value = std::move(structured->second);
+        auto *structured = context.Find<RuntimeValue>(slot);
+        EXT_ENFORCE_INVALID(structured != nullptr, "PersistentValueState: missing output '",
+                            output.name(), "'.");
+        value = std::move(*structured);
       }
     } else {
-      auto it = context.values().find(output.name());
-      EXT_ENFORCE_INVALID(it != context.values().end(), "PersistentValueState: missing output '",
-                          output.name(), "'.");
-      value = std::move(it->second);
+      auto *item = context.Find<RuntimeValue>(slot);
+      EXT_ENFORCE_INVALID(item != nullptr, "PersistentValueState: missing output '", output.name(),
+                          "'.");
+      value = std::move(*item);
     }
     Validate(value, output.type(), state.catalogue_, symbols, state.sequence_validation_);
     outputs.emplace(output.name(), std::move(value));
@@ -459,8 +456,9 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
     value = std::move(value).Retain(state.catalogue_);
     auto candidate = std::find_if(context.persistent_tensors_->begin(),
                                   context.persistent_tensors_->end(), [&](const auto &item) {
-                                    return item.input == binding.input &&
-                                           item.output == binding.output && item.candidate &&
+                                    return item.input == InvocationSlot(binding.input) &&
+                                           item.output == InvocationSlot(binding.output) &&
+                                           item.candidate &&
                                            value.kind == RuntimeValue::Kind::kTensor &&
                                            item.candidate->Matches(value.tensor);
                                   });

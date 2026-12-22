@@ -285,8 +285,7 @@ void RNN::Run(RuntimeContext &rt) {
     if (name.empty()) {
       return;
     }
-    output.name = name;
-    rt.Put(name, std::move(output), RuntimeEventKind::kIntermediate);
+    SetOutput(node, index, std::move(output), rt);
   };
   set_optional_output(0, std::move(y));
   set_optional_output(1, std::move(y_h));

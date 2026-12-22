@@ -60,8 +60,8 @@ void OptionalHasElement::Run(RuntimeContext &rt) {
     SetOutput(node, 0, k(&rt), rt);
     return;
   }
-  const std::string input_name = node.input(0);
-  if (rt.HasSequence(input_name)) {
+  const auto input_slot = InputValueSlot(node, 0, rt);
+  if (rt.HasSequence(input_slot)) {
     const Sequence &input_seq = GetInputSequence(node, 0, rt);
     SetOutput(node, 0, k(input_seq, &rt), rt);
   } else {

@@ -63,11 +63,16 @@ class ScopedNodeValueSlots {
 public:
   ScopedNodeValueSlots(RuntimeContext &rt, const std::vector<uint32_t> *inputs,
                        const std::vector<uint32_t> *outputs)
-      : rt_(rt), inputs_(rt.current_input_slots()), outputs_(rt.current_output_slots()) {
+      : rt_(rt), inputs_(rt.current_input_slots()), outputs_(rt.current_output_slots()),
+        session_(rt.dispatch_session()), roles_(rt.prepared_output_roles()) {
     rt_.SetCurrentNodeValueSlots(inputs, outputs);
+    rt_.SetPreparedOutputRoles(nullptr);
   }
 
-  ~ScopedNodeValueSlots() { rt_.SetCurrentNodeValueSlots(inputs_, outputs_); }
+  ~ScopedNodeValueSlots() {
+    rt_.SetCurrentNodeValueSlots(inputs_, outputs_, session_);
+    rt_.SetPreparedOutputRoles(roles_);
+  }
 
   ScopedNodeValueSlots(const ScopedNodeValueSlots &) = delete;
   ScopedNodeValueSlots &operator=(const ScopedNodeValueSlots &) = delete;
@@ -76,6 +81,8 @@ private:
   RuntimeContext &rt_;
   const std::vector<uint32_t> *inputs_;
   const std::vector<uint32_t> *outputs_;
+  const RuntimeSession *session_;
+  const std::vector<bool> *roles_;
 };
 
 class ScopedNestedSessionState {
@@ -85,8 +92,9 @@ public:
         subgraph_node_index_(rt.current_subgraph_node_index()),
         subgraph_attr_name_(rt.current_subgraph_attr_name()),
         release_intermediates_(rt.release_intermediates()), input_slots_(rt.current_input_slots()),
-        output_slots_(rt.current_output_slots()), output_slot_io_roles_(rt.output_slot_io_roles()),
-        allocator_(rt.allocator()), execution_allocator_(rt.execution_allocator()) {
+        output_slots_(rt.current_output_slots()), dispatch_session_(rt.dispatch_session()),
+        output_slot_io_roles_(rt.prepared_output_roles()), allocator_(rt.allocator()),
+        execution_allocator_(rt.execution_allocator()) {
     if (attr_name.has_value()) {
       rt_.set_current_subgraph(node_index_, *attr_name);
     }
@@ -97,8 +105,8 @@ public:
     rt_.set_release_intermediates(release_intermediates_);
     rt_.set_current_node_index(node_index_);
     rt_.set_current_subgraph(subgraph_node_index_, subgraph_attr_name_);
-    rt_.SetCurrentNodeValueSlots(input_slots_, output_slots_);
-    rt_.set_output_slot_io_roles(std::move(output_slot_io_roles_));
+    rt_.SetCurrentNodeValueSlots(input_slots_, output_slots_, dispatch_session_);
+    rt_.SetPreparedOutputRoles(output_slot_io_roles_);
     RawBufferAllocator *allocator =
         rt_.execution_allocator() == execution_allocator_ ? allocator_ : rt_.execution_allocator();
     if (allocator != nullptr)
@@ -113,7 +121,8 @@ private:
   bool release_intermediates_;
   const std::vector<uint32_t> *input_slots_;
   const std::vector<uint32_t> *output_slots_;
-  std::vector<bool> output_slot_io_roles_;
+  const RuntimeSession *dispatch_session_;
+  const std::vector<bool> *output_slot_io_roles_;
   RawBufferAllocator *allocator_;
   RawBufferAllocator *execution_allocator_;
 };
@@ -152,143 +161,54 @@ public:
   ScopedRuntimeBindings &operator=(const ScopedRuntimeBindings &) = delete;
 
   void Restore() {
-    for (const std::string &name : names_)
-      rt_.Remove(name);
-    names_.clear();
-    for (auto &[name, tensor] : saved_tensors_)
-      rt_.tensors().emplace(std::move(name), std::move(tensor));
-    saved_tensors_.clear();
-    for (auto &[name, value] : saved_values_)
-      rt_.values().emplace(std::move(name), std::move(value));
-    saved_values_.clear();
-    for (auto &[name, sequence] : saved_sequences_)
-      rt_.PutSequence(name, std::move(sequence));
-    saved_sequences_.clear();
-    for (auto &[name, map] : saved_maps_)
-      rt_.PutMap(name, std::move(map));
-    saved_maps_.clear();
-    for (auto &[name, shape] : saved_shapes_)
-      rt_.shapes().emplace(std::move(name), std::move(shape));
-    saved_shapes_.clear();
+    for (auto &[slot, value] : saved_) {
+      rt_.Remove(slot);
+      rt_.RestoreSlot(slot, std::move(value));
+    }
+    saved_.clear();
   }
 
-  void Shadow(const std::string &name) {
-    if (name.empty() || !names_.insert(name).second)
+  void Shadow(uint32_t slot) {
+    if (slot == RuntimeContext::kMissingSlot)
       return;
-    auto tensor = rt_.tensors().find(name);
-    if (tensor != rt_.tensors().end()) {
-      saved_tensors_.emplace(name, std::move(tensor->second));
-      rt_.tensors().erase(tensor);
-    }
-    auto value = rt_.values().find(name);
-    if (value != rt_.values().end()) {
-      saved_values_.emplace(name, std::move(value->second));
-      rt_.values().erase(value);
-    }
-    auto sequence = rt_.sequences().find(name);
-    if (sequence != rt_.sequences().end()) {
-      saved_sequences_.emplace(name, std::move(sequence->second));
-      rt_.sequences().erase(sequence);
-    }
-    auto map = rt_.maps().find(name);
-    if (map != rt_.maps().end()) {
-      saved_maps_.emplace(name, std::move(map->second));
-      rt_.maps().erase(map);
-    }
-    auto shape = rt_.shapes().find(name);
-    if (shape != rt_.shapes().end()) {
-      saved_shapes_.emplace(name, std::move(shape->second));
-      rt_.shapes().erase(shape);
-    }
+    auto [saved, inserted] = saved_.try_emplace(slot);
+    if (inserted)
+      saved->second = rt_.TakeSlot(slot);
   }
 
-  void Keep(const std::string &name) {
-    names_.erase(name);
-    saved_tensors_.erase(name);
-    saved_values_.erase(name);
-    saved_sequences_.erase(name);
-    saved_maps_.erase(name);
-    saved_shapes_.erase(name);
-  }
-
-  void Bind(const std::string &name, const Tensor &tensor) {
-    if (rt_.Has(name) && &rt_.Get(name) == &tensor) {
+  void Bind(uint32_t slot, const Tensor &tensor) {
+    if (rt_.Find<Tensor>(slot) == &tensor) {
       return;
     }
-    Shadow(name);
     Tensor view = tensor.BorrowView();
-    view.name = name;
-    rt_.Put(name, std::move(view), RuntimeEventKind::kInput);
+    Shadow(slot);
+    rt_.Put(slot, std::move(view), RuntimeEventKind::kInput);
   }
 
-  void Bind(const std::string &name, const Sequence &sequence) {
-    Shadow(name);
-    Tensors views;
-    views.reserve(sequence.values.size());
-    for (const Tensor &tensor : sequence.values) {
-      views.push_back(tensor.BorrowView());
-    }
-    rt_.PutSequence(name, Sequence(name, sequence.elem_type, std::move(views)));
+  void Bind(uint32_t slot, Sequence &&sequence) {
+    Shadow(slot);
+    rt_.PutSequence(slot, std::move(sequence));
   }
 
-  void Bind(const std::string &name, Sequence &&sequence) {
-    Shadow(name);
-    sequence.name = name;
-    rt_.PutSequence(name, std::move(sequence));
+  void Bind(uint32_t slot, const RuntimeValue &value) {
+    Shadow(slot);
+    rt_.PutValue(slot, value.BorrowView(), RuntimeEventKind::kInput);
   }
 
-  void Bind(const std::string &name, const RuntimeValue &value) {
-    Shadow(name);
-    rt_.PutValue(name, value.BorrowView(), RuntimeEventKind::kInput);
-  }
-
-  void Bind(const std::string &name, const Map &map) {
-    Shadow(name);
-    rt_.PutMap(name, Map(name, map.keys.BorrowView(), map.values.BorrowView()));
+  void Bind(uint32_t slot, Map &&map) {
+    Shadow(slot);
+    rt_.PutMap(slot, std::move(map));
   }
 
 private:
   RuntimeContext &rt_;
-  std::unordered_set<std::string> names_;
-  TensorMap saved_tensors_;
-  RuntimeValueMap saved_values_;
-  SequenceMap saved_sequences_;
-  OnnxMapMap saved_maps_;
-  ShapeMap saved_shapes_;
+  std::unordered_map<uint32_t, RuntimeContext::SlotValue> saved_;
 };
 
-Tensor TakeTensor(RuntimeContext &rt, const std::string &name, const std::string &where) {
-  auto it = rt.tensors().find(name);
-  EXT_ENFORCE_INVALID(it != rt.tensors().end(), where, " '", name, "' was not produced.");
-  Tensor result = std::move(it->second);
-  rt.tensors().erase(it);
-  return result;
-}
-
-Sequence TakeSequence(RuntimeContext &rt, const std::string &name) {
-  auto it = rt.sequences().find(name);
-  EXT_ENFORCE_INVALID(it != rt.sequences().end(), "RunNode: sequence output '", name,
-                      "' was not produced.");
-  Sequence result = std::move(it->second);
-  rt.sequences().erase(it);
-  return result;
-}
-
-Map TakeMap(RuntimeContext &rt, const std::string &name) {
-  auto it = rt.maps().find(name);
-  EXT_ENFORCE_INVALID(it != rt.maps().end(), "RunNode: map output '", name, "' was not produced.");
-  Map result = std::move(it->second);
-  rt.maps().erase(it);
-  return result;
-}
-
-RuntimeValue TakeRuntimeValue(RuntimeContext &rt, const std::string &name) {
-  auto it = rt.values().find(name);
-  EXT_ENFORCE_INVALID(it != rt.values().end(), "RunNode: runtime value output '", name,
-                      "' was not produced.");
-  RuntimeValue result = std::move(it->second);
-  rt.values().erase(it);
-  return result;
+template <class T> T TakeOutput(RuntimeContext &rt, uint32_t slot, const char *description) {
+  EXT_ENFORCE_INVALID(rt.Find<T>(slot) != nullptr, "RunNode: ", description, " '",
+                      rt.ValueName(slot), "' was not produced.");
+  return std::get<T>(rt.TakeSlot(slot));
 }
 
 int64_t CheckedMulInt64(int64_t a, int64_t b, const std::string &where) {
@@ -408,51 +328,67 @@ SubgraphSession::SubgraphSession(const GraphProto &graph, const OpsetImports *op
         local_names_.push_back(name);
     }
   }
+  for (const auto &initializer : graph.initializer())
+    local_names_.push_back(initializer.name());
+  for (const auto &initializer : graph.extended_initializer()) {
+    if (initializer.has_encoded_value())
+      local_names_.push_back(initializer.encoded_value().name());
+    else if (initializer.has_paged_cache())
+      local_names_.push_back(initializer.paged_cache().name());
+  }
+  std::unordered_set<std::string> locals(local_names_.begin(), local_names_.end());
+  std::unordered_set<std::string> seen;
+  take_outputs_.resize(output_names_.size());
+  for (size_t i = output_names_.size(); i > 0; --i) {
+    const auto &name = output_names_[i - 1];
+    take_outputs_[i - 1] = locals.contains(name) && seen.insert(name).second;
+  }
 }
 
 void SubgraphSession::RunChild(std::vector<std::pair<std::string, Tensor>> bindings,
                                std::vector<std::pair<std::string, Sequence>> sequence_bindings,
                                RuntimeContext &rt, const std::function<void()> &consume_outputs,
-                               const std::vector<std::string> &preserved_outputs,
                                const std::string &attr_name) {
   ScopedNestedSessionState nested_state(rt, attr_name);
   ScopedRuntimeBindings scoped_bindings(rt);
-  for (const std::string &name : local_names_)
-    scoped_bindings.Shadow(name);
+  BindInvocationSlots(rt);
+  if (binding_directory_identity_ != rt.value_directory_identity()) {
+    local_slots_.clear();
+    for (const auto &name : local_names_)
+      local_slots_.push_back(InvocationSlot(name));
+    binding_directory_identity_ = rt.value_directory_identity();
+  }
+  for (auto slot : local_slots_)
+    scoped_bindings.Shadow(slot);
   for (const auto &kv : bindings) {
-    scoped_bindings.Bind(kv.first, kv.second);
+    scoped_bindings.Bind(InvocationSlot(kv.first), kv.second);
   }
   for (auto &kv : sequence_bindings) {
-    scoped_bindings.Bind(kv.first, std::move(kv.second));
+    scoped_bindings.Bind(InvocationSlot(kv.first), std::move(kv.second));
   }
   RuntimeSession::Run(rt);
   consume_outputs();
-  for (const std::string &name : preserved_outputs)
-    scoped_bindings.Keep(name);
 }
 
 void SubgraphSession::RunChild(std::vector<std::pair<std::string, Tensor>> bindings,
                                RuntimeContext &rt, const std::function<void()> &consume_outputs,
-                               const std::vector<std::string> &preserved_outputs,
                                const std::string &attr_name) {
-  RunChild(std::move(bindings), {}, rt, consume_outputs, preserved_outputs, attr_name);
+  RunChild(std::move(bindings), {}, rt, consume_outputs, attr_name);
 }
 
 Tensors SubgraphSession::Run(std::vector<std::pair<std::string, Tensor>> bindings,
                              RuntimeContext &rt, const std::string &attr_name) {
   Tensors outputs;
   outputs.reserve(output_names_.size());
-  std::unordered_map<std::string, size_t> remaining;
-  for (const std::string &name : output_names_)
-    ++remaining[name];
   RunChild(
       std::move(bindings), rt,
       [&]() {
-        for (const auto &out_name : output_names_) {
-          if (--remaining[out_name] != 0) {
-            outputs.push_back(rt.Get(out_name).ToOwned());
+        for (size_t i = 0; i < output_names_.size(); ++i) {
+          const auto slot = ChildOutputSlot(i);
+          if (!CanTakeOutput(i)) {
+            outputs.push_back(rt.GetTensor(slot).ToOwned());
           } else {
-            Tensor output = TakeTensor(rt, out_name, "RunNode: subgraph output");
+            Tensor output = TakeOutput<Tensor>(rt, slot, "subgraph output");
             // Borrowed outputs may alias bindings that RunChild destroys before returning.
             outputs.push_back(output.is_borrowed() ||
                                       output.data_type == static_cast<int32_t>(DataType::STRING)
@@ -461,7 +397,7 @@ Tensors SubgraphSession::Run(std::vector<std::pair<std::string, Tensor>> binding
           }
         }
       },
-      {}, attr_name);
+      attr_name);
   return outputs;
 }
 
@@ -478,7 +414,7 @@ void PropagateOutputsToCaller(const NodeProto &node, Tensors &&outputs, RuntimeC
     }
     Tensor t = std::move(outputs[i]);
     t.name = caller_name;
-    rt.Put(caller_name, std::move(t), RuntimeEventKind::kOutput);
+    rt.Put(OutputValueSlot(node, i, rt), std::move(t), RuntimeEventKind::kOutput);
   }
 }
 
@@ -503,36 +439,47 @@ void RunIfNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &then_
   const GraphProto &branch = taken ? then_branch : else_branch;
   const std::string branch_attr = taken ? "then_branch" : "else_branch";
   SubgraphSession &session = taken ? then_session : else_session;
-  std::vector<std::string> caller_outputs;
-  caller_outputs.reserve(static_cast<size_t>(node.output_size()));
-  for (const std::string &name : node.output()) {
-    if (!name.empty())
-      caller_outputs.push_back(name);
-  }
+  std::vector<RuntimeContext::SlotValue> results(branch.output_size());
   session.RunChild(
       {}, rt,
       [&]() {
         for (int i = 0; i < branch.output_size(); ++i) {
-          const std::string out_name = branch.output()[i].name();
-          EXT_ENFORCE_INVALID(!(out_name.empty()),
-                              "RunNode: If: a subgraph output has an empty name.");
-          const std::string caller_name = node.output(i);
-          if (caller_name.empty()) {
-            rt.Remove(out_name);
+          const auto slot = session.ChildOutputSlot(i);
+          const bool take = session.CanTakeOutput(i);
+          if (node.output(i).empty())
             continue;
-          }
-          if (rt.HasSequence(out_name)) {
-            rt.PutSequence(caller_name, TakeSequence(rt, out_name));
-          } else if (rt.values().count(out_name) != 0) {
-            rt.PutValue(caller_name, TakeRuntimeValue(rt, out_name));
+          if (const auto *sequence = rt.Find<Sequence>(slot)) {
+            results[i] = take ? TakeOutput<Sequence>(rt, slot, "If sequence output")
+                              : CopySequencePreservingDeviceStorage(*sequence);
+          } else if (const auto *value = rt.Find<RuntimeValue>(slot)) {
+            results[i] = take ? TakeOutput<RuntimeValue>(rt, slot, "If runtime value output")
+                              : value->DeepCopy();
+          } else if (const auto *map = rt.Find<Map>(slot)) {
+            results[i] = take ? TakeOutput<Map>(rt, slot, "If map output") : *map;
           } else {
-            Tensor t = TakeTensor(rt, out_name, "RunNode: If: subgraph output");
-            t.name = caller_name;
-            rt.Put(caller_name, std::move(t), RuntimeEventKind::kOutput);
+            Tensor tensor = take ? TakeOutput<Tensor>(rt, slot, "If subgraph output")
+                                 : CopyTensorPreservingDeviceStorage(rt.GetTensor(slot));
+            if (tensor.is_borrowed() && tensor.borrowed_owner().use_count() == 0)
+              tensor = tensor.ToOwned();
+            results[i] = std::move(tensor);
           }
         }
       },
-      caller_outputs, branch_attr);
+      branch_attr);
+  for (int i = 0; i < node.output_size(); ++i) {
+    if (node.output(i).empty())
+      continue;
+    const auto slot = OutputValueSlot(node, i, rt);
+    auto &result = results[i];
+    if (auto *tensor = std::get_if<Tensor>(&result))
+      rt.Put(slot, std::move(*tensor), RuntimeEventKind::kOutput);
+    else if (auto *sequence = std::get_if<Sequence>(&result))
+      rt.PutSequence(slot, std::move(*sequence));
+    else if (auto *value = std::get_if<RuntimeValue>(&result))
+      rt.PutValue(slot, std::move(*value));
+    else if (auto *map = std::get_if<Map>(&result))
+      rt.PutMap(slot, std::move(*map));
+  }
 }
 
 // Runs ``body`` as a Loop iteration body where loop-carried state may
@@ -579,26 +526,32 @@ void RunLoopWithSequenceState(const NodeProto &node, const GraphProto &body, con
     body_session.RunChild(
         std::move(tensor_bindings), std::move(sequence_bindings), rt,
         [&]() {
-          const std::string &cond_out_name = body.output(0).name();
-          Tensor cond_out = TakeTensor(rt, cond_out_name, "RunNode: Loop body output 'cond_out'");
-          cond_value = ParseBoolScalar(cond_out, "RunNode: Loop body output 'cond_out'");
+          cond_value = ParseBoolScalar(rt.GetTensor(body_session.ChildOutputSlot(0)),
+                                       "RunNode: Loop body output 'cond_out'");
 
           for (std::size_t i = 0; i < n; ++i) {
-            const std::string &oname = body.output(static_cast<int>(1 + i)).name();
+            const auto slot = body_session.ChildOutputSlot(1 + i);
+            const bool take = body_session.CanTakeOutput(1 + i);
             if (is_seq_state[i]) {
-              sequence_state[i] = TakeSequence(rt, oname);
+              sequence_state[i] = take ? TakeOutput<Sequence>(rt, slot, "Loop body sequence output")
+                                       : CopySequencePreservingDeviceStorage(rt.GetSequence(slot));
+              for (auto &tensor : sequence_state[i].values)
+                if (tensor.is_borrowed() && tensor.borrowed_owner().use_count() == 0)
+                  tensor = tensor.ToOwned();
             } else {
-              tensor_state[i] =
-                  TakeTensor(rt, oname, "RunNode: Loop body tensor-typed loop-carried output");
+              auto tensor = take ? TakeOutput<Tensor>(rt, slot, "Loop body tensor output")
+                                 : CopyTensorPreservingDeviceStorage(rt.GetTensor(slot));
+              tensor_state[i] = tensor.is_borrowed() && tensor.borrowed_owner().use_count() == 0
+                                    ? tensor.ToOwned()
+                                    : std::move(tensor);
             }
           }
           for (std::size_t j = 0; j < k; ++j) {
-            const std::string &oname = body.output(static_cast<int>(1 + n + j)).name();
-            scan_values[j].push_back(
-                TakeTensor(rt, oname, "RunNode: Loop body scan output").ToOwned());
+            const auto slot = body_session.ChildOutputSlot(1 + n + j);
+            scan_values[j].push_back(rt.GetTensor(slot).ToOwned());
           }
         },
-        {}, "body");
+        "body");
     ++trip_count;
   }
 
@@ -609,11 +562,11 @@ void RunLoopWithSequenceState(const NodeProto &node, const GraphProto &body, con
       continue;
     }
     if (is_seq_state[i]) {
-      rt.PutSequence(caller_name, std::move(sequence_state[i]));
+      rt.PutSequence(OutputValueSlot(node, i, rt), std::move(sequence_state[i]));
     } else {
       Tensor t = std::move(tensor_state[i]);
       t.name = caller_name;
-      rt.Put(caller_name, std::move(t), RuntimeEventKind::kOutput);
+      rt.Put(OutputValueSlot(node, i, rt), std::move(t), RuntimeEventKind::kOutput);
     }
   }
 
@@ -672,7 +625,7 @@ void RunLoopWithSequenceState(const NodeProto &node, const GraphProto &body, con
         stacked.shape.insert(stacked.shape.end(), per_iter_shape.begin(), per_iter_shape.end());
       }
     }
-    rt.Put(caller_name, std::move(stacked), RuntimeEventKind::kOutput);
+    rt.Put(OutputValueSlot(node, n + j, rt), std::move(stacked), RuntimeEventKind::kOutput);
   }
 }
 
@@ -692,7 +645,7 @@ void RunLoopNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &bod
   }
 
   // Classify each loop-carried input as either sequence-typed (looked up
-  // in ``rt.sequences()``) or tensor-typed (in ``rt.tensors()``). When
+  // in a sequence slot) or tensor-typed. When
   // any state slot is sequence-typed we route through a dispatcher-local
   // orchestrator since :class:`Loop` only operates on tensors.
   const std::size_t n_inputs = static_cast<std::size_t>(node.input_size() - 2);
@@ -706,10 +659,10 @@ void RunLoopNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &bod
         !(node.input(idx).empty()),
         "RunNode: Loop does not support empty placeholders in loop-carried inputs.");
     const std::string name = node.input(idx);
-    if (rt.HasSequence(name)) {
+    if (const auto *sequence = rt.Find<Sequence>(InputValueSlot(node, idx, rt))) {
       is_seq_state[i] = true;
       Tensors views;
-      const Sequence &source = rt.GetSequence(name);
+      const Sequence &source = *sequence;
       views.reserve(source.values.size());
       for (const Tensor &tensor : source.values)
         views.push_back(tensor.ToOwned());
@@ -916,8 +869,8 @@ void RunSequenceMapNode(const NodeProto &node, RuntimeContext &rt, SubgraphSessi
     EXT_ENFORCE_INVALID(
         !(name.empty()),
         "RunNode: SequenceMap does not support empty placeholders in additional inputs.");
-    if (rt.HasSequence(name)) {
-      const Sequence &seq = rt.GetSequence(name);
+    if (const auto *sequence = rt.Find<Sequence>(InputValueSlot(node, idx, rt))) {
+      const Sequence &seq = *sequence;
       EXT_ENFORCE_INVALID(seq.size() == n, "RunNode: SequenceMap additional sequence input '", name,
                           "' has length ", seq.size(), ", expected ", n,
                           " (matching the first input sequence length).");
@@ -1097,6 +1050,15 @@ public:
     // Pre-bind attribute references at construction time (the call-site
     // node and function body are both fixed for this kernel's lifetime).
     bound_func_ = BindFunctionAttributes(func_, node);
+    ValueSlotResolver resolver(local_values_);
+    for (const auto &name : func_.input())
+      formal_input_slots_.push_back(resolver.Bind(name));
+    for (const auto &name : func_.output())
+      formal_output_slots_.push_back(resolver.Bind(name));
+    std::unordered_set<uint32_t> seen;
+    last_formal_outputs_.resize(formal_output_slots_.size());
+    for (size_t i = formal_output_slots_.size(); i > 0; --i)
+      last_formal_outputs_[i - 1] = seen.insert(formal_output_slots_[i - 1]).second;
   }
 
   void Run(RuntimeContext &rt) override {
@@ -1249,53 +1211,56 @@ public:
       EXT_ENFORCE_INVALID(value.fields.size() == expected,
                           "Function: structured runtime value has unexpected fields.");
     };
-    std::vector<std::pair<std::string, Tensor>> tensor_bindings;
-    std::vector<std::pair<std::string, RuntimeValue>> value_bindings;
-    std::vector<std::pair<std::string, Sequence>> sequence_bindings;
-    std::vector<std::pair<std::string, Map>> map_bindings;
+    std::vector<std::pair<uint32_t, Tensor>> tensor_bindings;
+    std::vector<std::pair<uint32_t, RuntimeValue>> value_bindings;
+    std::vector<std::pair<uint32_t, Sequence>> sequence_bindings;
+    std::vector<std::pair<uint32_t, Map>> map_bindings;
     for (size_t i = 0; i < static_cast<std::size_t>(func_.input_size()); ++i) {
       const std::string caller_name = node_->input(i);
       const std::string param_name = func_.input(i);
       if (caller_name.empty() || param_name.empty()) {
         continue;
       }
+      const auto caller_slot = InputValueSlot(*node_, i, rt);
+      const auto param_slot = formal_input_slots_[i];
       const ValueInfoProto *formal = formal_info(param_name);
-      auto value = rt.values().find(caller_name);
-      if (value != rt.values().end()) {
+      if (const auto *value = rt.Find<RuntimeValue>(caller_slot)) {
         if (formal != nullptr && formal->has_type())
-          check_runtime_value(check_runtime_value, value->second, formal->type());
-        value_bindings.emplace_back(param_name, value->second.BorrowView());
+          check_runtime_value(check_runtime_value, *value, formal->type());
+        value_bindings.emplace_back(param_slot, value->BorrowView());
         continue;
       }
-      auto sequence = rt.sequences().find(caller_name);
-      if (formal != nullptr && sequence != rt.sequences().end()) {
-        check_sequence(sequence->second, *formal);
+      if (const auto *sequence = rt.Find<Sequence>(caller_slot); formal && sequence) {
+        check_sequence(*sequence, *formal);
         Tensors views;
-        for (const auto &tensor : sequence->second.values)
+        for (const auto &tensor : sequence->values)
           views.push_back(tensor.BorrowView());
-        sequence_bindings.emplace_back(
-            param_name, Sequence(param_name, sequence->second.elem_type, std::move(views)));
+        sequence_bindings.emplace_back(param_slot,
+                                       Sequence(param_name, sequence->elem_type, std::move(views)));
         continue;
       }
-      auto map = rt.maps().find(caller_name);
-      if (formal != nullptr && map != rt.maps().end()) {
-        check_map(map->second, *formal);
-        Map view(param_name, map->second.keys.BorrowView(), map->second.values.BorrowView());
-        view.key_type = map->second.key_type;
-        view.value_type = map->second.value_type;
-        map_bindings.emplace_back(param_name, std::move(view));
+      if (const auto *map = rt.Find<Map>(caller_slot); formal && map) {
+        check_map(*map, *formal);
+        Map view(param_name, map->keys.BorrowView(), map->values.BorrowView());
+        view.key_type = map->key_type;
+        view.value_type = map->value_type;
+        map_bindings.emplace_back(param_slot, std::move(view));
         continue;
       }
-      const auto &caller_tensors = std::as_const(rt).tensors();
-      auto it = caller_tensors.find(caller_name);
-      EXT_ENFORCE_INVALID(it != caller_tensors.end(), "RunNode: input '", caller_name,
+      const auto *tensor = rt.Find<Tensor>(caller_slot);
+      EXT_ENFORCE_INVALID(tensor != nullptr, "RunNode: input '", caller_name,
                           "' of call to model-local function '", op_type,
-                          "' is missing from the tensor map.");
+                          "' is missing from the context.");
       if (formal != nullptr)
-        check_tensor(it->second, *formal);
-      tensor_bindings.emplace_back(param_name, it->second.BorrowView());
+        check_tensor(*tensor, *formal);
+      tensor_bindings.emplace_back(param_slot, tensor->BorrowView());
     }
 
+    std::vector<uint32_t> caller_output_slots;
+    caller_output_slots.reserve(node_->output_size());
+    for (int i = 0; i < node_->output_size(); ++i)
+      caller_output_slots.push_back(node_->output(i).empty() ? RuntimeContext::kMissingSlot
+                                                             : OutputValueSlot(*node_, i, rt));
     ScopedRuntimeValues value_scope(rt, local_values_);
     ScopedRuntimeBindings bindings(rt);
     for (const auto &[name, tensor] : tensor_bindings)
@@ -1304,8 +1269,8 @@ public:
       bindings.Bind(name, value);
     for (auto &[name, sequence] : sequence_bindings)
       bindings.Bind(name, std::move(sequence));
-    for (const auto &[name, map] : map_bindings)
-      bindings.Bind(name, map);
+    for (auto &[slot, map] : map_bindings)
+      bindings.Bind(slot, std::move(map));
 
     // Resolve kernels once on first run, reuse on subsequent calls.
     if (!session_) {
@@ -1317,64 +1282,66 @@ public:
     session_->Run(rt);
 
     // Propagate formal outputs back to the caller's value maps.
-    std::vector<std::pair<std::string, Tensor>> output_tensors;
-    std::vector<std::pair<std::string, RuntimeValue>> output_values;
-    std::vector<std::pair<std::string, Sequence>> output_sequences;
-    std::vector<std::pair<std::string, Map>> output_maps;
-    std::unordered_map<std::string, size_t> remaining_outputs;
-    for (const auto &name : func_.output())
-      ++remaining_outputs[name];
+    std::vector<std::pair<uint32_t, Tensor>> output_tensors;
+    std::vector<std::pair<uint32_t, RuntimeValue>> output_values;
+    std::vector<std::pair<uint32_t, Sequence>> output_sequences;
+    std::vector<std::pair<uint32_t, Map>> output_maps;
     for (size_t i = 0; i < static_cast<std::size_t>(func_.output_size()); ++i) {
       const std::string caller_name = node_->output(i);
       const std::string param_name = func_.output(i);
-      const bool last_output = --remaining_outputs.at(param_name) == 0;
+      const auto param_slot = formal_output_slots_[i];
+      const auto caller_slot = caller_output_slots[i];
+      const bool last_output = last_formal_outputs_[i];
       const ValueInfoProto *formal = formal_info(param_name);
       if (caller_name.empty()) {
         if (last_output)
-          rt.Remove(param_name);
+          rt.Remove(param_slot);
         continue;
       }
-      auto value = rt.values().find(param_name);
-      if (value != rt.values().end()) {
+      if (const auto *value = rt.Find<RuntimeValue>(param_slot)) {
         if (formal != nullptr && formal->has_type())
-          check_runtime_value(check_runtime_value, value->second, formal->type());
+          check_runtime_value(check_runtime_value, *value, formal->type());
         RuntimeValue result =
-            last_output ? TakeRuntimeValue(rt, param_name) : value->second.DeepCopy();
+            last_output ? TakeOutput<RuntimeValue>(rt, param_slot, "function runtime value output")
+                        : value->DeepCopy();
         if (formal != nullptr)
           result = std::move(result).Retain(rt.struct_type_catalogue());
-        output_values.emplace_back(caller_name, std::move(result));
+        output_values.emplace_back(caller_slot, std::move(result));
         continue;
       }
-      if (formal != nullptr && rt.HasSequence(param_name)) {
-        Sequence result = last_output ? TakeSequence(rt, param_name) : rt.GetSequence(param_name);
+      if (formal != nullptr && rt.HasSequence(param_slot)) {
+        Sequence result = last_output
+                              ? TakeOutput<Sequence>(rt, param_slot, "function sequence output")
+                              : rt.GetSequence(param_slot);
         check_sequence(result, *formal);
         for (auto &tensor : result.values)
           if (tensor.is_borrowed())
             tensor = tensor.ToOwned();
         result.name = caller_name;
-        output_sequences.emplace_back(caller_name, std::move(result));
+        output_sequences.emplace_back(caller_slot, std::move(result));
         continue;
       }
-      if (formal != nullptr && rt.HasMap(param_name)) {
-        Map result = last_output ? TakeMap(rt, param_name) : rt.GetMap(param_name);
+      if (formal != nullptr && rt.HasMap(param_slot)) {
+        Map result = last_output ? TakeOutput<Map>(rt, param_slot, "function map output")
+                                 : rt.GetMap(param_slot);
         check_map(result, *formal);
         if (result.keys.is_borrowed())
           result.keys = result.keys.ToOwned();
         if (result.values.is_borrowed())
           result.values = result.values.ToOwned();
         result.name = caller_name;
-        output_maps.emplace_back(caller_name, std::move(result));
+        output_maps.emplace_back(caller_slot, std::move(result));
         continue;
       }
       Tensor result = last_output
-                          ? TakeTensor(rt, param_name, "RunNode: model-local function output")
-                          : rt.Get(param_name).ToOwned();
+                          ? TakeOutput<Tensor>(rt, param_slot, "model-local function output")
+                          : rt.GetTensor(param_slot).ToOwned();
       if (formal != nullptr)
         check_tensor(result, *formal);
       if (formal != nullptr && result.is_borrowed())
         result = result.ToOwned();
       result.name = caller_name;
-      output_tensors.emplace_back(caller_name, std::move(result));
+      output_tensors.emplace_back(caller_slot, std::move(result));
     }
     bindings.Restore();
     value_scope.Restore();
@@ -1406,6 +1373,9 @@ private:
   std::unique_ptr<RuntimeSession> session_;
   // Keeps the function's slot directory reusable, but never retains invocation values.
   RuntimeContext local_values_;
+  std::vector<uint32_t> formal_input_slots_;
+  std::vector<uint32_t> formal_output_slots_;
+  std::vector<bool> last_formal_outputs_;
 };
 
 // Control-flow kernels: each owns the subgraph session(s) built once during
@@ -1644,31 +1614,18 @@ void PrintNodeProgress(const RuntimeContext &rt, const NodeProto &node, const st
 } // namespace detail
 
 void RunNode(const NodeProto &node, RuntimeContext &rt) {
-  std::vector<std::string> value_names;
-  value_names.reserve(node.input_size() + node.output_size());
-  for (const auto &name : node.input()) {
-    if (!name.empty()) {
-      rt.ValidateStoredValueDevices(name);
-      value_names.push_back(name);
-    }
-  }
-  for (const auto &name : node.output()) {
-    if (!name.empty()) {
-      value_names.push_back(name);
-    }
-  }
-  rt.RegisterValueNames(value_names);
+  ValueSlotResolver resolver(rt, node.input_size() + node.output_size());
   std::vector<uint32_t> input_slots;
   input_slots.reserve(node.input_size());
   for (const auto &name : node.input()) {
-    input_slots.push_back(name.empty() ? std::numeric_limits<uint32_t>::max()
-                                       : rt.ResolveValueSlot(name));
+    const auto slot = resolver.Bind(name);
+    rt.ValidateStoredValueDevices(slot);
+    input_slots.push_back(slot);
   }
   std::vector<uint32_t> output_slots;
   output_slots.reserve(node.output_size());
   for (const auto &name : node.output()) {
-    output_slots.push_back(name.empty() ? std::numeric_limits<uint32_t>::max()
-                                        : rt.ResolveValueSlot(name));
+    output_slots.push_back(resolver.Bind(name));
   }
   const ScopedNodeValueSlots slot_scope(rt, &input_slots, &output_slots);
   const std::string &domain = ONNX_LIGHT_NAMESPACE::NormaliseDispatchDomain(node);
@@ -1686,8 +1643,8 @@ void RunNode(const NodeProto &node, RuntimeContext &rt) {
       (op_type == "Identity" || op_type == "Reshape" || op_type == "Flatten" ||
        op_type == "Squeeze" || op_type == "Unsqueeze"))
     OwnViewOutput(node, rt);
-  for (const auto &name : node.output())
-    rt.ValidateStoredValueDevices(name);
+  for (auto slot : output_slots)
+    rt.ValidateStoredValueDevices(slot);
   profiler.Record(node, domain, op_type);
 }
 
@@ -1712,13 +1669,16 @@ Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
   const GraphProto &graph = model.graph();
 
   RuntimeContext rt(RuntimeContextOptions{.verbose = verbose});
+  RuntimeSession session(model, verbose);
   // Seed the external inputs (keyed by tensor name), then the graph's
   // initializers for any name an input did not already supply.
   for (Tensor &input : inputs) {
     const std::string name = input.name;
-    rt.Set(name, std::move(input), RuntimeEventKind::kInput);
+    auto slot = session.FindInvocationSlot(rt, name);
+    if (slot == RuntimeContext::kMissingSlot)
+      slot = BindValueSlot(rt, name);
+    rt.Set(slot, std::move(input), RuntimeEventKind::kInput);
   }
-  RuntimeSession session(model, verbose);
   session.Run(rt);
 
   // Collect the graph's declared outputs in declaration order. ``Run`` already
@@ -1729,9 +1689,10 @@ Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
   outputs.reserve(declared_outputs.size());
   for (size_t i = 0; i < declared_outputs.size(); ++i) {
     const std::string &name = declared_outputs[i].name();
-    EXT_ENFORCE_INVALID(rt.Has(name), "RunModel: graph output '", name,
+    const auto slot = session.FindInvocationSlot(rt, name);
+    EXT_ENFORCE_INVALID(rt.Has(slot), "RunModel: graph output '", name,
                         "' was not produced by the model.");
-    Tensor output = std::move(rt.Get(name));
+    Tensor output = std::move(rt.GetTensor(slot));
     outputs.push_back(output.ToOwned());
   }
   return outputs;

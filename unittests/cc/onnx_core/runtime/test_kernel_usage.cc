@@ -302,11 +302,11 @@ TEST(RuntimeSessionConstants, DetachesInitializerOutputsWithCleanupToken) {
     RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
     session.Run(rt);
     EXPECT_FALSE(rt.Get("value").is_borrowed());
-    EXPECT_FALSE(rt.values().at("wrapped").fields.at("field").tensor.is_borrowed());
+    EXPECT_FALSE(rt.GetValue("wrapped").fields.at("field").tensor.is_borrowed());
   }
   ASSERT_TRUE(cleaned);
   EXPECT_FLOAT_EQ(rt.Get("value").AsFloat()[0], 3.0f);
-  EXPECT_FLOAT_EQ(rt.values().at("wrapped").fields.at("field").tensor.AsFloat()[0], 3.0f);
+  EXPECT_FLOAT_EQ(rt.GetValue("wrapped").fields.at("field").tensor.AsFloat()[0], 3.0f);
 }
 
 TEST(RuntimeSessionConstants, RejectsMalformedTensorPayload) {

@@ -347,8 +347,8 @@ TEST(RunModel, ModelLocalFunctionRepeatedContainerOutputs) {
             EXPECT_EQ(map.keys.AsInt64()[1], 5);
             actual = &map.values;
           } else {
-            ASSERT_NE(rt.values().find(name), rt.values().end());
-            const auto &elements = rt.values().at(name).elements;
+            ASSERT_TRUE(rt.HasStructuredValue(name));
+            const auto &elements = rt.GetValue(name).elements;
             ASSERT_EQ(elements.size(), 1u);
             actual = &elements.at(0).tensor;
           }
@@ -357,13 +357,13 @@ TEST(RunModel, ModelLocalFunctionRepeatedContainerOutputs) {
           EXPECT_FLOAT_EQ(actual->AsFloat()[1], 1.0f);
           EXPECT_FALSE(rt.Has(name));
           EXPECT_FALSE(rt.HasShape(name));
-          EXPECT_EQ(rt.values().count(name), kind == "value" ? 1u : 0u);
-          EXPECT_EQ(rt.sequences().count(name), kind == "sequence" ? 1u : 0u);
-          EXPECT_EQ(rt.maps().count(name), kind == "map" ? 1u : 0u);
+          EXPECT_EQ(rt.HasStructuredValue(name), kind == "value" ? 1u : 0u);
+          EXPECT_EQ(rt.HasSequence(name), kind == "sequence" ? 1u : 0u);
+          EXPECT_EQ(rt.HasMap(name), kind == "map" ? 1u : 0u);
         }
-        EXPECT_EQ(rt.sequences().count("a"), 0u);
-        EXPECT_EQ(rt.maps().count("a"), 0u);
-        EXPECT_EQ(rt.values().count("a"), 0u);
+        EXPECT_EQ(rt.HasSequence("a"), 0u);
+        EXPECT_EQ(rt.HasMap("a"), 0u);
+        EXPECT_EQ(rt.HasStructuredValue("a"), 0u);
       }
     }
   }
@@ -1182,7 +1182,7 @@ TEST(RunModel, DelegatedControlFlowResolvesModelLocalFunction) {
 // passed as a function input must NOT be visible from inside the function.
 // The construction-time ``kernel_ctx()`` is still shared so the function's
 // nodes are dispatched against the same opset as the caller.
-TEST(RunModel, LocalFunctionStartsWithEmptyTensorMap) {
+TEST(RunModel, LocalFunctionStartsWithEmptySlots) {
   ModelProto model;
   model.set_ir_version(10);
   OperatorSetIdProto *os = model.add_opset_import();
@@ -1233,7 +1233,7 @@ TEST(RunModel, LocalFunctionStartsWithEmptyTensorMap) {
 // function's formal input "x" succeeds, demonstrating that the function
 // body sees only what was explicitly bound and that ``kernel_ctx()`` is
 // shared (the Add kernel is dispatched against the caller's opset).
-TEST(RunModel, LocalFunctionSharesKernelContextOnlyWithEmptyTensorMap) {
+TEST(RunModel, LocalFunctionSharesKernelContextOnlyWithEmptySlots) {
   ModelProto model;
   model.set_ir_version(10);
   OperatorSetIdProto *os = model.add_opset_import();
@@ -1311,11 +1311,9 @@ TEST(RunModel, NestedLocalFunctionRestoresAllValueStoresAndSlots) {
   size_t calls = 0;
   rt.RegisterCustomKernel("local", "Probe", [&](const NodeProto &node, RuntimeContext &ctx) {
     ++calls;
-    EXPECT_EQ(std::as_const(ctx).tensors().size(), 1u);
-    EXPECT_TRUE(ctx.values().empty());
-    EXPECT_TRUE(ctx.sequences().empty());
-    EXPECT_TRUE(ctx.maps().empty());
-    EXPECT_TRUE(ctx.shapes().empty());
+    EXPECT_EQ(std::as_const(ctx).Count<Tensor>(), 1u);
+    for (uint32_t slot = 0; slot < ctx.value_slot_count(); ++slot)
+      EXPECT_EQ(ctx.HasValue(slot), ctx.Has(slot));
     EXPECT_FALSE(ctx.HasValue("a"));
     EXPECT_FALSE(ctx.HasValue("result"));
     const float value = ctx.Get(node.input(0)).AsFloat()[0];
@@ -1332,9 +1330,9 @@ TEST(RunModel, NestedLocalFunctionRestoresAllValueStoresAndSlots) {
   core::runtime::RuntimeValue value;
   value.fields.emplace("payload", core::runtime::RuntimeValue(Tensor::FromFloat("", {}, {9})));
   rt.PutValue("value", std::move(value));
-  ASSERT_EQ(rt.values().count("value"), 1u);
+  ASSERT_EQ(rt.HasStructuredValue("value"), 1u);
   rt.Put("unrelated", Tensor::FromFloat("", {}, {10}));
-  const uint32_t unrelated_slot = rt.ResolveValueSlot("unrelated");
+  const uint32_t unrelated_slot = core::runtime::BindValueSlot(rt, "unrelated");
   const uint64_t directory = rt.value_directory_identity();
   const Tensor *unrelated = &rt.GetTensor(unrelated_slot);
   const std::vector<uint32_t> caller_slots{unrelated_slot};
@@ -1344,7 +1342,7 @@ TEST(RunModel, NestedLocalFunctionRestoresAllValueStoresAndSlots) {
     fail = should_fail;
     rt.Put("a", Tensor::FromFloat("", {}, {2}));
     rt.Put("x", Tensor::FromFloat("", {}, {-1}));
-    const uint32_t x_slot = rt.ResolveValueSlot("x");
+    const uint32_t x_slot = core::runtime::BindValueSlot(rt, "x");
     if (should_fail) {
       EXPECT_THROW(session.Run(rt), std::invalid_argument);
       EXPECT_FLOAT_EQ(rt.GetTensor(x_slot).AsFloat()[0], -1);
@@ -1361,7 +1359,7 @@ TEST(RunModel, NestedLocalFunctionRestoresAllValueStoresAndSlots) {
     EXPECT_EQ(rt.GetShape("tmp"), (core::runtime::Shape{42}));
     EXPECT_FLOAT_EQ(rt.GetSequence("out").at(0).AsFloat()[0], 7);
     EXPECT_FLOAT_EQ(rt.GetMap("map").values.AsFloat()[0], 8);
-    EXPECT_FLOAT_EQ(rt.values().at("value").fields.at("payload").tensor.AsFloat()[0], 9);
+    EXPECT_FLOAT_EQ(rt.GetValue("value").fields.at("payload").tensor.AsFloat()[0], 9);
     EXPECT_FALSE(rt.HasValue("scratch"));
     EXPECT_FALSE(rt.HasValue("scratch_shape"));
   }

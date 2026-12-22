@@ -72,12 +72,12 @@ void Identity::Run(RuntimeContext &rt) {
   const NodeProto &node = *node_;
   RequireInputCount(node, 1);
   RequireOutputCount(node, 1);
-  const std::string input_name = node.input(0);
-  if (rt.HasSequence(input_name)) {
-    SetOutputSequence(node, 0, CopySequencePreservingDeviceStorage(rt.GetSequence(input_name)), rt);
-  } else if (auto value = rt.values().find(input_name); value != rt.values().end()) {
+  const auto input_slot = InputValueSlot(node, 0, rt);
+  if (rt.HasSequence(input_slot)) {
+    SetOutputSequence(node, 0, CopySequencePreservingDeviceStorage(rt.GetSequence(input_slot)), rt);
+  } else if (const auto *value = rt.Find<RuntimeValue>(input_slot)) {
     // Copies inline storage while sharing existing owners, so releasing the input is safe.
-    rt.PutValue(node.output(0), CopyIdentityValue(value->second));
+    rt.PutValue(OutputValueSlot(node, 0, rt), CopyIdentityValue(*value));
   } else {
     const Tensor &x = GetInput(node, 0, rt);
     SetViewOutput(node, 0, x, x.shape, rt);

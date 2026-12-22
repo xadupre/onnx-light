@@ -9,72 +9,53 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
-const Tensor &GetInput(const NodeProto &node, int index, const TensorMap &tensors) {
-  const std::string &name = node.input(index);
-  EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' input #", index,
-                      " is unset (empty name).");
-  auto it = tensors.find(name);
-  EXT_ENFORCE_INVALID(it != tensors.end(), "RunNode: input '", name, "' of op '", node.op_type(),
-                      "' is missing from the tensor map.");
-  return it->second;
-}
-
-const Tensor &GetInput(const NodeProto &node, int index, const RuntimeContext &rt) {
+uint32_t InputValueSlot(const NodeProto &node, int index, const RuntimeContext &rt) {
   EXT_ENFORCE_INVALID(index >= 0 && index < node.input_size(), "RunNode: op '", node.op_type(),
                       "' input #", index, " is outside the declared input range.");
   const std::string &name = node.input(index);
   EXT_ENFORCE_INVALID(!name.empty(), "RunNode: op '", node.op_type(), "' input #", index,
                       " is unset (empty name).");
-  if (rt.current_input_slots() == nullptr)
-    return rt.Get(name);
-  return rt.GetTensor(rt.CurrentInputSlot(index));
+  return rt.current_input_slots() ? rt.CurrentInputSlot(index) : FindValueSlot(rt, name);
 }
 
-const Tensor *GetOptionalInput(const NodeProto &node, int index, const TensorMap &tensors) {
-  if (index >= node.input_size()) {
-    return nullptr;
-  }
-  const std::string &name = node.input(index);
-  if (name.empty()) {
-    return nullptr;
-  }
-  auto it = tensors.find(name);
-  EXT_ENFORCE_INVALID(it != tensors.end(), "RunNode: input '", name, "' of op '", node.op_type(),
-                      "' is missing from the tensor map.");
-  return &it->second;
+uint32_t OutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt) {
+  EXT_ENFORCE_INVALID(index >= 0 && index < node.output_size(), "RunNode: op '", node.op_type(),
+                      "' output #", index, " is outside the declared output range.");
+  const std::string &name = node.output(index);
+  EXT_ENFORCE_INVALID(!name.empty(), "RunNode: op '", node.op_type(), "' output #", index,
+                      " is unset (empty name).");
+  return rt.current_output_slots() ? rt.CurrentOutputSlot(index) : BindValueSlot(rt, name);
+}
+
+const Tensor &GetInput(const NodeProto &node, int index, const RuntimeContext &rt) {
+  const auto slot = InputValueSlot(node, index, rt);
+  EXT_ENFORCE_INVALID(rt.Has(slot), "RunNode: input '", node.input(index), "' of op '",
+                      node.op_type(), "' is missing from the context.");
+  return rt.GetTensor(slot);
 }
 
 const Tensor *GetOptionalInput(const NodeProto &node, int index, const RuntimeContext &rt) {
+  EXT_ENFORCE_INVALID(index >= 0, "RunNode: negative optional input index ", index, ".");
   if (index >= node.input_size() || node.input(index).empty()) {
     return nullptr;
   }
-  if (rt.current_input_slots() == nullptr)
-    return &rt.Get(node.input(index));
-  return &rt.GetTensor(rt.CurrentInputSlot(index));
+  return &GetInput(node, index, rt);
 }
 
 void SetOutput(const NodeProto &node, int index, Tensor result, RuntimeContext &rt) {
-  const std::string &name = node.output(index);
-  EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' output #", index,
-                      " is unset (empty name).");
-  result.name = name;
-  if (rt.current_output_slots() == nullptr)
-    rt.Put(name, std::move(result), RuntimeEventKind::kIntermediate);
-  else
-    rt.Put(rt.CurrentOutputSlot(index), std::move(result), RuntimeEventKind::kIntermediate);
+  rt.Put(OutputValueSlot(node, index, rt), std::move(result), RuntimeEventKind::kIntermediate);
 }
 
 namespace {
 
-// Returns whether storing a view of ``input`` under ``name`` destroys the host
-// storage ``input`` points to: the current value of ``name`` owns a buffer
+// Returns whether storing a view of ``input`` in ``slot`` destroys the host
+// storage ``input`` points to: the current slot value owns a buffer
 // overlapping ``input`` (the same value, or an earlier owner of the bytes).
-bool ReplacesViewSource(const std::string &name, const Tensor &input, const RuntimeContext &rt) {
-  const auto &tensors = rt.tensors();
-  const auto found = tensors.find(name);
-  if (found == tensors.end())
+bool ReplacesViewSource(uint32_t slot, const Tensor &input, const RuntimeContext &rt) {
+  const auto *tensor = rt.Find<Tensor>(slot);
+  if (!tensor)
     return false;
-  const Tensor &current = found->second;
+  const Tensor &current = *tensor;
   if (current.is_device_resident() || current.is_borrowed() || current.size_bytes() == 0 ||
       input.size_bytes() == 0)
     return false;
@@ -87,9 +68,7 @@ bool ReplacesViewSource(const std::string &name, const Tensor &input, const Runt
 
 void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape shape,
                    RuntimeContext &rt) {
-  const std::string &name = node.output(index);
-  EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' output #", index,
-                      " is unset (empty name).");
+  const auto slot = OutputValueSlot(node, index, rt);
   // A STRING view only borrows the string vector while some kernels read
   // ``string_data`` directly, and a host view replacing the value that owns its
   // buffer would destroy the buffer it points to: both keep an owned output.
@@ -100,37 +79,36 @@ void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape 
             PackedByteSize(input.data_type, shape.product(0, shape.size(), "view output")),
         "RunNode: op '", node.op_type(), "' input byte size does not match output shape.");
   }
-  if (is_string || (!input.is_device_resident() && ReplacesViewSource(name, input, rt))) {
+  if (is_string || (!input.is_device_resident() && ReplacesViewSource(slot, input, rt))) {
     Tensor owned = is_string
-                       ? Tensor::MakeString(name, shape, input.AsStrings())
+                       ? Tensor::MakeString(rt.ValueName(slot), shape, input.AsStrings())
                        : rt.MakeHostOutputTensor(index, input.data_type, shape, input.size_bytes());
     if (!is_string && input.size_bytes() != 0)
       std::memcpy(owned.mutable_bytes(), input.bytes(), input.size_bytes());
     owned.shape = std::move(shape);
-    SetOutput(node, index, std::move(owned), rt);
+    rt.Put(slot, std::move(owned));
     return;
   }
   Tensor view = input.BorrowView();
   view.shape = std::move(shape);
-  view.name = name;
-  if (rt.current_output_slots() == nullptr)
-    rt.PutView(name, std::move(view));
-  else
-    rt.PutView(rt.CurrentOutputSlot(index), std::move(view));
+  rt.PutView(slot, std::move(view));
 }
 
 void OwnViewOutput(const NodeProto &node, RuntimeContext &rt) {
   const std::string &name = node.output(0);
-  if (name.empty() || !rt.Has(name))
+  if (name.empty())
     return;
-  const Tensor &view = rt.Get(name);
+  const auto slot = OutputValueSlot(node, 0, rt);
+  if (!rt.Has(slot))
+    return;
+  const Tensor &view = rt.GetTensor(slot);
   // A kernel registered for a view operator may still publish an owned tensor.
   if (view.is_device_resident() || !view.is_borrowed())
     return;
   if (view.borrowed_owner().use_count() != 0) {
     Tensor stored = view.BorrowView();
     stored.name = name;
-    SetOutput(node, 0, std::move(stored), rt);
+    rt.Put(slot, std::move(stored));
     return;
   }
   const bool is_string = view.data_type == DataType::STRING;
@@ -141,22 +119,18 @@ void OwnViewOutput(const NodeProto &node, RuntimeContext &rt) {
     owned.string_data = view.AsStrings();
   else if (view.size_bytes() != 0)
     std::memcpy(owned.mutable_bytes(), view.bytes(), view.size_bytes());
-  SetOutput(node, 0, std::move(owned), rt);
+  rt.Put(slot, std::move(owned));
 }
 
 const Sequence &GetInputSequence(const NodeProto &node, int index, const RuntimeContext &rt) {
-  const std::string &name = node.input(index);
-  EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' sequence input #", index,
-                      " is unset (empty name).");
-  EXT_ENFORCE_INVALID(rt.HasSequence(name), "RunNode: sequence input '", name, "' of op '",
-                      node.op_type(), "' is missing from the sequence map.");
-  return rt.GetSequence(name);
+  const auto slot = InputValueSlot(node, index, rt);
+  EXT_ENFORCE_INVALID(rt.HasSequence(slot), "RunNode: sequence input '", node.input(index),
+                      "' of op '", node.op_type(), "' is missing from the context.");
+  return rt.GetSequence(slot);
 }
 
 void SetOutputSequence(const NodeProto &node, int index, Sequence result, RuntimeContext &rt) {
-  const std::string &name = node.output(index);
-  EXT_ENFORCE_INVALID(!(name.empty()), "RunNode: op '", node.op_type(), "' sequence output #",
-                      index, " is unset (empty name).");
+  const auto slot = OutputValueSlot(node, index, rt);
   // A sequence produced by a kernel outlives the alias lifetimes the execution
   // plan tracks for tensors, so an ownerless host view stored in it (a view
   // operator output, see compute::IsInPlaceViewNode) gets its own buffer.
@@ -170,7 +144,7 @@ void SetOutputSequence(const NodeProto &node, int index, Sequence result, Runtim
     element = element.ToOwned();
     element.name = std::move(element_name);
   }
-  rt.PutSequence(name, std::move(result));
+  rt.PutSequence(slot, std::move(result));
 }
 
 void RequireInputCount(const NodeProto &node, int expected) {

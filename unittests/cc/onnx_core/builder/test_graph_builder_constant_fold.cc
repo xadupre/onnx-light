@@ -46,8 +46,8 @@ public:
   ScopedFoldingKernels() {
     core::runtime::RegisterGlobalCustomKernel(
         "", "Add", [](const NodeProto &node, RuntimeContext &rt) {
-          const Tensor &a = rt.tensors().at(std::string(node.input(0)));
-          const Tensor &b = rt.tensors().at(std::string(node.input(1)));
+          const Tensor &a = rt.Get(std::string(node.input(0)));
+          const Tensor &b = rt.Get(std::string(node.input(1)));
           const int64_t n = a.element_count();
           std::vector<float> out(static_cast<std::size_t>(n));
           const float *pa = a.AsFloat();
@@ -56,27 +56,28 @@ public:
             out[static_cast<std::size_t>(i)] =
                 pa[static_cast<std::size_t>(i)] + pb[static_cast<std::size_t>(i)];
           }
-          rt.tensors()[std::string(node.output(0))] =
-              Tensor::FromFloat(std::string(node.output(0)), a.shape, out);
+          rt.Put(std::string(node.output(0)),
+                 Tensor::FromFloat(std::string(node.output(0)), a.shape, out));
         });
     core::runtime::RegisterGlobalCustomKernel(
         "", "Neg", [](const NodeProto &node, RuntimeContext &rt) {
-          const Tensor &a = rt.tensors().at(std::string(node.input(0)));
+          const Tensor &a = rt.Get(std::string(node.input(0)));
           const int64_t n = a.element_count();
           std::vector<float> out(static_cast<std::size_t>(n));
           const float *pa = a.AsFloat();
           for (int64_t i = 0; i < n; ++i) {
             out[static_cast<std::size_t>(i)] = -pa[static_cast<std::size_t>(i)];
           }
-          rt.tensors()[std::string(node.output(0))] =
-              Tensor::FromFloat(std::string(node.output(0)), a.shape, out);
+          rt.Put(std::string(node.output(0)),
+                 Tensor::FromFloat(std::string(node.output(0)), a.shape, out));
         });
     core::runtime::RegisterGlobalCustomKernel(
         "", "Shape", [](const NodeProto &node, RuntimeContext &rt) {
-          const Tensor &a = rt.tensors().at(std::string(node.input(0)));
+          const Tensor &a = rt.Get(std::string(node.input(0)));
           std::vector<int64_t> dims(a.shape.begin(), a.shape.end());
-          rt.tensors()[std::string(node.output(0))] = Tensor::FromInt64(
-              std::string(node.output(0)), {static_cast<int64_t>(dims.size())}, dims);
+          rt.Put(std::string(node.output(0)),
+                 Tensor::FromInt64(std::string(node.output(0)), {static_cast<int64_t>(dims.size())},
+                                   dims));
         });
   }
 

@@ -138,7 +138,7 @@ public:
 /**
  * Represents tensors, typed sequences, named structures and immutable encoded proto values.
  *
- * RuntimeContext stores ordinary tensor edges in its existing tensor map, not
+ * RuntimeContext stores ordinary tensor edges directly in value slots, not
  * here. This recursive representation supplies the structured/encoded edges
  * required by TypeProto, independently of whether an edge is persistent.
  */

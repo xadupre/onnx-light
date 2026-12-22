@@ -58,8 +58,7 @@ public:
 
   void Run(RuntimeContext &runtime) override {
     const int64_t value = runtime.Get(node_->input(0)).AsInt64()[0];
-    runtime.tensors()[node_->output(0)] =
-        Tensor::FromInt64(node_->output(0), {1}, {value + increment_});
+    runtime.Put(node_->output(0), Tensor::FromInt64(node_->output(0), {1}, {value + increment_}));
   }
 
 private:

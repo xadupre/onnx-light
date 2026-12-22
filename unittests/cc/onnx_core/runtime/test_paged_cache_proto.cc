@@ -331,14 +331,14 @@ TEST(PagedCacheProto, SessionSeedsAndReseedsWithoutOverridingCallerValues) {
   RuntimeSession session(model);
   RuntimeContext context;
   session.Run(context);
-  ASSERT_TRUE(context.values().contains("cache"));
-  EXPECT_EQ(context.values().at("cache").ToPagedCache().blocks_size(), 1);
+  ASSERT_TRUE(context.HasStructuredValue("cache"));
+  EXPECT_EQ(context.GetValue("cache").ToPagedCache().blocks_size(), 1);
   context.Remove("cache");
   session.Run(context);
-  EXPECT_EQ(context.values().at("cache").ToPagedCache().blocks_size(), 1);
+  EXPECT_EQ(context.GetValue("cache").ToPagedCache().blocks_size(), 1);
   context.PutValue("cache", RuntimeValue::FromPagedCache(PagedCacheProto{}));
   session.Run(context);
-  EXPECT_EQ(context.values().at("cache").ToPagedCache().blocks_size(), 0);
+  EXPECT_EQ(context.GetValue("cache").ToPagedCache().blocks_size(), 0);
 }
 
 TEST(PagedCacheProto, GraphBuilderPreservesAndPrunesInitializer) {

@@ -81,7 +81,7 @@ public:
     const NodeProto &node = *node_;
     rt::RequireInputCount(node, 1);
     rt::RequireOutputCount(node, 1);
-    const rt::Tensor &x = rt::GetInput(node, 0, ctx.tensors());
+    const rt::Tensor &x = rt::GetInput(node, 0, ctx);
     if (x.data_type != static_cast<int32_t>(rt::DataType::FLOAT)) {
       throw std::invalid_argument("example::ExampleAbsKernel only supports FLOAT tensors.");
     }

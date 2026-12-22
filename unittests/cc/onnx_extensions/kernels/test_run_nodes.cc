@@ -164,12 +164,12 @@ TEST(RunNodes, DispatchTableContainsRegisteredOps) {
 
 TEST(RunNodes, RunNodeSingleAdd) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.tensors()["x"] = Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f});
-  rt.tensors()["y"] = Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f});
+  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
   NodeProto node = MakeNode("Add", {"x", "y"}, {"z"});
   RunNode(node, rt);
-  ASSERT_NE(rt.tensors().find("z"), rt.tensors().end());
-  const Tensor &z = rt.tensors()["z"];
+  ASSERT_TRUE(rt.Has("z"));
+  const Tensor &z = rt.Get("z");
   EXPECT_EQ(z.name, "z");
   EXPECT_EQ(z.shape, std::vector<int64_t>({3}));
   ASSERT_EQ(z.element_count(), 3);
@@ -185,8 +185,8 @@ TEST(RunNodes, RunNodeNonCpuDeviceWithoutKernelThrows) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.device = gpu});
   EXPECT_EQ(rt.device(), gpu);
-  rt.tensors()["x"] = Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f});
-  rt.tensors()["y"] = Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f});
+  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
   NodeProto node = MakeNode("Add", {"x", "y"}, {"z"});
   try {
     RunNode(node, rt);
@@ -258,30 +258,30 @@ TEST(RunNodes, RunNodeDispatchesDeviceQualifiedKernel) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.device = gpu});
-  rt.tensors()["x"] = Tensor::FromFloat("x", {2}, {1.0f, 2.0f});
+  rt.Put("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
   NodeProto node = MakeNode("DeviceOp", {"x"}, {"y"}, domain);
   RunNode(node, rt);
   EXPECT_TRUE(gpu_invoked);
   EXPECT_FALSE(cpu_invoked);
-  ASSERT_NE(rt.tensors().find("y"), rt.tensors().end());
+  ASSERT_TRUE(rt.Has("y"));
 }
 
 TEST(RunNodes, RunNodeClearResetsStateButKeepsSettings) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
   rt.set_release_intermediates(true);
-  rt.tensors()["x"] = Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f});
-  rt.tensors()["y"] = Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f});
+  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
   NodeProto node = MakeNode("Add", {"x", "y"}, {"z"});
   RunNode(node, rt);
-  ASSERT_FALSE(rt.tensors().empty());
+  ASSERT_FALSE((rt.Count<Tensor>() == 0));
   ASSERT_FALSE(rt.events().empty());
 
   rt.Clear();
 
   // Tensor map, sequence map and event log are reset.
-  EXPECT_TRUE(rt.tensors().empty());
-  EXPECT_TRUE(rt.sequences().empty());
+  EXPECT_TRUE((rt.Count<Tensor>() == 0));
+  EXPECT_TRUE((rt.Count<Sequence>() == 0));
   EXPECT_TRUE(rt.events().empty());
   EXPECT_EQ(rt.current_node_index(), -1);
   // Settings survive the reset.
@@ -289,12 +289,12 @@ TEST(RunNodes, RunNodeClearResetsStateButKeepsSettings) {
   EXPECT_TRUE(rt.release_intermediates());
 
   // The context can be reused for a fresh run after clearing.
-  rt.tensors()["x"] = Tensor::FromFloat("x", {3}, {4.0f, 5.0f, 6.0f});
-  rt.tensors()["y"] = Tensor::FromFloat("y", {3}, {40.0f, 50.0f, 60.0f});
+  rt.Put("x", Tensor::FromFloat("x", {3}, {4.0f, 5.0f, 6.0f}));
+  rt.Put("y", Tensor::FromFloat("y", {3}, {40.0f, 50.0f, 60.0f}));
   RunNode(node, rt);
-  ASSERT_NE(rt.tensors().find("z"), rt.tensors().end());
-  const float *got = rt.tensors()["z"].AsFloat();
-  ASSERT_EQ(rt.tensors()["z"].element_count(), 3);
+  ASSERT_TRUE(rt.Has("z"));
+  const float *got = rt.Get("z").AsFloat();
+  ASSERT_EQ(rt.Get("z").element_count(), 3);
   EXPECT_FLOAT_EQ(got[0], 44.0f);
   EXPECT_FLOAT_EQ(got[1], 55.0f);
   EXPECT_FLOAT_EQ(got[2], 66.0f);
@@ -347,9 +347,9 @@ TEST(RunNodes, RunNodesOnRepeatedProtoFieldChain) {
   // RepeatedProtoField<NodeProto> (mirroring how a caller would feed
   // ``graph.node()``) and driving it through a RuntimeSession.
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.tensors()["x"] = Tensor::FromFloat("x", {2}, {1.0f, 2.0f});
-  rt.tensors()["y"] = Tensor::FromFloat("y", {2}, {3.0f, 4.0f});
-  rt.tensors()["z"] = Tensor::FromFloat("z", {2}, {0.5f, 0.25f});
+  rt.Put("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
+  rt.Put("y", Tensor::FromFloat("y", {2}, {3.0f, 4.0f}));
+  rt.Put("z", Tensor::FromFloat("z", {2}, {0.5f, 0.25f}));
 
   utils::RepeatedProtoField<NodeProto> nodes;
   *nodes.Add() = MakeNode("Mul", {"x", "y"}, {"t"});
@@ -359,13 +359,13 @@ TEST(RunNodes, RunNodesOnRepeatedProtoFieldChain) {
   core::runtime::RuntimeSession session(plan);
   session.Run(rt);
 
-  ASSERT_NE(rt.tensors().find("t"), rt.tensors().end());
-  ASSERT_NE(rt.tensors().find("out"), rt.tensors().end());
-  const float *out = rt.tensors()["out"].AsFloat();
-  ASSERT_EQ(rt.tensors()["out"].element_count(), 2);
+  ASSERT_TRUE(rt.Has("t"));
+  ASSERT_TRUE(rt.Has("out"));
+  const float *out = rt.Get("out").AsFloat();
+  ASSERT_EQ(rt.Get("out").element_count(), 2);
   EXPECT_FLOAT_EQ(out[0], 1.0f * 3.0f - 0.5f);
   EXPECT_FLOAT_EQ(out[1], 2.0f * 4.0f - 0.25f);
-  EXPECT_EQ(rt.tensors()["out"].name, "out");
+  EXPECT_EQ(rt.Get("out").name, "out");
 }
 
 TEST(RunNodes, RunNodesOnIteratorRangeFromVector) {
@@ -374,8 +374,8 @@ TEST(RunNodes, RunNodesOnIteratorRangeFromVector) {
   // of NodeProto converts to) before building the ExecutionPlan / session,
   // so any container works.
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.tensors()["a"] = Tensor::FromFloat("a", {1}, {6.0f});
-  rt.tensors()["b"] = Tensor::FromFloat("b", {1}, {2.0f});
+  rt.Put("a", Tensor::FromFloat("a", {1}, {6.0f}));
+  rt.Put("b", Tensor::FromFloat("b", {1}, {2.0f}));
 
   std::vector<NodeProto> nodes;
   nodes.push_back(MakeNode("Div", {"a", "b"}, {"q"})); // q = 3
@@ -386,14 +386,14 @@ TEST(RunNodes, RunNodesOnIteratorRangeFromVector) {
   core::runtime::RuntimeSession session(plan);
   session.Run(rt);
 
-  const float *out = rt.tensors()["out"].AsFloat();
-  ASSERT_EQ(rt.tensors()["out"].element_count(), 1);
+  const float *out = rt.Get("out").AsFloat();
+  ASSERT_EQ(rt.Get("out").element_count(), 1);
   EXPECT_FLOAT_EQ(out[0], -3.0f);
 }
 
 TEST(RunNodes, RunNodeUnsupportedOpTypeThrows) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.tensors()["x"] = Tensor::FromFloat("x", {1}, {1.0f});
+  rt.Put("x", Tensor::FromFloat("x", {1}, {1.0f}));
   NodeProto node = MakeNode("ThisOpDoesNotExist", {"x"}, {"y"});
   EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
 }
@@ -406,7 +406,7 @@ TEST(RunNodes, RunNodeMissingInputThrows) {
 
 TEST(RunNodes, RunNodeWrongInputCountThrows) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.tensors()["x"] = Tensor::FromFloat("x", {1}, {1.0f});
+  rt.Put("x", Tensor::FromFloat("x", {1}, {1.0f}));
   // Add expects two inputs but we only declare one.
   NodeProto node = MakeNode("Add", {"x"}, {"y"});
   EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
@@ -451,7 +451,7 @@ TEST(RunNodes, RunNodeDispatchesCustomKernelForUnknownOp) {
 
   RunNode(node, rt);
   EXPECT_EQ(call_count, 1);
-  const Tensor &y = rt.tensors().at("y");
+  const Tensor &y = rt.Get("y");
   ASSERT_EQ(y.element_count(), 3);
   const float *yp = y.AsFloat();
   EXPECT_FLOAT_EQ(yp[0], 3.0f);
@@ -480,7 +480,7 @@ TEST(RunNodes, RunNodeCustomKernelOverridesBuiltin) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
   RunNode(node, rt);
 
-  const Tensor &y = rt.tensors().at("y");
+  const Tensor &y = rt.Get("y");
   ASSERT_EQ(y.element_count(), 3);
   const float *yp = y.AsFloat();
   EXPECT_FLOAT_EQ(yp[0], 1.0f);
@@ -509,7 +509,7 @@ TEST(RunNodes, UnregisterCustomKernelRestoresBuiltin) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
   RunNode(node, rt);
   {
-    const Tensor &y = rt.tensors().at("y");
+    const Tensor &y = rt.Get("y");
     ASSERT_EQ(y.element_count(), 3);
     const float *yp = y.AsFloat();
     EXPECT_FLOAT_EQ(yp[0], 1.0f);
@@ -524,7 +524,7 @@ TEST(RunNodes, UnregisterCustomKernelRestoresBuiltin) {
   // The built-in Abs is restored: negatives become their absolute value.
   RunNode(node, rt);
   {
-    const Tensor &y = rt.tensors().at("y");
+    const Tensor &y = rt.Get("y");
     ASSERT_EQ(y.element_count(), 3);
     const float *yp = y.AsFloat();
     EXPECT_FLOAT_EQ(yp[0], 1.0f);
@@ -555,7 +555,7 @@ TEST(RunNodes, UnregisterCustomKernelForUnknownOpFailsAgain) {
 
   NodeProto node = MakeNode("Scale", {"x"}, {"y"}, "my.domain");
   RunNode(node, rt);
-  EXPECT_EQ(rt.tensors().at("y").element_count(), 3);
+  EXPECT_EQ(rt.Get("y").element_count(), 3);
 
   EXPECT_TRUE(rt.UnregisterCustomKernel("my.domain", "Scale"));
   EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
@@ -618,7 +618,7 @@ TEST(RunModel, CustomKernelChainsWithBuiltinKernels) {
   });
 
   RunModelViaSession(model, rt);
-  const Tensor &y = rt.tensors().at("y");
+  const Tensor &y = rt.Get("y");
   ASSERT_EQ(y.element_count(), 3);
   const float *yp = y.AsFloat();
   EXPECT_FLOAT_EQ(yp[0], 2.0f);
@@ -672,7 +672,7 @@ TEST(RunNodes, RunNodeDispatchesGlobalCustomKernelForUnknownOp) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
   RunNode(node, rt);
-  const Tensor &y = rt.tensors().at("y");
+  const Tensor &y = rt.Get("y");
   ASSERT_EQ(y.element_count(), 3);
   const float *yp = y.AsFloat();
   EXPECT_FLOAT_EQ(yp[0], 3.0f);
@@ -709,7 +709,7 @@ TEST(RunNodes, PerContextCustomKernelOverridesGlobalCustomKernel) {
     RuntimeContext rt(KernelContext(DefaultOpset(18)));
     rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
     RunNode(node, rt);
-    const float *yp = rt.tensors().at("y").AsFloat();
+    const float *yp = rt.Get("y").AsFloat();
     EXPECT_FLOAT_EQ(yp[0], 10.0f);
     EXPECT_FLOAT_EQ(yp[1], 20.0f);
     EXPECT_FLOAT_EQ(yp[2], 30.0f);
@@ -729,7 +729,7 @@ TEST(RunNodes, PerContextCustomKernelOverridesGlobalCustomKernel) {
       ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
     });
     RunNode(node, rt);
-    const float *yp = rt.tensors().at("y").AsFloat();
+    const float *yp = rt.Get("y").AsFloat();
     EXPECT_FLOAT_EQ(yp[0], -1.0f);
     EXPECT_FLOAT_EQ(yp[1], -2.0f);
     EXPECT_FLOAT_EQ(yp[2], -3.0f);

@@ -447,7 +447,7 @@ See the :doc:`Python recipe </howto/python/quantized_values>`
 for this example.
 
 The runtime stores encoded edges in ``RuntimeContext.values()`` (Python
-``get_value``/``put_value``), not in its ordinary tensor map. Sessions load
+``get_value``/``put_value``), not as ordinary tensors. Sessions load
 encoded initializers and resolve model-scoped types; child contexts inherit the
 catalogue. Shape inference records Quantize's physical structured type.
 Dequantize propagates a concrete encoded initializer's logical shape; otherwise

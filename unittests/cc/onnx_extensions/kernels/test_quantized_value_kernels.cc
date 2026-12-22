@@ -99,7 +99,7 @@ TEST(QuantizedValueKernels, ExecutesNativeGgufCheckpointWeightsWithoutRepacking)
     const auto &actual = context.Get("Y");
     EXPECT_EQ(actual.shape, checkpoint.shape);
     EXPECT_EQ(std::memcmp(actual.bytes(), expected.bytes(), actual.size_bytes()), 0);
-    EXPECT_EQ(context.values().at("Q").Encoded().raw_data(), bytes);
+    EXPECT_EQ(context.GetValue("Q").Encoded().raw_data(), bytes);
   }
 }
 
@@ -118,8 +118,7 @@ TEST(QuantizedValueKernels, CalibratesAffineBlocksAndReusesKernel) {
     plan.runs[0].blocks[1].scale = 2 * multiplier;
     auto reference = QuantizeTensor(context.Get("X"), plan).Encoded();
     reference.set_name("Q");
-    EXPECT_EQ(context.values().at("Q").Encoded().SerializeAsString(),
-              reference.SerializeAsString());
+    EXPECT_EQ(context.GetValue("Q").Encoded().SerializeAsString(), reference.SerializeAsString());
   }
 }
 
@@ -155,9 +154,9 @@ TEST(QuantizedValueKernels, ReplacesCategoriesAndPreservesAliasedInputs) {
       }
       quantize.Run(context);
       EXPECT_FALSE(context.Has(encode.output(0)));
-      EXPECT_EQ(context.values().at(encode.output(0)).kind, RuntimeValue::Kind::kEncoded);
+      EXPECT_EQ(context.GetValue(encode.output(0)).kind, RuntimeValue::Kind::kEncoded);
       dequantize.Run(context);
-      EXPECT_EQ(context.values().count(decode.output(0)), 0u);
+      EXPECT_EQ(context.HasStructuredValue(decode.output(0)), 0u);
       EXPECT_EQ(context.Get(decode.output(0)).allocation_owner(), &allocator);
       RunNode(identity, context);
       ExpectValues(context.Get("copy"), {-scale, 0, scale});
@@ -357,7 +356,7 @@ TEST(QuantizedValueKernels, ResolvesModelTypesInSessionsAndChildren) {
   EXPECT_EQ(context.struct_type_catalogue().size(), 1);
   auto child = context.MakeFunctionContext();
   EXPECT_EQ(child.struct_type_catalogue().size(), 1);
-  auto value = context.values().at("Q").Encoded();
+  auto value = context.GetValue("Q").Encoded();
   *value.mutable_struct_type() = reference;
   onnx_kernels::kernel::Dequantize kernel{KernelContext(OpsetId{"ai.rt", 1})};
   ExpectValues(kernel(value, TensorProto::FLOAT, child.struct_type_catalogue()), {-1, 0, 1});
@@ -435,9 +434,9 @@ TEST(QuantizedValueKernels, SharedParametersStayIndependentOfTypeReferences) {
     context.Put("Q", Tensor::FromFloat("Q", {1}, {42}));
     session.Run(context);
     EXPECT_FALSE(context.Has("Q"));
-    ASSERT_EQ(context.values().count("Q"), 1u);
+    ASSERT_EQ(context.HasStructuredValue("Q"), 1u);
     ExpectValues(context.Get("Y"), {-2, 0, 2});
-    retained = context.values().at("I").DeepCopy();
+    retained = context.GetValue("I").DeepCopy();
     auto child = context.MakeFunctionContext();
     EXPECT_EQ(child.quantization_parameters(), context.quantization_parameters());
     EXPECT_EQ(retained.Encoded().raw_data().size(), 3);

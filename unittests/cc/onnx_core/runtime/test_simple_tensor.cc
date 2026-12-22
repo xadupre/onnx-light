@@ -1207,7 +1207,7 @@ void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore s
       value = RuntimeValue(std::move(elements)).Retain();
     }
     if (use_mutable_store)
-      ctx.values().emplace("out", std::move(value));
+      ctx.RestoreSlot(BindValueSlot(ctx, "out"), std::move(value));
     else
       ctx.PutValue("out", std::move(value));
     break;
@@ -1217,7 +1217,7 @@ void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore s
     sequence.values.push_back(MakeTestTensor(gpu));
     sequence.values.push_back(MakeTestTensor(device));
     if (use_mutable_store)
-      ctx.sequences().emplace("out", std::move(sequence));
+      ctx.RestoreSlot(BindValueSlot(ctx, "out"), std::move(sequence));
     else
       ctx.PutSequence("out", std::move(sequence));
     break;
@@ -1228,7 +1228,7 @@ void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore s
             MakeTestTensor(store == DeviceValueStore::kMapKeys ? device : gpu, DataType::INT64),
             MakeTestTensor(store == DeviceValueStore::kMapValues ? device : gpu));
     if (use_mutable_store)
-      ctx.maps().emplace("out", std::move(map));
+      ctx.RestoreSlot(BindValueSlot(ctx, "out"), std::move(map));
     else
       ctx.PutMap("out", std::move(map));
     break;
@@ -1675,7 +1675,7 @@ TEST(SimpleTensorDevice, RuntimeAllocatesPublishesAndLogsWithoutHostStaging) {
                                                         std::make_shared<TestDeviceStorage>(
                                                             4, core::symbolic::MakeGPUDevice(1)))),
       std::invalid_argument);
-  ctx.tensors()["bypassed"] = Tensor::FromFloat("bypassed", {1}, {1});
+  ctx.RestoreSlot(BindValueSlot(ctx, "bypassed"), Tensor::FromFloat("bypassed", {1}, {1}));
   EXPECT_THROW(ctx.Get("bypassed"), std::invalid_argument);
 }
 

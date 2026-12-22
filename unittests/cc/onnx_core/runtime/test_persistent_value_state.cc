@@ -97,7 +97,7 @@ void RegisterIdentity(RuntimeContext &context) {
     if (rt.Has(node.input(0)))
       rt.Put(node.output(0), rt.Get(node.input(0)).BorrowView());
     else
-      rt.values()[node.output(0)] = rt.values().at(node.input(0)).BorrowView();
+      rt.PutValue(node.output(0), rt.GetValue(node.input(0)).BorrowView());
   });
 }
 
@@ -141,19 +141,20 @@ RuntimeValue Request(float key, float value) {
 void RegisterStructuredStep(RuntimeContext &context, const uint8_t **expected = nullptr) {
   context.RegisterCustomKernel(
       "test.feedback", "Step", [expected](const NodeProto &node, RuntimeContext &rt) {
-        const auto &request = rt.values().at(node.input(0));
+        const auto &request = rt.GetValue(node.input(0));
         const auto &cache = request.fields.at("cache");
         if (expected != nullptr) {
           EXPECT_EQ(cache.fields.at("keys").tensor.bytes(), *expected);
         }
         const float token = rt.Get(node.input(1)).AsFloat()[0];
-        rt.values()[node.output(0)] = RuntimeValue(
-            RuntimeValueMap{{"logits", Number(token)},
-                            {"cache", Cache(Number(cache.fields.at("keys")) + token,
-                                            Number(cache.fields.at("values")) + token)}});
+        rt.PutValue(node.output(0),
+                    RuntimeValue(RuntimeValueMap{
+                        {"logits", Number(token)},
+                        {"cache", Cache(Number(cache.fields.at("keys")) + token,
+                                        Number(cache.fields.at("values")) + token)}}));
         if (expected != nullptr)
           *expected =
-              rt.values().at(node.output(0)).fields.at("cache").fields.at("keys").tensor.bytes();
+              rt.GetValue(node.output(0)).fields.at("cache").fields.at("keys").tensor.bytes();
       });
 }
 
@@ -682,7 +683,7 @@ TEST(PersistentValueState, RetainsWholeStructureAndRequiresSeparateFreshTokens) 
                          RuntimeContextOptions{.allocator = &allocator});
   std::weak_ptr<std::vector<float>> retained_logits;
   context.RegisterCustomKernel("test.feedback", "Step", [&](const NodeProto &, RuntimeContext &rt) {
-    const auto &request = rt.values().at("request");
+    const auto &request = rt.GetValue("request");
     const auto &cache = request.fields.at("cache");
     float token = rt.Get("tokens").AsFloat()[0];
     auto logits = std::make_shared<std::vector<float>>(1, token);
@@ -693,7 +694,7 @@ TEST(PersistentValueState, RetainsWholeStructureAndRequiresSeparateFreshTokens) 
         {"logits", RuntimeValue(Tensor::Borrow("", DataType::FLOAT, {1},
                                                reinterpret_cast<const uint8_t *>(logits->data()),
                                                sizeof(float), logits))}});
-    rt.values()["response"] = std::move(response);
+    rt.PutValue("response", std::move(response));
   });
   auto state_session =
       std::make_unique<RuntimeSession>(model, RuntimeValueMap{{"request", Request(0, 10)}});
@@ -1005,14 +1006,14 @@ TEST(PersistentValueState, TransfersOwnedStructuredOutputsWithoutCopying) {
   const uint8_t *values = nullptr;
   const uint8_t *logits = nullptr;
   context.RegisterCustomKernel("test.feedback", "Step", [&](const NodeProto &, RuntimeContext &rt) {
-    const auto &past = rt.values().at("request").fields.at("cache");
+    const auto &past = rt.GetValue("request").fields.at("cache");
     RuntimeValue response(RuntimeValueMap{
         {"cache", Cache(Number(past.fields.at("keys")) + 1, Number(past.fields.at("values")) + 2)},
         {"logits", Number(10)}});
     keys = response.fields.at("cache").fields.at("keys").tensor.bytes();
     values = response.fields.at("cache").fields.at("values").tensor.bytes();
     logits = response.fields.at("logits").tensor.bytes();
-    rt.values()["response"] = std::move(response);
+    rt.PutValue("response", std::move(response));
   });
   auto state_session =
       std::make_unique<RuntimeSession>(model, RuntimeValueMap{{"request", Request(0, 0)}});
@@ -1609,7 +1610,7 @@ TEST(PersistentValueState, TypedBlockSequencesMixDenseAndAffineWithoutMaterializ
   RuntimeContext context;
   context.RegisterCustomKernel(
       "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
-        rt.values()[node.output(0)] = rt.values().at(node.input(0)).BorrowView();
+        rt.PutValue(node.output(0), rt.GetValue(node.input(0)).BorrowView());
       });
   const auto output = state_session.Run(context, {{"tokens", Number(0)}});
   EXPECT_EQ(output.at("present").elements[0].fields.at("key").tensor.bytes(), dense);
@@ -1644,8 +1645,8 @@ TEST(PersistentValueState, EncodedTensorSequencesRemainInStructuredValueStore) {
   RuntimeContext context;
   context.RegisterCustomKernel(
       "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
-        EXPECT_EQ(rt.sequences().count(node.input(0)), 0u);
-        rt.PutValue(node.output(0), rt.values().at(node.input(0)).BorrowView());
+        EXPECT_EQ(rt.HasSequence(node.input(0)), 0u);
+        rt.PutValue(node.output(0), rt.GetValue(node.input(0)).BorrowView());
       });
   const auto output = state_session.Run(context, {{"tokens", Number(0)}});
   ASSERT_EQ(output.at("present").elements.size(), 2u);
@@ -1683,7 +1684,7 @@ TEST(PersistentValueState, TypedSequencesRetainPortableAndSharedQuantizationOwne
     RuntimeContext context;
     context.RegisterCustomKernel(
         "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
-          rt.PutValue(node.output(0), rt.values().at(node.input(0)).BorrowView());
+          rt.PutValue(node.output(0), rt.GetValue(node.input(0)).BorrowView());
         });
     auto output = state_session.Run(context, {{"tokens", Number(0)}});
     const auto &published = output.at("present").elements[0].fields.at("value");
@@ -1869,14 +1870,14 @@ TEST(PersistentValueState, OrdinarySequenceOutputsMigrateAndDetachNestedPayloads
           encoded.mutable_raw_data()->assign_borrowed(codes, sizeof(codes));
           block.fields.at("value") = RuntimeValue(std::move(encoded));
           RuntimeValue sequence(std::vector<RuntimeValue>{std::move(block)});
-          rt.values()[node.output(0)] = sequence;
-          rt.values()[node.output(1)] = std::move(sequence);
+          rt.PutValue(node.output(0), sequence);
+          rt.PutValue(node.output(1), std::move(sequence));
         });
     context.Put("past", Number(0).tensor);
     context.Put("tokens", Number(0).tensor);
     RuntimeSession session(model);
     session.Run(context);
-    const auto &block = context.values().at("present").elements.at(0);
+    const auto &block = context.GetValue("present").elements.at(0);
     const auto &key = block.fields.at("key").tensor;
     EXPECT_NE(key.bytes(), reinterpret_cast<const uint8_t *>(dense));
     EXPECT_EQ(key.is_borrowed(), !use_allocators);
@@ -1889,7 +1890,7 @@ TEST(PersistentValueState, OrdinarySequenceOutputsMigrateAndDetachNestedPayloads
     if (use_allocators) {
       EXPECT_EQ(key.allocation_owner(), &io);
       const auto &intermediate =
-          context.values().at("intermediate").elements.at(0).fields.at("key").tensor;
+          context.GetValue("intermediate").elements.at(0).fields.at("key").tensor;
       EXPECT_EQ(intermediate.allocation_owner(), &execution);
       EXPECT_NE(intermediate.bytes(), reinterpret_cast<const uint8_t *>(dense));
     }
@@ -1916,18 +1917,17 @@ TEST(PersistentValueState, OrdinarySessionReleasesStructuredIntermediates) {
                          RuntimeContextOptions{.allocator = &execution,
                                                .io_allocator = &io,
                                                .release_intermediates = true});
-  context.RegisterCustomKernel(
-      "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
-        rt.values()[node.output(0)] = rt.values().at(node.input(0)).DeepCopy();
-      });
-  context.values()["request"] = Request(2, 3);
+  context.RegisterCustomKernel("test.feedback", "Step",
+                               [](const NodeProto &node, RuntimeContext &rt) {
+                                 rt.PutValue(node.output(0), rt.GetValue(node.input(0)).DeepCopy());
+                               });
+  context.PutValue("request", Request(2, 3));
   context.Put("tokens", Number(1).tensor);
   RuntimeSession session(model);
   session.Run(context);
-  EXPECT_EQ(context.values().count("mid"), 0u);
-  ASSERT_EQ(context.values().count("response"), 1u);
-  const Tensor &result =
-      context.values().at("response").fields.at("cache").fields.at("keys").tensor;
+  EXPECT_EQ(context.HasStructuredValue("mid"), 0u);
+  ASSERT_EQ(context.HasStructuredValue("response"), 1u);
+  const Tensor &result = context.GetValue("response").fields.at("cache").fields.at("keys").tensor;
   EXPECT_TRUE(result.has_allocation());
   EXPECT_EQ(result.allocation_owner(), &io);
   EXPECT_EQ(result.AsFloat()[0], 2);
@@ -1965,21 +1965,22 @@ TEST(PersistentValueState, OrdinarySessionReleasesTypedSequenceAfterLastUse) {
         "test.feedback", "Step", [&](const NodeProto &node, RuntimeContext &rt) {
           auto owner = std::make_shared<std::vector<float>>(1, 7.0f);
           weak = owner;
-          rt.values()[node.output(0)] =
+          rt.PutValue(
+              node.output(0),
               RuntimeValue(std::vector<RuntimeValue>{RuntimeValue(Tensor::Borrow(
                   "", DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(owner->data()),
-                  sizeof(float), owner))});
+                  sizeof(float), owner))}));
         });
     context.RegisterCustomKernel(
         "test.feedback", "Consume", [&](const NodeProto &node, RuntimeContext &rt) {
           EXPECT_FALSE(weak.expired());
-          const auto &sequence = rt.values().at(node.input(0));
+          const auto &sequence = rt.GetValue(node.input(0));
           rt.Put(node.output(0), Tensor::FromFloat("", {1}, {Number(sequence.elements.at(0))}));
         });
     context.RegisterCustomKernel("test.feedback", "Finish",
                                  [&](const NodeProto &node, RuntimeContext &rt) {
                                    EXPECT_EQ(weak.expired(), release);
-                                   EXPECT_EQ(rt.values().count("sequence"), release ? 0u : 1u);
+                                   EXPECT_EQ(rt.HasStructuredValue("sequence"), release ? 0u : 1u);
                                    rt.Put(node.output(0), rt.Get(node.input(0)).ToOwned());
                                  });
     context.Put("past", Number(0).tensor);
@@ -1991,7 +1992,7 @@ TEST(PersistentValueState, OrdinarySessionReleasesTypedSequenceAfterLastUse) {
     if (!release) {
       context.GetExecutionPlan(model.graph()).ReleaseAfter(model.graph().node(1), context);
       EXPECT_TRUE(weak.expired());
-      EXPECT_EQ(context.values().count("sequence"), 0u);
+      EXPECT_EQ(context.HasStructuredValue("sequence"), 0u);
     }
   }
 }
@@ -2016,12 +2017,12 @@ TEST(PersistentValueState, EncodedFieldsUseNativeCatalogueAndOwnedPayloads) {
   initial.set_raw_data(std::string(1, '\x03'));
   RuntimeContext context(KernelContext(DefaultOpset(18)));
   context.RegisterCustomKernel("test.feedback", "Step", [](const NodeProto &, RuntimeContext &rt) {
-    const auto &previous = rt.values().at("request").fields.at("cache").Encoded();
+    const auto &previous = rt.GetValue("request").fields.at("cache").Encoded();
     EncodedValueProto value;
     value.mutable_struct_type()->set_type_ref(7);
     value.set_raw_data(std::string(1, static_cast<char>(previous.raw_data()[0] + 1)));
-    rt.values()["response"] = RuntimeValue(
-        RuntimeValueMap{{"logits", Number(0)}, {"cache", RuntimeValue(std::move(value))}});
+    rt.PutValue("response", RuntimeValue(RuntimeValueMap{
+                                {"logits", Number(0)}, {"cache", RuntimeValue(std::move(value))}}));
   });
   RuntimeSession state_session(
       model, {{"request", RuntimeValue(RuntimeValueMap{{"logits", Number(0)},
@@ -2065,8 +2066,8 @@ TEST(PersistentValueState, EncodedTransportRetainsTheSamePayloadAcrossResetAndSe
   EXPECT_EQ(state.Values().at("past").Encoded().raw_data().data(), payload);
   RuntimeContext context(KernelContext(DefaultOpset(18)));
   context.RegisterCustomKernel("test.feedback", "Step", [&](const NodeProto &, RuntimeContext &rt) {
-    EXPECT_EQ(rt.values().at("past").Encoded().raw_data().data(), payload);
-    rt.values()["present"] = rt.values().at("past").BorrowView();
+    EXPECT_EQ(rt.GetValue("past").Encoded().raw_data().data(), payload);
+    rt.PutValue("present", rt.GetValue("past").BorrowView());
   });
   auto output = state_session->Run(context, {{"tokens", Number(1)}});
   EXPECT_EQ(output.at("present").Encoded().raw_data().data(), payload);
@@ -2486,9 +2487,10 @@ TEST(PersistentValueState, WholeStructureFieldsTreatDotsLiterally) {
   Bind(model, "request", "response");
   RuntimeContext context(KernelContext(DefaultOpset(18)));
   context.RegisterCustomKernel("test.feedback", "Step", [](const NodeProto &, RuntimeContext &rt) {
-    rt.values()["response"] = RuntimeValue(RuntimeValueMap{
-        {"cache.part", rt.values().at("request").fields.at("cache.part").BorrowView()},
-        {"logits", Number(0)}});
+    rt.PutValue("response",
+                RuntimeValue(RuntimeValueMap{
+                    {"cache.part", rt.GetValue("request").fields.at("cache.part").BorrowView()},
+                    {"logits", Number(0)}}));
   });
   RuntimeSession state_session(
       model, {{"request",
@@ -2550,11 +2552,11 @@ TEST(PersistentValueState, LiteralDottedRootAndWholeStructureHaveDistinctStateSl
   EXPECT_EQ(before.at("request.cache").fields.at("keys").tensor.bytes(), literal);
   RuntimeContext context(KernelContext(DefaultOpset(18)));
   context.RegisterCustomKernel("test.feedback", "Step", [](const NodeProto &, RuntimeContext &rt) {
-    const auto &request = rt.values().at("request");
-    rt.values()["response"] =
-        RuntimeValue(RuntimeValueMap{{"cache", request.fields.at("cache").BorrowView()},
-                                     {"logits", RuntimeValue(rt.Get("tokens").BorrowView())}});
-    rt.values()["response.cache"] = rt.values().at("request.cache").BorrowView();
+    const auto &request = rt.GetValue("request");
+    rt.PutValue("response", RuntimeValue(RuntimeValueMap{
+                                {"cache", request.fields.at("cache").BorrowView()},
+                                {"logits", RuntimeValue(rt.Get("tokens").BorrowView())}}));
+    rt.PutValue("response.cache", rt.GetValue("request.cache").BorrowView());
   });
   const auto output = state_session.Run(context, {{"tokens", Number(3)}});
   EXPECT_EQ(output.at("response").fields.at("cache").fields.at("keys").tensor.bytes(), nested);
@@ -2583,7 +2585,7 @@ TEST(PersistentValueState, WholeStructureKeepsDottedFieldsAndNestedFieldsDistinc
   EXPECT_EQ(Number(before.at("request").fields.at("cache").fields.at("part")), 2);
   RuntimeContext context(KernelContext(DefaultOpset(18)));
   context.RegisterCustomKernel("test.feedback", "Step", [](const NodeProto &, RuntimeContext &rt) {
-    rt.values()["response"] = rt.values().at("request").BorrowView();
+    rt.PutValue("response", rt.GetValue("request").BorrowView());
   });
   const auto output = state_session.Run(context, {{"tokens", Number(3)}});
   EXPECT_EQ(output.at("response").fields.at("cache.part").tensor.bytes(),
@@ -2600,10 +2602,11 @@ TEST(PersistentValueState, CurrentFeedsRequireWholeStructuredInputs) {
       Structure({{"token.part", FloatType()}});
   RuntimeContext context(KernelContext(DefaultOpset(18)));
   context.RegisterCustomKernel("test.feedback", "Step", [](const NodeProto &, RuntimeContext &rt) {
-    const auto &request = rt.values().at("request");
-    rt.values()["response"] = RuntimeValue(
-        RuntimeValueMap{{"cache", request.fields.at("cache").BorrowView()},
-                        {"logits", rt.values().at("tokens").fields.at("token.part").BorrowView()}});
+    const auto &request = rt.GetValue("request");
+    rt.PutValue("response",
+                RuntimeValue(RuntimeValueMap{
+                    {"cache", request.fields.at("cache").BorrowView()},
+                    {"logits", rt.GetValue("tokens").fields.at("token.part").BorrowView()}}));
   });
   RuntimeSession state_session(model, {{"request", Request(1, 2)}});
   RuntimeValueMap feeds{{"tokens", RuntimeValue(RuntimeValueMap{{"token.part", Number(3)}})}};
@@ -2644,7 +2647,7 @@ TEST(PersistentValueState, GraphAndFieldNamesTreatBackslashesAndDotsLiterally) {
   RuntimeContext context(KernelContext(DefaultOpset(18)));
   context.RegisterCustomKernel(
       "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
-        rt.values()[node.output(0)] = rt.values().at(node.input(0)).BorrowView();
+        rt.PutValue(node.output(0), rt.GetValue(node.input(0)).BorrowView());
       });
   const auto flat_output = state_session.Run(context, {{"tokens", Number(0)}});
   EXPECT_EQ(flat_output.at(output_name).fields.at(state_field).tensor.bytes(), payload);

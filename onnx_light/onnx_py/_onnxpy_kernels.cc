@@ -700,10 +700,11 @@ auto WithQuantizedValue(nb::handle value, const ModelProto *model, Function func
                   StructTypeCatalogue{});
 }
 
-void PutMapFromDict(RuntimeContext &rt, const std::string &name, nb::dict dictionary) {
+void PutMapFromDict(RuntimeContext &rt, uint32_t slot, const std::string &name,
+                    nb::dict dictionary) {
   int64_t size = static_cast<int64_t>(dictionary.size());
   if (size == 0) {
-    rt.PutMap(name, Map(name, Tensor{}, Tensor{}));
+    rt.PutMap(slot, Map(name, Tensor{}, Tensor{}));
     return;
   }
   auto iterator = dictionary.begin();
@@ -757,7 +758,7 @@ void PutMapFromDict(RuntimeContext &rt, const std::string &name, nb::dict dictio
   Tensor values = string_values  ? Tensor::FromStrings(name, {size}, string_value_buffer)
                   : float_values ? Tensor::FromFloat(name, {size}, float_value_buffer)
                                  : Tensor::FromInt64(name, {size}, integer_value_buffer);
-  rt.PutMap(name, Map(name, std::move(keys), std::move(values)));
+  rt.PutMap(slot, Map(name, std::move(keys), std::move(values)));
 }
 
 const char *NumpyDtypeName(int32_t data_type) {
@@ -1087,8 +1088,12 @@ public:
     input_owners_.clear();
     rt.set_release_intermediates(release_intermediates && outputs_are_declared);
 
+    EnsureSession();
     for (auto [key, value] : feeds) {
       std::string name = nb::cast<std::string>(key);
+      auto slot = session_->FindInvocationSlot(rt, name);
+      if (slot == RuntimeContext::kMissingSlot)
+        slot = core::runtime::BindValueSlot(rt, name);
       if (map_inputs_.contains(name)) {
         nb::object map_value = nb::borrow<nb::object>(value);
         if (!nb::isinstance<nb::dict>(map_value) && nb::hasattr(map_value, "dtype") &&
@@ -1097,7 +1102,7 @@ public:
         }
         if (!nb::isinstance<nb::dict>(map_value))
           throw nb::type_error(("Map input '" + name + "' must be a Python dict.").c_str());
-        PutMapFromDict(rt, name, nb::cast<nb::dict>(map_value));
+        PutMapFromDict(rt, slot, name, nb::cast<nb::dict>(map_value));
       } else if (sequence_inputs_.contains(name)) {
         if (!nb::isinstance<nb::list>(value) && !nb::isinstance<nb::tuple>(value))
           throw nb::type_error(("Sequence input '" + name + "' must be a list or tuple.").c_str());
@@ -1107,14 +1112,13 @@ public:
               TensorFromPythonInput(name, element, input_owners_, DeclaredTensorInputType(name)));
         int32_t element_type =
             tensors.empty() ? 0 : static_cast<int32_t>(tensors.front().data_type);
-        rt.PutSequence(name, Sequence(name, element_type, std::move(tensors)));
+        rt.PutSequence(slot, Sequence(name, element_type, std::move(tensors)));
       } else {
-        rt.Set(name,
+        rt.Set(slot,
                TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name)));
       }
     }
 
-    EnsureSession();
     session_->Run(rt);
 
     nb::list results;
@@ -1126,11 +1130,12 @@ public:
         continue;
       }
       nb::object result;
-      if (rt.Has(name)) {
-        result = TensorToNumpy(rt.Get(name), rt, nb::cast(this, nb::rv_policy::reference));
-      } else if (rt.HasSequence(name)) {
+      const auto slot = session_->FindInvocationSlot(rt, name);
+      if (rt.Has(slot)) {
+        result = TensorToNumpy(rt.GetTensor(slot), rt, nb::cast(this, nb::rv_policy::reference));
+      } else if (auto *stored = rt.Find<Sequence>(slot)) {
         nb::list sequence;
-        for (Tensor &tensor : rt.GetSequence(name).values)
+        for (Tensor &tensor : stored->values)
           sequence.append(TensorToNumpy(tensor, rt, nb::cast(this, nb::rv_policy::reference)));
         result = std::move(sequence);
       } else {
@@ -3044,7 +3049,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                "bytes released.");
   BindArenaRetention<PythonDeviceArena>(device_arena_class);
 
-  // RuntimeContext — name-keyed tensor map + kernel context + function registry.
+  // RuntimeContext exposes names at the Python boundary, independently of slot storage.
   nb::class_<RuntimeContext>(
       rt_mod, "RuntimeContext",
       "Per-invocation runtime state passed to :func:`RunNode` / "
@@ -3182,8 +3187,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
            "Returns an independent snapshot of recorded backend kernel names.")
       .def("clear_kernel_usage", &RuntimeContext::ClearKernelUsage,
            "Clears recorded backend kernel names without disabling recording.")
-      .def("has", &RuntimeContext::Has, nb::arg("name"),
-           "Returns ``True`` if a tensor named ``name`` is currently held.")
+      .def("has", nb::overload_cast<const std::string &>(&RuntimeContext::Has, nb::const_),
+           nb::arg("name"), "Returns ``True`` if a tensor named ``name`` is currently held.")
       .def("remove", nb::overload_cast<const std::string &>(&RuntimeContext::Remove),
            nb::arg("name"),
            "Removes any value stored under ``name``. Returns ``True`` if "
@@ -3220,23 +3225,23 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "names",
           [](const RuntimeContext &rt) {
             std::vector<std::string> out;
-            out.reserve(rt.tensors().size());
-            for (const auto &kv : rt.tensors()) {
-              out.push_back(kv.first);
-            }
+            for (uint32_t slot = 0; slot < rt.value_slot_count(); ++slot)
+              if (rt.Has(slot))
+                out.push_back(rt.ValueName(slot));
             return out;
           },
           "Returns the list of tensor names currently held by the context.")
-      .def("has_sequence", &RuntimeContext::HasSequence, nb::arg("name"),
+      .def("has_sequence",
+           nb::overload_cast<const std::string &>(&RuntimeContext::HasSequence, nb::const_),
+           nb::arg("name"),
            "Returns ``True`` if a sequence named ``name`` is currently held by the context.")
       .def(
           "sequence_names",
           [](const RuntimeContext &rt) {
             std::vector<std::string> out;
-            out.reserve(rt.sequences().size());
-            for (const auto &kv : rt.sequences()) {
-              out.push_back(kv.first);
-            }
+            for (uint32_t slot = 0; slot < rt.value_slot_count(); ++slot)
+              if (rt.HasSequence(slot))
+                out.push_back(rt.ValueName(slot));
             return out;
           },
           "Returns the list of sequence names currently held by the context.")
@@ -3265,7 +3270,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "Inserts or overwrites the sequence stored under ``name`` from a list of "
           ":class:`Tensor` objects. The sequence element type is inferred from the "
           "first tensor (``UNDEFINED`` when the list is empty).")
-      .def("has_map", &RuntimeContext::HasMap, nb::arg("name"),
+      .def("has_map", nb::overload_cast<const std::string &>(&RuntimeContext::HasMap, nb::const_),
+           nb::arg("name"),
            "Returns ``True`` if a map named ``name`` is currently held by the context.")
       .def(
           "get_value",
@@ -3274,7 +3280,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
               return FeedbackValueToPython(RuntimeValue(
                   rt.Get(name).borrowed_owner().use_count() != 0 ? rt.Get(name).BorrowView()
                                                                  : rt.Get(name).ToOwned()));
-            return FeedbackValueToPython(rt.values().at(name), rt.struct_type_catalogue());
+            return FeedbackValueToPython(rt.GetValue(name), rt.struct_type_catalogue());
           },
           nb::arg("name"),
           "Returns the current tensor, struct or encoded value as a read-only value, "
@@ -3291,10 +3297,9 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           "map_names",
           [](const RuntimeContext &rt) {
             std::vector<std::string> out;
-            out.reserve(rt.maps().size());
-            for (const auto &kv : rt.maps()) {
-              out.push_back(kv.first);
-            }
+            for (uint32_t slot = 0; slot < rt.value_slot_count(); ++slot)
+              if (rt.HasMap(slot))
+                out.push_back(rt.ValueName(slot));
             return out;
           },
           "Returns the list of map names currently held by the context.")

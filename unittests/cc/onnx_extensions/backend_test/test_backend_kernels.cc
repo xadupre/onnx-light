@@ -187,7 +187,7 @@ TEST(BackendKernels, ScatterKernelsRunOnBackendTestCases) {
         if (tc.name.find("mean") != std::string::npos) {
           core::runtime::RuntimeContext runtime;
           for (const Tensor &input : ds.inputs) {
-            runtime.tensors()[input.name] = input;
+            runtime.Put(input.name, input);
           }
           core::runtime::RuntimeSession session(tc.model());
           session.Run(runtime);

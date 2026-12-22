@@ -162,7 +162,7 @@ struct KernelContext {
  * :cpp:func:`Run` that the runtime (:cpp:func:`RunNode` /
  * :cpp:class:`RuntimeSession`) calls once per node. Each dispatch-registered
  * kernel overrides :cpp:func:`Run` to read the node's current inputs from
- * ``rt.tensors()``, invoke its own ``operator()`` and store the produced
+ * prepared slots, invoke its own ``operator()`` and store the produced
  * outputs back. The node the kernel runs for is attached once (during kernel
  * resolution) via :cpp:func:`set_node`; the owning graph / execution plan
  * outlives the kernel, so the stored pointer stays valid for the kernel's life.

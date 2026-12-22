@@ -61,9 +61,9 @@ void OptionalGetElement::Run(RuntimeContext &rt) {
   const NodeProto &node = *node_;
   RequireInputCount(node, 1);
   RequireOutputCount(node, 1);
-  const std::string input_name = node.input(0);
+  const auto input_slot = InputValueSlot(node, 0, rt);
   onnx_kernels::kernel::OptionalGetElement k(rt.kernel_ctx());
-  if (rt.HasSequence(input_name)) {
+  if (rt.HasSequence(input_slot)) {
     const Sequence &input_seq = GetInputSequence(node, 0, rt);
     SetOutputSequence(node, 0, k(input_seq), rt);
   } else {

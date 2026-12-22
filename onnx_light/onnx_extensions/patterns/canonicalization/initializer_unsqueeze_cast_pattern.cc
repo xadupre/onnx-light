@@ -139,7 +139,7 @@ InitializerUnsqueezeCastPattern::Apply(core::builder::GraphGraph &graph,
       graph.Builder().OpsetVersion("") > 0 ? graph.Builder().OpsetVersion("") : 0)));
   rt.Put(cast.input()[0].value(), core::runtime::TensorFromProto(reshaped));
   core::runtime::RunNode(cast, rt);
-  const auto &result = rt.tensors().at(cast.output()[0].value());
+  const auto &result = rt.Get(cast.output(0));
   TensorProto folded;
   folded.set_data_type(result.data_type);
   for (int64_t dim : result.shape) {

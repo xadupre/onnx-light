@@ -369,21 +369,21 @@ TEST(TimeKernel, FloatingScaleBroadcastAndTruncation) {
     check({4, -13, -4, 13});
     RunNode(Node("Div"), rt);
     check({18, -6, -18, 6});
-    rt.tensors().at("a") = factor({2}, {0.5, -1.5});
-    rt.tensors().at("b") = Temporal(DataType::DURATION, {2, 1}, {9, -9});
+    rt.Get("a") = factor({2}, {0.5, -1.5});
+    rt.Get("b") = Temporal(DataType::DURATION, {2, 1}, {9, -9});
     RunNode(Node("Mul"), rt);
     check({4, -13, -4, 13});
 
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {}, {10});
-    rt.tensors().at("b") = factor({}, {0.3});
+    rt.Get("a") = Temporal(DataType::DURATION, {}, {10});
+    rt.Get("b") = factor({}, {0.3});
     RunNode(Node("Mul"), rt);
     EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), 3);
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {0}, {});
+    rt.Get("a") = Temporal(DataType::DURATION, {0}, {});
     RunNode(Node("Mul"), rt);
     EXPECT_EQ(rt.Get("out").element_count(), 0);
-    rt.tensors().at("b") = factor({}, {std::numeric_limits<double>::quiet_NaN()});
+    rt.Get("b") = factor({}, {std::numeric_limits<double>::quiet_NaN()});
     EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
-    rt.tensors().at("b") = factor({}, {0});
+    rt.Get("b") = factor({}, {0});
     EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
   }
 }
@@ -405,12 +405,12 @@ TEST(TimeKernel, FloatingScaleRejectsInvalidValuesAndPreservesUnitFactors) {
       const auto *values = reinterpret_cast<const int64_t *>(rt.Get("out").bytes());
       EXPECT_EQ(values[0], high);
       EXPECT_EQ(values[1], low);
-      rt.tensors().at("b") = factor(-1);
+      rt.Get("b") = factor(-1);
       EXPECT_THROW(RunNode(Node(op), rt), std::invalid_argument);
-      rt.tensors().at("b") = factor(1);
+      rt.Get("b") = factor(1);
     }
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {2}, {high, -high});
-    rt.tensors().at("b") = factor(-1);
+    rt.Get("a") = Temporal(DataType::DURATION, {2}, {high, -high});
+    rt.Get("b") = factor(-1);
     for (const char *op : {"Mul", "Div"}) {
       RunNode(Node(op), rt);
       const auto *values = reinterpret_cast<const int64_t *>(rt.Get("out").bytes());
@@ -418,40 +418,40 @@ TEST(TimeKernel, FloatingScaleRejectsInvalidValuesAndPreservesUnitFactors) {
       EXPECT_EQ(values[1], high);
     }
 
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {}, {1});
+    rt.Get("a") = Temporal(DataType::DURATION, {}, {1});
     for (double invalid :
          {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
           -std::numeric_limits<double>::infinity()}) {
-      rt.tensors().at("b") = factor(invalid);
+      rt.Get("b") = factor(invalid);
       EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
       EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
     }
     for (double zero : {0.0, -0.0}) {
-      rt.tensors().at("b") = factor(zero);
+      rt.Get("b") = factor(zero);
       EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
       RunNode(Node("Mul"), rt);
       EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), 0);
     }
-    rt.tensors().at("b") = factor(std::ldexp(1.0, -63));
+    rt.Get("b") = factor(std::ldexp(1.0, -63));
     EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {}, {-1});
+    rt.Get("a") = Temporal(DataType::DURATION, {}, {-1});
     RunNode(Node("Div"), rt);
     EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), low);
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {}, {1});
+    rt.Get("a") = Temporal(DataType::DURATION, {}, {1});
     const double smallest = type == DataType::FLOAT ? std::numeric_limits<float>::denorm_min()
                                                     : std::numeric_limits<double>::denorm_min();
-    rt.tensors().at("b") = factor(smallest);
+    rt.Get("b") = factor(smallest);
     RunNode(Node("Mul"), rt);
     EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), 0);
     EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {}, {high});
-    rt.tensors().at("b") = factor(2);
+    rt.Get("a") = Temporal(DataType::DURATION, {}, {high});
+    rt.Get("b") = factor(2);
     EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
 
     std::array<uint8_t, sizeof(double)> raw{};
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {2}, {1, 2});
-    rt.tensors().at("b") = Tensor::Borrow("", type, {2}, raw.data(),
-                                          type == DataType::FLOAT ? sizeof(float) : sizeof(double));
+    rt.Get("a") = Temporal(DataType::DURATION, {2}, {1, 2});
+    rt.Get("b") = Tensor::Borrow("", type, {2}, raw.data(),
+                                 type == DataType::FLOAT ? sizeof(float) : sizeof(double));
     EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
   }
 }
@@ -473,15 +473,14 @@ TEST(TimeKernel, FloatingScaleHandlesOverlappingBuffers) {
             std::memcpy(allocator.buffer_.data(), &float_factor, sizeof(float_factor));
           else
             std::memcpy(allocator.buffer_.data(), &factor, sizeof(factor));
-          rt.tensors()["a"] = Temporal(DataType::DURATION, {2}, {9, -9});
-          rt.tensors()["b"] =
-              Tensor::Borrow("", type, {}, allocator.buffer_.data(),
-                             type == DataType::FLOAT ? sizeof(float) : sizeof(double));
+          rt.Put("a", Temporal(DataType::DURATION, {2}, {9, -9}));
+          rt.Put("b", Tensor::Borrow("", type, {}, allocator.buffer_.data(),
+                                     type == DataType::FLOAT ? sizeof(float) : sizeof(double)));
         } else {
-          rt.tensors()["a"] = Tensor::Borrow("", DataType::DURATION, {2}, allocator.buffer_.data(),
-                                             2 * sizeof(int64_t));
-          rt.tensors()["b"] = type == DataType::FLOAT ? Tensor::FromFloat("", {}, {float_factor})
-                                                      : Tensor::FromDouble("", {}, {factor});
+          rt.Put("a", Tensor::Borrow("", DataType::DURATION, {2}, allocator.buffer_.data(),
+                                     2 * sizeof(int64_t)));
+          rt.Put("b", type == DataType::FLOAT ? Tensor::FromFloat("", {}, {float_factor})
+                                              : Tensor::FromDouble("", {}, {factor}));
         }
         RunNode(Node(op), rt);
         const auto &out = rt.Get("out");
@@ -527,18 +526,17 @@ TEST(TimeKernel, RatioTargetsAndBoundaries) {
       EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[0], 4);
       EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[1], -4);
     }
-    rt.tensors().at("b") = Temporal(DataType::DURATION, {}, {0});
+    rt.Get("b") = Temporal(DataType::DURATION, {}, {0});
     EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
-    rt.tensors().at("b") = Temporal(DataType::DURATION, {}, {-1});
-    rt.tensors().at("a") =
-        Temporal(DataType::DURATION, {2}, {std::numeric_limits<int64_t>::min(), 0});
+    rt.Get("b") = Temporal(DataType::DURATION, {}, {-1});
+    rt.Get("a") = Temporal(DataType::DURATION, {2}, {std::numeric_limits<int64_t>::min(), 0});
     if (type == DataType::INT64) {
       EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
     } else {
       EXPECT_NO_THROW(RunNode(node, rt));
     }
-    rt.tensors().at("a") = Temporal(DataType::DURATION, {2}, {9, -9});
-    rt.tensors().at("b") = Temporal(DataType::DURATION, {}, {2});
+    rt.Get("a") = Temporal(DataType::DURATION, {2}, {9, -9});
+    rt.Get("b") = Temporal(DataType::DURATION, {}, {2});
   }
   for (const int64_t invalid :
        {int64_t{DataType::DURATION}, int64_t{DataType::TIMESTAMP}, int64_t{DataType::FLOAT16},
@@ -626,19 +624,19 @@ TEST(TimeKernel, CompleteUnaryTypeMatrix) {
 
 TEST(TimeKernel, ArithmeticAndBoundaries) {
   auto rt = Context();
-  rt.tensors()["a"] = Temporal(DataType::TIMESTAMP, {2}, {10, -5});
-  rt.tensors()["b"] = Temporal(DataType::DURATION, {}, {3});
+  rt.Put("a", Temporal(DataType::TIMESTAMP, {2}, {10, -5}));
+  rt.Put("b", Temporal(DataType::DURATION, {}, {3}));
   auto add = Node("Add");
   RunNode(add, rt);
-  const auto &out = rt.tensors().at("out");
+  const auto &out = rt.Get("out");
   EXPECT_EQ(out.data_type, DataType::TIMESTAMP);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[0], 13);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[1], -2);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {}, {std::numeric_limits<int64_t>::min()});
-  rt.tensors()["b"] = Tensor::FromInt64("", {}, {-1});
+  rt.Put("a", Temporal(DataType::DURATION, {}, {std::numeric_limits<int64_t>::min()}));
+  rt.Put("b", Tensor::FromInt64("", {}, {-1}));
   EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
   EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
-  rt.tensors()["b"] = Tensor::FromInt64("", {}, {0});
+  rt.Put("b", Tensor::FromInt64("", {}, {0}));
   EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
 }
 
@@ -659,7 +657,7 @@ TEST(TimeKernel, EmptyDivisionChecksIntegerDivisors) {
         to->set_i(result);
       }
       EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
-      rt.tensors().at("b") = Temporal(type, {}, {2});
+      rt.Get("b") = Temporal(type, {}, {2});
       EXPECT_NO_THROW(RunNode(node, rt));
       EXPECT_EQ(rt.Get("out").element_count(), 0);
     }
@@ -696,8 +694,7 @@ TEST(TimeKernel, WorkspaceEstimatesAndAllocatorTracking) {
                              RuntimeContextOptions{.allocator = &binary_allocator});
     binary_rt.Set("a", Tensor::Borrow("", DataType::DURATION, {3}, binary_allocator.buffer_.data(),
                                       3 * sizeof(int64_t)));
-    binary_rt.tensors()["b"] =
-        floating ? Tensor::FromFloat("", {}, {2}) : Tensor::FromInt64("", {}, {2});
+    binary_rt.Put("b", floating ? Tensor::FromFloat("", {}, {2}) : Tensor::FromInt64("", {}, {2}));
     RunNode(Node("Mul"), binary_rt);
     EXPECT_EQ(binary_allocator.extra_.PeakAllocatedSize(), 24u);
     EXPECT_EQ(binary_allocator.extra_.TotalAllocatedSize(), 0u);
@@ -729,10 +726,10 @@ TEST(TimeKernel, WorkspaceEstimatesAndAllocatorTracking) {
 TEST(TimeKernel, ReductionsAndCast) {
   auto rt = Context();
   const auto high = std::numeric_limits<int64_t>::max();
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {2}, {high, high});
+  rt.Put("a", Temporal(DataType::DURATION, {2}, {high, high}));
   auto mean = Node("ReduceMean", false);
   RunNode(mean, rt);
-  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes()), high);
+  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), high);
   EXPECT_THROW(RunNode(Node("ReduceSum", false), rt), std::invalid_argument);
   auto cast = Node("Cast", false);
   auto *to = cast.add_attribute();
@@ -740,21 +737,21 @@ TEST(TimeKernel, ReductionsAndCast) {
   to->set_type(AttributeProto::INT);
   to->set_i(DataType::INT64);
   RunNode(cast, rt);
-  EXPECT_EQ(rt.tensors().at("out").data_type, DataType::INT64);
+  EXPECT_EQ(rt.Get("out").data_type, DataType::INT64);
   to->set_i(DataType::TIMESTAMP);
   RunNode(cast, rt);
-  EXPECT_EQ(rt.tensors().at("out").data_type, DataType::TIMESTAMP);
-  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes()), high);
-  rt.tensors()["a"] = Temporal(DataType::TIMESTAMP, {}, {-42});
+  EXPECT_EQ(rt.Get("out").data_type, DataType::TIMESTAMP);
+  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), high);
+  rt.Put("a", Temporal(DataType::TIMESTAMP, {}, {-42}));
   to->set_i(DataType::DURATION);
   RunNode(cast, rt);
-  EXPECT_EQ(rt.tensors().at("out").data_type, DataType::DURATION);
-  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes()), -42);
+  EXPECT_EQ(rt.Get("out").data_type, DataType::DURATION);
+  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), -42);
 }
 
 TEST(TimeKernel, CastRejectsOutOfRangeAttribute) {
   auto rt = Context();
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {}, {42});
+  rt.Put("a", Temporal(DataType::DURATION, {}, {42}));
   auto cast = Node("Cast", false);
   auto *to = cast.add_attribute();
   to->set_name("to");
@@ -771,16 +768,16 @@ TEST(TimeKernel, CastRejectsOutOfRangeAttribute) {
 
 TEST(TimeKernel, AllOperatorsAndAxes) {
   auto rt = Context();
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {2, 2}, {8, -4, 6, 2});
-  rt.tensors()["b"] = Temporal(DataType::DURATION, {}, {2});
+  rt.Put("a", Temporal(DataType::DURATION, {2, 2}, {8, -4, 6, 2}));
+  rt.Put("b", Temporal(DataType::DURATION, {}, {2}));
   RunNode(Node("Sub"), rt);
-  EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes())[0], 6);
-  rt.tensors()["b"] = Tensor::FromInt64("", {}, {2});
+  EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.Get("out").bytes())[0], 6);
+  rt.Put("b", Tensor::FromInt64("", {}, {2}));
   RunNode(Node("Mul"), rt);
-  EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes())[1], -8);
+  EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.Get("out").bytes())[1], -8);
   RunNode(Node("Div"), rt);
-  EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes())[1], -2);
-  rt.tensors()["b"] = Tensor::FromInt64("", {1}, {-1});
+  EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.Get("out").bytes())[1], -2);
+  rt.Put("b", Tensor::FromInt64("", {1}, {-1}));
   for (const auto *op : {"ReduceMin", "ReduceMax", "ReduceSum", "ReduceMean"}) {
     auto node = Node(op);
     auto *keep = node.add_attribute();
@@ -788,7 +785,7 @@ TEST(TimeKernel, AllOperatorsAndAxes) {
     keep->set_type(AttributeProto::INT);
     keep->set_i(0);
     RunNode(node, rt);
-    const auto &out = rt.tensors().at("out");
+    const auto &out = rt.Get("out");
     EXPECT_EQ(out.shape, Shape({2}));
     const int64_t expected = std::string(op) == "ReduceMin"   ? -4
                              : std::string(op) == "ReduceMax" ? 8
@@ -796,57 +793,57 @@ TEST(TimeKernel, AllOperatorsAndAxes) {
                                                               : 2;
     EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[0], expected);
   }
-  rt.tensors()["b"] = Tensor::FromInt64("", {2}, {0, 0});
+  rt.Put("b", Tensor::FromInt64("", {2}, {0, 0}));
   EXPECT_THROW(RunNode(Node("ReduceSum"), rt), std::invalid_argument);
-  rt.tensors()["b"] = Tensor::FromInt64("", {1}, {2});
+  rt.Put("b", Tensor::FromInt64("", {1}, {2}));
   EXPECT_THROW(RunNode(Node("ReduceSum"), rt), std::invalid_argument);
 }
 
 TEST(TimeKernel, MeanKeepsNanosecondPrecision) {
   auto rt = Context();
   constexpr int64_t epoch = 1700000000000000000LL;
-  rt.tensors()["a"] = Temporal(DataType::TIMESTAMP, {3}, {epoch, epoch + 1, epoch + 2});
+  rt.Put("a", Temporal(DataType::TIMESTAMP, {3}, {epoch, epoch + 1, epoch + 2}));
   RunNode(Node("ReduceMean", false), rt);
-  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes()), epoch + 1);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {2}, {-3, 0});
+  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), epoch + 1);
+  rt.Put("a", Temporal(DataType::DURATION, {2}, {-3, 0}));
   RunNode(Node("ReduceMean", false), rt);
-  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes()), -1);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {2}, {3, -2});
+  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), -1);
+  rt.Put("a", Temporal(DataType::DURATION, {2}, {3, -2}));
   RunNode(Node("ReduceMean", false), rt);
-  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes()), 0);
+  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), 0);
 }
 
 TEST(TimeKernel, EmptyAndInvalidInputs) {
   auto rt = Context();
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {0}, {});
-  rt.tensors()["b"] = Temporal(DataType::DURATION, {}, {1});
+  rt.Put("a", Temporal(DataType::DURATION, {0}, {}));
+  rt.Put("b", Temporal(DataType::DURATION, {}, {1}));
   RunNode(Node("Add"), rt);
-  EXPECT_EQ(rt.tensors().at("out").element_count(), 0);
-  rt.tensors()["b"] = Tensor::FromInt64("", {}, {1});
+  EXPECT_EQ(rt.Get("out").element_count(), 0);
+  rt.Put("b", Tensor::FromInt64("", {}, {1}));
   EXPECT_THROW(RunNode(Node("Add"), rt), std::invalid_argument);
   EXPECT_THROW(RunNode(Node("ReduceMean", false), rt), std::invalid_argument);
   RunNode(Node("ReduceSum", false), rt);
-  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.tensors().at("out").bytes()), 0);
-  rt.tensors()["a"] = Temporal(DataType::TIMESTAMP, {0}, {});
+  EXPECT_EQ(*reinterpret_cast<const int64_t *>(rt.Get("out").bytes()), 0);
+  rt.Put("a", Temporal(DataType::TIMESTAMP, {0}, {}));
   EXPECT_THROW(RunNode(Node("ReduceSum", false), rt), std::invalid_argument);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {2}, {1, 2});
-  rt.tensors()["b"] = Temporal(DataType::DURATION, {1}, {0});
+  rt.Put("a", Temporal(DataType::DURATION, {2}, {1, 2}));
+  rt.Put("b", Temporal(DataType::DURATION, {1}, {0}));
   EXPECT_THROW(RunNode(Node("ReduceMin"), rt), std::invalid_argument);
-  rt.tensors()["b"] = Tensor::FromInt64("", {1, 1}, {0});
+  rt.Put("b", Tensor::FromInt64("", {1, 1}, {0}));
   EXPECT_THROW(RunNode(Node("ReduceMin"), rt), std::invalid_argument);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {0, 2}, {});
-  rt.tensors()["b"] = Tensor::FromInt64("", {1}, {1});
+  rt.Put("a", Temporal(DataType::DURATION, {0, 2}, {}));
+  rt.Put("b", Tensor::FromInt64("", {1}, {1}));
   RunNode(Node("ReduceMean"), rt);
-  EXPECT_EQ(rt.tensors().at("out").element_count(), 0);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {2}, {7, -3});
-  rt.tensors()["b"] = Tensor::FromInt64("", {0}, {});
+  EXPECT_EQ(rt.Get("out").element_count(), 0);
+  rt.Put("a", Temporal(DataType::DURATION, {2}, {7, -3}));
+  rt.Put("b", Tensor::FromInt64("", {0}, {}));
   auto noop = Node("ReduceSum");
   auto *attribute = noop.add_attribute();
   attribute->set_name("noop_with_empty_axes");
   attribute->set_type(AttributeProto::INT);
   attribute->set_i(1);
   RunNode(noop, rt);
-  const auto &out = rt.tensors().at("out");
+  const auto &out = rt.Get("out");
   ASSERT_EQ(out.element_count(), 2);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[0], 7);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[1], -3);
@@ -856,13 +853,13 @@ TEST(TimeKernel, RejectsOverflow) {
   auto rt = Context();
   const auto low = std::numeric_limits<int64_t>::min();
   const auto high = std::numeric_limits<int64_t>::max();
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {}, {high});
-  rt.tensors()["b"] = Temporal(DataType::DURATION, {}, {1});
+  rt.Put("a", Temporal(DataType::DURATION, {}, {high}));
+  rt.Put("b", Temporal(DataType::DURATION, {}, {1}));
   EXPECT_THROW(RunNode(Node("Add"), rt), std::invalid_argument);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {}, {low});
+  rt.Put("a", Temporal(DataType::DURATION, {}, {low}));
   EXPECT_THROW(RunNode(Node("Sub"), rt), std::invalid_argument);
-  rt.tensors()["a"] = Temporal(DataType::DURATION, {}, {high});
-  rt.tensors()["b"] = Tensor::FromInt64("", {}, {2});
+  rt.Put("a", Temporal(DataType::DURATION, {}, {high}));
+  rt.Put("b", Tensor::FromInt64("", {}, {2}));
   EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
 }
 

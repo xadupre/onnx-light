@@ -18,7 +18,6 @@ using core::runtime::KernelContext;
 using core::runtime::RuntimeContext;
 using core::runtime::Sequence;
 using core::runtime::Tensor;
-using core::runtime::TensorMap;
 
 namespace Test {
 
@@ -58,47 +57,47 @@ TEST(NodeHelpers, GetAttributeShapeOrDefaultReturnsFallback) {
 
 TEST(NodeHelpers, GetInputEmptyNameThrows) {
   NodeProto node = MakeNode("Abs", {""}, {"y"});
-  TensorMap tensors;
-  EXPECT_THROW(core::runtime::GetInput(node, 0, tensors), std::invalid_argument);
+  RuntimeContext context;
+  EXPECT_THROW(core::runtime::GetInput(node, 0, context), std::invalid_argument);
 }
 
-TEST(NodeHelpers, GetInputMissingFromMapThrows) {
+TEST(NodeHelpers, GetInputMissingFromContextThrows) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
-  TensorMap tensors;
-  EXPECT_THROW(core::runtime::GetInput(node, 0, tensors), std::invalid_argument);
+  RuntimeContext context;
+  EXPECT_THROW(core::runtime::GetInput(node, 0, context), std::invalid_argument);
 }
 
 TEST(NodeHelpers, GetInputReturnsTensor) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
-  TensorMap tensors;
-  tensors["x"] = Tensor::FromFloat("x", {1}, {2.0f});
-  const Tensor &t = core::runtime::GetInput(node, 0, tensors);
+  RuntimeContext context;
+  context.Set("x", Tensor::FromFloat("x", {1}, {2.0f}));
+  const Tensor &t = core::runtime::GetInput(node, 0, context);
   EXPECT_FLOAT_EQ(t.AsFloat()[0], 2.0f);
 }
 
 TEST(NodeHelpers, GetOptionalInputReturnsNullWhenSlotAbsent) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
-  TensorMap tensors;
-  EXPECT_EQ(core::runtime::GetOptionalInput(node, 5, tensors), nullptr);
+  RuntimeContext context;
+  EXPECT_EQ(core::runtime::GetOptionalInput(node, 5, context), nullptr);
 }
 
 TEST(NodeHelpers, GetOptionalInputReturnsNullWhenNameEmpty) {
   NodeProto node = MakeNode("Abs", {""}, {"y"});
-  TensorMap tensors;
-  EXPECT_EQ(core::runtime::GetOptionalInput(node, 0, tensors), nullptr);
+  RuntimeContext context;
+  EXPECT_EQ(core::runtime::GetOptionalInput(node, 0, context), nullptr);
 }
 
-TEST(NodeHelpers, GetOptionalInputMissingFromMapThrows) {
+TEST(NodeHelpers, GetOptionalInputMissingFromContextThrows) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
-  TensorMap tensors;
-  EXPECT_THROW(core::runtime::GetOptionalInput(node, 0, tensors), std::invalid_argument);
+  RuntimeContext context;
+  EXPECT_THROW(core::runtime::GetOptionalInput(node, 0, context), std::invalid_argument);
 }
 
 TEST(NodeHelpers, GetOptionalInputReturnsTensor) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
-  TensorMap tensors;
-  tensors["x"] = Tensor::FromFloat("x", {1}, {3.0f});
-  const Tensor *t = core::runtime::GetOptionalInput(node, 0, tensors);
+  RuntimeContext context;
+  context.Set("x", Tensor::FromFloat("x", {1}, {3.0f}));
+  const Tensor *t = core::runtime::GetOptionalInput(node, 0, context);
   ASSERT_NE(t, nullptr);
   EXPECT_FLOAT_EQ(t->AsFloat()[0], 3.0f);
 }

@@ -334,17 +334,21 @@ void RuntimeContext::RecordRunNodeEvent(const NodeProto &node, const std::string
   }
   ev.node_name = node.name();
   ev.outputs.assign(node.output().begin(), node.output().end());
-  const auto describe = [this](const std::vector<std::string> &names, std::vector<int32_t> &types,
+  const auto describe = [this](const std::vector<uint32_t> *slots,
+                               const std::vector<std::string> &names, std::vector<int32_t> &types,
                                std::vector<std::vector<int64_t>> &shapes, int64_t &bytes) {
     types.reserve(names.size());
     shapes.reserve(names.size());
-    for (const std::string &name : names) {
-      if (name.empty() || !Has(name)) {
+    for (size_t i = 0; i < names.size(); ++i) {
+      auto slot = !names[i].empty() && slots && i < slots->size() ? (*slots)[i] : kMissingSlot;
+      if (!names[i].empty() && (slot >= slots_.size() || ValueName(slot) != names[i]))
+        slot = FindValueSlot(*this, names[i]);
+      if (!Has(slot)) {
         types.push_back(0);
         shapes.emplace_back();
         continue;
       }
-      const Tensor &tensor = Get(name);
+      const Tensor &tensor = GetTensor(slot);
       types.push_back(tensor.data_type);
       shapes.emplace_back(tensor.shape.begin(), tensor.shape.end());
       bytes += static_cast<int64_t>(tensor.size_bytes());
@@ -354,8 +358,8 @@ void RuntimeContext::RecordRunNodeEvent(const NodeProto &node, const std::string
           bytes += static_cast<int64_t>(value.size());
     }
   };
-  describe(ev.inputs, ev.input_types, ev.input_shapes, ev.input_bytes);
-  describe(ev.outputs, ev.output_types, ev.output_shapes, ev.output_bytes);
+  describe(current_input_slots_, ev.inputs, ev.input_types, ev.input_shapes, ev.input_bytes);
+  describe(current_output_slots_, ev.outputs, ev.output_types, ev.output_shapes, ev.output_bytes);
   ev.start_allocated_bytes = start_allocated_bytes;
   ev.start_arena_allocated_bytes = start_arena_allocated_bytes;
   ev.thread_statistics = thread_statistics;
@@ -394,7 +398,6 @@ RuntimeContext::RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions o
       cpu_executor_(options.cpu_executor), release_intermediates_(options.release_intermediates),
       io_allocator_(options.io_allocator), value_store_(std::make_shared<ValueStore>()),
       device_(options.device) {
-  value_directory_identity_ = NextValueDirectoryIdentity();
   EXT_ENFORCE_INVALID(!device_arena_ ||
                           (symbolic::IsGPU(device_) && device_arena_->device() == device_),
                       "RuntimeContext: device arena does not match the execution device.");
@@ -428,14 +431,16 @@ RuntimeContext::RuntimeContext(KernelContext kernel_ctx, RuntimeContextOptions o
     : RuntimeContext(std::move(kernel_ctx), options, std::make_shared<KernelUsageState>(),
                      std::make_shared<EventState>()) {}
 
-RuntimeContext::RuntimeContext(KernelContext kernel_ctx, TensorMap tensors,
-                               RuntimeContextOptions options)
-    : RuntimeContext(std::move(kernel_ctx), options, std::make_shared<KernelUsageState>(),
-                     std::make_shared<EventState>()) {
-  tensors_ = std::move(tensors);
-  for (const auto &[name, tensor] : tensors_)
-    ValidateTensorDevice(tensor);
-  tensor_map_may_be_modified_ = true;
+RuntimeContext::ValueDirectoryIdentity::ValueDirectoryIdentity()
+    : id(NextValueDirectoryIdentity()) {}
+
+RuntimeContext::ValueDirectoryIdentity::ValueDirectoryIdentity(const ValueDirectoryIdentity &)
+    : ValueDirectoryIdentity() {}
+
+RuntimeContext::ValueDirectoryIdentity &
+RuntimeContext::ValueDirectoryIdentity::operator=(const ValueDirectoryIdentity &) {
+  id = NextValueDirectoryIdentity();
+  return *this;
 }
 
 RuntimeContext::RuntimeContext(RuntimeContextOptions options)
@@ -486,7 +491,6 @@ void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan) {
 }
 
 void RuntimeContext::BindExecutionPlan(const ExecutionPlan &plan, bool custom_execution) {
-  RegisterValueNames(plan.value_names());
   if (device_arena_)
     return;
   const size_t capacity = plan.arena_capacity();
@@ -601,17 +605,18 @@ void RuntimeContext::ValidateMapDevices(const Map &map) const {
   ValidateTensorDevice(map.values);
 }
 
-void RuntimeContext::ValidateStoredValueDevices(const std::string &name) const {
-  if (name.empty())
+void RuntimeContext::ValidateStoredValueDevices(uint32_t slot) const {
+  if (slot == kMissingSlot)
     return;
-  if (const auto it = tensors_.find(name); it != tensors_.end())
-    ValidateTensorDevice(it->second);
-  if (const auto it = values_.find(name); it != values_.end())
-    ValidateValueDevices(it->second);
-  if (const auto it = sequences_.find(name); it != sequences_.end())
-    ValidateSequenceDevices(it->second);
-  if (const auto it = maps_.find(name); it != maps_.end())
-    ValidateMapDevices(it->second);
+  ValueName(slot);
+  if (const auto *tensor = Find<Tensor>(slot))
+    ValidateTensorDevice(*tensor);
+  else if (const auto *value = Find<RuntimeValue>(slot))
+    ValidateValueDevices(*value);
+  else if (const auto *sequence = Find<Sequence>(slot))
+    ValidateSequenceDevices(*sequence);
+  else if (const auto *map = Find<Map>(slot))
+    ValidateMapDevices(*map);
 }
 
 bool RuntimeContext::kernel_usage_enabled() const noexcept {
@@ -667,61 +672,25 @@ void RuntimeContext::AppendEvents(RuntimeEventLog events) {
 }
 
 void RuntimeContext::Clear() noexcept {
-  tensors_.clear();
-  values_.clear();
-  sequences_.clear();
-  maps_.clear();
-  shapes_.clear();
+  ResetInvocation();
   ClearEvents();
-  current_node_index_ = -1;
 }
 
 void RuntimeContext::Set(const std::string &name, Tensor tensor, RuntimeEventKind kind) {
-  ValidateTensorDevice(tensor);
-  EXT_ENFORCE(!HasValue(name), "RuntimeContext::Set: a value named '", name, "' already exists.");
-  if (!value_slot_names_.empty()) {
-    Put(ResolveValueSlot(name), std::move(tensor), kind);
-    return;
-  }
-  if (async_workspaces_ == nullptr && !retains_output(name))
-    EnsureAllocatorBacked(tensor, allocator_, kind, device_);
-  if (events_enabled_) {
-    RecordEvent(MakeAddOrReplaceEvent(RuntimeEventAction::kAdd, kind, name, tensor,
-                                      async_workspaces_ == nullptr));
-  }
-  tensors_[name] = std::move(tensor);
-  tensor_map_may_be_modified_ = true;
+  Set(BindValueSlot(*this, name), std::move(tensor), kind);
+}
+void RuntimeContext::Set(uint32_t slot, Tensor tensor, RuntimeEventKind kind) {
+  EXT_ENFORCE(!HasValue(slot), "RuntimeContext::Set: a value named '", ValueName(slot),
+              "' already exists.");
+  Put(slot, std::move(tensor), kind);
 }
 
 void RuntimeContext::Put(const std::string &value_name, Tensor tensor, RuntimeEventKind kind) {
-  PutTensor(value_name, std::move(tensor), kind, true);
+  Put(BindValueSlot(*this, value_name), std::move(tensor), kind);
 }
 
 void RuntimeContext::PutView(const std::string &name, Tensor view) {
-  PutTensor(name, std::move(view), RuntimeEventKind::kIntermediate, false);
-}
-
-void RuntimeContext::PutTensor(const std::string &value_name, Tensor tensor, RuntimeEventKind kind,
-                               bool migrate) {
-  ValidateTensorDevice(tensor);
-  const std::string name = value_name;
-  if (!value_slot_names_.empty()) {
-    PutTensor(ResolveValueSlot(name), std::move(tensor), kind, migrate);
-    return;
-  }
-  if (migrate && async_workspaces_ == nullptr && !retains_output(name))
-    EnsureAllocatorBacked(tensor, allocator_, kind, device_);
-  if (events_enabled_) {
-    const RuntimeEventAction action =
-        HasValue(name) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
-    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor, async_workspaces_ == nullptr));
-  }
-  values_.erase(name);
-  sequences_.erase(name);
-  maps_.erase(name);
-  shapes_.erase(name);
-  tensors_[name] = std::move(tensor);
-  tensor_map_may_be_modified_ = true;
+  PutView(BindValueSlot(*this, name), std::move(view));
 }
 
 void RuntimeContext::Put(uint32_t slot, Tensor tensor, RuntimeEventKind kind) {
@@ -735,156 +704,213 @@ void RuntimeContext::PutView(uint32_t slot, Tensor view) {
 void RuntimeContext::PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind kind, bool migrate) {
   ValidateTensorDevice(tensor);
   const std::string &name = ValueName(slot);
-  if (migrate && async_workspaces_ == nullptr && !retains_output(name))
+  if (migrate && async_workspaces_ == nullptr && !retains_output(slot))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =
-        HasValue(name) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
+        HasValue(slot) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
     RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor, async_workspaces_ == nullptr));
   }
-  values_.erase(name);
-  sequences_.erase(name);
-  maps_.erase(name);
-  shapes_.erase(name);
   tensor.name = name;
-  auto [it, inserted] = tensors_.insert_or_assign(name, std::move(tensor));
-  (void)inserted;
-  tensor_slots_[slot] = &it->second;
+  slots_[slot].value = std::move(tensor);
 }
 
 void RuntimeContext::PutValue(std::string name, RuntimeValue value, RuntimeEventKind kind) {
+  PutValue(BindValueSlot(*this, name), std::move(value), kind);
+}
+
+void RuntimeContext::PutValue(uint32_t slot, RuntimeValue value, RuntimeEventKind kind) {
   if (value.kind == RuntimeValue::Kind::kTensor) {
-    Put(name, std::move(value.tensor), kind);
+    Put(slot, std::move(value.tensor), kind);
   } else {
+    ValueName(slot);
     ValidateValueDevices(value);
-    Remove(name);
-    values_.emplace(std::move(name), std::move(value));
+    Remove(slot);
+    slots_[slot].value = std::move(value);
   }
 }
 
 void RuntimeContext::PutSequence(const std::string &name, Sequence sequence) {
-  ValidateSequenceDevices(sequence);
-  sequence.name = name;
-  sequences_[name] = std::move(sequence);
+  PutSequence(BindValueSlot(*this, name), std::move(sequence));
 }
+
+void RuntimeContext::PutSequence(uint32_t slot, Sequence sequence) {
+  ValidateSequenceDevices(sequence);
+  sequence.name = ValueName(slot);
+  Remove(slot);
+  slots_[slot].value = std::move(sequence);
+}
+
+namespace {
+template <class T>
+const T &GetStored(const RuntimeContext &rt, uint32_t slot, std::string_view name,
+                   const char *kind) {
+  if (const auto *value = rt.Find<T>(slot))
+    return *value;
+  throw std::out_of_range("RuntimeContext: no " + std::string(kind) + " named '" +
+                          std::string(name) + "'.");
+}
+} // namespace
 
 const Sequence &RuntimeContext::GetSequence(const std::string &name) const {
-  auto it = sequences_.find(name);
-  if (it == sequences_.end()) {
-    throw std::out_of_range("RuntimeContext::GetSequence: no sequence named '" + name + "'.");
-  }
-  return it->second;
+  return GetStored<Sequence>(*this, FindValueSlot(*this, name), name, "sequence");
 }
-
+const Sequence &RuntimeContext::GetSequence(uint32_t slot) const {
+  return GetStored<Sequence>(*this, slot, ValueName(slot), "sequence");
+}
 Sequence &RuntimeContext::GetSequence(const std::string &name) {
-  auto it = sequences_.find(name);
-  if (it == sequences_.end()) {
-    throw std::out_of_range("RuntimeContext::GetSequence: no sequence named '" + name + "'.");
-  }
-  return it->second;
+  return const_cast<Sequence &>(std::as_const(*this).GetSequence(name));
 }
 
 void RuntimeContext::PutMap(std::string name, Map map) {
+  PutMap(BindValueSlot(*this, name), std::move(map));
+}
+void RuntimeContext::PutMap(uint32_t slot, Map map) {
   ValidateMapDevices(map);
-  map.name = name;
-  Remove(name);
-  maps_[name] = std::move(map);
+  map.name = ValueName(slot);
+  Remove(slot);
+  slots_[slot].value = std::move(map);
 }
 
 const Map &RuntimeContext::GetMap(const std::string &name) const {
-  auto it = maps_.find(name);
-  if (it == maps_.end()) {
-    throw std::out_of_range("RuntimeContext::GetMap: no map named '" + name + "'.");
-  }
-  return it->second;
+  return GetStored<Map>(*this, FindValueSlot(*this, name), name, "map");
+}
+const Map &RuntimeContext::GetMap(uint32_t slot) const {
+  return GetStored<Map>(*this, slot, ValueName(slot), "map");
 }
 
 void RuntimeContext::PutShape(std::string name, Shape shape) {
-  Remove(name);
-  shapes_[name] = std::move(shape);
+  PutShape(BindValueSlot(*this, name), std::move(shape));
+}
+void RuntimeContext::PutShape(uint32_t slot, Shape shape) {
+  ValueName(slot);
+  Remove(slot);
+  slots_[slot].value = std::move(shape);
 }
 
 const Shape &RuntimeContext::GetShape(const std::string &name) const {
-  auto it = shapes_.find(name);
-  if (it == shapes_.end()) {
-    throw std::out_of_range("RuntimeContext::GetShape: no shape named '" + name + "'.");
-  }
-  return it->second;
+  return GetStored<Shape>(*this, FindValueSlot(*this, name), name, "shape");
+}
+const Shape &RuntimeContext::GetShape(uint32_t slot) const {
+  return GetStored<Shape>(*this, slot, ValueName(slot), "shape");
+}
+const RuntimeValue &RuntimeContext::GetValue(const std::string &name) const {
+  return GetStored<RuntimeValue>(*this, FindValueSlot(*this, name), name, "structured value");
+}
+RuntimeValue &RuntimeContext::GetValue(const std::string &name) {
+  return const_cast<RuntimeValue &>(std::as_const(*this).GetValue(name));
+}
+const RuntimeValue &RuntimeContext::GetValue(uint32_t slot) const {
+  return GetStored<RuntimeValue>(*this, slot, ValueName(slot), "structured value");
 }
 
-bool RuntimeContext::Remove(const std::string &value_name) {
-  const std::string name = value_name;
-  const auto slot = value_slots_.find(name);
-  if (slot != value_slots_.end() && slot->second < tensor_slots_.size()) {
-    tensor_slots_[slot->second] = nullptr;
-  }
-  size_t removed = values_.erase(name);
-  removed += sequences_.erase(name);
-  removed += maps_.erase(name);
-  removed += shapes_.erase(name);
-  auto it = tensors_.find(name);
-  if (it == tensors_.end()) {
-    return removed != 0;
-  }
-  tensors_.erase(it);
-  if (events_enabled_) {
-    RecordEvent({.action = RuntimeEventAction::kRemove, .name = name});
-  }
+bool RuntimeContext::Has(const std::string &name) const { return Has(FindValueSlot(*this, name)); }
+bool RuntimeContext::HasValue(const std::string &name) const {
+  return HasValue(FindValueSlot(*this, name));
+}
+bool RuntimeContext::HasStructuredValue(const std::string &name) const {
+  return Find<RuntimeValue>(FindValueSlot(*this, name)) != nullptr;
+}
+bool RuntimeContext::HasSequence(const std::string &name) const {
+  return HasSequence(FindValueSlot(*this, name));
+}
+bool RuntimeContext::HasMap(const std::string &name) const {
+  return HasMap(FindValueSlot(*this, name));
+}
+bool RuntimeContext::HasShape(const std::string &name) const {
+  return HasShape(FindValueSlot(*this, name));
+}
+bool RuntimeContext::RemoveSequence(const std::string &name) {
+  const auto slot = FindValueSlot(*this, name);
+  return HasSequence(slot) && Remove(slot);
+}
+bool RuntimeContext::RemoveMap(const std::string &name) {
+  const auto slot = FindValueSlot(*this, name);
+  return HasMap(slot) && Remove(slot);
+}
+bool RuntimeContext::RemoveShape(const std::string &name) {
+  const auto slot = FindValueSlot(*this, name);
+  return HasShape(slot) && Remove(slot);
+}
+bool RuntimeContext::Remove(const std::string &name) { return Remove(FindValueSlot(*this, name)); }
+bool RuntimeContext::Remove(uint32_t slot) {
+  if (!HasValue(slot))
+    return false;
+  const bool log = events_enabled_ && Has(slot);
+  slots_[slot].value.emplace<std::monostate>();
+  if (log)
+    RecordEvent({.action = RuntimeEventAction::kRemove, .name = ValueName(slot)});
   return true;
 }
 
-uint32_t RuntimeContext::ResolveValueSlot(const std::string &name) {
+RuntimeContext::SlotValue RuntimeContext::TakeSlot(uint32_t slot) {
+  ValueName(slot);
+  return std::exchange(slots_[slot].value, std::monostate{});
+}
+void RuntimeContext::RestoreSlot(uint32_t slot, SlotValue value) {
+  ValueName(slot);
+  slots_[slot].value = std::move(value);
+}
+
+uint32_t RuntimeContext::AppendValueSlot(std::string name) {
   EXT_ENFORCE_INVALID(!name.empty(), "RuntimeContext: a value slot name must not be empty.");
-  const auto found = value_slots_.find(name);
-  if (found != value_slots_.end()) {
-    return found->second;
-  }
-  EXT_ENFORCE_INVALID(value_slot_names_.size() < std::numeric_limits<uint32_t>::max(),
+  EXT_ENFORCE_INVALID(slots_.size() < kMissingSlot,
                       "RuntimeContext: value slot directory exceeds uint32_t capacity.");
-  const uint32_t slot = static_cast<uint32_t>(value_slot_names_.size());
-  value_slot_names_.push_back(name);
-  tensor_slots_.push_back(nullptr);
-  value_slots_.emplace(value_slot_names_.back(), slot);
+  const auto slot = static_cast<uint32_t>(slots_.size());
+  slots_.push_back({std::move(name), {}});
   return slot;
 }
 
-void RuntimeContext::RegisterValueNames(const std::vector<std::string> &names) {
-  value_slots_.reserve(value_slots_.size() + names.size());
-  value_slot_names_.reserve(value_slot_names_.size() + names.size());
-  for (const std::string &name : names) {
-    ResolveValueSlot(name);
-  }
-  SynchronizeTensorMap();
+uint32_t FindValueSlot(const RuntimeContext &rt, std::string_view name) noexcept {
+  for (uint32_t slot = 0; slot < rt.value_slot_count(); ++slot)
+    if (rt.ValueName(slot) == name)
+      return slot;
+  return RuntimeContext::kMissingSlot;
 }
 
-void RuntimeContext::SynchronizeTensorMap() {
-  if (!tensor_map_may_be_modified_) {
-    return;
-  }
-  std::fill(tensor_slots_.begin(), tensor_slots_.end(), nullptr);
-  for (auto &named_tensor : tensors_) {
-    const uint32_t slot = ResolveValueSlot(named_tensor.first);
-    tensor_slots_[slot] = &named_tensor.second;
-  }
-  tensor_map_may_be_modified_ = false;
+uint32_t BindValueSlot(RuntimeContext &rt, std::string_view name) {
+  const auto slot = FindValueSlot(rt, name);
+  return slot == RuntimeContext::kMissingSlot ? rt.AppendValueSlot(std::string(name)) : slot;
+}
+
+ValueSlotResolver::ValueSlotResolver(RuntimeContext &rt, size_t additional_names) : rt_(rt) {
+  slots_.reserve(rt.value_slot_count() + additional_names);
+  for (uint32_t slot = 0; slot < rt.value_slot_count(); ++slot)
+    slots_.emplace(rt.ValueName(slot), slot);
+}
+uint32_t ValueSlotResolver::Bind(std::string_view name) {
+  if (name.empty())
+    return RuntimeContext::kMissingSlot;
+  const auto found = slots_.find(name);
+  if (found != slots_.end())
+    return found->second;
+  const auto slot = rt_.AppendValueSlot(std::string(name));
+  slots_.emplace(rt_.ValueName(slot), slot);
+  return slot;
+}
+
+void RuntimeContext::set_retained_outputs(const std::unordered_set<std::string> &names) {
+  for (auto &slot : slots_)
+    slot.retained = false;
+  for (const auto &name : names)
+    slots_[BindValueSlot(*this, name)].retained = true;
+}
+bool RuntimeContext::retains_output(const std::string &name) const noexcept {
+  return retains_output(FindValueSlot(*this, name));
 }
 
 const std::string &RuntimeContext::ValueName(uint32_t slot) const {
-  EXT_ENFORCE_INVALID(slot < value_slot_names_.size(), "RuntimeContext: value slot ", slot,
-                      " is outside the directory of ", value_slot_names_.size(), " names.");
-  return value_slot_names_[slot];
+  EXT_ENFORCE_INVALID(slot < slots_.size(), "RuntimeContext: value slot ", slot,
+                      " is outside the directory of ", slots_.size(), " names.");
+  return slots_[slot].name;
 }
 
 const Tensor &RuntimeContext::GetTensor(uint32_t slot) const {
-  if (tensor_map_may_be_modified_) {
-    const_cast<RuntimeContext *>(this)->SynchronizeTensorMap();
-  }
-  EXT_ENFORCE_INVALID(slot < tensor_slots_.size() && tensor_slots_[slot] != nullptr,
-                      "RuntimeContext: tensor slot ", slot, " ('",
-                      slot < value_slot_names_.size() ? value_slot_names_[slot] : std::string("?"),
-                      "') is empty.");
-  ValidateTensorDevice(*tensor_slots_[slot]);
-  return *tensor_slots_[slot];
+  const Tensor *tensor = Find<Tensor>(slot);
+  EXT_ENFORCE_INVALID(tensor != nullptr, "RuntimeContext: tensor slot ", slot, " ('",
+                      slot < slots_.size() ? slots_[slot].name : std::string("?"), "') is empty.");
+  ValidateTensorDevice(*tensor);
+  return *tensor;
 }
 
 Tensor &RuntimeContext::GetTensor(uint32_t slot) {
@@ -912,20 +938,9 @@ uint32_t RuntimeContext::CurrentOutputSlot(int index) const {
 }
 
 const Tensor &RuntimeContext::Get(const std::string &name) const {
-  if (tensor_map_may_be_modified_) {
-    const_cast<RuntimeContext *>(this)->SynchronizeTensorMap();
-  }
-  const auto slot = value_slots_.find(name);
-  if (slot != value_slots_.end() && tensor_slots_[slot->second] != nullptr) {
-    ValidateTensorDevice(*tensor_slots_[slot->second]);
-    return *tensor_slots_[slot->second];
-  }
-  auto it = tensors_.find(name);
-  if (it == tensors_.end()) {
-    throw std::out_of_range("RuntimeContext::Get: no tensor named '" + name + "'.");
-  }
-  ValidateTensorDevice(it->second);
-  return it->second;
+  const Tensor &tensor = GetStored<Tensor>(*this, FindValueSlot(*this, name), name, "tensor");
+  ValidateTensorDevice(tensor);
+  return tensor;
 }
 
 Tensor &RuntimeContext::Get(const std::string &name) {
@@ -1028,9 +1043,9 @@ RuntimeContext RuntimeContext::MakeSubgraphContext(const std::string &attr_name)
   child.custom_kernels() = custom_kernels_;
   child.set_struct_type_catalogue(struct_type_catalogue_);
   child.set_quantization_parameters(quantization_parameters_);
-  child.tensors() = tensors_;
-  child.values() = values_;
-  child.sequences() = sequences_;
+  child.slots_ = slots_;
+  for (auto &slot : child.slots_)
+    slot.retained = false;
   child.set_current_subgraph(current_node_index_, attr_name);
   return child;
 }
@@ -1038,21 +1053,22 @@ RuntimeContext RuntimeContext::MakeSubgraphContext(const std::string &attr_name)
 std::optional<PersistentTensor::AppendReservation>
 RuntimeContext::ReservePersistentAppend(const Tensor &past, const Shape &shape, size_t axis,
                                         int input_slot, int output_slot) {
-  if (persistent_graph_ == nullptr || !persistent_tensors_ || current_node_index_ < 0 ||
-      current_node_index_ >= persistent_graph_->node_size() || input_slot < 0 || output_slot < 0)
+  if (!persistent_tensors_ || persistent_session_ != dispatch_session_ || !current_input_slots_ ||
+      !current_output_slots_ || input_slot < 0 || output_slot < 0)
     return std::nullopt;
-  const NodeProto &node = persistent_graph_->node(current_node_index_);
-  if (node.input_size() <= input_slot || node.output_size() <= output_slot ||
-      (!output_slot_io_roles_.empty() &&
-       static_cast<size_t>(output_slot) >= output_slot_io_roles_.size()))
+  if (current_input_slots_->size() <= static_cast<size_t>(input_slot) ||
+      current_output_slots_->size() <= static_cast<size_t>(output_slot) ||
+      (!output_slot_io_roles().empty() &&
+       static_cast<size_t>(output_slot) >= output_slot_io_roles().size()))
     return std::nullopt;
-  const auto input = tensors_.find(node.input(input_slot));
-  if (input == tensors_.end() || &input->second != &past)
+  const auto input = (*current_input_slots_)[input_slot];
+  if (Find<Tensor>(input) != &past)
     return std::nullopt;
+  const auto output = (*current_output_slots_)[output_slot];
   auto binding =
       std::find_if(persistent_tensors_->begin(), persistent_tensors_->end(), [&](const auto &item) {
-        return item.input == node.input(input_slot) && item.output == node.output(output_slot) &&
-               item.input_view == &past && item.append.Matches(past);
+        return item.input == input && item.output == output && item.input_view == &past &&
+               item.append.Matches(past);
       });
   if (binding == persistent_tensors_->end())
     return std::nullopt;
@@ -1063,16 +1079,11 @@ RuntimeContext::ReservePersistentAppend(const Tensor &past, const Shape &shape, 
 Tensor RuntimeContext::CommitPersistentAppend(int output_slot,
                                               PersistentTensor::AppendReservation reservation,
                                               size_t initialized_bytes) {
-  EXT_ENFORCE_INVALID(persistent_graph_ != nullptr && persistent_tensors_ &&
-                          current_node_index_ >= 0 &&
-                          current_node_index_ < persistent_graph_->node_size(),
+  EXT_ENFORCE_INVALID(persistent_tensors_ && persistent_session_ == dispatch_session_,
                       "RuntimeContext: no active persistent invocation.");
-  const NodeProto &node = persistent_graph_->node(current_node_index_);
-  EXT_ENFORCE_INVALID(output_slot >= 0 && output_slot < node.output_size(),
-                      "RuntimeContext: invalid persistent output slot.");
-  auto binding =
-      std::find_if(persistent_tensors_->begin(), persistent_tensors_->end(),
-                   [&](const auto &item) { return item.output == node.output(output_slot); });
+  const auto output = CurrentOutputSlot(output_slot);
+  auto binding = std::find_if(persistent_tensors_->begin(), persistent_tensors_->end(),
+                              [&](const auto &item) { return item.output == output; });
   EXT_ENFORCE_INVALID(binding != persistent_tensors_->end(),
                       "RuntimeContext: output has no persistent binding.");
   binding->candidate = reservation.Commit(initialized_bytes);
@@ -1097,8 +1108,6 @@ RuntimeContext RuntimeContext::MakeFunctionContext() const {
   child.retired_execution_arena_owners_ = retired_execution_arena_owners_;
   child.scheduled_arena_owner_ = scheduled_arena_owner_;
   child.io_arena_owner_ = io_arena_owner_;
-  child.current_input_slots_ = current_input_slots_;
-  child.current_output_slots_ = current_output_slots_;
   child.value_store_ = value_store_;
   child.functions() = functions_;
   child.custom_kernels() = custom_kernels_;
@@ -1124,27 +1133,16 @@ RuntimeContext RuntimeContext::MakeIsolatedContext() const {
 }
 
 void RuntimeContext::SwapValues(RuntimeContext &other) noexcept {
-  tensors_.swap(other.tensors_);
-  tensor_slots_.swap(other.tensor_slots_);
-  std::swap(tensor_map_may_be_modified_, other.tensor_map_may_be_modified_);
-  values_.swap(other.values_);
-  sequences_.swap(other.sequences_);
-  maps_.swap(other.maps_);
-  shapes_.swap(other.shapes_);
-  value_slots_.swap(other.value_slots_);
-  value_slot_names_.swap(other.value_slot_names_);
-  std::swap(value_directory_identity_, other.value_directory_identity_);
+  slots_.swap(other.slots_);
+  std::swap(value_directory_identity_.id, other.value_directory_identity_.id);
   std::swap(current_input_slots_, other.current_input_slots_);
   std::swap(current_output_slots_, other.current_output_slots_);
+  std::swap(dispatch_session_, other.dispatch_session_);
 }
 
 void RuntimeContext::ResetInvocation() noexcept {
-  tensors_.clear();
-  std::fill(tensor_slots_.begin(), tensor_slots_.end(), nullptr);
-  values_.clear();
-  sequences_.clear();
-  maps_.clear();
-  shapes_.clear();
+  for (auto &slot : slots_)
+    slot.value.emplace<std::monostate>();
   current_node_index_ = -1;
 }
 

@@ -1563,21 +1563,21 @@ TEST(Quantization, SharedInitializerRetainsParametersAndRespectsExistingValues) 
     RuntimeSession session(model);
     RuntimeContext context;
     session.Run(context);
-    ASSERT_EQ(context.values().count("X"), 1u);
-    EXPECT_EQ(context.values().at("X").quantization_parameters, context.quantization_parameters());
-    retained = context.values().at("X").DeepCopy();
+    ASSERT_EQ(context.HasStructuredValue("X"), 1u);
+    EXPECT_EQ(context.GetValue("X").quantization_parameters, context.quantization_parameters());
+    retained = context.GetValue("X").DeepCopy();
     session.Run(context);
-    EXPECT_EQ(context.values().at("X").quantization_parameters, retained.quantization_parameters);
+    EXPECT_EQ(context.GetValue("X").quantization_parameters, retained.quantization_parameters);
     context.Remove("X");
     session.Run(context);
-    EXPECT_EQ(context.values().at("X").Encoded().raw_data(), shared.Encoded().raw_data());
-    EXPECT_TRUE(context.values().at("X").Encoded().has_parameter_ref());
-    EXPECT_EQ(context.values().at("X").quantization_parameters, retained.quantization_parameters);
+    EXPECT_EQ(context.GetValue("X").Encoded().raw_data(), shared.Encoded().raw_data());
+    EXPECT_TRUE(context.GetValue("X").Encoded().has_parameter_ref());
+    EXPECT_EQ(context.GetValue("X").quantization_parameters, retained.quantization_parameters);
 
     context.Put("X", Tensor::FromFloat("X", {1}, {42}));
     session.Run(context);
     EXPECT_TRUE(context.Has("X"));
-    EXPECT_EQ(context.values().count("X"), 0u);
+    EXPECT_EQ(context.HasStructuredValue("X"), 0u);
     EXPECT_FLOAT_EQ(context.Get("X").AsFloat()[0], 42);
   }
   ExpectValues(DequantizeTensor(retained), std::vector<float>(16, 1));

@@ -102,8 +102,8 @@ TEST(BackendRunModel, TopKRejectsNonPositiveK) {
     for (const int64_t k : {0, -1}) {
       SCOPED_TRACE(k);
       RuntimeContext rt;
-      rt.tensors()[inputs[0].name] = inputs[0];
-      rt.tensors()[inputs[1].name] = Tensor::FromInt64(inputs[1].name, {1}, {k});
+      rt.Put(inputs[0].name, inputs[0]);
+      rt.Put(inputs[1].name, Tensor::FromInt64(inputs[1].name, {1}, {k}));
       EXPECT_THROW(RunModelViaSession(model, rt), std::invalid_argument);
     }
     ++checked;
@@ -150,18 +150,18 @@ TEST(BackendRunModel, ShapeBasedIdentityPreservesDynamicSlice) {
       SCOPED_TRACE(end);
       for (const ModelProto *model : {&original, &optimized}) {
         RuntimeContext rt(KernelContext(DefaultOpset(21)));
-        rt.tensors()["X"] = Tensor::FromFloat("X", {10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+        rt.Put("X", Tensor::FromFloat("X", {10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
         if (computed_end) {
           std::vector<int64_t> mask(20, 0);
           for (int64_t i = 0; i < end; ++i) {
             mask[static_cast<size_t>(i)] = 1;
           }
-          rt.tensors()["mask"] = Tensor::FromInt64("mask", {20}, mask);
+          rt.Put("mask", Tensor::FromInt64("mask", {20}, mask));
         } else {
-          rt.tensors()["end"] = Tensor::FromInt64("end", {1}, {end});
+          rt.Put("end", Tensor::FromInt64("end", {1}, {end}));
         }
         RunModelViaSession(*model, rt);
-        const Tensor &output = rt.tensors().at("Y");
+        const Tensor &output = rt.Get("Y");
         const int64_t expected_size = std::min(end, int64_t{10});
         ASSERT_EQ(output.shape, std::vector<int64_t>{expected_size});
         ASSERT_EQ(output.element_count(), expected_size);
@@ -415,7 +415,7 @@ TEST(BackendRunModel, AttentionCausalMaskExpanded) {
       for (const DataSet &ds : it->data_sets()) {
         RuntimeContext rt;
         for (const Tensor &input : ds.inputs) {
-          rt.tensors()[input.name] = input;
+          rt.Put(input.name, input);
         }
         RunModelViaSession(expanded, rt);
         for (const Tensor &expected : ds.outputs) {
@@ -624,8 +624,8 @@ TEST(BackendRunModel, DynamicQuantizeLinearZeroInputExpanded) {
     SCOPED_TRACE(std::signbit(input));
     const DataSet &ds = it->data_sets()[0];
     RuntimeContext rt;
-    rt.tensors()[ds.inputs[0].name] =
-        Tensor::FromFloat(ds.inputs[0].name, {2, 3}, std::vector<float>(6, input));
+    rt.Put(ds.inputs[0].name,
+           Tensor::FromFloat(ds.inputs[0].name, {2, 3}, std::vector<float>(6, input)));
     RunModelViaSession(expanded, rt);
     for (const Tensor &expected : ds.outputs) {
       SCOPED_TRACE(expected.name);

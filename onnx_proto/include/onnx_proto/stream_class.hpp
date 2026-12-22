@@ -220,26 +220,32 @@ using CopyProtoSizeFunction = SerializeSizeResult (*)(const void *, utils::Binar
 using CopyProtoWriteFunction = void (*)(const void *, utils::BinaryWriteStream &,
                                         SerializeOptions &);
 using CopyProtoParseFunction = bool (*)(void *, utils::BinaryStream &, ParseOptions &);
+using CopyProtoClearFunction = void (*)(void *);
 
 void CopyProtoThroughWire(void *destination, const void *source,
                           CopyProtoSizeFunction size_function,
                           CopyProtoWriteFunction write_function,
-                          CopyProtoParseFunction parse_function) {
+                          CopyProtoParseFunction parse_function,
+                          CopyProtoClearFunction clear_function) {
   utils::StringWriteStream stream;
   SerializeOptions opts;
   SerializeSizeResult total_size = size_function(source, stream, opts);
   stream.pre_allocate(total_size.size());
   write_function(source, stream, opts);
+  clear_function(destination);
   utils::StringStream read_stream(stream.data(), stream.size());
   ParseOptions parse_options;
   EXT_ENFORCE(parse_function(destination, read_stream, parse_options),
               "Unable to parse proto while copying.");
 }
 
+// The source is serialized before the destination is reset, so the source may alias the destination
+// or one of its sub-messages. Parsing directly into the destination avoids instantiating a
+// temporary and a member-wise move per message type; if parsing fails the destination is left
+// partially filled.
 template <typename T> void CopyProtoFrom(T &destination, const T &source) {
-  T copied;
   CopyProtoThroughWire(
-      &copied, &source,
+      &destination, &source,
       [](const void *proto, utils::BinaryWriteStream &stream, SerializeOptions &options) {
         return static_cast<const T *>(proto)->SerializeSize(stream, options);
       },
@@ -248,8 +254,11 @@ template <typename T> void CopyProtoFrom(T &destination, const T &source) {
       },
       [](void *proto, utils::BinaryStream &stream, ParseOptions &options) {
         return static_cast<T *>(proto)->ParseFromStream(stream, options);
+      },
+      [](void *proto) { // same reset as the generated Clear()
+        static_cast<T *>(proto)->~T();
+        new (proto) T();
       });
-  destination = std::move(copied);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE

@@ -330,6 +330,22 @@ TEST(onnx_proto, ModelRewritingsCopyFromSelf) {
   EXPECT_EQ(model.SerializeAsString(), bytes);
 }
 
+TEST(onnx_proto, CopyFromNestedSourceReplacesDestination) {
+  GraphProto body;
+  body.set_name("body");
+  *body.add_node() = MakeNode("Neg", {"x"}, {"y"});
+  const auto body_bytes = body.SerializeAsString();
+
+  GraphProto graph;
+  graph.set_name("outer");
+  NodeProto &node = *graph.add_node();
+  node.set_op_type("Loop");
+  node.add_attribute()->mutable_g()->CopyFrom(body);
+
+  ASSERT_NO_THROW(graph.CopyFrom(graph.node()[0].attribute()[0].g()));
+  EXPECT_EQ(graph.SerializeAsString(), body_bytes);
+}
+
 TEST(onnx_proto, ModelRewritingsRejectDuplicateAndMalformedEntries) {
   const std::string entry("\xca\x3e\x05\x0a\x01x\x12\x00", 8);
   ModelProto model;

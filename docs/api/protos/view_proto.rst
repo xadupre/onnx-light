@@ -42,7 +42,8 @@ Types and missing values
 ``validity`` is an optional ``BOOL`` or ``UINT8`` mask with the shape of the
 data, where 0 marks a missing value. A categorical block declares the type
 ``STRING`` and a 1-D ``STRING`` tensor ``dictionary``: its data then holds
-``INT32`` codes, and -1 marks a missing value.
+``INT32`` codes, and -1 marks a missing value. The codes must be dense: encoded
+data is rejected because the range of its codes cannot be checked.
 
 Order and indices
 =================

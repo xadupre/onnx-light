@@ -129,11 +129,13 @@ template <typename T> const T &OptionalField<T>::operator*() const {
 }
 
 template <typename T> OptionalField<T> &OptionalField<T>::operator=(const T &v) {
-  // Reset to a fresh empty value so that CopyFrom (which internally calls
+  // Copy into a fresh empty value so that CopyFrom (which internally calls
   // ParseFromStream) starts from a clean state. Without this, repeated fields
-  // in an existing value would be appended to rather than replaced.
-  set_empty_value();
-  value_->CopyFrom(v);
+  // in an existing value would be appended to rather than replaced. The current
+  // value is released last because v may be stored inside it.
+  simple_unique_ptr<T> copy(new T);
+  copy->CopyFrom(v);
+  value_ = std::move(copy);
   return *this;
 }
 

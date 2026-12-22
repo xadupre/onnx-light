@@ -284,6 +284,32 @@ TEST(onnx_verify, ViewValidityAndDictionary) {
   ExpectViewError(view, "which is not STRING");
 }
 
+TEST(onnx_verify, ViewRejectsEncodedDictionaryCodes) {
+  EncodedValueProto codes;
+  codes.set_name("codes");
+  codes.mutable_affine()->set_storage_type(TensorProto::INT8);
+  auto *type = codes.mutable_logical_type()->mutable_tensor_type();
+  type->set_elem_type(TensorProto::INT32);
+  type->mutable_shape()->add_dim()->set_dim_value(1);
+  type->mutable_shape()->add_dim()->set_dim_value(3);
+  codes.set_raw_data(std::string("\0\1\5", 3));
+
+  ViewProto view = MakeView();
+  view.mutable_blocks(1)->set_encoded_value(codes);
+  ExpectViewError(view, "codes must be dense");
+
+  GraphProto graph;
+  *graph.add_extended_initializer()->mutable_encoded_value() = codes;
+  view.mutable_blocks(1)->set_initializer("codes");
+  try {
+    StructTypeCatalogue().ValidateView(view, true, &graph);
+    FAIL() << "Encoded codes were accepted.";
+  } catch (const std::invalid_argument &error) {
+    EXPECT_NE(std::string(error.what()).find("codes must be dense"), std::string::npos)
+        << error.what();
+  }
+}
+
 TEST(onnx_verify, ViewColumnIndex) {
   ViewProto view = MakeView();
   view.add_index_columns("c");

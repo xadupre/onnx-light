@@ -469,13 +469,19 @@ public:                                                                         
     name##_.set_empty_value();                                                                     \
     return &(*name##_);                                                                            \
   }                                                                                                \
+  /** Takes the value before entering the alternative, which destroys its siblings: the value      \
+   *  may be stored in one of them. */                                                             \
   inline void set_##name(const type &v) {                                                          \
+    utils::OptionalField<type> snapshot;                                                           \
+    snapshot = v;                                                                                  \
     enter_oneof_##name();                                                                          \
-    name##_ = v;                                                                                   \
+    name##_ = std::move(snapshot);                                                                 \
   }                                                                                                \
   inline void set_##name(type &&v) {                                                               \
+    utils::OptionalField<type> snapshot;                                                           \
+    snapshot = std::move(v);                                                                       \
     enter_oneof_##name();                                                                          \
-    name##_ = std::move(v);                                                                        \
+    name##_ = std::move(snapshot);                                                                 \
   }                                                                                                \
   inline void reset_##name() {                                                                     \
     if (oneof_case_##oneof() == order) {                                                           \

@@ -1445,6 +1445,8 @@ private:
       if (categories >= 0)
         CheckCodes(*tensor, categories);
     } else if (encoded != nullptr) {
+      // The range of encoded codes cannot be checked without decoding them.
+      Check(categories < 0, "has a dictionary for encoded data, its codes must be dense.");
       ValidateEncoded(*encoded, block.type(), columns, element);
     }
   }

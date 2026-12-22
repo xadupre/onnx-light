@@ -747,6 +747,22 @@ TEST_F(EncryptedExternalTest, RejectsExternalEncodedViewBlocksBeforeWriting) {
   }
 }
 
+TEST_F(EncryptedExternalTest, RejectsExternalPayloadsOfEncodedViewBlocksBeforeWriting) {
+  for (bool chart : {false, true}) {
+    ModelProto model = make_test_model();
+    auto *entry = model.ref_graph().add_extended_initializer();
+    ViewProto *view = chart ? entry->mutable_chart()->mutable_view() : entry->mutable_view();
+    auto *value = view->add_blocks()->mutable_encoded_value();
+    value->set_data_location(TensorProto::DataLocation::EXTERNAL);
+    auto *location = value->add_external_data();
+    location->set_key("location");
+    location->set_value("weights.data");
+    EXPECT_THROW(SaveEncryptedModelWithExternalData(model, path, "secret", 68, 0),
+                 std::runtime_error);
+    EXPECT_TRUE(std::filesystem::is_empty(directory));
+  }
+}
+
 TEST_F(EncryptedExternalTest, RejectsExternalStructCodecTensorsBeforeWriting) {
   for (size_t scope = 0; scope < 8; ++scope) {
     for (bool encoder : {false, true}) {

@@ -613,11 +613,9 @@ void reject_unsupported_external_data(const ViewProto &view, bool codec) {
         reject_external_codec_tensor(block.validity());
       if (block.has_dictionary())
         reject_external_codec_tensor(block.dictionary());
-      if (block.has_encoded_value())
-        reject_external_encoded_value(block.encoded_value(), true);
-    } else if (block.has_encoded_value()) {
-      reject_external_struct_data(block.encoded_value());
     }
+    if (block.has_encoded_value())
+      reject_external_encoded_value(block.encoded_value(), codec);
   }
   if (view.has_column_index())
     reject_unsupported_external_data(view.column_index(), codec);

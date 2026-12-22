@@ -6,8 +6,9 @@ Extended initializers
 =====================
 
 ``extended_initializer`` (extension field 1000) is a repeated
-:doc:`extended_initializer_proto`. Each entry selects either an
-``EncodedValueProto`` or a ``PagedCacheProto`` through its ``value`` oneof.
+:doc:`extended_initializer_proto`. Each entry selects an
+``EncodedValueProto``, a ``PagedCacheProto``, a ``ViewProto`` or a
+``ChartProto`` through its ``value`` oneof.
 Payload names must be nonempty and unique across all initializer categories.
 The standard ONNX ``initializer`` and ``sparse_initializer`` fields are unchanged.
 
@@ -18,8 +19,9 @@ Standard ONNX readers still understand the standard fields, but cannot execute
 graphs that depend on these onnx-light extension payloads.
 
 ``GraphBuilder.extended_initializers()`` returns the unified collection in
-declaration order. ``make_encoded_initializer`` and
-``make_paged_cache_initializer`` remain the typed construction methods.
+declaration order. ``make_encoded_initializer``,
+``make_paged_cache_initializer``, ``make_view_initializer`` and
+``make_chart_initializer`` are the typed construction methods.
 
 .. autoclass:: onnx_light.onnx.GraphProto
     :members:

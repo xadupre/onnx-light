@@ -43,6 +43,9 @@ digraph protos {
         SimpleShardedDimProto;
         PersistentBindingProto;
         ExtendedInitializerProto;
+        ViewProto;
+        ViewBlockProto;
+        ChartProto;
 
         subgraph cluster_quantization {
             label="Quantization";
@@ -107,6 +110,16 @@ digraph protos {
     GraphProto -> ExtendedInitializerProto [label="extended_initializer"];
     ExtendedInitializerProto -> EncodedValueProto [label="encoded_value"];
     ExtendedInitializerProto -> PagedCacheProto [label="paged_cache"];
+    ExtendedInitializerProto -> ViewProto [label="view"];
+    ExtendedInitializerProto -> ChartProto [label="chart"];
+    ChartProto -> ViewProto [label="view"];
+    ChartProto -> StringStringEntryProto [label="metadata_props"];
+    ViewProto -> ViewBlockProto [label="blocks"];
+    ViewProto -> ViewProto [label="column_index"];
+    ViewProto -> StringStringEntryProto [label="metadata_props"];
+    ViewBlockProto -> TypeProto [label="type"];
+    ViewBlockProto -> TensorProto [label="tensor, validity, dictionary"];
+    ViewBlockProto -> EncodedValueProto [label="encoded_value"];
     GraphProto -> PersistentBindingProto [label="persistent_bindings"];
 
     PagedCacheProto -> PagedCacheBlockProto [label="blocks"];

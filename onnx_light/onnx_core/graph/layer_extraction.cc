@@ -1645,10 +1645,8 @@ void RenameLayerInputs(GraphProto &body, GraphGraph &graph,
     for (const auto &initializer : scope.sparse_initializer())
       used.insert(initializer.values().name());
     for (const auto &initializer : scope.extended_initializer()) {
-      if (initializer.has_encoded_value())
-        used.insert(initializer.encoded_value().name());
-      if (initializer.has_paged_cache())
-        used.insert(initializer.paged_cache().name());
+      if (initializer.has_value())
+        used.insert(initializer.name());
     }
     for (const auto &node : scope.node()) {
       used.insert(node.input().begin(), node.input().end());

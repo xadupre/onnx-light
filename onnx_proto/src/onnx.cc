@@ -1762,6 +1762,157 @@ void PagedCacheProto::PrintToStringStream(std::stringstream &ss,
                                  NAME_EXIST_VALUE(doc_string));
 }
 
+void ViewBlockProto::CopyFrom(const ViewBlockProto &proto) {
+  if (this == &proto)
+    return;
+  ViewBlockProto copy;
+  copy.column_names_ = proto.column_names_;
+  copy.type_ = proto.type_;
+  if (proto.has_initializer())
+    copy.set_initializer(proto.initializer());
+  else if (proto.has_tensor())
+    *copy.mutable_tensor() = proto.tensor();
+  else if (proto.has_encoded_value())
+    *copy.mutable_encoded_value() = proto.encoded_value();
+  copy.doc_string_ = proto.doc_string_;
+  copy.validity_ = proto.validity_;
+  copy.dictionary_ = proto.dictionary_;
+  *this = std::move(copy);
+}
+SerializeSizeResult ViewBlockProto::SerializeSize(utils::BinaryWriteStream &stream,
+                                                  SerializeOptions &options) const {
+  SerializeSizeResult size;
+  SIZE_REPEATED_FIELD(size, options, stream, column_names)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, type)
+  SIZE_FIELD(size, options, stream, initializer)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, tensor)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, encoded_value)
+  SIZE_FIELD(size, options, stream, doc_string)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, validity)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, dictionary)
+  return size;
+}
+void ViewBlockProto::SerializeToStream(utils::BinaryWriteStream &stream,
+                                       SerializeOptions &options) const {
+  WRITE_REPEATED_FIELD(options, stream, column_names)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, type)
+  WRITE_FIELD(options, stream, initializer)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, tensor)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, encoded_value)
+  WRITE_FIELD(options, stream, doc_string)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, validity)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, dictionary)
+}
+bool ViewBlockProto::ParseFromStream(utils::BinaryStream &stream, ParseOptions &options) {
+  EXT_ENFORCE(!options.defer_weights, "defer_weights does not support ViewBlockProto.");
+  READ_BEGIN(options, stream, ViewBlockProto)
+  READ_REPEATED_FIELD(options, stream, column_names)
+  READ_OPTIONAL_PROTO_FIELD(options, stream, type)
+  READ_ONEOF_FIELD(options, stream, initializer, FIELD_FIXED_SIZE)
+  READ_ONEOF_PROTO_FIELD(options, stream, tensor)
+  READ_ONEOF_PROTO_FIELD(options, stream, encoded_value)
+  READ_FIELD(options, stream, doc_string)
+  READ_OPTIONAL_PROTO_FIELD(options, stream, validity)
+  READ_OPTIONAL_PROTO_FIELD(options, stream, dictionary)
+  READ_END(options, stream, ViewBlockProto)
+  return true;
+}
+void ViewBlockProto::PrintToStringStream(std::stringstream &ss,
+                                         utils::PrintOptions &options) const {
+  write_proto_into_vector_string(
+      ss, options, NAME_EXIST_VALUE(column_names), NAME_EXIST_VALUE(type),
+      NAME_EXIST_VALUE(initializer), NAME_EXIST_VALUE(tensor), NAME_EXIST_VALUE(encoded_value),
+      NAME_EXIST_VALUE(doc_string), NAME_EXIST_VALUE(validity), NAME_EXIST_VALUE(dictionary));
+}
+
+void ViewProto::CopyFrom(const ViewProto &proto) {
+  ViewProto copy;
+  CopyProtoFrom(copy, proto);
+  *this = std::move(copy);
+}
+SerializeSizeResult ViewProto::SerializeSize(utils::BinaryWriteStream &stream,
+                                             SerializeOptions &options) const {
+  SerializeSizeResult size;
+  SIZE_FIELD(size, options, stream, name)
+  SIZE_FIELD(size, options, stream, num_rows)
+  SIZE_REPEATED_FIELD(size, options, stream, blocks)
+  SIZE_FIELD(size, options, stream, doc_string)
+  SIZE_REPEATED_FIELD(size, options, stream, column_order)
+  SIZE_REPEATED_FIELD(size, options, stream, metadata_props)
+  SIZE_REPEATED_FIELD(size, options, stream, index_columns)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, column_index)
+  return size;
+}
+void ViewProto::SerializeToStream(utils::BinaryWriteStream &stream,
+                                  SerializeOptions &options) const {
+  WRITE_FIELD(options, stream, name)
+  WRITE_FIELD(options, stream, num_rows)
+  WRITE_REPEATED_FIELD(options, stream, blocks)
+  WRITE_FIELD(options, stream, doc_string)
+  WRITE_REPEATED_FIELD(options, stream, column_order)
+  WRITE_REPEATED_FIELD(options, stream, metadata_props)
+  WRITE_REPEATED_FIELD(options, stream, index_columns)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, column_index)
+}
+bool ViewProto::ParseFromStream(utils::BinaryStream &stream, ParseOptions &options) {
+  READ_BEGIN(options, stream, ViewProto)
+  READ_FIELD(options, stream, name)
+  READ_FIELD(options, stream, num_rows)
+  READ_REPEATED_FIELD(options, stream, blocks)
+  READ_FIELD(options, stream, doc_string)
+  READ_REPEATED_FIELD(options, stream, column_order)
+  READ_REPEATED_FIELD(options, stream, metadata_props)
+  READ_REPEATED_FIELD(options, stream, index_columns)
+  READ_OPTIONAL_PROTO_FIELD(options, stream, column_index)
+  READ_END(options, stream, ViewProto)
+  return true;
+}
+void ViewProto::PrintToStringStream(std::stringstream &ss, utils::PrintOptions &options) const {
+  write_proto_into_vector_string(ss, options, NAME_EXIST_VALUE(name), NAME_EXIST_VALUE(num_rows),
+                                 NAME_EXIST_VALUE(blocks), NAME_EXIST_VALUE(doc_string),
+                                 NAME_EXIST_VALUE(column_order), NAME_EXIST_VALUE(metadata_props),
+                                 NAME_EXIST_VALUE(index_columns), NAME_EXIST_VALUE(column_index));
+}
+
+void ChartProto::CopyFrom(const ChartProto &proto) {
+  ChartProto copy;
+  CopyProtoFrom(copy, proto);
+  *this = std::move(copy);
+}
+SerializeSizeResult ChartProto::SerializeSize(utils::BinaryWriteStream &stream,
+                                              SerializeOptions &options) const {
+  SerializeSizeResult size;
+  SIZE_FIELD(size, options, stream, name)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, view)
+  SIZE_FIELD(size, options, stream, type)
+  SIZE_REPEATED_FIELD(size, options, stream, metadata_props)
+  SIZE_FIELD(size, options, stream, doc_string)
+  return size;
+}
+void ChartProto::SerializeToStream(utils::BinaryWriteStream &stream,
+                                   SerializeOptions &options) const {
+  WRITE_FIELD(options, stream, name)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, view)
+  WRITE_FIELD(options, stream, type)
+  WRITE_REPEATED_FIELD(options, stream, metadata_props)
+  WRITE_FIELD(options, stream, doc_string)
+}
+bool ChartProto::ParseFromStream(utils::BinaryStream &stream, ParseOptions &options) {
+  READ_BEGIN(options, stream, ChartProto)
+  READ_FIELD(options, stream, name)
+  READ_OPTIONAL_PROTO_FIELD(options, stream, view)
+  READ_FIELD(options, stream, type)
+  READ_REPEATED_FIELD(options, stream, metadata_props)
+  READ_FIELD(options, stream, doc_string)
+  READ_END(options, stream, ChartProto)
+  return true;
+}
+void ChartProto::PrintToStringStream(std::stringstream &ss, utils::PrintOptions &options) const {
+  write_proto_into_vector_string(ss, options, NAME_EXIST_VALUE(name), NAME_EXIST_VALUE(view),
+                                 NAME_EXIST_VALUE(type), NAME_EXIST_VALUE(metadata_props),
+                                 NAME_EXIST_VALUE(doc_string));
+}
+
 void ExtendedInitializerProto::CopyFrom(const ExtendedInitializerProto &proto) {
   if (this == &proto)
     return;
@@ -1770,6 +1921,10 @@ void ExtendedInitializerProto::CopyFrom(const ExtendedInitializerProto &proto) {
     *copy.mutable_encoded_value() = proto.encoded_value();
   else if (proto.has_paged_cache())
     *copy.mutable_paged_cache() = proto.paged_cache();
+  else if (proto.has_view())
+    *copy.mutable_view() = proto.view();
+  else if (proto.has_chart())
+    *copy.mutable_chart() = proto.chart();
   *this = std::move(copy);
 }
 SerializeSizeResult ExtendedInitializerProto::SerializeSize(utils::BinaryWriteStream &stream,
@@ -1777,24 +1932,31 @@ SerializeSizeResult ExtendedInitializerProto::SerializeSize(utils::BinaryWriteSt
   SerializeSizeResult size;
   SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, encoded_value)
   SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, paged_cache)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, view)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, chart)
   return size;
 }
 void ExtendedInitializerProto::SerializeToStream(utils::BinaryWriteStream &stream,
                                                  SerializeOptions &options) const {
   WRITE_OPTIONAL_PROTO_FIELD(options, stream, encoded_value)
   WRITE_OPTIONAL_PROTO_FIELD(options, stream, paged_cache)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, view)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, chart)
 }
 bool ExtendedInitializerProto::ParseFromStream(utils::BinaryStream &stream, ParseOptions &options) {
   READ_BEGIN(options, stream, ExtendedInitializerProto)
   READ_ONEOF_PROTO_FIELD(options, stream, encoded_value)
   READ_ONEOF_PROTO_FIELD(options, stream, paged_cache)
+  READ_ONEOF_PROTO_FIELD(options, stream, view)
+  READ_ONEOF_PROTO_FIELD(options, stream, chart)
   READ_END(options, stream, ExtendedInitializerProto)
   return true;
 }
 void ExtendedInitializerProto::PrintToStringStream(std::stringstream &ss,
                                                    utils::PrintOptions &options) const {
   write_proto_into_vector_string(ss, options, NAME_EXIST_VALUE(encoded_value),
-                                 NAME_EXIST_VALUE(paged_cache));
+                                 NAME_EXIST_VALUE(paged_cache), NAME_EXIST_VALUE(view),
+                                 NAME_EXIST_VALUE(chart));
 }
 
 // ValueInfoProto
@@ -3349,9 +3511,47 @@ bool VisitProtoFields(const PagedCacheProto &left, Right &right, Visitor &&visit
 }
 
 template <typename Right, typename Visitor>
+bool VisitProtoFields(const ViewBlockProto &left, Right &right, Visitor &&visitor) {
+  VISIT_FIELD(column_names)
+  VISIT_FIELD(type)
+  VISIT_FIELD(initializer)
+  VISIT_FIELD(tensor)
+  VISIT_FIELD(encoded_value)
+  VISIT_FIELD(doc_string)
+  VISIT_FIELD(validity)
+  VISIT_FIELD(dictionary)
+  return true;
+}
+
+template <typename Right, typename Visitor>
+bool VisitProtoFields(const ViewProto &left, Right &right, Visitor &&visitor) {
+  VISIT_FIELD(name)
+  VISIT_FIELD(num_rows)
+  VISIT_FIELD(blocks)
+  VISIT_FIELD(doc_string)
+  VISIT_FIELD(column_order)
+  VISIT_FIELD(metadata_props)
+  VISIT_FIELD(index_columns)
+  VISIT_FIELD(column_index)
+  return true;
+}
+
+template <typename Right, typename Visitor>
+bool VisitProtoFields(const ChartProto &left, Right &right, Visitor &&visitor) {
+  VISIT_FIELD(name)
+  VISIT_FIELD(view)
+  VISIT_FIELD(type)
+  VISIT_FIELD(metadata_props)
+  VISIT_FIELD(doc_string)
+  return true;
+}
+
+template <typename Right, typename Visitor>
 bool VisitProtoFields(const ExtendedInitializerProto &left, Right &right, Visitor &&visitor) {
   VISIT_FIELD(encoded_value)
   VISIT_FIELD(paged_cache)
+  VISIT_FIELD(view)
+  VISIT_FIELD(chart)
   return true;
 }
 
@@ -3885,6 +4085,12 @@ void utils::detail::CollectLayoutTensors(void *source, uint16_t proto_id,
   case onnx_light::proto_serialization_detail::ProtoId::ExtendedInitializerProto:
     visitor.Visit(*static_cast<ExtendedInitializerProto *>(source));
     break;
+  case onnx_light::proto_serialization_detail::ProtoId::ViewProto:
+    visitor.Visit(*static_cast<ViewProto *>(source));
+    break;
+  case onnx_light::proto_serialization_detail::ProtoId::ChartProto:
+    visitor.Visit(*static_cast<ChartProto *>(source));
+    break;
   default:
     EXT_THROW("Unsupported proto type for layout tensor traversal: ", proto_id, ".");
   }
@@ -3929,6 +4135,9 @@ void utils::detail::ValidateDeferredSubmessageExport(const void *source, uint16_
     CHECK_DEFERRED_CASE(PersistentBindingProto, PersistentBindingProto)
     CHECK_DEFERRED_CASE(PagedCacheBlockProto, PagedCacheBlockProto)
     CHECK_DEFERRED_CASE(PagedCacheProto, PagedCacheProto)
+    CHECK_DEFERRED_CASE(ViewBlockProto, ViewBlockProto)
+    CHECK_DEFERRED_CASE(ViewProto, ViewProto)
+    CHECK_DEFERRED_CASE(ChartProto, ChartProto)
     CHECK_DEFERRED_CASE(ExtendedInitializerProto, ExtendedInitializerProto)
     CHECK_DEFERRED_CASE(EncodedValueProto, EncodedValueProto)
     CHECK_DEFERRED_CASE(AffineLayoutProto, AffineLayoutProto)
@@ -3989,6 +4198,9 @@ DEFINE_PROTO_EQUALS(TensorAnnotation)
 DEFINE_PROTO_EQUALS(PersistentBindingProto)
 DEFINE_PROTO_EQUALS(PagedCacheBlockProto)
 DEFINE_PROTO_EQUALS(PagedCacheProto)
+DEFINE_PROTO_EQUALS(ViewBlockProto)
+DEFINE_PROTO_EQUALS(ViewProto)
+DEFINE_PROTO_EQUALS(ChartProto)
 DEFINE_PROTO_EQUALS(ExtendedInitializerProto)
 DEFINE_PROTO_EQUALS(EncodedValueProto)
 DEFINE_PROTO_EQUALS(AffineLayoutProto)
@@ -4100,6 +4312,9 @@ void utils::detail::CopyProtoWithSharedTensorStorage(void *destination, const vo
     COPY_PROTO_CASE(PagedCacheBlockProto, PagedCacheBlockProto,
                     COPY_ONEOF(key_payload) COPY_ONEOF(value_payload))
     COPY_PROTO_CASE(PagedCacheProto, PagedCacheProto)
+    COPY_PROTO_CASE(ViewBlockProto, ViewBlockProto, COPY_ONEOF(data))
+    COPY_PROTO_CASE(ViewProto, ViewProto)
+    COPY_PROTO_CASE(ChartProto, ChartProto)
     COPY_PROTO_CASE(ExtendedInitializerProto, ExtendedInitializerProto, COPY_ONEOF(value))
     COPY_PROTO_CASE(EncodedValueProto, EncodedValueProto, COPY_ONEOF(layout))
     COPY_PROTO_CASE(AffineLayoutProto, AffineLayoutProto)

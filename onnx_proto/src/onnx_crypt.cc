@@ -602,6 +602,27 @@ void reject_unsupported_external_data(const FunctionProto &function, bool codec)
     reject_unsupported_external_data(attribute, codec);
 }
 
+void reject_unsupported_external_data(const ViewProto &view, bool codec) {
+  for (const auto &block : view.blocks()) {
+    if (block.has_type())
+      reject_external_struct_data(block.type());
+    if (codec) {
+      if (block.has_tensor())
+        reject_external_codec_tensor(block.tensor());
+      if (block.has_validity())
+        reject_external_codec_tensor(block.validity());
+      if (block.has_dictionary())
+        reject_external_codec_tensor(block.dictionary());
+      if (block.has_encoded_value())
+        reject_external_encoded_value(block.encoded_value(), true);
+    } else if (block.has_encoded_value()) {
+      reject_external_struct_data(block.encoded_value());
+    }
+  }
+  if (view.has_column_index())
+    reject_unsupported_external_data(view.column_index(), codec);
+}
+
 void reject_unsupported_external_data(const GraphProto &graph, bool codec) {
   if (codec) {
     for (const auto &tensor : graph.initializer())
@@ -615,6 +636,10 @@ void reject_unsupported_external_data(const GraphProto &graph, bool codec) {
   for (const auto &initializer : graph.extended_initializer()) {
     if (initializer.has_encoded_value())
       reject_external_encoded_value(initializer.encoded_value(), codec);
+    if (initializer.has_view())
+      reject_unsupported_external_data(initializer.view(), codec);
+    if (initializer.has_chart() && initializer.chart().has_view())
+      reject_unsupported_external_data(initializer.chart().view(), codec);
     if (initializer.has_paged_cache()) {
       for (const auto &block : initializer.paged_cache().blocks()) {
         if (codec) {

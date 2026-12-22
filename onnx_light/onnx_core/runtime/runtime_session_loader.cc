@@ -79,7 +79,7 @@ void CollectNodes(Nodes &nodes, std::vector<TensorProto *> &tensors, size_t dept
 void CollectGraph(GraphProto &graph, std::vector<TensorProto *> &tensors, size_t depth) {
   if (!graph.extended_initializer().empty())
     throw std::invalid_argument(
-        "Runtime loader does not support encoded or paged-cache initializers.");
+        "Runtime loader does not support encoded, paged-cache, view or chart initializers.");
   for (auto &tensor : graph.ref_initializer())
     tensors.push_back(&tensor);
   for (auto &sparse : graph.ref_sparse_initializer())

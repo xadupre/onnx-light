@@ -2258,9 +2258,15 @@ void AddOnnxPyBuilder(nb::module_ &m) {
       .def("make_encoded_initializer", &GraphBuilder::MakeEncodedInitializer, nb::arg("value"),
            "Appends an encoded initializer and returns its name.")
       .def("extended_initializers", &GraphBuilder::ExtendedInitializers, nb::rv_policy::copy,
-           "Returns encoded and paged-cache initializers in declaration order.")
+           "Returns encoded, paged-cache, view and chart initializers in declaration order.")
       .def("make_paged_cache_initializer", &GraphBuilder::MakePagedCacheInitializer,
            nb::arg("value"), "Appends a validated paged cache initializer.")
+      .def("make_view_initializer", &GraphBuilder::MakeViewInitializer, nb::arg("value"),
+           "Appends a validated view and returns its name. The initializers it refers to must "
+           "already exist.")
+      .def("make_chart_initializer", &GraphBuilder::MakeChartInitializer, nb::arg("value"),
+           "Appends a validated chart and returns its name. The initializers its view refers to "
+           "must already exist.")
       .def_prop_ro("shapes", &GraphBuilder::Shapes, nb::rv_policy::reference_internal,
                    "Returns the builder's shape, type and encoded-layout context.")
       .def_prop_ro("name", &GraphBuilder::name, "Returns the name of the graph or function.")

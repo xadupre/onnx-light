@@ -1189,6 +1189,83 @@ FIELD_STR(name, 2, "Graph-scoped initializer name, unique across initializer cat
 FIELD_STR(doc_string, 3, "Human-readable documentation.")
 END_PROTO()
 
+// message ViewBlockProto {
+//   repeated string column_names = 1;
+//   optional TypeProto type = 2;
+//   oneof data {
+//     string initializer = 3;
+//     TensorProto tensor = 4;
+//     EncodedValueProto encoded_value = 5;
+//   }
+//   optional string doc_string = 6;
+//   optional TensorProto validity = 7;
+//   optional TensorProto dictionary = 8;
+// }
+BEGIN_PROTO(ViewBlockProto,
+            "One block of a view: columns sharing a logical type, stored in a matrix of shape "
+            "[number of columns, number of rows]. A block without data only declares a schema.")
+FIELD_REPEATED(utils::String, column_names, 1,
+               "Column names, one per row of the matrix, unique within the view.")
+FIELD_OPTIONAL(TypeProto, type, 2,
+               "Logical type of the elements: tensor_type or struct_type. It is the type before "
+               "any encoding, STRING when the block has a dictionary.")
+FIELD_STR_ONEOF(initializer, 3, data,
+                "Name of a dense or encoded initializer of the enclosing graph.")
+FIELD_OPTIONAL_ONEOF(TensorProto, tensor, 4, data, "Dense data.")
+FIELD_OPTIONAL_ONEOF(EncodedValueProto, encoded_value, 5, data, "Encoded data.")
+ONEOF(data, initializer_, tensor_, encoded_value_)
+FIELD_STR(doc_string, 6, "Human-readable documentation.")
+FIELD_OPTIONAL(TensorProto, validity, 7,
+               "Optional BOOL or UINT8 mask with the shape of the data, 0 marks a missing value.")
+FIELD_OPTIONAL(TensorProto, dictionary, 8,
+               "Optional 1-D STRING tensor. The data then holds INT32 codes, -1 is missing.")
+inline bool has_data() const { return has_initializer() || has_tensor() || has_encoded_value(); }
+END_PROTO()
+
+// message ViewProto {
+//   optional string name = 1;
+//   optional int64 num_rows = 2;
+//   repeated ViewBlockProto blocks = 3;
+//   optional string doc_string = 4;
+//   repeated string column_order = 5;
+//   repeated StringStringEntryProto metadata_props = 6;
+//   repeated string index_columns = 7;
+//   optional ViewProto column_index = 8;
+// }
+BEGIN_PROTO(ViewProto,
+            "A table whose columns are grouped by type into blocks. A view is a graph initializer "
+            "or a standalone message.")
+FIELD_STR(name, 1, "Graph-scoped initializer name, unique across initializer categories.")
+FIELD_OPTIONAL(int64_t, num_rows, 2, "Number of rows. Unset or -1 means unknown.")
+FIELD_REPEATED_PROTO(ViewBlockProto, blocks, 3, "Blocks of columns.")
+FIELD_STR(doc_string, 4, "Human-readable documentation.")
+FIELD_REPEATED(utils::String, column_order, 5,
+               "Display order, a permutation of all column names. Empty keeps the block order.")
+FIELD_REPEATED_PROTO(StringStringEntryProto, metadata_props, 6, "Named metadata values.")
+FIELD_REPEATED(utils::String, index_columns, 7, "Names of the columns indexing the rows.")
+FIELD_OPTIONAL(ViewProto, column_index, 8,
+               "Optional levels of the column labels: one row per data column, index columns "
+               "excluded, in display order, and one column per level. An unnamed level has an "
+               "empty name.")
+/** Returns the number of rows, or -1 when it is unknown. */
+inline int64_t known_num_rows() const { return has_num_rows() ? *num_rows_ : -1; }
+END_PROTO()
+
+// message ChartProto {
+//   optional string name = 1;
+//   optional ViewProto view = 2;
+//   optional string type = 3;
+//   repeated StringStringEntryProto metadata_props = 4;
+//   optional string doc_string = 5;
+// }
+BEGIN_PROTO(ChartProto, "A chart: the view it draws and the options needed to draw it.")
+FIELD_STR(name, 1, "Graph-scoped initializer name, unique across initializer categories.")
+FIELD_OPTIONAL(ViewProto, view, 2, "Data drawn by the chart.")
+FIELD_STR(type, 3, "Kind of chart, such as 'line' or 'bar'. The set of values is open.")
+FIELD_REPEATED_PROTO(StringStringEntryProto, metadata_props, 4, "Options of the chart.")
+FIELD_STR(doc_string, 5, "Human-readable documentation.")
+END_PROTO()
+
 BEGIN_PROTO(ExtendedInitializerProto,
             "A graph initializer represented by exactly one onnx-light extension payload.")
 inline ExtendedInitializerProto(const ExtendedInitializerProto &other) { CopyFrom(other); }
@@ -1200,11 +1277,19 @@ inline ExtendedInitializerProto(ExtendedInitializerProto &&other) noexcept = def
 inline ExtendedInitializerProto &operator=(ExtendedInitializerProto &&other) noexcept = default;
 FIELD_OPTIONAL_ONEOF(EncodedValueProto, encoded_value, 1, value, "Encoded constant payload.")
 FIELD_OPTIONAL_ONEOF(PagedCacheProto, paged_cache, 2, value, "Paged KV cache payload.")
-ONEOF(value, encoded_value_, paged_cache_)
-inline bool has_value() const { return has_encoded_value() || has_paged_cache(); }
+FIELD_OPTIONAL_ONEOF(ViewProto, view, 3, value, "Table payload.")
+FIELD_OPTIONAL_ONEOF(ChartProto, chart, 4, value, "Chart payload.")
+ONEOF(value, encoded_value_, paged_cache_, view_, chart_)
+inline bool has_value() const {
+  return has_encoded_value() || has_paged_cache() || has_view() || has_chart();
+}
 inline const utils::OptionalString &name() const {
   EXT_ENFORCE_INVALID(has_value(), "Extended initializer has no payload.");
-  return has_encoded_value() ? encoded_value().name() : paged_cache().name();
+  if (has_encoded_value())
+    return encoded_value().name();
+  if (has_paged_cache())
+    return paged_cache().name();
+  return has_view() ? view().name() : chart().name();
 }
 END_PROTO()
 

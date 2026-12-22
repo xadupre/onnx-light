@@ -3,6 +3,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
 
@@ -83,6 +84,47 @@ void ExpectModelVerificationError(const ModelProto &model, const std::string &me
   }
 }
 
+TensorProto MakeCodes(const std::vector<int64_t> &dims, const std::vector<int32_t> &codes) {
+  TensorProto tensor;
+  tensor.set_data_type(TensorProto::INT32);
+  for (int64_t dim : dims)
+    tensor.add_dims(dim);
+  for (int32_t code : codes)
+    tensor.add_int32_data(code);
+  return tensor;
+}
+
+/** Returns a table with two integer columns and one categorical column of three rows. */
+ViewProto MakeView() {
+  ViewProto view;
+  view.set_name("table");
+  view.set_num_rows(3);
+  auto *block = view.add_blocks();
+  block->add_column_names("a");
+  block->add_column_names("b");
+  block->mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::INT32);
+  *block->mutable_tensor() = MakeCodes({2, 3}, {1, 2, 3, 4, 5, 6});
+  block = view.add_blocks();
+  block->add_column_names("c");
+  block->mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::STRING);
+  *block->mutable_tensor() = MakeCodes({1, 3}, {0, -1, 1});
+  auto *dictionary = block->mutable_dictionary();
+  dictionary->set_data_type(TensorProto::STRING);
+  dictionary->add_dims(2);
+  dictionary->add_string_data("x");
+  dictionary->add_string_data("y");
+  return view;
+}
+
+void ExpectViewError(const ViewProto &view, const std::string &message) {
+  try {
+    StructTypeCatalogue().ValidateView(view);
+    FAIL() << "Invalid view was accepted, expected: " << message;
+  } catch (const std::invalid_argument &error) {
+    EXPECT_NE(std::string(error.what()).find(message), std::string::npos) << error.what();
+  }
+}
+
 } // namespace
 
 TEST(onnx_verify, VerifyModel_Valid) {
@@ -116,6 +158,130 @@ TEST(onnx_verify, PagedCacheRejectsEncodedLogicalDimensionsWithSymbolicAlternati
   EXPECT_NO_THROW(VerifyModel(model));
   tensor->mutable_shape()->mutable_dim(0)->set_dim_param("N");
   EXPECT_THROW(VerifyModel(model), std::invalid_argument);
+}
+
+TEST(onnx_verify, ViewColumns) {
+  ViewProto view = MakeView();
+  for (const char *name : {"c", "a", "b"})
+    view.add_column_order(name);
+  view.add_index_columns("c");
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
+
+  auto invalid = view;
+  invalid.mutable_blocks(1)->ref_column_names()[0] = "a";
+  ExpectViewError(invalid, "duplicated column names");
+  invalid = view;
+  invalid.mutable_blocks(1)->ref_column_names()[0] = "";
+  ExpectViewError(invalid, "column without a name");
+  invalid = view;
+  invalid.add_blocks();
+  ExpectViewError(invalid, "without any column");
+  invalid = view;
+  invalid.ref_column_order()[0] = "a";
+  ExpectViewError(invalid, "column_order");
+  invalid = view;
+  invalid.add_index_columns("c");
+  ExpectViewError(invalid, "index_columns");
+  invalid = view;
+  invalid.ref_index_columns()[0] = "missing";
+  ExpectViewError(invalid, "index_columns");
+}
+
+TEST(onnx_verify, ViewShapesAndPayloads) {
+  ViewProto view = MakeView();
+  view.set_num_rows(-1);
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
+  view.set_num_rows(4);
+  ExpectViewError(view, "different numbers of rows");
+  view.set_num_rows(-2);
+  ExpectViewError(view, "num_rows");
+
+  view = MakeView();
+  *view.mutable_blocks(0)->mutable_tensor() = MakeCodes({3, 2}, {1, 2, 3, 4, 5, 6});
+  ExpectViewError(view, "number of columns, number of rows");
+  *view.mutable_blocks(0)->mutable_tensor() = MakeCodes({6}, {1, 2, 3, 4, 5, 6});
+  ExpectViewError(view, "number of columns, number of rows");
+  *view.mutable_blocks(0)->mutable_tensor() = MakeCodes({2, 3}, {1, 2, 3, 4, 5});
+  EXPECT_THROW(StructTypeCatalogue().ValidateView(view), std::invalid_argument);
+
+  view = MakeView();
+  view.mutable_blocks(0)->mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  ExpectViewError(view, "type of the block");
+  view.mutable_blocks(0)->clear_type();
+  ExpectViewError(view, "neither a tensor nor a structure");
+
+  // A block without data declares a schema.
+  view = MakeView();
+  view.mutable_blocks(0)->clear_tensor();
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
+}
+
+TEST(onnx_verify, ViewValidityAndDictionary) {
+  ViewProto view = MakeView();
+  auto *validity = view.mutable_blocks(0)->mutable_validity();
+  *validity = MakeCodes({2, 3}, {1, 0, 1, 1, 1, 0});
+  ExpectViewError(view, "neither BOOL nor UINT8");
+  validity->set_data_type(TensorProto::BOOL);
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
+  *validity = MakeCodes({1, 3}, {1, 0, 1});
+  validity->set_data_type(TensorProto::UINT8);
+  ExpectViewError(view, "number of columns, number of rows");
+
+  for (int32_t code : {-2, 2}) {
+    view = MakeView();
+    *view.mutable_blocks(1)->mutable_tensor() = MakeCodes({1, 3}, {0, code, 1});
+    ExpectViewError(view, "outside its dictionary");
+  }
+  auto *raw = view.mutable_blocks(1)->mutable_tensor();
+  raw->clear_int32_data();
+  raw->set_raw_data(std::string("\0\0\0\0\xff\xff\xff\xff\1\0\0\0", 12));
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
+  raw->set_raw_data(std::string("\0\0\0\0\xff\xff\xff\xff\2\0\0\0", 12));
+  ExpectViewError(view, "outside its dictionary");
+
+  view = MakeView();
+  *view.mutable_blocks(0)->mutable_dictionary() = view.blocks(1).dictionary();
+  ExpectViewError(view, "which is not STRING");
+}
+
+TEST(onnx_verify, ViewColumnIndex) {
+  ViewProto view = MakeView();
+  view.add_index_columns("c");
+  // One row per data column, one unnamed level.
+  auto *levels = view.mutable_column_index();
+  auto *block = levels->add_blocks();
+  block->add_column_names("");
+  block->mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::INT32);
+  *block->mutable_tensor() = MakeCodes({1, 2}, {2024, 2025});
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateView(view));
+  *block->mutable_tensor() = MakeCodes({1, 3}, {2024, 2025, 2026});
+  ExpectViewError(view, "every data column");
+  *block->mutable_tensor() = MakeCodes({1, 2}, {2024, 2025});
+  levels->mutable_column_index();
+  ExpectViewError(view, "cannot have an index itself");
+}
+
+TEST(onnx_verify, ViewsAndChartsInGraphs) {
+  ModelProto model = MakeValidModel();
+  auto &graph = *model.mutable_graph();
+  auto &view = *graph.add_extended_initializer()->mutable_view();
+  view = MakeView();
+  view.mutable_blocks(0)->set_initializer("codes");
+  ExpectModelVerificationError(model, "'codes'");
+  *graph.add_initializer() = MakeCodes({2, 3}, {1, 2, 3, 4, 5, 6});
+  graph.mutable_initializer(0)->set_name("codes");
+  EXPECT_NO_THROW(VerifyModel(model));
+
+  auto &chart = *graph.add_extended_initializer()->mutable_chart();
+  chart.set_name("plot");
+  *chart.mutable_view() = MakeView();
+  ExpectModelVerificationError(model, "'type'");
+  chart.set_type("line");
+  EXPECT_NO_THROW(VerifyModel(model));
+  chart.set_name("table");
+  EXPECT_THROW(VerifyModel(model), std::invalid_argument);
+  chart.set_name("x");
+  ExpectModelVerificationError(model, "default value of an input");
 }
 
 TEST(onnx_verify, PersistentBindings_RoundtripAndRootOnly) {

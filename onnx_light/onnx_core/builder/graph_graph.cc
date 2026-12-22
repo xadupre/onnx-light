@@ -3212,6 +3212,14 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
           "ApplyRewriting: an initializer name conflicts with an extended initializer.");
     }
   }
+  if (!removed_initializers.empty() || !removed_extended.empty()) {
+    auto view_references = ViewNamesAndReferences(remaining_extended_initializers);
+    for (const auto &initializer : remaining_extended_initializers)
+      view_references.erase(initializer.name().value());
+    for (const auto &name : view_references)
+      if (initializer_names.count(name) == 0)
+        throw BuilderError("ApplyRewriting: initializer '" + name + "' is used by a view.");
+  }
 
   for (const auto &addition : added_initializers) {
     ValidateInputDefault(inputs_, *addition.initializer);
@@ -3747,6 +3755,18 @@ RewritingProto GraphBuilder::DiffRewritings(const GraphBuilder &target, const st
               (block.has_encoded_key() && external(block.encoded_key())) ||
               (block.has_encoded_value() && external(block.encoded_value())))
             throw BuilderError("DiffRewritings: external cache declarations require the same "
+                               "storage directory.");
+      if (!initializer.has_view() && !initializer.has_chart())
+        continue;
+      const ViewProto *view =
+          initializer.has_view() ? &initializer.view() : &initializer.chart().view();
+      for (; view != nullptr; view = view->has_column_index() ? &view->column_index() : nullptr)
+        for (const auto &block : view->blocks())
+          if ((block.has_tensor() && external(block.tensor())) ||
+              (block.has_encoded_value() && external(block.encoded_value())) ||
+              (block.has_validity() && external(block.validity())) ||
+              (block.has_dictionary() && external(block.dictionary())))
+            throw BuilderError("DiffRewritings: external view declarations require the same "
                                "storage directory.");
     }
   };

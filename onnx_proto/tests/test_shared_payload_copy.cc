@@ -245,6 +245,16 @@ TEST(SharedPayloadCopy, CopiesEveryOneofDiscriminatorAndPreservesSameAlternative
   initializer.mutable_encoded_value()->mutable_affine();
   CheckOneofSharedCopy(initializer, &ExtendedInitializerProto::oneof_case_value,
                        &ExtendedInitializerProto::enter_oneof_encoded_value);
+  ViewBlockProto reference;
+  reference.set_initializer("reference");
+  CheckOneofSharedCopy(reference, &ViewBlockProto::oneof_case_data,
+                       &ViewBlockProto::enter_oneof_initializer);
+  initializer.mutable_chart()->mutable_view()->add_blocks()->mutable_tensor()->set_raw_data("view");
+  CheckOneofSharedCopy(initializer, &ExtendedInitializerProto::oneof_case_value,
+                       &ExtendedInitializerProto::enter_oneof_chart);
+  const auto shared_chart = utils::CopyWithSharedTensorStorage(initializer);
+  EXPECT_EQ(shared_chart.chart().view().blocks(0).tensor().raw_data().data(),
+            std::as_const(initializer).chart().view().blocks(0).tensor().raw_data().data());
   OptionalProto optional;
   optional.mutable_tensor_value()->set_raw_data("optional");
   CheckOneofSharedCopy(optional, &OptionalProto::oneof_case_value,

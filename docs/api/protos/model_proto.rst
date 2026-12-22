@@ -158,7 +158,8 @@ export and reloading it eagerly. Unloaded weights are never silently serialized.
 ``rewritings`` is an onnx-light extension at field **1001**, following
 ``struct_types`` at 1000 within the local 1000-1099 extension range. Its
 protobuf map entries contain a string key (field 1) and a
-:doc:`rewriting_proto` value (field 2), without an additional public message.
+``RewritingProto`` value (field 2; see :doc:`index`), without an
+additional public message.
 Names must be nonempty and unique; duplicate wire keys are rejected rather
 than overwritten.
 

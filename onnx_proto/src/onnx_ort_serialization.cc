@@ -477,14 +477,17 @@ private:
     Require(graph.sparse_initializer().empty(), "sparse initializers are unsupported");
     Require(graph.quantization_annotation().empty(), "quantization annotations are unsupported");
     Types types;
-    std::map<std::string, const ValueInfoProto *> infos;
+    // Positions in value_infos reuse the map instantiation of domains_ to save binary size.
+    std::vector<const ValueInfoProto *> value_infos;
+    std::map<std::string, int64_t> infos;
     std::set<std::string> available;
     auto add_info = [&](const auto &values) {
       for (const auto &value : values) {
         Require(value.metadata_props().empty(), "value_info metadata_props are unsupported");
         const auto name = Text(value.name());
         Require(!name.empty(), "graph value has an empty name");
-        infos[name] = &value;
+        infos[name] = static_cast<int64_t>(value_infos.size());
+        value_infos.push_back(&value);
         if (value.has_type())
           types[name] = value.type();
       }
@@ -536,7 +539,9 @@ private:
       int32_t source;
       int32_t destination;
     };
-    std::map<std::string, std::pair<uint32_t, int32_t>> producers;
+    // Producers pack the node index and output position into one int64_t to reuse the
+    // map instantiation of domains_ and save binary size.
+    std::map<std::string, int64_t> producers;
     std::vector<std::vector<Edge>> inputs(graph.node().size()), outputs(graph.node().size());
     std::vector<std::vector<std::string>> implicit(graph.node().size());
     uint32_t index = 0;
@@ -567,8 +572,11 @@ private:
                 "missing type for '" + name + "'; populate graph value_info before serialization");
         auto producer = producers.find(name);
         if (producer != producers.end()) {
-          inputs[index].push_back({producer->second.first, producer->second.second, argument});
-          outputs[producer->second.first].push_back({index, producer->second.second, argument});
+          const auto node_index =
+              static_cast<uint32_t>(static_cast<uint64_t>(producer->second) >> 32);
+          const auto source = static_cast<int32_t>(producer->second & 0xFFFFFFFF);
+          inputs[index].push_back({node_index, source, argument});
+          outputs[node_index].push_back({index, source, argument});
         }
         ++argument;
       }
@@ -579,7 +587,8 @@ private:
           Require(available.insert(name).second, "duplicate node output '" + name + "'");
           Require(types.count(name), "missing type for '" + name +
                                          "'; populate graph value_info before serialization");
-          producers[name] = {index, output};
+          producers[name] =
+              static_cast<int64_t>((uint64_t{index} << 32) | static_cast<uint32_t>(output));
         }
         ++output;
       }
@@ -598,7 +607,7 @@ private:
       buffer_.Reference(value, 0, buffer_.String(entry.first));
       auto info = infos.find(entry.first);
       if (info != infos.end())
-        buffer_.String(value, 1, info->second->doc_string());
+        buffer_.String(value, 1, value_infos[static_cast<size_t>(info->second)]->doc_string());
       if (!entry.first.empty())
         buffer_.Reference(value, 2, Type(entry.second));
       return value.position;

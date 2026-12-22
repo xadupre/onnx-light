@@ -13,6 +13,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <type_traits>
@@ -2385,16 +2386,16 @@ void ModelProto::SerializeToStream(utils::BinaryWriteStream &stream,
     // Keep graph order in the protobuf, but validate and append payloads in the order
     // their preassigned offsets describe (onnx/onnx#8484). Every payload gets a sort key
     // holding the destination file, then the offset and the graph position as big-endian
-    // integers, so tensors sharing a location and an offset keep their graph order. Plain
-    // strings are used as keys to avoid instantiating another sort implementation because
-    // the library keeps a strict binary-size budget (see .github/workflows/ci_core.yml).
+    // integers, so tensors sharing a location and an offset keep their graph order. Keys
+    // end with the graph position, so they are unique and an ordered std::set<std::string>,
+    // already instantiated elsewhere, replaces a dedicated sort instantiation because the
+    // library keeps a strict binary-size budget (see .github/workflows/ci_core.yml).
     constexpr size_t kKeyIntegerBytes = sizeof(uint64_t);
     const auto append_big_endian = [](std::string &key, uint64_t value) {
       for (size_t byte = kKeyIntegerBytes; byte > 0; --byte)
         key.push_back(static_cast<char>((value >> ((byte - 1) * 8)) & 0xFF));
     };
-    std::vector<std::string> keys;
-    keys.reserve(tensors.size());
+    std::set<std::string> keys;
     for (size_t index = 0; index < tensors.size(); ++index) {
       std::string location;
       int64_t offset = 0;
@@ -2411,9 +2412,8 @@ void ModelProto::SerializeToStream(utils::BinaryWriteStream &stream,
       // so a malformed negative offset sorts first and is rejected by WriteExternalData.
       append_big_endian(key, static_cast<uint64_t>(offset) ^ (uint64_t{1} << 63));
       append_big_endian(key, static_cast<uint64_t>(index));
-      keys.push_back(std::move(key));
+      keys.insert(std::move(key));
     }
-    std::sort(keys.begin(), keys.end());
     for (const std::string &key : keys) {
       size_t index = 0;
       for (size_t byte = key.size() - kKeyIntegerBytes; byte < key.size(); ++byte)
@@ -4006,12 +4006,55 @@ DEFINE_PROTO_EQUALS(OptionalProto)
 
 #undef DEFINE_PROTO_EQUALS
 
+namespace {
+
+template <typename T> struct SharedCopyField {
+  using Message = void;
+};
+template <typename M>
+  requires requires { M::proto_id; }
+struct SharedCopyField<utils::OptionalField<M>> {
+  using Message = M;
+};
+template <typename M> struct SharedCopyField<utils::RepeatedProtoField<M>> {
+  using Message = M;
+};
+
+// Copies one field per call so every message type shares the code for each field type.
+// Nested messages are filled in place through the type-erased dispatcher instead of
+// constructing and move-assigning a temporary of each message type.
+class SharedTensorStorageCopy {
+public:
+  template <typename T> bool operator()(const char *, bool, bool, const T &from, T &to) const {
+    Copy(from, to);
+    return true;
+  }
+
+private:
+  template <typename T> ONNX_LIGHT_NOINLINE static void Copy(const T &from, T &to) {
+    using Message = typename SharedCopyField<T>::Message;
+    if constexpr (std::is_void_v<Message>) {
+      to = utils::CopyWithSharedTensorStorage(from);
+    } else if constexpr (std::is_same_v<T, utils::OptionalField<Message>>) {
+      to.reset();
+      if (from.has_value()) {
+        to.set_empty_value();
+        utils::detail::CopyProtoWithSharedTensorStorage(&*to, &*from, Message::proto_id);
+      }
+    } else {
+      to.clear();
+      to.reserve(from.size());
+      for (const auto &value : from)
+        utils::detail::CopyProtoWithSharedTensorStorage(&to.add(), &value, Message::proto_id);
+    }
+  }
+};
+
+} // namespace
+
 void utils::detail::CopyProtoWithSharedTensorStorage(void *destination, const void *source,
                                                      uint16_t proto_id) {
-  const auto copy = [](const char *, bool, bool, const auto &from, auto &to) {
-    to = utils::CopyWithSharedTensorStorage(from);
-    return true;
-  };
+  const SharedTensorStorageCopy copy;
 #define COPY_ONEOF(name) to.oneof_case_##name##_ = from.oneof_case_##name##_;
 #define COPY_PROTO_CASE(cls, id, ...)                                                              \
   case onnx_light::proto_serialization_detail::ProtoId::id: {                                      \

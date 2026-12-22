@@ -2687,18 +2687,24 @@ void AddOnnxPyRuntime(nb::module_ &m) {
          nb::dict feeds, const core::runtime::GenerationOptions &options,
          RuntimeSessionOptions session_options, nb::object embedding, nb::object encoder) {
         // The call-local context creates its own arenas: they follow the
-        // retention policy of the caller's execution arena.
+        // retention policies of the caller's execution and I/O arenas.
+        auto policy_of = [](const core::runtime::RawBufferAllocator *allocator,
+                            std::optional<core::runtime::ArenaRetention> &retention, size_t &cap) {
+          if (const auto *arena = dynamic_cast<const core::runtime::ExecutionArena *>(allocator)) {
+            retention = arena->retention_policy();
+            cap = arena->retention_cap();
+          } else if (const auto *io_arena =
+                         dynamic_cast<const core::runtime::IOArena *>(allocator)) {
+            retention = io_arena->retention_policy();
+            cap = io_arena->retention_cap();
+          }
+        };
         std::optional<core::runtime::ArenaRetention> arena_retention = context.arena_retention();
         size_t arena_retention_cap = context.arena_retention_cap();
-        if (const auto *arena = dynamic_cast<const core::runtime::ExecutionArena *>(
-                context.execution_allocator())) {
-          arena_retention = arena->retention_policy();
-          arena_retention_cap = arena->retention_cap();
-        } else if (const auto *io_arena = dynamic_cast<const core::runtime::IOArena *>(
-                       context.execution_allocator())) {
-          arena_retention = io_arena->retention_policy();
-          arena_retention_cap = io_arena->retention_cap();
-        }
+        policy_of(context.execution_allocator(), arena_retention, arena_retention_cap);
+        std::optional<core::runtime::ArenaRetention> io_arena_retention = arena_retention;
+        size_t io_arena_retention_cap = arena_retention_cap;
+        policy_of(context.io_allocator(), io_arena_retention, io_arena_retention_cap);
         RuntimeContext execution_context(
             context, core::runtime::RuntimeContextOptions{
                          .events_enabled = context.events_enabled(),
@@ -2708,6 +2714,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                          .cpu_executor = runner.CpuExecutorLease().get(),
                          .arena_retention = arena_retention,
                          .arena_retention_cap = arena_retention_cap,
+                         .io_arena_retention = io_arena_retention,
+                         .io_arena_retention_cap = io_arena_retention_cap,
                      });
         const ModelProto *embedding_model =
             embedding.is_none() ? nullptr : &nb::cast<const ModelProto &>(embedding);

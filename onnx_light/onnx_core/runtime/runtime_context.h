@@ -518,11 +518,18 @@ struct RuntimeContextOptions {
   bool allow_host_tensors = false;
   /// Retention policy applied to the execution, scheduled and I/O arenas this
   /// context creates when it binds an execution plan. ``std::nullopt`` keeps
-  /// the arena default (ArenaRetention::kUnbounded). Ignored for caller-supplied
-  /// allocators, which keep their own policy.
+  /// the arena default (ArenaRetention::kUnbounded). A caller-supplied
+  /// ExecutionArena or IOArena ``allocator`` receives the policy too;
+  /// allocators that do not support retention keep their own behaviour.
   std::optional<ArenaRetention> arena_retention = std::nullopt;
   /// Byte cap of :cpp:var:`arena_retention` for ArenaRetention::kFixed.
   size_t arena_retention_cap = 0;
+  /// Retention policy of the I/O arena (created, or a caller-supplied
+  /// IOArena / ExecutionArena ``io_allocator``). ``std::nullopt`` uses
+  /// :cpp:var:`arena_retention`.
+  std::optional<ArenaRetention> io_arena_retention = std::nullopt;
+  /// Byte cap of :cpp:var:`io_arena_retention` for ArenaRetention::kFixed.
+  size_t io_arena_retention_cap = 0;
 };
 
 /**
@@ -1310,9 +1317,26 @@ private:
   /// caller did not provide an allocator. Declared before value containers so
   /// it outlives every allocator-backed value.
   std::shared_ptr<ExecutionArena> execution_arena_owner_;
+  /// Registers this context (and its copies) as a current user of the execution arena.
+  struct ExecutionArenaLease {
+    explicit ExecutionArenaLease(std::shared_ptr<ExecutionArena> a) : arena(std::move(a)) {
+      arena->AddUser();
+    }
+    ExecutionArenaLease(const ExecutionArenaLease &) = delete;
+    ExecutionArenaLease &operator=(const ExecutionArenaLease &) = delete;
+    ~ExecutionArenaLease() { arena->RemoveUser(); }
+    std::shared_ptr<ExecutionArena> arena;
+  };
+  std::shared_ptr<ExecutionArenaLease> execution_arena_lease_;
+  /// Shares the execution arena of this context with a child and registers the child as a user.
+  void ShareExecutionArena(RuntimeContext &child) const;
+  /// Holds a lease exactly when the current allocator is the execution arena.
+  void UpdateExecutionArenaLease();
   std::vector<std::shared_ptr<ExecutionArena>> retired_execution_arena_owners_;
   std::optional<ArenaRetention> arena_retention_;
   size_t arena_retention_cap_ = 0;
+  std::optional<ArenaRetention> io_arena_retention_;
+  size_t io_arena_retention_cap_ = 0;
   /// Owns host scratch for custom execution and, absent an external allocator,
   /// backs intermediates whose lifetimes are not bounded by the sequential plan.
   std::shared_ptr<IOArena> scheduled_arena_owner_;

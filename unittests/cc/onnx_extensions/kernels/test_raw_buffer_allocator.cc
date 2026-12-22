@@ -5,6 +5,7 @@
 #include "onnx_core/backend_test/test_case.h"
 #include "onnx_core/compute/raw_buffer_allocator.h"
 #include "onnx_core/runtime/runtime_context.h"
+#include "onnx_core/runtime/runtime_session.h"
 
 #include <gtest/gtest.h>
 
@@ -996,6 +997,124 @@ TEST(RuntimeContextAllocator, ChildGrowthKeepsTheParentArenaRetention) {
   EXPECT_EQ(parent.execution_allocator(), arena);
   EXPECT_EQ(arena->retention_policy(), core::runtime::ArenaRetention::kFixed);
   EXPECT_EQ(arena->retention_cap(), 128u);
+}
+
+TEST(RuntimeContextAllocator, ArenaRetiredByTheParentStopsCachingWhenTheChildLeaves) {
+  const auto make_plan = [](int nodes) {
+    GraphProto graph;
+    graph.add_input()->set_name("x");
+    graph.add_output()->set_name("y" + std::to_string(nodes));
+    for (int i = 0; i < nodes; ++i) {
+      NodeProto *node = graph.add_node();
+      node->set_op_type("Abs");
+      node->add_input(i == 0 ? "x" : "y" + std::to_string(i));
+      node->add_output("y" + std::to_string(i + 1));
+    }
+    return core::runtime::ExecutionPlan(graph);
+  };
+  const core::runtime::ExecutionPlan small = make_plan(1);
+  const core::runtime::ExecutionPlan large = make_plan(8);
+  RuntimeContext parent;
+  parent.BindExecutionPlan(small);
+  auto *arena = dynamic_cast<ExecutionArena *>(parent.execution_allocator());
+  ASSERT_NE(arena, nullptr);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 128);
+  RawBuffer *outstanding = arena->Allocate(64);
+  {
+    RuntimeContext child = parent.MakeFunctionContext();
+    parent.BindExecutionPlan(large);
+    ASSERT_NE(parent.execution_allocator(), arena);
+    // The child still uses the retired arena, which keeps its policy.
+    ASSERT_EQ(child.execution_allocator(), arena);
+    arena->Free(outstanding);
+    EXPECT_EQ(arena->RetainedSize(), 64u);
+    outstanding = arena->Allocate(64);
+  }
+  arena->Free(outstanding);
+  EXPECT_EQ(arena->RetainedSize(), 0u);
+}
+
+GraphProto AbsChain(int nodes) {
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y" + std::to_string(nodes));
+  for (int i = 0; i < nodes; ++i) {
+    NodeProto *node = graph.add_node();
+    node->set_op_type("Abs");
+    node->add_input(i == 0 ? "x" : "y" + std::to_string(i));
+    node->add_output("y" + std::to_string(i + 1));
+  }
+  return graph;
+}
+
+// Runs ``graph`` on ``ctx`` through a custom executor, which switches the
+// context's execution allocator to its scheduled arena.
+void RunWithCustomExecutor(const GraphProto &graph, RuntimeContext &ctx) {
+  ctx.Set("x", Tensor::FromFloat("x", {1}, {-1.0f}));
+  core::runtime::RuntimeSession session(
+      graph, {.execution_executor = [](const core::runtime::ExecutionPlan &plan,
+                                       core::runtime::RuntimeDispatch &dispatch) {
+        for (size_t i = 0; i < plan.nodes().size(); ++i)
+          dispatch.Dispatch(i);
+      }});
+  session.Run(ctx);
+}
+
+TEST(RuntimeContextAllocator, RetiredArenaStopsCachingWhenTheChildSwitchesToACustomExecutor) {
+  const GraphProto small_graph = AbsChain(1);
+  const GraphProto large_graph = AbsChain(8);
+  const core::runtime::ExecutionPlan small(small_graph);
+  const core::runtime::ExecutionPlan large(large_graph);
+  RuntimeContext parent;
+  parent.BindExecutionPlan(small);
+  auto *arena = dynamic_cast<ExecutionArena *>(parent.execution_allocator());
+  ASSERT_NE(arena, nullptr);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 128);
+  RuntimeContext child = parent.MakeFunctionContext();
+  parent.BindExecutionPlan(large);
+  ASSERT_EQ(child.execution_allocator(), arena);
+  RawBuffer *outstanding = arena->Allocate(64);
+  RunWithCustomExecutor(small_graph, child);
+  // The child no longer allocates from the retired arena, which has no user left.
+  ASSERT_NE(child.execution_allocator(), arena);
+  arena->Free(outstanding);
+  EXPECT_EQ(arena->RetainedSize(), 0u);
+}
+
+TEST(RuntimeContextAllocator, ArenaKeepsCachingWhileTheChildSwitchesBackToIt) {
+  const GraphProto small_graph = AbsChain(1);
+  const core::runtime::ExecutionPlan small(small_graph);
+  const core::runtime::ExecutionPlan large(AbsChain(8));
+  RuntimeContext parent;
+  parent.BindExecutionPlan(small);
+  auto *arena = dynamic_cast<ExecutionArena *>(parent.execution_allocator());
+  ASSERT_NE(arena, nullptr);
+  arena->SetRetentionPolicy(core::runtime::ArenaRetention::kFixed, 128);
+  RuntimeContext child = parent.MakeFunctionContext();
+  RunWithCustomExecutor(small_graph, child);
+  ASSERT_NE(child.execution_allocator(), arena);
+  child.BindExecutionPlan(small);
+  ASSERT_EQ(child.execution_allocator(), arena);
+  parent.BindExecutionPlan(large);
+  ASSERT_NE(parent.execution_allocator(), arena);
+  // The parent retired the arena, but the child allocates from it again.
+  RawBuffer *buffer = arena->Allocate(64);
+  arena->Free(buffer);
+  EXPECT_EQ(arena->RetainedSize(), 64u);
+}
+
+TEST(RuntimeContextAllocator, ExternalArenasFollowTheConfiguredRetention) {
+  ExecutionArena execution(2);
+  auto io = core::runtime::IOArena::Create(2);
+  RuntimeContext ctx(
+      RuntimeContextOptions{.allocator = &execution,
+                            .io_allocator = io.get(),
+                            .arena_retention = core::runtime::ArenaRetention::kFixed,
+                            .arena_retention_cap = 64,
+                            .io_arena_retention = core::runtime::ArenaRetention::kShrinkAfterRun});
+  EXPECT_EQ(execution.retention_policy(), core::runtime::ArenaRetention::kFixed);
+  EXPECT_EQ(execution.retention_cap(), 64u);
+  EXPECT_EQ(io->retention_policy(), core::runtime::ArenaRetention::kShrinkAfterRun);
 }
 
 TEST(RuntimeContextAllocator, OwnedArenasFollowTheConfiguredRetention) {

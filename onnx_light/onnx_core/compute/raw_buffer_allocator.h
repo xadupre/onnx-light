@@ -7,6 +7,7 @@
 #include "onnx_core/runtime/memory/arena_retention.h"
 #include "onnx_core/runtime/memory/raw_buffer.h"
 
+#include <atomic>
 #include <cstddef>
 #include <deque>
 #include <limits>
@@ -275,7 +276,18 @@ public:
    */
   size_t Trim() noexcept;
 
+  /// Registers a context that uses this arena as its current allocator.
+  void AddUser() noexcept;
+
+  /// Unregisters a current user; the last one leaving a retired arena stops its caching.
+  void RemoveUser() noexcept;
+
+  /// Marks the arena as replaced: it stops caching once no registered user remains.
+  void Retire() noexcept;
+
 private:
+  /// Disables caching and releases the retained storage of a retired arena.
+  void StopCaching() noexcept;
   /// Records slot ``i`` as the most-recently-freed retained buffer.
   void TrackFreeSlot(size_t i);
   /// Removes slot ``i`` from the least-recently-freed tracking.
@@ -287,6 +299,8 @@ private:
   /// Adds the capacity change of slot ``i`` since its last update to :cpp:func:`HeldSize`.
   void SyncCapacity(size_t i) noexcept;
 
+  std::atomic<size_t> users_{0};
+  std::atomic<bool> retired_{false};
   std::vector<RawBuffer> buffers_;
   std::vector<size_t> unused_slots_;
   std::map<size_t, std::vector<size_t>> free_buckets_;

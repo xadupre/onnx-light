@@ -211,6 +211,10 @@ template <class T> T TakeOutput(RuntimeContext &rt, uint32_t slot, const char *d
   return std::get<T>(rt.TakeSlot(slot));
 }
 
+Tensor CopySubgraphTensor(const Tensor &tensor) {
+  return tensor.is_device_resident() ? tensor.BorrowView() : tensor.ToOwned();
+}
+
 int64_t CheckedMulInt64(int64_t a, int64_t b, const std::string &where) {
   EXT_ENFORCE_INVALID(!(a < 0 || b < 0), "RunNode: ", where, " encountered a negative dimension (",
                       a, ", ", b, ").");
@@ -386,7 +390,7 @@ Tensors SubgraphSession::Run(std::vector<std::pair<std::string, Tensor>> binding
         for (size_t i = 0; i < output_names_.size(); ++i) {
           const auto slot = ChildOutputSlot(i);
           if (!CanTakeOutput(i)) {
-            outputs.push_back(rt.GetTensor(slot).ToOwned());
+            outputs.push_back(CopySubgraphTensor(rt.GetTensor(slot)));
           } else {
             Tensor output = TakeOutput<Tensor>(rt, slot, "subgraph output");
             // Borrowed outputs may alias bindings that RunChild destroys before returning.
@@ -453,13 +457,17 @@ void RunIfNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &then_
                               : CopySequencePreservingDeviceStorage(*sequence);
           } else if (const auto *value = rt.Find<RuntimeValue>(slot)) {
             results[i] = take ? TakeOutput<RuntimeValue>(rt, slot, "If runtime value output")
-                              : value->DeepCopy();
+                              : value->CopyPreservingDeviceStorage();
           } else if (const auto *map = rt.Find<Map>(slot)) {
-            results[i] = take ? TakeOutput<Map>(rt, slot, "If map output") : *map;
+            results[i] = take ? TakeOutput<Map>(rt, slot, "If map output")
+                              : Map(map->name, CopySubgraphTensor(map->keys),
+                                    CopySubgraphTensor(map->values));
           } else {
             Tensor tensor = take ? TakeOutput<Tensor>(rt, slot, "If subgraph output")
                                  : CopyTensorPreservingDeviceStorage(rt.GetTensor(slot));
-            if (tensor.is_borrowed() && tensor.borrowed_owner().use_count() == 0)
+            // Persistent outputs can retain initializer storage from the model.
+            if (tensor.is_borrowed() && tensor.borrowed_owner().use_count() == 0 &&
+                !(tensor.is_initializer_view() && rt.retains_output(OutputValueSlot(node, i, rt))))
               tensor = tensor.ToOwned();
             results[i] = std::move(tensor);
           }

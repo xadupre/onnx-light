@@ -190,15 +190,19 @@ struct RuntimeValue {
   /** Returns independent owned payloads. */
   RuntimeValue DeepCopy() const;
 
+  /** Copies host payloads and shares the storage of device tensors. */
+  RuntimeValue CopyPreservingDeviceStorage() const;
+
   /** Consumes a selected whole value and explicitly retains its backing storage. */
   RuntimeValue Retain(const StructTypeCatalogue &catalogue = {}) &&;
 
 private:
+  enum class CopyMode { kBorrow, kDeep, kPreserveDevice };
   friend class RuntimeSequence;
   size_t Depth(size_t depth = 0) const;
   bool CatalogueIndependent(size_t depth = 0) const;
   void RetainAtDepth(size_t depth, const StructTypeCatalogue &catalogue);
-  RuntimeValue CopyAtDepth(size_t depth, bool owned) const;
+  RuntimeValue CopyAtDepth(size_t depth, CopyMode mode) const;
 };
 
 using RuntimeValueMap = std::unordered_map<std::string, RuntimeValue>;

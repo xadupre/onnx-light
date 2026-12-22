@@ -473,14 +473,14 @@ TEST(TimeKernel, FloatingScaleHandlesOverlappingBuffers) {
             std::memcpy(allocator.buffer_.data(), &float_factor, sizeof(float_factor));
           else
             std::memcpy(allocator.buffer_.data(), &factor, sizeof(factor));
-          rt.Put("a", Temporal(DataType::DURATION, {2}, {9, -9}));
-          rt.Put("b", Tensor::Borrow("", type, {}, allocator.buffer_.data(),
-                                     type == DataType::FLOAT ? sizeof(float) : sizeof(double)));
+          rt.PutView("a", Temporal(DataType::DURATION, {2}, {9, -9}));
+          rt.PutView("b", Tensor::Borrow("", type, {}, allocator.buffer_.data(),
+                                         type == DataType::FLOAT ? sizeof(float) : sizeof(double)));
         } else {
-          rt.Put("a", Tensor::Borrow("", DataType::DURATION, {2}, allocator.buffer_.data(),
-                                     2 * sizeof(int64_t)));
-          rt.Put("b", type == DataType::FLOAT ? Tensor::FromFloat("", {}, {float_factor})
-                                              : Tensor::FromDouble("", {}, {factor}));
+          rt.PutView("a", Tensor::Borrow("", DataType::DURATION, {2}, allocator.buffer_.data(),
+                                         2 * sizeof(int64_t)));
+          rt.PutView("b", type == DataType::FLOAT ? Tensor::FromFloat("", {}, {float_factor})
+                                                  : Tensor::FromDouble("", {}, {factor}));
         }
         RunNode(Node(op), rt);
         const auto &out = rt.Get("out");
@@ -694,7 +694,8 @@ TEST(TimeKernel, WorkspaceEstimatesAndAllocatorTracking) {
                              RuntimeContextOptions{.allocator = &binary_allocator});
     binary_rt.Set("a", Tensor::Borrow("", DataType::DURATION, {3}, binary_allocator.buffer_.data(),
                                       3 * sizeof(int64_t)));
-    binary_rt.Put("b", floating ? Tensor::FromFloat("", {}, {2}) : Tensor::FromInt64("", {}, {2}));
+    binary_rt.PutView("b",
+                      floating ? Tensor::FromFloat("", {}, {2}) : Tensor::FromInt64("", {}, {2}));
     RunNode(Node("Mul"), binary_rt);
     EXPECT_EQ(binary_allocator.extra_.PeakAllocatedSize(), 24u);
     EXPECT_EQ(binary_allocator.extra_.TotalAllocatedSize(), 0u);

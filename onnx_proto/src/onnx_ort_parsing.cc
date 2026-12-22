@@ -699,7 +699,8 @@ private:
     auto nodes = table.Vector(2, 4);
     Expansion(nodes.count * uint64_t{sizeof(NodeProto) + sizeof(NodeInfo)});
     const uint32_t max_index = table.Scalar<uint32_t>(3);
-    std::map<std::string, size_t> producers;
+    // int64_t values reuse the map instantiation of opsets_ to save binary size.
+    std::map<std::string, int64_t> producers;
     std::set<std::string> scope = outer;
     scope.insert(available.begin(), available.end());
     for (size_t i = 0; i < nodes.count; ++i) {
@@ -707,7 +708,8 @@ private:
       for (const auto &output : Names(node, 9, true)) {
         if (output.empty())
           continue;
-        OrtCheck(!available.count(output) && producers.emplace(output, i).second,
+        OrtCheck(!available.count(output) &&
+                     producers.emplace(output, static_cast<int64_t>(i)).second,
                  "duplicate node output");
         scope.insert(output);
       }
@@ -791,9 +793,10 @@ private:
           continue;
         auto producer = producers.find(name);
         if (producer != producers.end()) {
-          if (last_consumer[producer->second] != i) {
-            last_consumer[producer->second] = i;
-            consumers[producer->second].push_back(i);
+          const auto source = static_cast<size_t>(producer->second);
+          if (last_consumer[source] != i) {
+            last_consumer[source] = i;
+            consumers[source].push_back(i);
             ++pending[i];
           }
         } else {

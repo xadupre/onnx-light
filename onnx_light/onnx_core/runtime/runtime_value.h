@@ -8,6 +8,7 @@
 #include "onnx_proto/onnx_verify.h"
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <type_traits>
 #include <unordered_map>
@@ -17,6 +18,42 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 class QuantizationParameterCatalogue;
 struct RuntimeValue;
+
+/** Stores structured fields behind an owning pointer so RuntimeValue moves cannot allocate. */
+class RuntimeValueFields {
+  using Map = std::unordered_map<std::string, RuntimeValue>;
+
+public:
+  using iterator = Map::iterator;
+  using const_iterator = Map::const_iterator;
+  using size_type = Map::size_type;
+
+  RuntimeValueFields() noexcept = default;
+  explicit RuntimeValueFields(Map &&values);
+  RuntimeValueFields(const RuntimeValueFields &other);
+  RuntimeValueFields(RuntimeValueFields &&) noexcept = default;
+  RuntimeValueFields &operator=(const RuntimeValueFields &other);
+  RuntimeValueFields &operator=(RuntimeValueFields &&) noexcept = default;
+  ~RuntimeValueFields();
+
+  bool empty() const noexcept;
+  size_type size() const noexcept;
+  iterator begin() noexcept;
+  const_iterator begin() const noexcept;
+  iterator end() noexcept;
+  const_iterator end() const noexcept;
+  iterator find(const std::string &key);
+  const_iterator find(const std::string &key) const;
+  RuntimeValue &at(const std::string &key);
+  const RuntimeValue &at(const std::string &key) const;
+  std::pair<iterator, bool> emplace(std::string key, RuntimeValue value);
+  size_type erase(const std::string &key);
+  void clear() noexcept;
+
+private:
+  Map &GetOrCreate();
+  std::unique_ptr<Map> values_;
+};
 
 /**
  * Shares immutable sequence elements through a balanced tree.
@@ -148,7 +185,7 @@ struct RuntimeValue {
   enum class Kind { kTensor, kStruct, kEncoded, kSequence };
   Kind kind = Kind::kStruct;
   Tensor tensor;
-  std::unordered_map<std::string, RuntimeValue> fields;
+  RuntimeValueFields fields;
   RuntimeSequence elements;
   std::shared_ptr<const EncodedValueProto> encoded;
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters;
@@ -163,6 +200,7 @@ struct RuntimeValue {
   RuntimeValue &operator=(const RuntimeValue &) = default;
   RuntimeValue &operator=(RuntimeValue &&) noexcept = default;
   ~RuntimeValue() = default;
+  explicit RuntimeValue(RuntimeValueFields value) : kind(Kind::kStruct), fields(std::move(value)) {}
   explicit RuntimeValue(Tensor value) : kind(Kind::kTensor), tensor(std::move(value)) {}
   explicit RuntimeValue(std::unordered_map<std::string, RuntimeValue> value)
       : kind(Kind::kStruct), fields(std::move(value)) {}

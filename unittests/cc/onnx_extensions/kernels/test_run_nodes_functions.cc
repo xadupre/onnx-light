@@ -261,7 +261,7 @@ TEST(RunModel, ModelLocalFunctionRepeatedTensorOutputs) {
           if (name.empty())
             continue;
           ASSERT_TRUE(rt.Has(name));
-          EXPECT_EQ(rt.Get(name).name, name);
+          EXPECT_EQ(rt.ValueName(rt.Get(name).slot), name);
           EXPECT_EQ(rt.Get(name).shape, (std::vector<int64_t>{2}));
           EXPECT_FLOAT_EQ(rt.Get(name).AsFloat()[0], -value);
           EXPECT_FLOAT_EQ(rt.Get(name).AsFloat()[1], 1.0f);

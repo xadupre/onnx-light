@@ -14,8 +14,8 @@
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 Tensor::Tensor(const Tensor &other)
-    : name(other.name), data_type(other.data_type), shape(other.shape), data(other.data),
-      string_data(other.string_data), borrow_ptr_(other.borrow_ptr_),
+    : name(other.name), slot(other.slot), data_type(other.data_type), shape(other.shape),
+      data(other.data), string_data(other.string_data), borrow_ptr_(other.borrow_ptr_),
       borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
       borrow_owner_(other.borrow_owner_), initializer_view_(other.initializer_view_) {
   if (other.device_storage_) {
@@ -58,6 +58,7 @@ Tensor &Tensor::operator=(const Tensor &other) {
   }
   allocation_.Reset();
   name = other.name;
+  slot = other.slot;
   data_type = other.data_type;
   shape = other.shape;
   data = other.data;
@@ -78,25 +79,12 @@ Tensor &Tensor::operator=(const Tensor &other) {
   return *this;
 }
 
-Tensor::Tensor(Tensor &&other) noexcept
-    : name(std::move(other.name)), data_type(other.data_type), shape(std::move(other.shape)),
-      data(std::move(other.data)), string_data(std::move(other.string_data)),
-      device_storage_(std::move(other.device_storage_)), device_view_(other.device_view_),
-      allocation_(std::move(other.allocation_)), borrow_ptr_(other.borrow_ptr_),
-      borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
-      borrow_owner_(std::move(other.borrow_owner_)), initializer_view_(other.initializer_view_) {
-  other.borrow_ptr_ = nullptr;
-  other.borrow_size_ = 0;
-  other.borrow_string_data_ = nullptr;
-  other.borrow_owner_.reset();
-  other.initializer_view_ = false;
-}
-
 Tensor &Tensor::operator=(Tensor &&other) noexcept {
   if (this == &other) {
     return *this;
   }
   name = std::move(other.name);
+  slot = other.slot;
   data_type = other.data_type;
   shape = std::move(other.shape);
   data = std::move(other.data);
@@ -112,7 +100,6 @@ Tensor &Tensor::operator=(Tensor &&other) noexcept {
   other.borrow_ptr_ = nullptr;
   other.borrow_size_ = 0;
   other.borrow_string_data_ = nullptr;
-  other.borrow_owner_.reset();
   other.initializer_view_ = false;
   return *this;
 }
@@ -416,17 +403,19 @@ Tensor Tensor::RetainStorage() && {
 }
 
 Tensor Tensor::BorrowView() const {
+  // Views do not copy the name: runtime values are identified by their slot.
+  Tensor view;
   if (device_storage_) {
-    Tensor view = FromDeviceStorage(name, data_type, shape, device_storage_);
+    view = FromDeviceStorage(std::string(), data_type, shape, device_storage_);
     view.device_view_ = true;
-    return view;
+  } else if (static_cast<DataType>(data_type) == DataType::STRING) {
+    view = Tensor::BorrowStrings(std::string(), shape, AsStrings());
+  } else {
+    std::shared_ptr<void> owner = allocation_.lease_ ? allocation_.lease_ : borrow_owner_;
+    view = Tensor::Borrow(std::string(), data_type, shape, bytes(), size_bytes(), std::move(owner));
+    view.initializer_view_ = initializer_view_;
   }
-  if (static_cast<DataType>(data_type) == DataType::STRING) {
-    return Tensor::BorrowStrings(name, shape, AsStrings());
-  }
-  std::shared_ptr<void> owner = allocation_.lease_ ? allocation_.lease_ : borrow_owner_;
-  auto view = Tensor::Borrow(name, data_type, shape, bytes(), size_bytes(), std::move(owner));
-  view.initializer_view_ = initializer_view_;
+  view.slot = slot;
   return view;
 }
 

@@ -686,7 +686,8 @@ TEST(SimpleTensorBorrow, BorrowViewReusesPayloadAndOwner) {
 
   EXPECT_EQ(view.bytes(), source.bytes());
   EXPECT_EQ(view.borrowed_owner(), source.borrowed_owner());
-  EXPECT_EQ(view.name, source.name);
+  EXPECT_TRUE(view.name.empty());
+  EXPECT_EQ(view.slot, source.slot);
   EXPECT_EQ(view.shape, source.shape);
 }
 

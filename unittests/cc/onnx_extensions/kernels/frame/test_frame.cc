@@ -436,6 +436,18 @@ TEST(FrameKernels, SqlSelectsColumnsInQueryOrder) {
   EXPECT_EQ(Names(out.blocks()[0]), (std::vector<std::string>{"c"}));
 }
 
+TEST(FrameKernels, SqlSelectAllKeepsReorderedColumnOrder) {
+  RuntimeContext rt;
+  ViewProto view = MakeView();
+  for (const char *name : {"b", "a", "c", "d"})
+    view.add_column_order(name);
+  rt.PutValue("V", RuntimeValue(std::move(view)));
+  ViewProto all = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT * FROM t"));
+  ASSERT_EQ(all.blocks().size(), 3);
+  EXPECT_EQ(Names(all.blocks()[0]), (std::vector<std::string>{"a", "b"}));
+  EXPECT_EQ(Order(all), (std::vector<std::string>{"b", "a", "c", "d"}));
+}
+
 TEST(FrameKernels, SqlRejectsAnythingButSelectFrom) {
   RuntimeContext rt;
   rt.PutValue("V", RuntimeValue(MakeView()));

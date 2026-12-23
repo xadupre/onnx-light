@@ -592,6 +592,7 @@ void RuntimeContext::ValidateValueDevices(const RuntimeValue &value, size_t dept
     break;
   case RuntimeValue::Kind::kEncoded:
   case RuntimeValue::Kind::kView:
+  case RuntimeValue::Kind::kChart:
     break;
   }
 }

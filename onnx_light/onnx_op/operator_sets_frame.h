@@ -14,8 +14,8 @@ using core::schema::LightOpSchema;
 inline constexpr const char *kDomain = "frame.onnx";
 
 /**
- * Returns the versioned schema history of the structural operators of the ``frame.onnx``
- * domain: FrameShape, FrameConcat, FrameSlice and FrameGather.
+ * Returns the versioned schema history of the operators of the ``frame.onnx`` domain:
+ * FrameShape, FrameConcat, FrameSlice, FrameGather and FrameGraph.
  */
 std::vector<LightOpSchema> GetAllOnnxOpFrameSchemasWithHistory(const std::string &op_type = "",
                                                                bool init_doc = true);

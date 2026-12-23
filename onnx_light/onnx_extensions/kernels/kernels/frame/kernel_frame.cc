@@ -692,4 +692,22 @@ void FrameGather::Run(RuntimeContext &rt) {
   rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(out)));
 }
 
+void FrameGraph::Run(RuntimeContext &rt) {
+  const NodeProto &node = *node_;
+  RequireInputCount(node, 1);
+  RequireOutputCount(node, 1);
+  const ViewProto &view = InputView(node, 0, rt, "FrameGraph");
+  const rules::ChartOptions options = rules::ReadChartOptions(node);
+  rules::CheckChartColumns(options, view.blocks(), view.column_order());
+  ChartProto chart;
+  chart.ref_view().CopyFrom(view);
+  chart.set_type(options.type);
+  for (const auto &[key, value] : options.metadata) {
+    auto *entry = chart.add_metadata_props();
+    entry->set_key(key);
+    entry->set_value(value);
+  }
+  rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(chart)));
+}
+
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::frame

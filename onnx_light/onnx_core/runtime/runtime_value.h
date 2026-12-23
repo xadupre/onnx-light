@@ -176,8 +176,8 @@ public:
   }
 };
 /**
- * Represents tensors, typed sequences, named structures, immutable encoded proto values and
- * immutable views (tables of columns).
+ * Represents tensors, typed sequences, named structures, immutable encoded proto values,
+ * immutable views (tables of columns) and immutable charts.
  *
  * RuntimeContext stores ordinary tensor edges directly in value slots, not
  * here. This recursive representation supplies the structured/encoded edges
@@ -185,7 +185,7 @@ public:
  */
 struct RuntimeValue {
   static constexpr size_t kMaxDepth = 64;
-  enum class Kind { kTensor, kStruct, kEncoded, kSequence, kView };
+  enum class Kind { kTensor, kStruct, kEncoded, kSequence, kView, kChart };
   Kind kind = Kind::kStruct;
   Tensor tensor;
   RuntimeValueFields fields;
@@ -194,6 +194,8 @@ struct RuntimeValue {
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters;
   /** Immutable table whose blocks hold their data inline (no initializer references). */
   std::shared_ptr<const ViewProto> view;
+  /** Immutable chart whose view holds its data inline. */
+  std::shared_ptr<const ChartProto> chart;
 
   RuntimeValue() = default;
   RuntimeValue(const RuntimeValue &) = default;
@@ -214,6 +216,8 @@ struct RuntimeValue {
   explicit RuntimeValue(EncodedValueProto value);
   /** Stores a view whose blocks hold their data inline. */
   explicit RuntimeValue(ViewProto value);
+  /** Stores a chart whose view holds its data inline. */
+  explicit RuntimeValue(ChartProto value);
 
   /** Returns an immutable message view with an explicit lifetime owner. */
   static RuntimeValue FromEncodedView(const EncodedValueProto &value, std::shared_ptr<void> owner);
@@ -241,6 +245,9 @@ struct RuntimeValue {
   /** Returns the immutable view message. */
   const ViewProto &View() const;
 
+  /** Returns the immutable chart message. */
+  const ChartProto &Chart() const;
+
   /** Borrows numeric storage and materializes ordinary string fields without changing this value.
    */
   RuntimeValue BorrowView() const;
@@ -254,7 +261,9 @@ struct RuntimeValue {
   /** Consumes a selected whole value and explicitly retains its backing storage. */
   RuntimeValue Retain(const StructTypeCatalogue &catalogue = {}) &&;
 
-  /** Tells whether this value is a view or nests one inside a sequence or a struct. */
+  /**
+   * Tells whether this value is a view or a chart, or nests one inside a sequence or a struct.
+   */
   bool ContainsView(size_t depth = 0) const;
 
 private:

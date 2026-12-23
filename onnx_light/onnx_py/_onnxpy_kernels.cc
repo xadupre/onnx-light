@@ -663,6 +663,11 @@ nb::object FeedbackValueToPython(RuntimeValue value, const StructTypeCatalogue &
     copy.CopyFrom(value.View());
     return nb::cast(std::move(copy));
   }
+  if (value.kind == RuntimeValue::Kind::kChart) {
+    ChartProto copy;
+    copy.CopyFrom(value.Chart());
+    return nb::cast(std::move(copy));
+  }
   if (value.kind == RuntimeValue::Kind::kEncoded) {
     if (value.encoded.use_count() == 0) {
       if (model.is_valid())
@@ -1195,6 +1200,11 @@ public:
                  view != nullptr && view->kind == RuntimeValue::Kind::kView) {
         ViewProto copy;
         copy.CopyFrom(view->View());
+        result = nb::cast(std::move(copy));
+      } else if (const auto *chart = rt.Find<RuntimeValue>(slot);
+                 chart != nullptr && chart->kind == RuntimeValue::Kind::kChart) {
+        ChartProto copy;
+        copy.CopyFrom(chart->Chart());
         result = nb::cast(std::move(copy));
       } else {
         throw std::runtime_error("Output '" + name + "' was not produced by the graph.");

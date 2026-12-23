@@ -93,6 +93,8 @@ struct FrameCase {
   std::vector<int64_t> expected;
   /// Adds the tested node, which reads ``V`` and writes ``W``, and its initializers.
   void (*build)(GraphProto &graph);
+  /// The tested node writes a chart ``C``; the shape of ``V`` is then the output.
+  const char *chart_type = nullptr;
 };
 
 const std::vector<FrameCase> &FrameCases() {
@@ -157,6 +159,26 @@ const std::vector<FrameCase> &FrameCases() {
          AddInitializer(graph, "indices", {3, 0});
          AddAttribute<int64_t>(AddNode(graph, "FrameGather", {"V", "indices"}, "W"), "axis", 1);
        }},
+      {"graph_hist",
+       "FrameGraph",
+       {3, 4, 3},
+       [](GraphProto &graph) {
+         NodeProto &node = AddNode(graph, "FrameGraph", {"V"}, "C");
+         AddAttribute(node, "type", std::string("hist"));
+         AddAttribute(node, "metadata_keys", std::vector<std::string>{"x", "bins"});
+         AddAttribute(node, "metadata_values", std::vector<std::string>{"a", "10"});
+       },
+       "hist"},
+      {"graph_xy",
+       "FrameGraph",
+       {3, 4, 3},
+       [](GraphProto &graph) {
+         NodeProto &node = AddNode(graph, "FrameGraph", {"V"}, "C");
+         AddAttribute(node, "type", std::string("xy"));
+         AddAttribute(node, "metadata_keys", std::vector<std::string>{"x", "y", "title"});
+         AddAttribute(node, "metadata_values", std::vector<std::string>{"a", "c", "c against a"});
+       },
+       "xy"},
   };
   return cases;
 }
@@ -184,7 +206,13 @@ void CollectFrameTestCases(std::vector<TestCase> &registry, const std::string &o
       graph.set_name(name);
       *graph.add_extended_initializer()->mutable_view() = MakeView("V");
       std::string shaped = "V";
-      if (frame_case.build != nullptr) {
+      if (frame_case.chart_type != nullptr) {
+        frame_case.build(graph);
+        // Declares the chart, no tensor output can compare it, see the kernel tests.
+        ValueInfoProto &info = *graph.add_value_info();
+        info.set_name("C");
+        info.mutable_type()->mutable_chart_type()->set_type(frame_case.chart_type);
+      } else if (frame_case.build != nullptr) {
         frame_case.build(graph);
         shaped = "W";
         // Declares the intermediate view so that shape inference adds no value_info name.

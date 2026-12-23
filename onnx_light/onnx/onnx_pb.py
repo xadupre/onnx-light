@@ -8,6 +8,7 @@ from . import (  # noqa: F401
     AffineLayoutProto,
     AttributeProto,
     ChartProto,
+    ChartTypeProto,
     DeviceConfigurationProto,
     EncodedValueProto,
     ExtendedInitializerProto,

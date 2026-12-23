@@ -1173,6 +1173,13 @@ public:
         shapes::ValidateViewAgainstType(value.View(), type.view_type(), dimensions, "Function");
         return;
       }
+      if (value.kind == RuntimeValue::Kind::kChart) {
+        EXT_ENFORCE_INVALID(type.has_chart_type(),
+                            "Function: chart runtime value supplied for a non-chart formal.");
+        rt.struct_type_catalogue().ValidateChart(value.Chart());
+        shapes::ValidateChartAgainstType(value.Chart(), type.chart_type(), dimensions, "Function");
+        return;
+      }
       if (value.kind == RuntimeValue::Kind::kEncoded) {
         const EncodedValueProto &encoded = value.Encoded();
         const StructTypeCatalogue &catalogue = rt.struct_type_catalogue();

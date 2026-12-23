@@ -7,8 +7,8 @@
 #include "onnx_core/runtime/kernels/kernel_context.h"
 
 /**
- * Kernels of the structural ``frame.onnx`` operators. A view stays a ViewProto whose dense
- * blocks hold column-major matrices of shape [number of columns, number of rows].
+ * Kernels of the ``frame.onnx`` operators. A view stays a ViewProto whose dense blocks hold
+ * column-major matrices of shape [number of columns, number of rows].
  */
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::frame {
 
@@ -37,6 +37,13 @@ public:
 class FrameGather : public core::runtime::KernelBase {
 public:
   explicit FrameGather(const core::runtime::KernelContext &ctx) : KernelBase(ctx) {}
+  void Run(core::runtime::RuntimeContext &rt) override;
+};
+
+/// Builds a chart (ChartProto) drawing a view with the type and options given as attributes.
+class FrameGraph : public core::runtime::KernelBase {
+public:
+  explicit FrameGraph(const core::runtime::KernelContext &ctx) : KernelBase(ctx) {}
   void Run(core::runtime::RuntimeContext &rt) override;
 };
 

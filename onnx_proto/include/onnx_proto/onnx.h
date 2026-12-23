@@ -701,6 +701,7 @@ END_PROTO()
 
 class StructTypeProto;
 class ViewTypeProto;
+class ChartTypeProto;
 
 // message TypeProto {
 //   message Tensor {
@@ -734,6 +735,7 @@ class ViewTypeProto;
 //     Opaque opaque_type = 7;
 //     StructTypeProto struct_type = 1000;  // onnx-light extension
 //     ViewTypeProto view_type = 1001;      // onnx-light extension
+//     ChartTypeProto chart_type = 1002;    // onnx-light extension
 //   }
 //   optional string denotation = 6;
 // }
@@ -827,11 +829,14 @@ FIELD_OPTIONAL_ONEOF(StructTypeProto, struct_type, 1000, type,
 FIELD_OPTIONAL_ONEOF(ViewTypeProto, view_type, 1001, type,
                      "The type of a view (a table, see ViewProto): its number of rows and the "
                      "schema of its blocks.")
+FIELD_OPTIONAL_ONEOF(ChartTypeProto, chart_type, 1002, type,
+                     "The type of a chart (see ChartProto): its kind and the type of its view.")
 ONEOF(type, tensor_type_, sequence_type_, map_type_, opaque_type_, sparse_tensor_type_,
-      optional_type_, struct_type_, view_type_)
+      optional_type_, struct_type_, view_type_, chart_type_)
 inline bool has_type() const {
   return has_tensor_type() || has_sequence_type() || has_map_type() || has_sparse_tensor_type() ||
-         has_optional_type() || has_opaque_type() || has_struct_type() || has_view_type();
+         has_optional_type() || has_opaque_type() || has_struct_type() || has_view_type() ||
+         has_chart_type();
 }
 inline bool is_set() const { return has_type(); }
 enum ValueCase : int32_t {
@@ -844,6 +849,7 @@ enum ValueCase : int32_t {
   kOpaqueType = 6,
   kStructType = 7,
   kViewType = 8,
+  kChartType = 9,
 };
 static const ValueCase VALUE_NOT_SET = ValueCase::kUndefined;
 inline ValueCase value_case() const {
@@ -863,6 +869,8 @@ inline ValueCase value_case() const {
     return ValueCase::kStructType;
   if (has_view_type())
     return ValueCase::kViewType;
+  if (has_chart_type())
+    return ValueCase::kChartType;
   return ValueCase::kUndefined;
 }
 END_PROTO()
@@ -1272,6 +1280,15 @@ FIELD_OPTIONAL(TensorShapeProto::Dimension, num_rows, 1,
 FIELD_REPEATED_PROTO(ViewBlockProto, blocks, 2, "Schema of the blocks, without data.")
 FIELD_REPEATED(utils::String, column_order, 3,
                "Display order, a permutation of all column names. Empty keeps the block order.")
+END_PROTO()
+
+// message ChartTypeProto {
+//   optional string type = 1;
+//   optional ViewTypeProto view = 2;
+// }
+BEGIN_PROTO(ChartTypeProto, "The type of a chart: its kind and the type of the view it draws.")
+FIELD_STR(type, 1, "Kind of chart, such as 'hist' or 'xy'. Empty when it is unknown.")
+FIELD_OPTIONAL(ViewTypeProto, view, 2, "Type of the view drawn by the chart, unset if unknown.")
 END_PROTO()
 
 // message ChartProto {

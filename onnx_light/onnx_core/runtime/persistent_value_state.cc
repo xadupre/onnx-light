@@ -12,6 +12,7 @@
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 namespace {
 
+using shapes::ValidateChartAgainstType;
 using shapes::ValidateViewAgainstType;
 
 using Symbols = std::unordered_map<std::string, int64_t>;
@@ -130,6 +131,12 @@ void Validate(const RuntimeValue &value, const TypeProto &type,
     // The declaration only describes the logical columns, the payload is checked first.
     catalogue.ValidateView(value.View());
     ValidateViewAgainstType(value.View(), type.view_type(), symbols, "PersistentValueState");
+    return;
+  }
+  if (value.kind == RuntimeValue::Kind::kChart) {
+    EXT_ENFORCE_INVALID(type.has_chart_type(), "PersistentValueState: expected a chart type.");
+    catalogue.ValidateChart(value.Chart());
+    ValidateChartAgainstType(value.Chart(), type.chart_type(), symbols, "PersistentValueState");
     return;
   }
   if (value.kind == RuntimeValue::Kind::kEncoded && value.Encoded().has_parameter_ref()) {
@@ -305,7 +312,7 @@ std::vector<PersistentValue> PersistentValueState::ValidateInitial(RuntimeValueM
     EXT_ENFORCE_INVALID(it != initial.end(), "PersistentValueState: missing initial whole input '",
                         binding.input, "'.");
     EXT_ENFORCE_INVALID(!it->second.ContainsView(),
-                        "PersistentValueState: views cannot be persistent.");
+                        "PersistentValueState: views and charts cannot be persistent.");
     Validate(it->second, *binding.input_type, catalogue_, symbols, sequence_validation_);
     result.emplace_back(std::move(it->second), catalogue_);
   }
@@ -464,7 +471,8 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
   Symbols next_symbols;
   for (const auto &binding : state.bindings_) {
     RuntimeValue &value = outputs.at(binding.output);
-    EXT_ENFORCE_INVALID(!value.ContainsView(), "PersistentValueState: views cannot be persistent.");
+    EXT_ENFORCE_INVALID(!value.ContainsView(),
+                        "PersistentValueState: views and charts cannot be persistent.");
     Validate(value, *binding.input_type, state.catalogue_, next_symbols,
              state.sequence_validation_);
     value = std::move(value).Retain(state.catalogue_);

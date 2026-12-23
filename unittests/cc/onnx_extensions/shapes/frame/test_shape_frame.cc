@@ -15,8 +15,10 @@
 
 using namespace ONNX_LIGHT_NAMESPACE;
 using namespace ONNX_LIGHT_NAMESPACE::core::symbolic;
+using ONNX_LIGHT_NAMESPACE::core::shapes::CompatibleChartType;
 using ONNX_LIGHT_NAMESPACE::core::shapes::CompatibleViewType;
 using ONNX_LIGHT_NAMESPACE::core::shapes::ShapesContext;
+using ONNX_LIGHT_NAMESPACE::core::shapes::ValidateChartAgainstType;
 using ONNX_LIGHT_NAMESPACE::core::shapes::ValidateViewAgainstType;
 using ONNX_LIGHT_NAMESPACE::onnx_shapes::shapes::frame::ComputeShapeFrame;
 
@@ -393,4 +395,66 @@ TEST(FrameShape, ViewDefaultKeepsPublicInputDeclaration) {
   graph.mutable_input(0)->ref_type().ref_view_type().ref_num_rows().set_dim_value(5);
   ShapesContext other;
   EXPECT_THROW(other.ComputeShapeGraph(graph), std::invalid_argument);
+}
+
+namespace {
+
+NodeProto GraphNode(const std::string &type, const std::vector<std::string> &keys,
+                    const std::vector<std::string> &values) {
+  NodeProto node = Node("FrameGraph", {"V"});
+  AddAttribute(node, "type", type);
+  AddAttribute(node, "metadata_keys", keys);
+  AddAttribute(node, "metadata_values", values);
+  return node;
+}
+
+} // namespace
+
+TEST(FrameShape, GraphTypesChartWithItsView) {
+  ShapesContext ctx;
+  ctx.SetType("V", ViewType(false));
+  ComputeShapeFrame(ctx, GraphNode("hist", {"x", "bins"}, {"b", "5"}));
+  const TypeProto &out = ctx.GetType("W");
+  ASSERT_TRUE(out.has_chart_type());
+  EXPECT_EQ(std::string(out.chart_type().type()), "hist");
+  ASSERT_TRUE(out.chart_type().has_view());
+  EXPECT_EQ(std::string(out.chart_type().view().num_rows().dim_param()), "N");
+  EXPECT_EQ(Names(out.chart_type().view()), (std::vector<std::string>{"a", "b", "c", "d"}));
+
+  EXPECT_THROW(ComputeShapeFrame(ctx, GraphNode("xy", {"x", "y"}, {"a", "z"})),
+               std::invalid_argument);
+  EXPECT_THROW(ComputeShapeFrame(ctx, GraphNode("xy", {"x"}, {"a"})), std::invalid_argument);
+  // Columns of a view without blocks are unknown and cannot be checked.
+  TypeProto unknown;
+  unknown.ref_view_type();
+  ctx.SetType("V", unknown);
+  ComputeShapeFrame(ctx, GraphNode("xy", {"x", "y"}, {"a", "z"}));
+  EXPECT_TRUE(ctx.GetType("W").has_chart_type());
+}
+
+TEST(FrameShape, CompatibleChartTypeComparesTypeAndView) {
+  ChartTypeProto inferred;
+  inferred.set_type("hist");
+  inferred.ref_view() = ViewType().view_type();
+  ChartTypeProto declared;
+  EXPECT_TRUE(CompatibleChartType(declared, inferred));
+  declared.set_type("xy");
+  EXPECT_FALSE(CompatibleChartType(declared, inferred));
+  declared.set_type("hist");
+  declared.ref_view().ref_num_rows().set_dim_value(4);
+  EXPECT_FALSE(CompatibleChartType(declared, inferred));
+  declared.ref_view().ref_num_rows().set_dim_value(3);
+  EXPECT_TRUE(CompatibleChartType(declared, inferred));
+
+  ChartProto chart;
+  chart.set_type("hist");
+  chart.ref_view().set_num_rows(2);
+  std::unordered_map<std::string, int64_t> dimensions;
+  ChartTypeProto symbolic;
+  symbolic.ref_view().ref_num_rows().set_dim_param("N");
+  ValidateChartAgainstType(chart, symbolic, dimensions, "test");
+  EXPECT_EQ(dimensions.at("N"), 2);
+  symbolic.set_type("xy");
+  EXPECT_THROW(ValidateChartAgainstType(chart, symbolic, dimensions, "test"),
+               std::invalid_argument);
 }

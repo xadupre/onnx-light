@@ -345,3 +345,62 @@ TEST(FrameKernels, ConcatColumnsKeepsUnnamedColumnIndexLevels) {
   EXPECT_EQ(Strings(out.column_index().blocks()[1].tensor()),
             (std::vector<std::string>{"p", "q", "r", "s"}));
 }
+
+namespace {
+
+NodeProto GraphNode(const std::string &type, const std::vector<std::string> &keys,
+                    const std::vector<std::string> &values) {
+  NodeProto node;
+  node.set_domain("frame.onnx");
+  node.set_op_type("FrameGraph");
+  node.add_input("V");
+  node.add_output("C");
+  AddAttribute(node, "type", type);
+  AddAttribute(node, "metadata_keys", keys);
+  AddAttribute(node, "metadata_values", values);
+  return node;
+}
+
+void RunGraph(RuntimeContext &rt, const NodeProto &node) {
+  frame::FrameGraph kernel(rt.kernel_ctx());
+  kernel.set_node(node);
+  kernel.Run(rt);
+}
+
+} // namespace
+
+TEST(FrameKernels, GraphBuildsChartWithViewAndOptions) {
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  RunGraph(rt, GraphNode("xy", {"x", "y", "title"}, {"a", "c", "c against a"}));
+  const RuntimeValue &value = rt.GetValue("C");
+  ASSERT_EQ(value.kind, RuntimeValue::Kind::kChart);
+  const ChartProto &chart = value.Chart();
+  EXPECT_EQ(std::string(chart.type()), "xy");
+  EXPECT_EQ(chart.view().num_rows(), 3);
+  ASSERT_EQ(chart.view().blocks_size(), 3);
+  ASSERT_EQ(chart.metadata_props_size(), 3);
+  EXPECT_EQ(std::string(chart.metadata_props(1).key()), "y");
+  EXPECT_EQ(std::string(chart.metadata_props(1).value()), "c");
+  EXPECT_EQ(std::string(chart.metadata_props(2).value()), "c against a");
+}
+
+TEST(FrameKernels, GraphAcceptsUncheckedChartTypes) {
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  RunGraph(rt, GraphNode("bar", {}, {}));
+  EXPECT_EQ(std::string(rt.GetValue("C").Chart().type()), "bar");
+}
+
+TEST(FrameKernels, GraphRejectsInvalidOptions) {
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  EXPECT_THROW(RunGraph(rt, GraphNode("hist", {}, {})), std::invalid_argument);
+  EXPECT_THROW(RunGraph(rt, GraphNode("xy", {"x"}, {"a"})), std::invalid_argument);
+  EXPECT_THROW(RunGraph(rt, GraphNode("hist", {"x"}, {"z"})), std::invalid_argument);
+  EXPECT_THROW(RunGraph(rt, GraphNode("hist", {"x", "bins"}, {"a"})), std::invalid_argument);
+  EXPECT_THROW(RunGraph(rt, GraphNode("hist", {"x", "x"}, {"a", "b"})), std::invalid_argument);
+  EXPECT_THROW(RunGraph(rt, GraphNode("hist", {"x", "bins"}, {"a", "0"})), std::invalid_argument);
+  EXPECT_THROW(RunGraph(rt, GraphNode("hist", {"x", "bins"}, {"a", "-3"})), std::invalid_argument);
+  EXPECT_THROW(RunGraph(rt, GraphNode("", {}, {})), std::invalid_argument);
+}

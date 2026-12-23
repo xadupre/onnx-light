@@ -1412,3 +1412,29 @@ TEST(onnx_verify, ViewTypeRoundTripAndSchema) {
   duplicated.ref_view_type().mutable_blocks(0)->add_column_names("a");
   EXPECT_THROW(StructTypeCatalogue().ValidateType(duplicated), std::invalid_argument);
 }
+
+TEST(onnx_verify, ChartTypeRoundTripAndSchema) {
+  TypeProto type;
+  ChartTypeProto &chart = type.ref_chart_type();
+  chart.set_type("hist");
+  ViewTypeProto &view = chart.ref_view();
+  view.ref_num_rows().set_dim_param("N");
+  ViewBlockProto &block = *view.add_blocks();
+  block.add_column_names("a");
+  block.ref_type().ref_tensor_type().set_elem_type(TensorProto::FLOAT);
+  TypeProto loaded;
+  ASSERT_TRUE(loaded.ParseFromString(type.SerializeAsString()));
+  std::string difference;
+  EXPECT_TRUE(loaded.Equals(type, &difference)) << difference;
+  EXPECT_EQ(loaded.value_case(), TypeProto::kChartType);
+  EXPECT_EQ(loaded.chart_type().type(), "hist");
+  EXPECT_EQ(loaded.chart_type().view().num_rows().dim_param(), "N");
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateType(type));
+  TypeProto unknown;
+  unknown.ref_chart_type();
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateType(unknown));
+
+  TypeProto duplicated = type;
+  duplicated.ref_chart_type().ref_view().mutable_blocks(0)->add_column_names("a");
+  EXPECT_THROW(StructTypeCatalogue().ValidateType(duplicated), std::invalid_argument);
+}

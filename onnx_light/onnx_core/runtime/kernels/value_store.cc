@@ -59,6 +59,7 @@ void ValidateAllocatedValue(const RuntimeValue &value,
     return;
   case RuntimeValue::Kind::kEncoded:
   case RuntimeValue::Kind::kView:
+  case RuntimeValue::Kind::kChart:
     return;
   }
 }

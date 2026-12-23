@@ -2014,7 +2014,8 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
         if (item.kind == RuntimeValue::Kind::kTensor) {
           materialize_tensor(item.tensor);
         } else if (item.kind == RuntimeValue::Kind::kEncoded ||
-                   item.kind == RuntimeValue::Kind::kView)
+                   item.kind == RuntimeValue::Kind::kView ||
+                   item.kind == RuntimeValue::Kind::kChart)
           item = item.DeepCopy();
         else if (item.kind == RuntimeValue::Kind::kStruct)
           for (auto &[field, child] : item.fields)

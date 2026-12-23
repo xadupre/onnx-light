@@ -68,6 +68,7 @@ const std::unordered_map<std::string, ComputeShapeFn> &BuiltinShapeFunctions() {
       {"frame.onnx:FrameConcat", frame::ComputeShapeFrame},
       {"frame.onnx:FrameSlice", frame::ComputeShapeFrame},
       {"frame.onnx:FrameGather", frame::ComputeShapeFrame},
+      {"frame.onnx:FrameGraph", frame::ComputeShapeFrame},
       {"ai.onnx:Pack", tensor::ComputeShapePack},
       {"ai.onnx:Unpack", tensor::ComputeShapeUnpack},
       {"ai.rt:Quantize", rt::ComputeShapeQuantize},

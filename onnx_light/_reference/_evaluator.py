@@ -1031,7 +1031,7 @@ class ReferenceEvaluator:
             :attr:`output_names`), in the requested order. Tensor-typed
             outputs are returned as :class:`numpy.ndarray`; sequence-typed
             outputs are returned as a ``list`` of :class:`numpy.ndarray`
-            (one array per sequence element) and view outputs as a
-            :class:`ViewProto`.
+            (one array per sequence element), view outputs as a
+            :class:`ViewProto` and chart outputs as a :class:`ChartProto`.
         """
         return self._runner.run(self._ctx, output_names, feed_inputs, self._release_intermediates)

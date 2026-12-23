@@ -78,6 +78,31 @@ void ValidateViewAgainstType(const ViewProto &view, const ViewTypeProto &declare
                              std::unordered_map<std::string, int64_t> &dimensions,
                              const char *where);
 
+/**
+ * Checks whether an inferred chart type satisfies a declared one. An empty declared ``type``
+ * accepts any kind of chart and a declaration without a view accepts any view, otherwise the
+ * views must be compatible, see CompatibleViewType().
+ */
+bool CompatibleChartType(const ChartTypeProto &declared, const ChartTypeProto &inferred,
+                         std::string *difference = nullptr);
+
+/**
+ * Checks whether an inferred type satisfies a declared one: CompatibleViewType() for views,
+ * CompatibleChartType() for charts and SameDeclaredType() otherwise.
+ */
+bool CompatibleDeclaredType(const TypeProto &declared, const TypeProto &inferred,
+                            std::string *difference = nullptr);
+
+/**
+ * Checks that a runtime chart matches a declared chart type, see CompatibleChartType(), and
+ * validates its view with ValidateViewAgainstType() when the declaration has one.
+ *
+ * @throws std::invalid_argument Thrown when the chart does not match the declaration.
+ */
+void ValidateChartAgainstType(const ChartProto &chart, const ChartTypeProto &declared,
+                              std::unordered_map<std::string, int64_t> &dimensions,
+                              const char *where);
+
 /// Checks whether an encoded default is compatible with a public input declaration.
 bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual);
 

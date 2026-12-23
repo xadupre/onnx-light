@@ -93,6 +93,24 @@ LightOpSchema MakeFrameGather() {
         std::vector<int64_t>{0, 1}}});
 }
 
+LightOpSchema MakeFrameGraph() {
+  return LightOpSchema(
+      "FrameGraph", kDomain, 1,
+      "Builds a chart drawing a view. The chart holds the input view, the attribute 'type' and "
+      "the options given by 'metadata_keys' and 'metadata_values', in attribute order. The set "
+      "of chart types is open; 'hist' (histogram of column 'x', optional positive integer "
+      "'bins') and 'xy' (column 'y' against column 'x') are checked: options 'x' and 'y' must "
+      "name columns of the view.",
+      {{"view", "Input view.", "V"}}, {{"chart", "Chart drawing the view.", "C"}},
+      {{"V", {TensorType::kView}, "A view."}, {"C", {TensorType::kChart}, "A chart."}},
+      {{"type", "Kind of chart, such as 'hist', 'xy', 'scatter' or 'bar'.", AttributeType::STRING,
+        true, std::monostate{}},
+       {"metadata_keys", "Names of the chart options, such as 'x', 'y', 'bins' or 'title'.",
+        AttributeType::STRINGS, false, std::monostate{}},
+       {"metadata_values", "Values of the chart options, one per key.", AttributeType::STRINGS,
+        false, std::monostate{}}});
+}
+
 } // namespace
 
 std::vector<LightOpSchema> GetAllOnnxOpFrameSchemasWithHistory(const std::string &op_type,
@@ -100,6 +118,7 @@ std::vector<LightOpSchema> GetAllOnnxOpFrameSchemasWithHistory(const std::string
   static const std::map<std::string, core::schema::SchemaBuilder> builders{
       {"FrameConcat", [] { return std::vector{MakeFrameConcat()}; }},
       {"FrameGather", [] { return std::vector{MakeFrameGather()}; }},
+      {"FrameGraph", [] { return std::vector{MakeFrameGraph()}; }},
       {"FrameShape", [] { return std::vector{MakeFrameShape()}; }},
       {"FrameSlice", [] { return std::vector{MakeFrameSlice()}; }},
   };

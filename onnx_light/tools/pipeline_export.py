@@ -89,6 +89,8 @@ def _check_type(type_proto: TypeProto, where: str, issues: list[str]) -> None:
         issues.append(f"{where} uses a struct type (onnx-light extension).")
     elif kind == "view_type":
         issues.append(f"{where} uses a view type (onnx-light extension).")
+    elif kind == "chart_type":
+        issues.append(f"{where} uses a chart type (onnx-light extension).")
     elif kind in ("tensor_type", "sparse_tensor_type"):
         tensor_type = getattr(type_proto, kind)
         if tensor_type.HasField("elem_type"):

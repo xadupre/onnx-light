@@ -161,7 +161,8 @@ void AddOnnxPyOp(nb::module_ &m) {
       .value("kStruct", onnx_proto::TensorType::kStruct)
       .value("kTimestamp", onnx_proto::TensorType::kTimestamp)
       .value("kDuration", onnx_proto::TensorType::kDuration)
-      .value("kView", onnx_proto::TensorType::kView);
+      .value("kView", onnx_proto::TensorType::kView)
+      .value("kChart", onnx_proto::TensorType::kChart);
 
   onnx_op_mod.def(
       "ToTypeString",

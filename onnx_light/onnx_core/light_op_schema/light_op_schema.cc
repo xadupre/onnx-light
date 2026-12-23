@@ -50,6 +50,8 @@ std::optional<TensorType> TensorTypeFromTypeProto(const TypeProto &type) {
     return TensorType::kStruct;
   case TypeProto::kViewType:
     return TensorType::kView;
+  case TypeProto::kChartType:
+    return TensorType::kChart;
   case TypeProto::kTensorType:
     return symbolic::DataTypeToTensorType(type.tensor_type().elem_type());
   case TypeProto::kSequenceType: {

@@ -31,10 +31,9 @@ namespace ONNX_LIGHT_NAMESPACE::core::builder {
 
 BuilderError::~BuilderError() = default;
 
+using ::onnx_light::core::shapes::CompatibleDeclaredType;
 using ::onnx_light::core::shapes::CompatibleEncodedDefault;
-using ::onnx_light::core::shapes::CompatibleViewType;
 using ::onnx_light::core::shapes::kUnknownOpsetVersion;
-using ::onnx_light::core::shapes::SameDeclaredType;
 using ::onnx_light::core::shapes::ShapesContext;
 using ::onnx_light::core::symbolic::SymTensorFromTensorProto;
 using ::onnx_light::core::symbolic::SymTensorFromValueInfo;
@@ -221,10 +220,7 @@ void SeedDeclaredOutputs(ShapesContext &shapes, const NodeProto &node,
       std::string difference;
       const TypeProto &inferred = shapes.GetType(name);
       // A view declaration may leave rows or columns unknown, inference may refine them.
-      const bool compatible =
-          inferred.has_view_type() && declared->second->has_view_type()
-              ? CompatibleViewType(declared->second->view_type(), inferred.view_type(), &difference)
-              : SameDeclaredType(inferred, *declared->second, &difference);
+      const bool compatible = CompatibleDeclaredType(*declared->second, inferred, &difference);
       if (!compatible) {
         throw BuilderError("GraphBuilder: incompatible declared structured type for '" +
                            std::string(name) + "': " + difference);

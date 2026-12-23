@@ -41,6 +41,7 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_proto {
  * - `kStruct` → `"struct"`, for values described by `StructTypeProto`,
  *   including encoded values accepted by structured-value kernels.
  * - `kView` → `"view"`, for tables described by `ViewTypeProto`.
+ * - `kChart` → `"chart"`, for charts described by `ChartTypeProto`.
  */
 enum class TensorType : uint8_t {
   kBool,
@@ -168,6 +169,7 @@ enum class TensorType : uint8_t {
   kTimestamp,
   kDuration,
   kView,
+  kChart,
 };
 
 /**
@@ -429,6 +431,8 @@ inline constexpr const char *ToTypeString(TensorType type) {
     return "struct";
   case TensorType::kView:
     return "view";
+  case TensorType::kChart:
+    return "chart";
   }
   throw std::logic_error("Unknown TensorType.");
 }

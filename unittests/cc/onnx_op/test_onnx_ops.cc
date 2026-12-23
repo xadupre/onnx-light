@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_op/operator_sets.h"
+#include "onnx_op/operator_sets_frame.h"
 #include "onnx_op/operator_sets_rt.h"
 #include "onnx_op/operator_sets_time.h"
 
@@ -94,7 +95,8 @@ TEST(OnnxOpSchemaParityTest, MatchesOnnxLibDefinitionsForAllOnnxOpSchemas) {
       quantization_schemas.size() + reduction_schemas.size() + rt_schemas.size() +
       sequence_schemas.size() + tensor_schemas.size() + text_schemas.size() +
       traditionalml_schemas.size() + training_schemas.size() +
-      onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory().size();
+      onnx_op::time::GetAllOnnxOpTimeSchemasWithHistory().size() +
+      onnx_op::frame::GetAllOnnxOpFrameSchemasWithHistory().size();
   ASSERT_EQ(all_schemas.size(), expected_total);
 
   for (const onnx_op::reduction::LightOpSchema &reduction_schema : reduction_schemas) {

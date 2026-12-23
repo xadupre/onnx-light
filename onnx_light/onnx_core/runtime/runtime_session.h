@@ -616,6 +616,10 @@ private:
 
   /// Seeds missing initializer names and returns the names installed by this session.
   std::unordered_set<std::string> SeedInitializers(RuntimeContext &rt) const;
+  /** Copies a view and replaces the initializer references of its blocks and of the blocks of its
+   * column index with the referenced data. */
+  static std::shared_ptr<const ViewProto> ResolveViewInitializer(const GraphProto &graph,
+                                                                 const ViewProto &view);
 
   /// Normalizes every raw tensor output of ``node`` into the arena implied by
   /// that output slot's role: a declared graph output (a name present in
@@ -723,6 +727,8 @@ private:
   std::vector<uint32_t> ranged_input_slots_;
   std::vector<uint32_t> initializer_slots_;
   std::vector<uint32_t> extended_initializer_slots_;
+  /** View initializers with inline block data, aligned with extended_initializer_slots_. */
+  std::vector<std::shared_ptr<const ViewProto>> resolved_views_;
   std::vector<uint32_t> constant_initializer_slots_;
   std::vector<std::vector<size_t>> executor_dependencies_;
   std::vector<std::vector<const TypeProto *>> ranged_types_by_slot_;

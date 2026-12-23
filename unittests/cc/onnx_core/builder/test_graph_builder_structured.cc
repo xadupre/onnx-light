@@ -365,6 +365,9 @@ TEST(GraphBuilderStructured, ViewsAndTheirInitializersSurviveCleanup) {
   builder.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
   builder.MakeInitializer(MakeInitializer<float>("dead", {1, 2}, {3.f, 4.f}));
   EXPECT_EQ(builder.MakeViewInitializer(BuilderView("table", "values")), "table");
+  // The view type is available immediately for incremental inference.
+  ASSERT_TRUE(builder.Shapes().HasType("table"));
+  EXPECT_TRUE(builder.Shapes().GetType("table").has_view_type());
   EXPECT_THROW(builder.MakeViewInitializer(BuilderView("table", "values")),
                core::builder::BuilderError);
   ChartProto chart;
@@ -389,6 +392,8 @@ TEST(GraphBuilderStructured, ViewsAndTheirInitializersSurviveCleanup) {
   core::builder::GraphBuilder imported(model, SchemaLookup());
   ASSERT_EQ(imported.ExtendedInitializers().size(), 2u);
   EXPECT_TRUE(imported.ExtendedInitializers()[0].has_view());
+  ASSERT_TRUE(imported.Shapes().HasType("table"));
+  EXPECT_TRUE(imported.Shapes().GetType("table").has_view_type());
   EXPECT_TRUE(imported.ExtendedInitializers()[1].has_chart());
   auto broken = model;
   broken.mutable_graph()

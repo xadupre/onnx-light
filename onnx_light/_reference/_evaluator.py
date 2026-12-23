@@ -1006,9 +1006,7 @@ class ReferenceEvaluator:
             )
         return _cpp_tensor_to_numpy(result)
 
-    def run(
-        self, output_names: list[str] | None, feed_inputs: dict[str, Any]
-    ) -> list[np.ndarray | list[np.ndarray]]:
+    def run(self, output_names: list[str] | None, feed_inputs: dict[str, Any]) -> list[Any]:
         """Executes the wrapped graph / model / function.
 
         Parameters
@@ -1022,8 +1020,9 @@ class ReferenceEvaluator:
             mixed in one call. ``seq(T)`` inputs are fed as a ``list`` (or
             ``tuple``) of arrays or runtime tensors, one per sequence element;
             ``map(K, V)`` inputs are fed as a Python ``dict`` (e.g.
-            ``{"x": {10: 1.5}}``). Every name listed by :attr:`input_names`
-            must be present.
+            ``{"x": {10: 1.5}}``). View inputs are fed as a
+            :class:`ViewProto` holding its block data inline. Every name listed
+            by :attr:`input_names` must be present.
 
         Returns
         -------
@@ -1032,6 +1031,7 @@ class ReferenceEvaluator:
             :attr:`output_names`), in the requested order. Tensor-typed
             outputs are returned as :class:`numpy.ndarray`; sequence-typed
             outputs are returned as a ``list`` of :class:`numpy.ndarray`
-            (one array per sequence element).
+            (one array per sequence element) and view outputs as a
+            :class:`ViewProto`.
         """
         return self._runner.run(self._ctx, output_names, feed_inputs, self._release_intermediates)

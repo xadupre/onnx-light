@@ -5,6 +5,7 @@ kernels
     :maxdepth: 1
 
     ai_time/index
+    frame/index
     include_generator_kernels
     include_image_kernels
     include_logical_kernels

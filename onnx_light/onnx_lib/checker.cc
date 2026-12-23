@@ -155,6 +155,13 @@ static void check_type_ir_version(const TypeProto &type, std::string_view name,
         }
         break;
       }
+      case TypeProto::kViewType:
+        if (depth >= kMaxStructTypeDepth)
+          fail_check("Struct type nesting depth exceeds the checker limit.");
+        for (const auto &block : current->view_type().blocks())
+          if (block.has_type())
+            pending.emplace_back(&block.type(), depth + 1);
+        break;
       default:
         break;
       }
@@ -209,6 +216,7 @@ void check_value_info(const ValueInfoProto &value_info, const CheckerContext &ct
   } break;
 
   case TypeProto::kStructType:
+  case TypeProto::kViewType:
     check_structured([&]() { ctx.get_struct_type_catalogue().ValidateType(value_info.type()); });
     break;
 
@@ -1897,6 +1905,23 @@ void check_utf8_type(const TypeProto &type, size_t depth) {
       return;
     case TypeProto::kStructType:
       return check_utf8_struct(current->struct_type(), depth);
+    case TypeProto::kViewType: {
+      const auto &view = current->view_type();
+      if (view.has_num_rows()) {
+        check_utf8(view.num_rows().dim_param().sv(), "ViewTypeProto", "num_rows");
+        check_utf8(view.num_rows().denotation().sv(), "ViewTypeProto", "num_rows");
+      }
+      for (const auto &column : view.column_order())
+        check_utf8(column.sv(), "ViewTypeProto", "column_order");
+      for (const auto &block : view.blocks()) {
+        for (const auto &column : block.column_names())
+          check_utf8(column.sv(), "ViewBlockProto", "column_names");
+        check_utf8(block.doc_string().sv(), "ViewBlockProto", "doc_string");
+        if (block.has_type())
+          check_utf8_type(block.type(), depth + 1);
+      }
+      return;
+    }
     default:
       return;
     }

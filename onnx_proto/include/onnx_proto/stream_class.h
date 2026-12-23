@@ -81,6 +81,7 @@ enum class ProtoId : uint16_t {
   ViewBlockProto,
   ViewProto,
   ChartProto,
+  ViewTypeProto,
 };
 
 } // namespace onnx_light::proto_serialization_detail

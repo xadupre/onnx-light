@@ -48,6 +48,8 @@ std::optional<TensorType> TensorTypeFromTypeProto(const TypeProto &type) {
   switch (type.value_case()) {
   case TypeProto::kStructType:
     return TensorType::kStruct;
+  case TypeProto::kViewType:
+    return TensorType::kView;
   case TypeProto::kTensorType:
     return symbolic::DataTypeToTensorType(type.tensor_type().elem_type());
   case TypeProto::kSequenceType: {

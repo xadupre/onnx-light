@@ -67,7 +67,7 @@ class RuntimeSequence {
     std::shared_ptr<const Node> left, right;
     std::shared_ptr<const RuntimeValue> value;
     size_t size = 1, height = 1, depth = 0;
-    bool retained = false, catalogue_independent = false;
+    bool retained = false, catalogue_independent = false, contains_view = false;
 
     Node(RuntimeValue value, bool retained);
     Node(std::shared_ptr<const Node> left, std::shared_ptr<const Node> right);
@@ -93,6 +93,8 @@ public:
   void clear() noexcept { root_.reset(); }
   size_t depth() const noexcept { return root_ ? root_->depth : 0; }
   bool retained() const noexcept { return !root_ || root_->retained; }
+  /** Tells whether an element, or a value nested inside one, is a view. */
+  bool contains_view() const noexcept { return root_ && root_->contains_view; }
   const RuntimeValue &at(size_t index) const;
   const RuntimeValue &operator[](size_t index) const { return at(index); }
   const RuntimeValue &front() const { return at(0); }
@@ -174,7 +176,8 @@ public:
   }
 };
 /**
- * Represents tensors, typed sequences, named structures and immutable encoded proto values.
+ * Represents tensors, typed sequences, named structures, immutable encoded proto values and
+ * immutable views (tables of columns).
  *
  * RuntimeContext stores ordinary tensor edges directly in value slots, not
  * here. This recursive representation supplies the structured/encoded edges
@@ -182,13 +185,15 @@ public:
  */
 struct RuntimeValue {
   static constexpr size_t kMaxDepth = 64;
-  enum class Kind { kTensor, kStruct, kEncoded, kSequence };
+  enum class Kind { kTensor, kStruct, kEncoded, kSequence, kView };
   Kind kind = Kind::kStruct;
   Tensor tensor;
   RuntimeValueFields fields;
   RuntimeSequence elements;
   std::shared_ptr<const EncodedValueProto> encoded;
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters;
+  /** Immutable table whose blocks hold their data inline (no initializer references). */
+  std::shared_ptr<const ViewProto> view;
 
   RuntimeValue() = default;
   RuntimeValue(const RuntimeValue &) = default;
@@ -207,6 +212,8 @@ struct RuntimeValue {
   explicit RuntimeValue(std::vector<RuntimeValue> value)
       : kind(Kind::kSequence), elements(std::move(value)) {}
   explicit RuntimeValue(EncodedValueProto value);
+  /** Stores a view whose blocks hold their data inline. */
+  explicit RuntimeValue(ViewProto value);
 
   /** Returns an immutable message view with an explicit lifetime owner. */
   static RuntimeValue FromEncodedView(const EncodedValueProto &value, std::shared_ptr<void> owner);
@@ -231,6 +238,9 @@ struct RuntimeValue {
   /** Returns the immutable encoded message. */
   const EncodedValueProto &Encoded() const;
 
+  /** Returns the immutable view message. */
+  const ViewProto &View() const;
+
   /** Borrows numeric storage and materializes ordinary string fields without changing this value.
    */
   RuntimeValue BorrowView() const;
@@ -243,6 +253,9 @@ struct RuntimeValue {
 
   /** Consumes a selected whole value and explicitly retains its backing storage. */
   RuntimeValue Retain(const StructTypeCatalogue &catalogue = {}) &&;
+
+  /** Tells whether this value is a view or nests one inside a sequence or a struct. */
+  bool ContainsView(size_t depth = 0) const;
 
 private:
   enum class CopyMode { kBorrow, kDeep, kPreserveDevice };

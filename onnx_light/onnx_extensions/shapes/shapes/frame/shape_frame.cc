@@ -71,12 +71,22 @@ ViewBlockProto BlockSchema(const ViewBlockProto &block) {
 
 /**
  * Returns a symbol for an unknown dimension of value ``name``, distinct for every value so that
- * unrelated dimensions are not assumed equal.
+ * unrelated dimensions are not assumed equal. Alphanumeric characters are kept and any other byte
+ * becomes ``_`` followed by two hexadecimal digits, so that distinct names give distinct symbols.
  */
 std::string ValueSymbol(ShapesContext &ctx, const std::string &name, const char *suffix) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
   std::string symbol = "frame_";
-  for (const char c : name)
-    symbol.push_back(std::isalnum(static_cast<unsigned char>(c)) != 0 ? c : '_');
+  for (const char c : name) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (std::isalnum(byte) != 0) {
+      symbol.push_back(c);
+    } else {
+      symbol.push_back('_');
+      symbol.push_back(kHex[byte >> 4]);
+      symbol.push_back(kHex[byte & 0xF]);
+    }
+  }
   symbol += "_";
   symbol += suffix;
   return ctx.InferredDimensionName(symbol);
@@ -120,14 +130,14 @@ void InferShape(ShapesContext &ctx, const NodeProto &node) {
     values.emplace_back(ValueSymbol(ctx, node.input(0), "rows"));
   if (view.blocks().empty()) {
     values.emplace_back(ValueSymbol(ctx, node.input(0), "columns"));
-    values.emplace_back(ValueSymbol(ctx, node.input(0), "blocks"));
   } else {
     int64_t columns = 0;
     for (const auto &block : view.blocks())
       columns += static_cast<int64_t>(block.column_names().size());
     values.emplace_back(columns);
-    values.emplace_back(static_cast<int64_t>(view.blocks().size()));
   }
+  // A view type describes logical columns, a runtime view may group them into other blocks.
+  values.emplace_back(ValueSymbol(ctx, node.input(0), "blocks"));
   SymTensor output(nullptr, TensorType::kInt64, SymShape({SymDim(int64_t{3})}));
   output.SetValueAsShape(SymShape(values));
   ctx.Set(node.output(0), std::move(output));

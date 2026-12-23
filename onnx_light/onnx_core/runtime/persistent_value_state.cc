@@ -127,6 +127,8 @@ void Validate(const RuntimeValue &value, const TypeProto &type,
   if (value.kind == RuntimeValue::Kind::kView) {
     // Ordinary inputs and outputs may be views; persistent bindings reject them separately.
     EXT_ENFORCE_INVALID(type.has_view_type(), "PersistentValueState: expected a view type.");
+    // The declaration only describes the logical columns, the payload is checked first.
+    catalogue.ValidateView(value.View());
     ValidateViewAgainstType(value.View(), type.view_type(), symbols, "PersistentValueState");
     return;
   }

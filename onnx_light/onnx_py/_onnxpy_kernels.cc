@@ -27,6 +27,7 @@
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_core/runtime/tuning/kernel_tuning_cache.h"
+#include "onnx_core/shapes/shapes_context.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_extensions/patterns/dispatch_table.h"
 #include "onnx_op/operator_sets.h"
@@ -1097,6 +1098,8 @@ public:
     rt.set_release_intermediates(release_intermediates && outputs_are_declared);
 
     EnsureSession();
+    // Symbolic dimensions bound by the view inputs, shared by every input.
+    std::unordered_map<std::string, int64_t> view_dimensions;
     for (auto [key, value] : feeds) {
       std::string name = nb::cast<std::string>(key);
       auto slot = session_->FindInvocationSlot(rt, name);
@@ -1125,7 +1128,12 @@ public:
         StructTypeCatalogue catalogue;
         if (model_ != nullptr)
           catalogue.Build(*model_);
-        catalogue.ValidateView(nb::cast<const ViewProto &>(value), model_ != nullptr);
+        const auto &view = nb::cast<const ViewProto &>(value);
+        catalogue.ValidateView(view, model_ != nullptr);
+        if (const TypeProto *declared = DeclaredInputType(name);
+            declared != nullptr && declared->has_view_type())
+          core::shapes::ValidateViewAgainstType(view, declared->view_type(), view_dimensions,
+                                                "ReferenceEvaluator");
         rt.PutValue(slot, FeedbackValueFromPython(name, value));
       } else {
         rt.Set(slot,
@@ -1167,15 +1175,22 @@ public:
   }
 
 private:
-  int32_t DeclaredTensorInputType(const std::string &name) const {
+  /// Returns the declared type of a graph input, nullptr if it is unknown.
+  const TypeProto *DeclaredInputType(const std::string &name) const {
     if (graph_ == nullptr)
-      return TensorProto::UNDEFINED;
+      return nullptr;
     const auto value_info =
         std::find_if(graph_->input().begin(), graph_->input().end(),
                      [&name](const ValueInfoProto &input) { return input.name() == name; });
     if (value_info == graph_->input().end() || !value_info->has_type())
+      return nullptr;
+    return &value_info->type();
+  }
+
+  int32_t DeclaredTensorInputType(const std::string &name) const {
+    const TypeProto *type = DeclaredInputType(name);
+    if (type == nullptr)
       return TensorProto::UNDEFINED;
-    const TypeProto *type = &value_info->type();
     if (type->has_sequence_type() && type->sequence_type().has_elem_type())
       type = &type->sequence_type().elem_type();
     return type->has_tensor_type() ? type->tensor_type().elem_type() : TensorProto::UNDEFINED;

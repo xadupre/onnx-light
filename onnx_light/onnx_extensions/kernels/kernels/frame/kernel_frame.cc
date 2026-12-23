@@ -314,7 +314,10 @@ TensorProto TensorToBlock(const Tensor &tensor, int64_t &rows, int64_t &columns)
   return out;
 }
 
-/// Checks that two blocks hold columns of the same logical type and dictionary layout.
+/**
+ * Checks that two blocks hold columns of the same logical type. A STRING column may be stored as
+ * strings or as dictionary codes, both representations are compatible.
+ */
 bool SameColumnSchema(const ViewBlockProto &left, const ViewBlockProto &right) {
   TypeProto a = left.type();
   TypeProto b = right.type();
@@ -322,14 +325,14 @@ bool SameColumnSchema(const ViewBlockProto &left, const ViewBlockProto &right) {
     a.ref_tensor_type().clear_shape();
   if (b.has_tensor_type())
     b.ref_tensor_type().clear_shape();
-  return left.has_type() == right.has_type() && a.Equals(b) &&
-         left.has_dictionary() == right.has_dictionary();
+  return left.has_type() == right.has_type() && a.Equals(b);
 }
 
 /**
  * Concatenates the rows of one output block over every input. ``refs[i][c]`` locates output
  * column ``c`` in input ``i``, so the columns of an input may be grouped into other blocks.
- * Dictionaries are merged and codes remapped.
+ * Dictionaries are merged and codes remapped. When one input stores the columns with a dictionary,
+ * the strings of the inputs which do not are encoded into the merged dictionary.
  */
 void ConcatBlockRows(const std::vector<const ViewProto *> &views, const std::vector<int64_t> &rows,
                      const std::vector<std::vector<rules::ColumnRef>> &refs, int64_t total,
@@ -338,11 +341,13 @@ void ConcatBlockRows(const std::vector<const ViewProto *> &views, const std::vec
   std::vector<std::unordered_map<size_t, Matrix>> data(views.size());
   std::vector<std::unordered_map<size_t, Matrix>> masks(views.size());
   std::vector<std::unordered_map<size_t, std::vector<int32_t>>> remap(views.size());
+  bool dictionary = false;
+  for (size_t i = 0; i < views.size(); ++i)
+    for (const auto &ref : refs[i])
+      dictionary = dictionary || views[i]->blocks()[ref.block].has_dictionary();
   const ViewBlockProto &first = views[0]->blocks()[refs[0][0].block];
-  const int32_t dtype = DenseData(first, "FrameConcat", "axis=0").data_type();
-  const bool dictionary = first.has_dictionary();
-  EXT_ENFORCE_INVALID(!dictionary || dtype == TensorProto::INT32,
-                      "frame.onnx:FrameConcat: dictionary codes must be INT32.");
+  const int32_t dtype = dictionary ? static_cast<int32_t>(TensorProto::INT32)
+                                   : DenseData(first, "FrameConcat", "axis=0").data_type();
   bool has_validity = false;
   int32_t validity_type = TensorProto::BOOL;
   std::vector<std::string> merged;
@@ -354,8 +359,12 @@ void ConcatBlockRows(const std::vector<const ViewProto *> &views, const std::vec
       const ViewBlockProto &block = views[i]->blocks()[ref.block];
       const int64_t width = static_cast<int64_t>(block.column_names().size());
       const TensorProto &tensor = DenseData(block, "FrameConcat", "axis=0");
-      EXT_ENFORCE_INVALID(tensor.data_type() == dtype,
-                          "frame.onnx:FrameConcat: blocks have different element types.");
+      const int32_t expected = block.has_dictionary() ? static_cast<int32_t>(TensorProto::INT32)
+                               : dictionary           ? static_cast<int32_t>(TensorProto::STRING)
+                                                      : dtype;
+      EXT_ENFORCE_INVALID(tensor.data_type() == expected,
+                          "frame.onnx:FrameConcat: blocks have different element types, or "
+                          "dictionary codes are not INT32.");
       data[i].emplace(ref.block, ReadMatrix(tensor, width, rows[i], "FrameConcat"));
       if (block.has_validity()) {
         EXT_ENFORCE_INVALID(block.validity().data_type() == TensorProto::BOOL ||
@@ -366,7 +375,7 @@ void ConcatBlockRows(const std::vector<const ViewProto *> &views, const std::vec
           validity_type = TensorProto::UINT8;
         masks[i].emplace(ref.block, ReadMatrix(block.validity(), width, rows[i], "FrameConcat"));
       }
-      if (dictionary) {
+      if (block.has_dictionary()) {
         auto &table = remap[i][ref.block];
         // Keeps the tensor alive: a range-for does not extend the lifetime of its owner.
         const Tensor words = TensorFromProto(block.dictionary());
@@ -390,7 +399,18 @@ void ConcatBlockRows(const std::vector<const ViewProto *> &views, const std::vec
       for (size_t i = 0; i < views.size(); ++i) {
         const auto &ref = refs[i][static_cast<size_t>(c)];
         const Matrix &matrix = data[i].at(ref.block);
-        const auto &table = remap[i].at(ref.block);
+        const auto table_it = remap[i].find(ref.block);
+        if (table_it == remap[i].end()) {
+          for (int64_t r = 0; r < rows[i]; ++r) {
+            const std::string &value = matrix.String(static_cast<int64_t>(ref.column), r);
+            const auto inserted = codes.emplace(value, static_cast<int32_t>(merged.size()));
+            if (inserted.second)
+              merged.push_back(value);
+            values.push_back(inserted.first->second);
+          }
+          continue;
+        }
+        const auto &table = table_it->second;
         for (int64_t r = 0; r < rows[i]; ++r) {
           int32_t code = 0;
           std::memcpy(&code, matrix.Bytes(static_cast<int64_t>(ref.column), r), sizeof(code));
@@ -464,25 +484,30 @@ ViewProto ConcatViewRows(const std::vector<const ViewProto *> &views) {
   }
   const ViewProto &first = *views[0];
   const auto order = rules::LogicalColumnNames(first.blocks(), first.column_order());
+  // position[b][c] is the logical position of column c of block b in the first view. Columns
+  // are aligned by position, names may repeat, for example the unnamed levels of a column index.
+  std::vector<std::vector<size_t>> position(static_cast<size_t>(first.blocks().size()));
+  for (size_t b = 0; b < position.size(); ++b)
+    position[b].resize(static_cast<size_t>(first.blocks()[b].column_names().size()));
+  const auto first_columns = rules::LogicalColumns(first.blocks(), first.column_order());
+  for (size_t p = 0; p < first_columns.size(); ++p)
+    position[first_columns[p].block][first_columns[p].column] = p;
   // refs[b][i][c] locates column c of output block b in input i.
   std::vector<std::vector<std::vector<rules::ColumnRef>>> refs(
-      static_cast<size_t>(first.blocks().size()),
-      std::vector<std::vector<rules::ColumnRef>>(views.size()));
+      position.size(), std::vector<std::vector<rules::ColumnRef>>(views.size()));
   for (size_t i = 0; i < views.size(); ++i) {
     const ViewProto &view = *views[i];
     EXT_ENFORCE_INVALID(rules::LogicalColumnNames(view.blocks(), view.column_order()) == order,
                         "frame.onnx:FrameConcat: with axis=0, every view must have the same "
                         "columns in the same order.");
-    std::unordered_map<std::string, rules::ColumnRef> by_name;
-    for (const auto &ref : rules::LogicalColumns(view.blocks(), view.column_order()))
-      by_name.emplace(std::string(view.blocks()[ref.block].column_names()[ref.column]), ref);
+    const auto columns = rules::LogicalColumns(view.blocks(), view.column_order());
     for (size_t b = 0; b < refs.size(); ++b) {
       const ViewBlockProto &block = first.blocks()[b];
-      for (const auto &name : block.column_names()) {
-        const rules::ColumnRef ref = by_name.at(std::string(name));
+      for (size_t c = 0; c < position[b].size(); ++c) {
+        const rules::ColumnRef ref = columns[position[b][c]];
         EXT_ENFORCE_INVALID(SameColumnSchema(block, view.blocks()[ref.block]),
-                            "frame.onnx:FrameConcat: with axis=0, column '", std::string(name),
-                            "' has different types or dictionary layouts.");
+                            "frame.onnx:FrameConcat: with axis=0, column '", order[position[b][c]],
+                            "' has different types.");
         refs[b][i].push_back(ref);
       }
     }

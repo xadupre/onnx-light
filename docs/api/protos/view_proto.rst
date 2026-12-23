@@ -82,10 +82,13 @@ keeps an encoded block only when it selects all its columns in order.
 an optional number of rows (a dimension, possibly symbolic), the schema of its
 blocks without data and its column order. A view type without blocks accepts
 any columns. Declared and inferred view types are compared column by column, so
-the grouping of columns into blocks does not matter. ``FrameConcat`` along rows
-also matches columns by name and type, keeps the block grouping of its first
-input and concatenates the column indexes of views concatenated along columns.
-Shape inference propagates this type through the ``frame.onnx`` operators.
+the grouping of columns into blocks does not matter, and shape inference leaves
+the number of blocks returned by ``FrameShape`` symbolic. ``FrameConcat`` along
+rows matches columns by position, name and type, keeps the block grouping of its
+first input and concatenates the column indexes of views concatenated along
+columns. When some inputs store a ``STRING`` column with a dictionary, the
+strings of the others are encoded into the merged dictionary. Shape inference
+propagates this type through the ``frame.onnx`` operators.
 
 .. autoclass:: onnx_light.onnx.ViewTypeProto
     :members:

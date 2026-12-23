@@ -90,7 +90,11 @@ TEST(FrameShape, ShapeHoldsRowsColumnsBlocks) {
   const SymTensor &out = ctx.Get("W");
   EXPECT_EQ(out.Dtype(), TensorType::kInt64);
   ASSERT_TRUE(out.HasValueAsShape());
-  EXPECT_EQ(out.ValueAsShape(), SymShape({SymDim(std::string("N")), SymDim(4), SymDim(3)}));
+  ASSERT_EQ(out.ValueAsShape().Rank(), 3U);
+  EXPECT_EQ(out.ValueAsShape()[0], SymDim(std::string("N")));
+  EXPECT_EQ(out.ValueAsShape()[1], SymDim(4));
+  // The block grouping of a runtime view does not follow from its logical type.
+  EXPECT_FALSE(out.ValueAsShape()[2].IsInt());
 
   TypeProto unknown;
   unknown.ref_view_type();
@@ -224,6 +228,18 @@ TEST(FrameShape, UnknownRowsGetDistinctSymbols) {
   ASSERT_TRUE(rows1.has_dim_param());
   ASSERT_TRUE(rows2.has_dim_param());
   EXPECT_NE(std::string(rows1.dim_param()), std::string(rows2.dim_param()));
+
+  // Names differing only by punctuation keep distinct symbols.
+  NodeProto slash = first;
+  slash.clear_output();
+  slash.add_output("W/1");
+  NodeProto underscore = first;
+  underscore.clear_output();
+  underscore.add_output("W_1");
+  ComputeShapeFrame(ctx, slash);
+  ComputeShapeFrame(ctx, underscore);
+  EXPECT_NE(std::string(ctx.GetType("W/1").view_type().num_rows().dim_param()),
+            std::string(ctx.GetType("W_1").view_type().num_rows().dim_param()));
 }
 
 TEST(FrameShape, SliceRowsDoesNotMaterializeIndices) {

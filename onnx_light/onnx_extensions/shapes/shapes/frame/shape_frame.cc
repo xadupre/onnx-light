@@ -360,10 +360,11 @@ void InferSlice(ShapesContext &ctx, const NodeProto &node) {
                         "frame.onnx:FrameSlice: starts, ends and steps hold one element.");
   }
   const bool known = starts.has_value() && ends.has_value() && steps.has_value();
-  const std::optional<int64_t> dim = axis == 0 ? KnownRows(view)
-                                     : view.blocks().empty()
-                                         ? std::nullopt
-                                         : std::optional<int64_t>(ColumnCount(view));
+  std::optional<int64_t> dim;
+  if (axis == 0)
+    dim = KnownRows(view);
+  else if (!view.blocks().empty())
+    dim = ColumnCount(view);
   TypeProto result;
   if (axis == 0) {
     // Only the number of rows matters: compute it without materializing the indices.

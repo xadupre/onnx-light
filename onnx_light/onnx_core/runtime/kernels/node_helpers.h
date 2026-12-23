@@ -59,8 +59,37 @@ public:
   ParamStrings(std::vector<std::string> &&values) : std::vector<std::string>(std::move(values)) {}
 };
 
-uint32_t InputValueSlot(const NodeProto &node, int index, const RuntimeContext &rt);
-uint32_t OutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt);
+/// Resolves input ``index`` of ``node`` from its name and reports invalid indices or names.
+uint32_t ResolveInputValueSlot(const NodeProto &node, int index, const RuntimeContext &rt);
+/// Resolves output ``index`` of ``node`` from its name and reports invalid indices or names.
+uint32_t ResolveOutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt);
+[[noreturn]] void ThrowMissingInput(const NodeProto &node, int index);
+[[noreturn]] void ThrowInputCount(const NodeProto &node, int expected);
+[[noreturn]] void ThrowMinInputCount(const NodeProto &node, int min_expected);
+[[noreturn]] void ThrowOutputCount(const NodeProto &node, int expected);
+
+/// Returns the slot of input ``index``. The slots prepared for the current node were
+/// checked against ``node`` once, so the hot path neither reads the node nor its names.
+inline uint32_t InputValueSlot(const NodeProto &node, int index, const RuntimeContext &rt) {
+  if (const auto *slots = rt.current_input_slots();
+      slots != nullptr && static_cast<size_t>(index) < slots->size()) {
+    const uint32_t slot = (*slots)[static_cast<size_t>(index)];
+    if (slot != RuntimeContext::kMissingSlot)
+      return slot;
+  }
+  return ResolveInputValueSlot(node, index, rt);
+}
+
+/// Returns the slot of output ``index``; see :func:`InputValueSlot`.
+inline uint32_t OutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt) {
+  if (const auto *slots = rt.current_output_slots();
+      slots != nullptr && static_cast<size_t>(index) < slots->size()) {
+    const uint32_t slot = (*slots)[static_cast<size_t>(index)];
+    if (slot != RuntimeContext::kMissingSlot)
+      return slot;
+  }
+  return ResolveOutputValueSlot(node, index, rt);
+}
 
 inline Tensor CopyTensorPreservingDeviceStorage(const Tensor &input) {
   return input.is_device_resident() ? input.BorrowView() : Tensor(input);
@@ -75,7 +104,12 @@ inline Sequence CopySequencePreservingDeviceStorage(const Sequence &input) {
 }
 
 /// Reads a tensor through the current node's pre-resolved uint32_t input slot.
-const Tensor &GetInput(const NodeProto &node, int index, const RuntimeContext &rt);
+inline const Tensor &GetInput(const NodeProto &node, int index, const RuntimeContext &rt) {
+  const auto slot = InputValueSlot(node, index, rt);
+  if (!rt.Has(slot))
+    ThrowMissingInput(node, index);
+  return rt.GetTensor(slot);
+}
 
 // Same as :func:`GetInput` but returns ``nullptr`` when the input slot
 // is either absent (``index >= node.input_size()``) or declared with
@@ -111,11 +145,20 @@ const Sequence &GetInputSequence(const NodeProto &node, int index, const Runtime
 // is empty.
 void SetOutputSequence(const NodeProto &node, int index, Sequence result, RuntimeContext &rt);
 
-void RequireInputCount(const NodeProto &node, int expected);
+inline void RequireInputCount(const NodeProto &node, int expected) {
+  if (node.input_size() != expected)
+    ThrowInputCount(node, expected);
+}
 
-void RequireMinInputCount(const NodeProto &node, int min_expected);
+inline void RequireMinInputCount(const NodeProto &node, int min_expected) {
+  if (node.input_size() < min_expected)
+    ThrowMinInputCount(node, min_expected);
+}
 
-void RequireOutputCount(const NodeProto &node, int expected);
+inline void RequireOutputCount(const NodeProto &node, int expected) {
+  if (node.output_size() != expected)
+    ThrowOutputCount(node, expected);
+}
 
 const AttributeProto *FindAttribute(const NodeProto &node, std::string_view name);
 

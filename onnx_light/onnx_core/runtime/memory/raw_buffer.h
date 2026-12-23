@@ -190,12 +190,37 @@ public:
    *               size, and retained capacity are captured by the handle.
    */
   AllocationHandle(RawBufferAllocator *owner, IOLease lease);
-  ~AllocationHandle();
+  ~AllocationHandle() {
+    if (buffer_ != nullptr || lease_ != nullptr)
+      Reset();
+  }
 
   AllocationHandle(const AllocationHandle &) = delete;
   AllocationHandle &operator=(const AllocationHandle &) = delete;
-  AllocationHandle(AllocationHandle &&other) noexcept;
-  AllocationHandle &operator=(AllocationHandle &&other) noexcept;
+  AllocationHandle(AllocationHandle &&other) noexcept
+      : owner_(other.owner_), buffer_(other.buffer_), logical_size_(other.logical_size_),
+        retained_capacity_(other.retained_capacity_), lease_(std::move(other.lease_)) {
+    other.owner_ = nullptr;
+    other.buffer_ = nullptr;
+    other.logical_size_ = 0;
+    other.retained_capacity_ = 0;
+  }
+  AllocationHandle &operator=(AllocationHandle &&other) noexcept {
+    if (this == &other)
+      return *this;
+    if (buffer_ != nullptr || lease_ != nullptr)
+      Reset();
+    owner_ = other.owner_;
+    buffer_ = other.buffer_;
+    logical_size_ = other.logical_size_;
+    retained_capacity_ = other.retained_capacity_;
+    lease_ = std::move(other.lease_);
+    other.owner_ = nullptr;
+    other.buffer_ = nullptr;
+    other.logical_size_ = 0;
+    other.retained_capacity_ = 0;
+    return *this;
+  }
 
   /// Returns whether this handle owns an allocation.
   explicit operator bool() const noexcept { return buffer_ != nullptr; }

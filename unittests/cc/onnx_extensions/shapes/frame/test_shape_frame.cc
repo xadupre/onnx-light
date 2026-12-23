@@ -432,6 +432,18 @@ TEST(FrameShape, GraphTypesChartWithItsView) {
   EXPECT_TRUE(ctx.GetType("W").has_chart_type());
 }
 
+TEST(FrameShape, GraphValidatesBinsWithRangeCheckedParser) {
+  ShapesContext ctx;
+  ctx.SetType("V", ViewType(false));
+  for (const char *ok : {"9223372036854775807", "0000000000000000001", "5"})
+    ComputeShapeFrame(ctx, GraphNode("hist", {"x", "bins"}, {"b", ok}));
+  for (const char *bad :
+       {"9223372036854775808", "99999999999999999999", "0", "-1", "+1", "", "1a", "1.5", " 1"})
+    EXPECT_THROW(ComputeShapeFrame(ctx, GraphNode("hist", {"x", "bins"}, {"b", bad})),
+                 std::invalid_argument)
+        << bad;
+}
+
 TEST(FrameShape, CompatibleChartTypeComparesTypeAndView) {
   ChartTypeProto inferred;
   inferred.set_type("hist");

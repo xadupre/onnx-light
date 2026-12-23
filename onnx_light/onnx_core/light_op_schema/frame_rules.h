@@ -5,9 +5,11 @@
 #pragma once
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -255,10 +257,11 @@ inline ChartOptions ReadChartOptions(const NodeProto &node) {
     require("y");
   if (const auto bins = by_key.find("bins"); bins != by_key.end()) {
     const std::string &text = bins->second;
-    const bool digits =
-        !text.empty() && text.size() <= 18 &&
-        std::all_of(text.begin(), text.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
-    EXT_ENFORCE_INVALID(digits && std::stoll(text) > 0,
+    int64_t value = 0;
+    const char *first = text.data();
+    const char *last = first + text.size();
+    const std::from_chars_result parsed = std::from_chars(first, last, value);
+    EXT_ENFORCE_INVALID(parsed.ec == std::errc() && parsed.ptr == last && value > 0,
                         "frame.onnx:FrameGraph: metadata 'bins' must be a positive integer, got '",
                         text, "'.");
   }

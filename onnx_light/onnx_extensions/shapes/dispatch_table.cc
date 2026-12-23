@@ -18,6 +18,7 @@
 
 #include "onnx_extensions/shapes/shapes/ai_time/shape_time.h"
 #include "onnx_extensions/shapes/shapes/controlflow/shape_controlflow.h"
+#include "onnx_extensions/shapes/shapes/frame/shape_frame.h"
 #include "onnx_extensions/shapes/shapes/generator/shape_generator.h"
 #include "onnx_extensions/shapes/shapes/image/shape_image.h"
 #include "onnx_extensions/shapes/shapes/logical/shape_logical.h"
@@ -63,6 +64,10 @@ const std::unordered_map<std::string, ComputeShapeFn> &BuiltinShapeFunctions() {
       {"ai.time:ReduceMin", ai_time::ComputeShapeTime},
       {"ai.time:ReduceSum", ai_time::ComputeShapeTime},
       {"ai.time:ReduceMean", ai_time::ComputeShapeTime},
+      {"frame.onnx:FrameShape", frame::ComputeShapeFrame},
+      {"frame.onnx:FrameConcat", frame::ComputeShapeFrame},
+      {"frame.onnx:FrameSlice", frame::ComputeShapeFrame},
+      {"frame.onnx:FrameGather", frame::ComputeShapeFrame},
       {"ai.onnx:Pack", tensor::ComputeShapePack},
       {"ai.onnx:Unpack", tensor::ComputeShapeUnpack},
       {"ai.rt:Quantize", rt::ComputeShapeQuantize},
@@ -1402,7 +1407,7 @@ void RegisterShapeFunctions() {
       ::onnx_light::core::shapes::RegisterComputeShapeFn(
           key.substr(0, sep), key.substr(sep + 1), entry.second,
           key == "ai.rt:Dequantize" || key == "ai.rt:PagedAttention" ||
-              key == "ai.rt:QuantizePagedCache",
+              key == "ai.rt:QuantizePagedCache" || key.rfind("frame.onnx:", 0) == 0,
           key == "ai.onnx:Identity" || key == "ai.onnx:If" || key == "ai.onnx:Abs" ||
               key == "ai.onnx:Neg" || key == "ai.onnx:Relu" || key == "ai.onnx:Squeeze" ||
               key == "ai.onnx:Unsqueeze",

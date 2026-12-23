@@ -353,3 +353,26 @@ TEST(PersistentValue, NestedTensorLeavesKeepOwnersAndLiteralFieldNames) {
   ASSERT_NE(value.tensor(), nullptr);
   EXPECT_FLOAT_EQ(value.tensor()->value().AsFloat()[0], 9);
 }
+
+TEST(PersistentValue, RejectsViewsNestedInsideSequences) {
+  ONNX_LIGHT_NAMESPACE::ViewProto frame;
+  frame.set_num_rows(0);
+  std::vector<RuntimeValue> inner;
+  inner.emplace_back(Tensor::FromFloat("", {1}, {1}));
+  inner.emplace_back(frame);
+  RuntimeValue sequence(std::move(inner));
+  EXPECT_TRUE(sequence.ContainsView());
+  EXPECT_THROW(PersistentValue{sequence}, std::invalid_argument);
+
+  std::vector<RuntimeValue> outer;
+  outer.push_back(std::move(sequence));
+  RuntimeValueMap fields;
+  fields.emplace("history", RuntimeValue(std::move(outer)));
+  EXPECT_THROW(PersistentValue{RuntimeValue(std::move(fields))}, std::invalid_argument);
+
+  std::vector<RuntimeValue> tensors;
+  tensors.emplace_back(Tensor::FromFloat("", {1}, {2}));
+  RuntimeValue plain(std::move(tensors));
+  EXPECT_FALSE(plain.ContainsView());
+  EXPECT_NO_THROW(PersistentValue{std::move(plain)});
+}

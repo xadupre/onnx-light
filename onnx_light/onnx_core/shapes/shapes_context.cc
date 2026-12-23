@@ -10,6 +10,7 @@
 
 #include "onnx_core/expressions/expressions.h"
 #include "onnx_core/graph/graph_manipulations.h"
+#include "onnx_core/light_op_schema/frame_rules.h"
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/onnx_verify.h"
@@ -204,6 +205,13 @@ void ShapesContext::RecordDimensionNames(const TypeProto &type) {
       record_shape(current->tensor_type().shape());
     } else if (current->has_sparse_tensor_type()) {
       record_shape(current->sparse_tensor_type().shape());
+    } else if (current->has_view_type()) {
+      const auto &view = current->view_type();
+      if (view.has_num_rows() && view.num_rows().has_dim_param())
+        RecordDimensionName(view.num_rows().dim_param().value());
+      for (const auto &block : view.blocks())
+        if (block.has_type())
+          pending.push_back(&block.type());
     } else if (current->has_struct_type()) {
       const StructTypeProto *structure = &current->struct_type();
       if (structure->has_type_ref()) {
@@ -376,7 +384,37 @@ bool HasStructuredType(const TypeProto &type) {
   if (type.has_map_type()) {
     return HasStructuredType(type.ref_map_type().ref_value_type());
   }
-  return false;
+  return type.has_view_type();
+}
+
+TypeProto ViewTypeFromView(const ViewProto &view) {
+  TypeProto result;
+  auto &type = result.ref_view_type();
+  int64_t rows = view.known_num_rows();
+  for (const auto &block : view.blocks()) {
+    if (rows >= 0)
+      break;
+    if (block.has_tensor() && block.tensor().dims().size() == 2)
+      rows = block.tensor().dims()[1];
+    else if (block.has_encoded_value() && block.encoded_value().has_logical_type() &&
+             block.encoded_value().logical_type().has_tensor_type() &&
+             block.encoded_value().logical_type().tensor_type().has_shape() &&
+             block.encoded_value().logical_type().tensor_type().shape().dim().size() == 2 &&
+             block.encoded_value().logical_type().tensor_type().shape().dim()[1].has_dim_value())
+      rows = block.encoded_value().logical_type().tensor_type().shape().dim()[1].dim_value();
+  }
+  if (rows >= 0)
+    type.ref_num_rows().set_dim_value(rows);
+  for (const auto &block : view.blocks()) {
+    auto *schema = type.add_blocks();
+    for (const auto &name : block.column_names())
+      schema->add_column_names(name);
+    if (block.has_type())
+      schema->ref_type() = block.type();
+  }
+  for (const auto &name : view.column_order())
+    type.add_column_order(name);
+  return result;
 }
 
 bool SameDeclaredType(const TypeProto &left, const TypeProto &right, std::string *difference) {
@@ -385,6 +423,111 @@ bool SameDeclaredType(const TypeProto &left, const TypeProto &right, std::string
   lhs.clear_denotation();
   rhs.clear_denotation();
   return lhs.Equals(rhs, difference);
+}
+
+namespace {
+
+bool ViewTypeMismatch(std::string *difference, const std::string &message) {
+  if (difference != nullptr)
+    *difference = message;
+  return false;
+}
+
+} // namespace
+
+bool CompatibleViewType(const ViewTypeProto &declared, const ViewTypeProto &inferred,
+                        std::string *difference) {
+  const bool inferred_rows = inferred.has_num_rows() && inferred.num_rows().has_dim_value();
+  if (declared.has_num_rows() && declared.num_rows().has_dim_value() &&
+      (!inferred_rows || inferred.num_rows().dim_value() != declared.num_rows().dim_value()))
+    return ViewTypeMismatch(difference, "num_rows differs");
+  if (declared.blocks().empty())
+    return true;
+  if (inferred.blocks().empty())
+    return ViewTypeMismatch(difference, "the columns are unknown");
+  // Compares the logical columns: the block grouping and a column_order equal to the block
+  // order are representation details.
+  const auto left = schema::frame::LogicalColumns(declared.blocks(), declared.column_order());
+  const auto right = schema::frame::LogicalColumns(inferred.blocks(), inferred.column_order());
+  if (left.size() != right.size())
+    return ViewTypeMismatch(difference, "the number of columns differs");
+  for (size_t c = 0; c < left.size(); ++c) {
+    const ViewBlockProto &expected = declared.blocks()[left[c].block];
+    const ViewBlockProto &actual = inferred.blocks()[right[c].block];
+    const std::string name(expected.column_names()[left[c].column]);
+    if (name != std::string(actual.column_names()[right[c].column]))
+      return ViewTypeMismatch(difference, "column " + std::to_string(c) + " is '" +
+                                              std::string(actual.column_names()[right[c].column]) +
+                                              "', expected '" + name + "'");
+    if (!expected.has_type())
+      continue;
+    TypeProto lhs = expected.type();
+    TypeProto rhs = actual.type();
+    lhs.clear_denotation();
+    rhs.clear_denotation();
+    if (lhs.has_tensor_type()) {
+      // A declared block shape [columns, rows] constrains the counts, not the inferred shape.
+      if (lhs.tensor_type().has_shape()) {
+        const auto &dims = lhs.tensor_type().shape().dim();
+        if (dims.size() != 2)
+          return ViewTypeMismatch(difference, "the block of column '" + name +
+                                                  "' declares a shape which is not 2-D");
+        if (dims[0].has_dim_value() &&
+            dims[0].dim_value() != static_cast<int64_t>(expected.column_names().size()))
+          return ViewTypeMismatch(difference, "the block of column '" + name +
+                                                  "' declares a wrong number of columns");
+        if (dims[1].has_dim_value() &&
+            (!inferred_rows || dims[1].dim_value() != inferred.num_rows().dim_value()))
+          return ViewTypeMismatch(difference, "the block of column '" + name +
+                                                  "' declares a different number of rows");
+      }
+      lhs.ref_tensor_type().clear_shape();
+      if (rhs.has_tensor_type()) {
+        rhs.ref_tensor_type().clear_shape();
+        if (lhs.tensor_type().elem_type() == TensorProto::UNDEFINED)
+          rhs.ref_tensor_type().set_elem_type(TensorProto::UNDEFINED);
+      }
+    }
+    std::string detail;
+    if (!lhs.Equals(rhs, &detail))
+      return ViewTypeMismatch(difference, "column '" + name + "' has a different type: " + detail);
+  }
+  return true;
+}
+
+void ValidateViewAgainstType(const ViewProto &view, const ViewTypeProto &declared,
+                             std::unordered_map<std::string, int64_t> &dimensions,
+                             const char *where) {
+  const TypeProto actual = ViewTypeFromView(view);
+  std::string difference;
+  EXT_ENFORCE_INVALID(CompatibleViewType(declared, actual.view_type(), &difference), where,
+                      ": the view does not match its declared type, ", difference, ".");
+  // Binds the symbols of the outer row count and of the declared block shapes [columns, rows].
+  const auto bind = [&](const auto &dim, int64_t value) {
+    if (!dim.has_dim_param() || dim.dim_param().empty())
+      return;
+    const std::string symbol(dim.dim_param());
+    const auto [found, inserted] = dimensions.emplace(symbol, value);
+    EXT_ENFORCE_INVALID(inserted || found->second == value, where,
+                        ": inconsistent symbolic dimension '", symbol, "' (", found->second,
+                        " and ", value, ").");
+  };
+  const bool known_rows =
+      actual.view_type().has_num_rows() && actual.view_type().num_rows().has_dim_value();
+  const int64_t rows = known_rows ? actual.view_type().num_rows().dim_value() : 0;
+  if (known_rows && declared.has_num_rows())
+    bind(declared.num_rows(), rows);
+  for (const auto &block : declared.blocks()) {
+    if (!block.has_type() || !block.type().has_tensor_type() ||
+        !block.type().tensor_type().has_shape())
+      continue;
+    const auto &dims = block.type().tensor_type().shape().dim();
+    if (dims.size() != 2)
+      continue;
+    bind(dims[0], static_cast<int64_t>(block.column_names().size()));
+    if (known_rows)
+      bind(dims[1], rows);
+  }
 }
 
 bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual) {
@@ -422,6 +565,10 @@ void CheckCatalogueCompatibility(const ShapesContext &left, const ShapesContext 
     CheckCatalogueCompatibility(left, right, type.ref_optional_type().ref_elem_type(), visited);
   } else if (type.has_map_type()) {
     CheckCatalogueCompatibility(left, right, type.ref_map_type().ref_value_type(), visited);
+  } else if (type.has_view_type()) {
+    for (const auto &block : type.ref_view_type().blocks())
+      if (block.has_type())
+        CheckCatalogueCompatibility(left, right, block.type(), visited);
   } else if (type.has_struct_type()) {
     const StructTypeProto &structure = type.ref_struct_type();
     if (structure.has_type_ref() && !visited.insert(structure.ref_type_ref()).second) {

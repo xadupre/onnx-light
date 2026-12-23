@@ -588,7 +588,7 @@ TEST(KernelLifecycle, PreexistingGemmWeightIsNotImplicitlyImmutable) {
 }
 
 TEST(KernelLifecycle, ConsumedPreparationSourcesRespectOwnershipAndOtherReaders) {
-  for (int scenario = 0; scenario < 7; ++scenario) {
+  for (int scenario = 0; scenario < 8; ++scenario) {
     SCOPED_TRACE(scenario);
     bool released = false;
     ModelProto model = MakeGemmModel(scenario == 2);
@@ -605,6 +605,17 @@ TEST(KernelLifecycle, ConsumedPreparationSourcesRespectOwnershipAndOtherReaders)
     }
     if (scenario == 4)
       graph.add_output()->set_name("B");
+    if (scenario == 7) {
+      // A view rebuilds its blocks from the weight whenever the session binds another context.
+      ViewProto &view = *graph.add_extended_initializer()->mutable_view();
+      view.set_name("table");
+      view.set_num_rows(2);
+      ViewBlockProto &block = *view.add_blocks();
+      for (const char *name : {"a", "b", "c"})
+        block.add_column_names(name);
+      block.mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+      block.set_initializer("B");
+    }
     RuntimeContext rt;
     auto record = std::make_shared<PreparationRecord>();
     record->consume = true;

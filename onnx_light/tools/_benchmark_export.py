@@ -15,6 +15,7 @@ import time
 EXAMPLE_MODEL_ID = "Qwen/Qwen2.5-0.5B-Instruct"
 DEFAULT_MODEL_CACHE = Path.home() / ".cache" / "onnx-light-cpu" / "benchmark-models"
 TEST_MODEL_LAYERS = {"qwen2": 2, "qwen3": 1}
+DEFAULT_MODEL_OPSET = 18
 
 
 def add_model_arguments(parser):
@@ -38,6 +39,13 @@ def add_model_arguments(parser):
     )
     group.add_argument("--model-dtype", choices=("float32", "float16"), help="Default: float32")
     group.add_argument(
+        "--model-opset",
+        type=int,
+        metavar="N",
+        help=f"ONNX opset of the exported model, at least 18 (default: {DEFAULT_MODEL_OPSET}); "
+        "opset 23 or newer exports Attention instead of basic operators",
+    )
+    group.add_argument(
         "--num-hidden-layers",
         type=int,
         metavar="N",
@@ -51,7 +59,7 @@ def add_model_arguments(parser):
 def check_model_arguments(args, parser):
     if args.model is None and args.model_id is None and args.test_model is None:
         parser.error("specify a local model, --model-id or --test-model")
-    options = ("pretrained", "model_dtype", "num_hidden_layers", "model_cache")
+    options = ("pretrained", "model_dtype", "model_opset", "num_hidden_layers", "model_cache")
     if args.model is not None:
         given = [
             f"--{name.replace('_', '-')}" for name in options if getattr(args, name) is not None
@@ -76,6 +84,8 @@ def check_model_arguments(args, parser):
         args.num_hidden_layers == 0 or args.num_hidden_layers < -1
     ):
         parser.error("--num-hidden-layers must be positive or -1")
+    if args.model_opset is not None and args.model_opset < 18:
+        parser.error("--model-opset must be at least 18")
 
 
 @contextmanager
@@ -129,7 +139,9 @@ def _make_test_model(name, layers, dtype):
     return AutoModelForCausalLM.from_config(config, dtype=dtype).eval()
 
 
-def _export_model(model_id, test_model, destination, pretrained, layers, dtype, contrib_ops):
+def _export_model(
+    model_id, test_model, destination, pretrained, layers, dtype, opset, contrib_ops
+):
     with _cache_lock(destination.parent):
         if destination.is_file():
             return
@@ -160,6 +172,7 @@ def _export_model(model_id, test_model, destination, pretrained, layers, dtype, 
             checkpoint,
             destination.with_suffix(".pipeline"),
             dtype=torch_dtype,
+            target_opset=opset,
             contrib_ops=contrib_ops,
         )
         # The decoder graph shares the pipeline's relative Safetensors paths.
@@ -176,6 +189,7 @@ def resolve_model(args, progress):
     if layers == -1 and args.test_model is not None:
         layers = TEST_MODEL_LAYERS[args.test_model]
     dtype = args.model_dtype or "float32"
+    opset = getattr(args, "model_opset", None) or DEFAULT_MODEL_OPSET
     weights = "pretrained" if args.pretrained else "random"
     layer_label = "default" if layers == -1 else f"{layers}layers"
     contrib_ops = (
@@ -190,7 +204,9 @@ def resolve_model(args, progress):
         if args.test_model is not None
         else cache / args.model_id.replace("/", "--")
     )
-    destination = (source / f"{weights}-{layer_label}-{dtype}{flavor}" / "model.onnx").resolve()
+    destination = (
+        source / f"{weights}-{layer_label}-{dtype}{flavor}-opset{opset}" / "model.onnx"
+    ).resolve()
     if not destination.is_relative_to(cache):
         raise ValueError(f"Model destination {destination} is outside the model cache {cache}.")
     with _cache_lock(destination.parent):
@@ -210,6 +226,7 @@ def resolve_model(args, progress):
             args.pretrained,
             layers,
             dtype,
+            opset,
             contrib_ops,
         ).result()
     return destination

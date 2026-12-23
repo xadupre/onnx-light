@@ -1018,15 +1018,16 @@ def _measure_variant(
         if profile is not None:
             profile.finish = partial(_genai_profile, runner, profile.staging)
     elif variant.backend == "onnxruntime":
-        from onnxruntime.capi import onnxruntime_pybind11_state
-
         try:
             runner = _ort_runner(model, info, device, threads, profile)
         except _CudaBaselineUnavailable as error:
             return {"unsupported": str(error)}
-        except onnxruntime_pybind11_state.NotImplemented as error:
-            # For example, the CPU provider has no BFLOAT16 kernel for many operators.
-            return {"unsupported": next(iter(str(error).splitlines()), type(error).__name__)}
+        except Exception as error:
+            # onnxruntime does not export its status exceptions, so a missing kernel
+            # (for example BFLOAT16 on CPU) is recognized by its status code.
+            if " : NOT_IMPLEMENTED : " not in str(error):
+                raise
+            return {"unsupported": next(iter(str(error).splitlines()))}
     else:
         registrations = args.benchmark_registrations
         if device == "cuda" and not any(

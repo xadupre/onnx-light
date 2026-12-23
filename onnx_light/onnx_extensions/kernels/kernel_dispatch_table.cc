@@ -10,6 +10,7 @@
 #include "onnx_core/runtime/memory/simple_tensor.h"
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_extensions/kernels/kernels/ai_time/kernel_time.h"
+#include "onnx_extensions/kernels/kernels/frame/kernel_frame.h"
 #include "onnx_extensions/kernels/kernels/generator/include_generator_kernels.h"
 #include "onnx_extensions/kernels/kernels/image/include_image_kernels.h"
 #include "onnx_extensions/kernels/kernels/logical/include_logical_kernels.h"
@@ -101,6 +102,10 @@ template <class KernelT> NodeKernelFn MakeKernel() {
 
 const std::unordered_map<std::string, NodeKernelFn> &BuiltinKernelFunctions() {
   static const std::unordered_map<std::string, NodeKernelFn> table = {
+      {"frame.onnx:FrameShape", MakeKernel<onnx_kernels::kernel::frame::FrameShape>()},
+      {"frame.onnx:FrameConcat", MakeKernel<onnx_kernels::kernel::frame::FrameConcat>()},
+      {"frame.onnx:FrameSlice", MakeKernel<onnx_kernels::kernel::frame::FrameSlice>()},
+      {"frame.onnx:FrameGather", MakeKernel<onnx_kernels::kernel::frame::FrameGather>()},
       {"ai.time:Add", MakeKernel<onnx_kernels::kernel::ai_time::Add>()},
       {"ai.time:Sub", MakeKernel<onnx_kernels::kernel::ai_time::Sub>()},
       {"ai.time:Mul", MakeKernel<onnx_kernels::kernel::ai_time::Mul>()},

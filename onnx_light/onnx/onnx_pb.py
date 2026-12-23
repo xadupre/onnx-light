@@ -34,4 +34,5 @@ from . import (  # noqa: F401
     ValueInfoProto,
     ViewBlockProto,
     ViewProto,
+    ViewTypeProto,
 )

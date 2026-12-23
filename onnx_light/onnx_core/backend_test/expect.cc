@@ -175,6 +175,9 @@ TestCaseTag ResolveTag(const NodeProto &node, TestCaseTag tag) {
   if (node_domain == "ai.time") {
     return TestCaseTag::AI_TIME;
   }
+  if (node_domain == "frame.onnx") {
+    return TestCaseTag::FRAME_ONNX;
+  }
   if (!node_domain.empty() && node_domain != "ai.onnx") {
     throw std::invalid_argument("Unsupported backend test node domain '" + node_domain + "'.");
   }

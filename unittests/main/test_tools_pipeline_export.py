@@ -95,6 +95,21 @@ class TestPipelineExport(ExtTestCase):
         self.assertIn("extended initializers ('encoded')", issues)
         self.assertIn("struct type", issues)
 
+    def test_reports_frame_operators_and_view_types(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 23, "frame.onnx" : 1]>'
+            "bad (float[B, S, 3] x) => (int64[3] logits)"
+            "{ logits = frame.onnx.FrameShape(x) }"
+        )
+        model.graph.value_info.add().CopyFrom(
+            onnx.ValueInfoProto(name="x", type=onnx.TypeProto(view_type=onnx.ViewTypeProto()))
+        )
+        with self.assertRaises(PipelineExportError) as context:
+            pipeline_to_onnx_models(onnx.PipelineProto(prefill=model))
+        issues = "\n".join(context.exception.issues)
+        self.assertIn("frame.onnx::FrameShape", issues)
+        self.assertIn("view type", issues)
+
     def test_requires_prefill(self):
         with self.assertRaises(ValueError):
             pipeline_to_onnx_models(onnx.PipelineProto())

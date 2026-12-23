@@ -1376,3 +1376,39 @@ TEST(onnx_verify, VerifyGraph_SubgraphOutputMustBeLocallyDefined) {
   EXPECT_THROW(VerifyGraph(body, /*is_main_graph=*/false, /*in_function_body=*/false, &outer_scope),
                std::invalid_argument);
 }
+
+TEST(onnx_verify, ViewTypeRoundTripAndSchema) {
+  TypeProto type;
+  ViewTypeProto &view = type.ref_view_type();
+  view.ref_num_rows().set_dim_param("N");
+  ViewBlockProto &block = *view.add_blocks();
+  block.add_column_names("a");
+  block.add_column_names("b");
+  block.ref_type().ref_tensor_type().set_elem_type(TensorProto::FLOAT);
+  view.add_column_order("b");
+  view.add_column_order("a");
+  TypeProto loaded;
+  ASSERT_TRUE(loaded.ParseFromString(type.SerializeAsString()));
+  std::string difference;
+  EXPECT_TRUE(loaded.Equals(type, &difference)) << difference;
+  EXPECT_EQ(loaded.value_case(), TypeProto::kViewType);
+  EXPECT_EQ(loaded.view_type().num_rows().dim_param(), "N");
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateType(type));
+  TypeProto unknown;
+  unknown.ref_view_type();
+  EXPECT_NO_THROW(StructTypeCatalogue().ValidateType(unknown));
+
+  TypeProto with_data = type;
+  with_data.ref_view_type().mutable_blocks(0)->set_initializer("x");
+  EXPECT_THROW(StructTypeCatalogue().ValidateType(with_data), std::invalid_argument);
+  TypeProto negative = type;
+  negative.ref_view_type().ref_num_rows().set_dim_value(-1);
+  EXPECT_THROW(StructTypeCatalogue().ValidateType(negative), std::invalid_argument);
+  TypeProto order = type;
+  order.ref_view_type().clear_column_order();
+  order.ref_view_type().add_column_order("a");
+  EXPECT_THROW(StructTypeCatalogue().ValidateType(order), std::invalid_argument);
+  TypeProto duplicated = type;
+  duplicated.ref_view_type().mutable_blocks(0)->add_column_names("a");
+  EXPECT_THROW(StructTypeCatalogue().ValidateType(duplicated), std::invalid_argument);
+}

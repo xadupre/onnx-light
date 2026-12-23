@@ -5,6 +5,7 @@
 #include "onnx_core/backend_test/expect.h"
 #include "onnx_extensions/backend_test/cases/ai_time/cases_time.h"
 #include "onnx_extensions/backend_test/cases/controlflow/include_controlflow_cases.h"
+#include "onnx_extensions/backend_test/cases/frame/cases_frame.h"
 #include "onnx_extensions/backend_test/cases/generator/include_generator_cases.h"
 #include "onnx_extensions/backend_test/cases/image/include_image_cases.h"
 #include "onnx_extensions/backend_test/cases/logical/include_logical_cases.h"
@@ -496,6 +497,10 @@ TEST(BackendTestCase, PerSubfolderCollectorsAggregateIntoMain) {
   onnx_backend_test::CollectTimeTestCases(time_only, "", core::backend_test::TestMode::TEST);
   EXPECT_FALSE(time_only.empty());
 
+  std::vector<TestCase> frame_only;
+  onnx_backend_test::CollectFrameTestCases(frame_only, "", core::backend_test::TestMode::TEST);
+  EXPECT_FALSE(frame_only.empty());
+
   std::vector<TestCase> controlflow_only;
   onnx_backend_test::CollectControlflowTestCases(controlflow_only);
   EXPECT_FALSE(controlflow_only.empty());
@@ -595,16 +600,16 @@ TEST(BackendTestCase, PerSubfolderCollectorsAggregateIntoMain) {
   const auto all = CollectTestCases();
   const auto supported_type_count =
       CollectTestCasesByName("^test_cc_supported_dtype_.*_[A-Z0-9]+$").size();
-  EXPECT_EQ(all.size(), time_only.size() + math_only.size() + logical_only.size() +
-                            tensor_only.size() + controlflow_only.size() + generator_only.size() +
-                            image_only.size() + object_detection_only.size() +
-                            optional_only.size() + preview_only.size() + quantization_only.size() +
-                            reduction_only.size() + sequence_only.size() + text_only.size() +
-                            traditionalml_only.size() + training_only.size() + nn_only.size() +
-                            empty_shape_only.size() + constant_only.size() + inplace_only.size() +
-                            release_only.size() + shape_inference_only.size() +
-                            nan_inf_only.size() + shape_tag_only.size() + peak_memory_only.size() +
-                            static_cast<size_t>(supported_type_count));
+  EXPECT_EQ(all.size(),
+            time_only.size() + frame_only.size() + math_only.size() + logical_only.size() +
+                tensor_only.size() + controlflow_only.size() + generator_only.size() +
+                image_only.size() + object_detection_only.size() + optional_only.size() +
+                preview_only.size() + quantization_only.size() + reduction_only.size() +
+                sequence_only.size() + text_only.size() + traditionalml_only.size() +
+                training_only.size() + nn_only.size() + empty_shape_only.size() +
+                constant_only.size() + inplace_only.size() + release_only.size() +
+                shape_inference_only.size() + nan_inf_only.size() + shape_tag_only.size() +
+                peak_memory_only.size() + static_cast<size_t>(supported_type_count));
 }
 
 TEST(BackendTestCase, CollectTestCasesFilterByOpTypeKeepsOnlyMatchingOps) {

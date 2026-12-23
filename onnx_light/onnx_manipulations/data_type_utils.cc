@@ -133,6 +133,9 @@ std::string DataTypeUtils::ToString(const TypeProto &type_proto, const std::stri
   if (type_proto.has_struct_type()) {
     return left + "struct" + right;
   }
+  if (type_proto.has_view_type()) {
+    return left + "view" + right;
+  }
   ONNX_THROW_EX(std::invalid_argument("Unsupported type proto: no type set"));
 }
 
@@ -180,6 +183,10 @@ void DataTypeUtils::FromString(std::string_view type_str, TypeProto &type_proto)
   }
   if (s == "struct") {
     type_proto.ref_struct_type();
+    return;
+  }
+  if (s == "view") {
+    type_proto.ref_view_type();
     return;
   }
   if (s.substr(0, 6) == "opaque") {

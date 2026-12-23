@@ -48,6 +48,10 @@ TestShapeInferenceBackend = make_test_class(
         # Their structured types are inferred and checked by
         # test_backend_with_optim_shape_inference.py and the native kernel tests.
         "test_cc_(?:de)?quantize_.*",
+        # frame.onnx operators also only have LightOpSchemas, ONNX's built-in shape
+        # inference cannot infer the view type of their outputs. Their view types are
+        # checked by test_backend_with_optim_shape_inference.py.
+        "test_cc_frame_.*",
         "test_cc_shape_inference_add_concat_reshape.*",
         "test_cc_shape_inference_nonzero_chain_anon.*",
         "test_cc_shape_inference_nonzero_chain_named.*",

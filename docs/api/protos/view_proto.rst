@@ -65,10 +65,33 @@ Validation and graph transformations
 within a model when one is given. ``check_model`` and ``verify_model`` validate
 every view of a graph. External data is checked as metadata, without reading it.
 
-A view is not a runtime value: it has no shape, and no operator reads it. The
-runtime ignores it. ``GraphBuilder`` always keeps views and the initializers they
-refer to, even when no node uses them. A rewriting removing such an initializer
-is rejected.
+``GraphBuilder`` always keeps views and the initializers they refer to, even
+when no node uses them. A rewriting removing such an initializer is rejected.
+
+Views at runtime
+================
+
+A view is a runtime value read by the operators of the ``frame.onnx`` domain
+(``FrameShape``, ``FrameConcat``, ``FrameSlice`` and ``FrameGather``). The
+runtime resolves the ``initializer`` references of a view initializer into
+inline data before the first node runs; the operators return views whose blocks
+hold their data inline. Row selections need dense blocks, and a column selection
+keeps an encoded block only when it selects all its columns in order.
+
+``TypeProto.view_type`` (a ``ViewTypeProto``) declares the type of a view value:
+an optional number of rows (a dimension, possibly symbolic), the schema of its
+blocks without data and its column order. A view type without blocks accepts
+any columns. Declared and inferred view types are compared column by column, so
+the grouping of columns into blocks does not matter, and shape inference leaves
+the number of blocks returned by ``FrameShape`` symbolic. ``FrameConcat`` along
+rows matches columns by position, name and type, keeps the block grouping of its
+first input and concatenates the column indexes of views concatenated along
+columns. When some inputs store a ``STRING`` column with a dictionary, the
+strings of the others are encoded into the merged dictionary. Shape inference
+propagates this type through the ``frame.onnx`` operators.
+
+.. autoclass:: onnx_light.onnx.ViewTypeProto
+    :members:
 
 .. autoclass:: onnx_light.onnx.ViewProto
     :members:

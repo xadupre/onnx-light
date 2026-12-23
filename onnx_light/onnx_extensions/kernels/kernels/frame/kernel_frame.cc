@@ -368,7 +368,9 @@ void ConcatBlockRows(const std::vector<const ViewProto *> &views, const std::vec
       }
       if (dictionary) {
         auto &table = remap[i][ref.block];
-        for (const auto &value : TensorFromProto(block.dictionary()).AsStrings()) {
+        // Keeps the tensor alive: a range-for does not extend the lifetime of its owner.
+        const Tensor words = TensorFromProto(block.dictionary());
+        for (const auto &value : words.AsStrings()) {
           const auto inserted = codes.emplace(value, static_cast<int32_t>(merged.size()));
           if (inserted.second)
             merged.push_back(value);
@@ -490,7 +492,8 @@ ViewProto ConcatViewRows(const std::vector<const ViewProto *> &views) {
   for (size_t b = 0; b < refs.size(); ++b) {
     ViewBlockProto &result = *out.add_blocks();
     CopyBlockSchema(first.blocks()[b], result);
-    ConcatBlockRows(views, rows, refs[b], total, result);
+    if (!refs[b][0].empty())
+      ConcatBlockRows(views, rows, refs[b], total, result);
   }
   for (const auto &name : first.column_order())
     out.add_column_order(name);

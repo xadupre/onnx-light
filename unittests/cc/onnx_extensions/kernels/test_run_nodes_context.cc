@@ -969,4 +969,140 @@ TEST(RunNodes, ExecutionPlanPeakMemoryActions) {
   EXPECT_LT(*execute_node0_index, *remove_temp_index);
 }
 
+namespace {
+
+// Counts the buffers requested from a plain allocator.
+class CountingAllocator : public core::runtime::SimpleRawBufferAllocator {
+public:
+  using SimpleRawBufferAllocator::SimpleRawBufferAllocator;
+  core::runtime::RawBuffer *Allocate(size_t n_bytes) override {
+    ++allocations;
+    return SimpleRawBufferAllocator::Allocate(n_bytes);
+  }
+  size_t allocations = 0;
+};
+
+// Builds ``x -> Abs -> a -> Neg -> b -> second_op(b, ...) -> y`` where Neg
+// is annotated to reuse ``a`` in place and ``release_a_at`` releases ``a``.
+GraphProto MakeInPlaceChain(const NodeProto &last, int release_a_at, bool neg_on_input) {
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  *graph.add_node() = MakeNode("Abs", {"x"}, {"a"});
+  *graph.add_node() = MakeNode("Neg", {neg_on_input ? "x" : "a"}, {"b"});
+  *graph.add_node() = last;
+  (*graph.mutable_node())[1].add_metadata(core::compute::kInPlaceReuseMetadataKey, "0:0:equal");
+  (*graph.mutable_node())[release_a_at].add_metadata(core::compute::kReleaseAfterMetadataKey, "a");
+  (*graph.mutable_node())[2].add_metadata(core::compute::kReleaseAfterMetadataKey, "b");
+  return graph;
+}
+
+std::vector<float> RunInPlaceChain(const GraphProto &graph, CountingAllocator &alloc,
+                                   bool release_intermediates, bool allocator_input = false) {
+  RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
+  RuntimeContext rt(KernelContext(DefaultOpset(18)),
+                    core::runtime::RuntimeContextOptions{
+                        .allocator = &alloc, .release_intermediates = release_intermediates});
+  rt.Set("x", allocator_input ? Tensor::From<float>("x", {3}, {-1.0f, 2.0f, -3.0f}, &alloc)
+                              : Tensor::FromFloat("x", {3}, {-1.0f, 2.0f, -3.0f}));
+  alloc.allocations = 0;
+  session.Run(rt);
+  const Tensor &x = rt.Get("x");
+  EXPECT_EQ(std::vector<float>(x.AsFloat(), x.AsFloat() + 3),
+            (std::vector<float>{-1.0f, 2.0f, -3.0f}));
+  const Tensor &y = rt.Get("y");
+  return std::vector<float>(y.AsFloat(), y.AsFloat() + y.element_count());
+}
+
+} // namespace
+
+TEST(RunNodes, InPlaceReuseWritesOutputIntoReleasedInput) {
+  CountingAllocator alloc(8);
+  const GraphProto graph = MakeInPlaceChain(MakeNode("Neg", {"b"}, {"y"}), 1, false);
+  EXPECT_EQ(RunInPlaceChain(graph, alloc, true), (std::vector<float>{1.0f, 2.0f, 3.0f}));
+  // ``b`` takes the buffer of ``a``; the graph output ``y`` is session-owned.
+  EXPECT_EQ(alloc.allocations, 1u);
+}
+
+TEST(RunNodes, InPlaceReuseNeedsReleasedIntermediates) {
+  CountingAllocator alloc(8);
+  const GraphProto graph = MakeInPlaceChain(MakeNode("Neg", {"b"}, {"y"}), 1, false);
+  EXPECT_EQ(RunInPlaceChain(graph, alloc, false), (std::vector<float>{1.0f, 2.0f, 3.0f}));
+  EXPECT_EQ(alloc.allocations, 2u);
+}
+
+TEST(RunNodes, InPlaceReuseSkipsDonorReadLater) {
+  // The stale annotation would overwrite ``a`` although ``Add`` still reads it.
+  CountingAllocator alloc(8);
+  const GraphProto graph = MakeInPlaceChain(MakeNode("Add", {"b", "a"}, {"y"}), 2, false);
+  EXPECT_EQ(RunInPlaceChain(graph, alloc, true), (std::vector<float>{0.0f, 0.0f, 0.0f}));
+  EXPECT_EQ(alloc.allocations, 2u);
+}
+
+TEST(RunNodes, InPlaceReuseKeepsGraphInputs) {
+  CountingAllocator alloc(8);
+  const GraphProto graph = MakeInPlaceChain(MakeNode("Add", {"b", "a"}, {"y"}), 2, true);
+  EXPECT_EQ(RunInPlaceChain(graph, alloc, true, true), (std::vector<float>{2.0f, 0.0f, 6.0f}));
+  EXPECT_EQ(alloc.allocations, 2u);
+}
+
+namespace {
+ModelProto MakeAddInitializerModel(float weight) {
+  ModelProto model;
+  model.set_ir_version(10);
+  run_nodes_test::AddOpsetImport(model, "", 18);
+  GraphProto &graph = *model.mutable_graph();
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  TensorProto &initializer = *graph.add_initializer();
+  initializer.set_name("w");
+  initializer.set_data_type(TensorProto::DataType::FLOAT);
+  initializer.add_dims(1);
+  initializer.add_float_data(weight);
+  *graph.add_node() = MakeNode("Add", {"x", "w"}, {"y"});
+  return model;
+}
+
+float RunAddInitializer(RuntimeSession &session, RuntimeContext &rt,
+                        std::optional<float> weight = std::nullopt) {
+  rt.ResetInvocation();
+  rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  if (weight)
+    rt.Set("w", Tensor::FromFloat("w", {1}, {*weight}));
+  session.Run(rt);
+  return rt.Get("y").AsFloat()[0];
+}
+} // namespace
+
+TEST(RunNodes, InitializerViewsSurviveInvocationReset) {
+  const ModelProto model = MakeAddInitializerModel(2.0f);
+  RuntimeSession session(model);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+  rt.ResetInvocation();
+  EXPECT_TRUE(rt.Has("w"));
+  EXPECT_FALSE(rt.Has("x"));
+  EXPECT_FALSE(rt.Has("y"));
+  // A caller-supplied value replaces the kept view for one invocation only.
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt, 5.0f), 6.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+  rt.Clear();
+  EXPECT_FALSE(rt.Has("w"));
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+}
+
+TEST(RunNodes, InitializerViewsAreNotSharedBetweenSessions) {
+  const ModelProto first_model = MakeAddInitializerModel(2.0f);
+  const ModelProto second_model = MakeAddInitializerModel(10.0f);
+  RuntimeSession first(first_model);
+  RuntimeSession second(second_model);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  EXPECT_FLOAT_EQ(RunAddInitializer(first, rt), 3.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(first, rt), 3.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(second, rt), 11.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(second, rt), 11.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(first, rt), 3.0f);
+}
+
 } // namespace Test

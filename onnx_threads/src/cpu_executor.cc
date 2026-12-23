@@ -5,6 +5,7 @@
 #include "onnx_threads/cpu_executor.h"
 
 #include "onnx_threads/parallel_for.h"
+#include "process_id.h"
 
 #include <algorithm>
 #include <atomic>
@@ -31,15 +32,7 @@
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 namespace {
 
-uint64_t CurrentProcessId() noexcept {
-#if defined(__linux__) || defined(__APPLE__)
-  return static_cast<uint64_t>(getpid());
-#elif defined(_WIN32)
-  return static_cast<uint64_t>(GetCurrentProcessId());
-#else
-  return 0;
-#endif
-}
+uint64_t CurrentProcessId() noexcept { return static_cast<uint64_t>(detail::CachedProcessId()); }
 
 uint64_t NextCpuExecutorInstanceId() noexcept {
   static std::atomic<uint64_t> next{1};

@@ -41,7 +41,6 @@ Tensor Identity::operator()(const Tensor &input, RuntimeContext *rt) const {
   Tensor output =
       (rt ? rt->MakeHostOutputTensor(0, input.data_type, input.shape, input.size_bytes())
           : MakeOutputTensor(input.data_type, input.shape, input.size_bytes(), nullptr));
-  output.name = input.name;
   if (input.data_type == static_cast<int32_t>(DataType::STRING)) {
     output.string_data = input.AsStrings();
   } else if (input.size_bytes() != 0) {

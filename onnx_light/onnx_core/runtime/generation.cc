@@ -808,15 +808,24 @@ GenerationOptions PipelineOptions(const PipelineProto &pipeline) {
   return options;
 }
 
+// Resolving a CPU execution policy reads the processor topology, so callers
+// running many steps pass ``cache`` to acquire the executor only once.
 template <typename Request>
 Tensor WithPipelineExecutor(const LoadedRuntimePipeline &pipeline, RuntimeContext &context,
-                            Request &&request) {
+                            Request &&request, std::shared_ptr<CpuExecutor> *cache = nullptr) {
   const auto &session_options = pipeline.session_options();
   CpuExecutor *previous = context.cpu_executor();
-  const auto executor =
-      previous != nullptr && !session_options.cpu_execution
-          ? std::shared_ptr<CpuExecutor>{}
-          : GlobalCpuExecutorRegistry().Acquire(pipeline.prefill_session().cpu_execution_policy());
+  std::shared_ptr<CpuExecutor> executor;
+  if (previous == nullptr || session_options.cpu_execution) {
+    if (cache != nullptr && *cache)
+      executor = *cache;
+    else {
+      executor =
+          GlobalCpuExecutorRegistry().Acquire(pipeline.prefill_session().cpu_execution_policy());
+      if (cache != nullptr)
+        *cache = executor;
+    }
+  }
   const ScopeExit restore([&context, previous]() noexcept { context.set_cpu_executor(previous); });
   const CpuExecutorScope scope(executor ? executor.get() : previous);
   context.set_cpu_executor(executor ? executor.get() : previous);
@@ -1937,6 +1946,7 @@ struct GenerationState::Impl {
   std::unique_ptr<GenerationExecution> reusable;
   std::optional<RuntimeValueMap> encoder_outputs;
   const LoadedRuntimePipeline *loaded = nullptr;
+  std::shared_ptr<CpuExecutor> loaded_executor;
   std::atomic_flag busy = ATOMIC_FLAG_INIT;
 
   Impl(GenerationPipelineView pipeline, RuntimeContext &context, const RuntimeValueMap &initial,
@@ -2002,7 +2012,7 @@ void GenerationState::Prepare() {
                             &impl_->encoder_outputs);
   };
   if (impl_->loaded)
-    WithPipelineExecutor(*impl_->loaded, impl_->context, request);
+    WithPipelineExecutor(*impl_->loaded, impl_->context, request, &impl_->loaded_executor);
   else
     request();
   impl_->reusable = std::move(impl_->execution);
@@ -2021,8 +2031,9 @@ Tensor GenerationState::Generate(int64_t max_new_tokens, GenerationStepCallback 
                             impl_->session_options, &impl_->execution, impl_->reusable.get(), false,
                             &impl_->encoder_outputs);
   };
-  auto result =
-      impl_->loaded ? WithPipelineExecutor(*impl_->loaded, impl_->context, request) : request();
+  auto result = impl_->loaded ? WithPipelineExecutor(*impl_->loaded, impl_->context, request,
+                                                     &impl_->loaded_executor)
+                              : request();
   if (impl_->execution)
     impl_->reusable.reset();
   return result;

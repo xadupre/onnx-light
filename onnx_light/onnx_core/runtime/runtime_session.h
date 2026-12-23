@@ -587,6 +587,10 @@ private:
     bool aliased_view_output = false;
     /// Output 0 of a view node outlives its input and needs its own buffer.
     bool owned_view_output = false;
+    /// Input whose buffer each output reuses in place (``-1`` for none), kept
+    /// only for reuses the plan schedules and the kernel accepts; empty when the
+    /// node reuses nothing.
+    std::vector<int32_t> inplace_inputs;
   };
 
   /// Resolves and builds the kernel instance for every node the plan executes,
@@ -755,6 +759,10 @@ private:
   /// :cpp:func:`VerifyOutputAllocators`.
   std::unordered_set<std::string> output_names_set_;
   bool kernels_initialized_ = false;
+  /// Unique, never reused identifier marking the initializer views this session
+  /// keeps in a RuntimeContext across invocations.
+  uint64_t seed_owner_id_ = NextSeedOwnerId();
+  static uint64_t NextSeedOwnerId() noexcept;
   symbolic::Device kernel_device_ = symbolic::Device::kUndefined;
   /// When ``true``, :cpp:func:`Run` validates concrete tensor shapes against
   /// the declarations in :cpp:member:`declared_shapes_`.

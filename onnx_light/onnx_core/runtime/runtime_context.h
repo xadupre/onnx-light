@@ -1298,8 +1298,67 @@ private:
     SlotValue value;
     bool retained = false;
   };
-  // Appending bindings must not invalidate references to existing values.
-  std::deque<Slot> slots_;
+  /// Stores slots in fixed-size chunks so that appending bindings never invalidates
+  /// references to existing values while indexing stays a shift and a mask.
+  class SlotStorage {
+  public:
+    static constexpr size_t kChunkBits = 6;
+    static constexpr size_t kChunkSize = size_t{1} << kChunkBits;
+
+    SlotStorage() = default;
+    SlotStorage(const SlotStorage &other) { *this = other; }
+    SlotStorage &operator=(const SlotStorage &other) {
+      if (this == &other)
+        return *this;
+      chunks_.clear();
+      size_ = 0;
+      for (const auto &slot : other)
+        push_back(slot);
+      return *this;
+    }
+    SlotStorage(SlotStorage &&) noexcept = default;
+    SlotStorage &operator=(SlotStorage &&) noexcept = default;
+
+    void swap(SlotStorage &other) noexcept {
+      chunks_.swap(other.chunks_);
+      std::swap(size_, other.size_);
+    }
+    size_t size() const noexcept { return size_; }
+    Slot &operator[](size_t i) noexcept { return chunks_[i >> kChunkBits][i & (kChunkSize - 1)]; }
+    const Slot &operator[](size_t i) const noexcept {
+      return chunks_[i >> kChunkBits][i & (kChunkSize - 1)];
+    }
+    void push_back(Slot slot) {
+      if ((size_ & (kChunkSize - 1)) == 0)
+        chunks_.push_back(std::make_unique<Slot[]>(kChunkSize));
+      (*this)[size_] = std::move(slot);
+      ++size_;
+    }
+
+    template <class Owner, class Ref> class Iterator {
+    public:
+      Iterator(Owner *owner, size_t index) noexcept : owner_(owner), index_(index) {}
+      Ref operator*() const noexcept { return (*owner_)[index_]; }
+      Iterator &operator++() noexcept {
+        ++index_;
+        return *this;
+      }
+      bool operator!=(const Iterator &other) const noexcept { return index_ != other.index_; }
+
+    private:
+      Owner *owner_;
+      size_t index_;
+    };
+    Iterator<SlotStorage, Slot &> begin() noexcept { return {this, 0}; }
+    Iterator<SlotStorage, Slot &> end() noexcept { return {this, size_}; }
+    Iterator<const SlotStorage, const Slot &> begin() const noexcept { return {this, 0}; }
+    Iterator<const SlotStorage, const Slot &> end() const noexcept { return {this, size_}; }
+
+  private:
+    std::vector<std::unique_ptr<Slot[]>> chunks_;
+    size_t size_ = 0;
+  };
+  SlotStorage slots_;
   StructTypeCatalogue struct_type_catalogue_;
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters_;
   KernelContext kernel_ctx_;

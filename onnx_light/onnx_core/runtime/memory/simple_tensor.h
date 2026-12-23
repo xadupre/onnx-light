@@ -405,7 +405,18 @@ struct Tensor {
   /// ``other`` can be safely destroyed or overwritten afterwards (e.g. left
   /// behind in a map after ``std::move(it->second)``) without triggering a
   /// double free.
-  Tensor(Tensor &&other) noexcept;
+  Tensor(Tensor &&other) noexcept
+      : name(std::move(other.name)), data_type(other.data_type), shape(std::move(other.shape)),
+        data(std::move(other.data)), string_data(std::move(other.string_data)),
+        device_storage_(std::move(other.device_storage_)), device_view_(other.device_view_),
+        allocation_(std::move(other.allocation_)), borrow_ptr_(other.borrow_ptr_),
+        borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
+        borrow_owner_(std::move(other.borrow_owner_)), initializer_view_(other.initializer_view_) {
+    other.borrow_ptr_ = nullptr;
+    other.borrow_size_ = 0;
+    other.borrow_string_data_ = nullptr;
+    other.initializer_view_ = false;
+  }
   Tensor &operator=(Tensor &&other) noexcept;
 
   /// Constructs a ``STRING`` tensor whose elements live in ``string_data``.

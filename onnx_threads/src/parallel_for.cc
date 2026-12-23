@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "onnx_threads/cpu_executor.h"
+#include "process_id.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,13 +30,7 @@
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 namespace {
 
-uintptr_t CurrentProcessId() noexcept {
-#if defined(_WIN32)
-  return static_cast<uintptr_t>(GetCurrentProcessId());
-#else
-  return static_cast<uintptr_t>(getpid());
-#endif
-}
+uintptr_t CurrentProcessId() noexcept { return static_cast<uintptr_t>(detail::CachedProcessId()); }
 
 void CpuRelax() noexcept {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))

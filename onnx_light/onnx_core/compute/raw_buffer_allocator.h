@@ -298,17 +298,30 @@ private:
   size_t EnforceRetentionCap() noexcept;
   /// Adds the capacity change of slot ``i`` since its last update to :cpp:func:`HeldSize`.
   void SyncCapacity(size_t i) noexcept;
+  /// Returns the slot index of ``buf`` or ``capacity()`` when it does not belong to the arena.
+  size_t SlotIndex(const RawBuffer *buf) const noexcept;
+  /// Appends slot ``i`` to the free bucket of ``capacity``, reusing a spare map node.
+  void PushFreeBucket(size_t capacity, size_t i);
+  /// Erases an empty free bucket and keeps its node for reuse.
+  void EraseFreeBucket(std::map<size_t, std::vector<size_t>>::iterator bucket) noexcept;
+
+  using FreeBucketNode = std::map<size_t, std::vector<size_t>>::node_type;
+  static constexpr size_t kNoSlot = std::numeric_limits<size_t>::max();
 
   std::atomic<size_t> users_{0};
   std::atomic<bool> retired_{false};
   std::vector<RawBuffer> buffers_;
   std::vector<size_t> unused_slots_;
   std::map<size_t, std::vector<size_t>> free_buckets_;
-  std::unordered_map<RawBuffer *, size_t> slot_indices_;
+  /// Detached bucket nodes reused so steady-state allocation does not hit the heap.
+  std::vector<FreeBucketNode> spare_bucket_nodes_;
   std::vector<bool> live_slots_;
-  /// Free slots in least-recently-freed order; front is the eviction candidate.
-  std::list<size_t> lru_order_;
-  std::unordered_map<size_t, std::list<size_t>::iterator> lru_iter_;
+  /// Intrusive doubly-linked list of free slots in least-recently-freed order;
+  /// ``lru_head_`` is the eviction candidate.
+  std::vector<size_t> lru_prev_;
+  std::vector<size_t> lru_next_;
+  size_t lru_head_ = kNoSlot;
+  size_t lru_tail_ = kNoSlot;
   /// Capacity of each slot when :cpp:func:`HeldSize` last counted it.
   std::vector<size_t> slot_capacities_;
   size_t held_size_ = 0;

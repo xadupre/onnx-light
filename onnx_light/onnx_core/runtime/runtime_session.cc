@@ -1421,6 +1421,14 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
     // A view shares a buffer the plan keeps alive; migrating it would copy it.
     if (i == 0 && prepared.aliased_view_output)
       continue;
+    // Fast path: a host tensor already owned by the expected allocator needs no
+    // migration and no further check.
+    if (const auto *stored = rt.Find<Tensor>(slot);
+        stored != nullptr && expected != nullptr && !stored->is_device_resident() &&
+        stored->has_allocation() && stored->allocation_owner() == expected) {
+      rt.ValidateTensorDevice(*stored);
+      continue;
+    }
     const bool retained_output = rt.retains_output(slot);
     const auto needs_migration = [&](const Tensor &tensor) {
       return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&

@@ -608,14 +608,16 @@ void RuntimeContext::ValidateMapDevices(const Map &map) const {
 void RuntimeContext::ValidateStoredValueDevices(uint32_t slot) const {
   if (slot == kMissingSlot)
     return;
-  ValueName(slot);
-  if (const auto *tensor = Find<Tensor>(slot))
+  EXT_ENFORCE_INVALID(slot < slots_.size(), "RuntimeContext: value slot ", slot,
+                      " is outside the directory of ", slots_.size(), " names.");
+  const SlotValue &stored = slots_[slot].value;
+  if (const auto *tensor = std::get_if<Tensor>(&stored))
     ValidateTensorDevice(*tensor);
-  else if (const auto *value = Find<RuntimeValue>(slot))
+  else if (const auto *value = std::get_if<RuntimeValue>(&stored))
     ValidateValueDevices(*value);
-  else if (const auto *sequence = Find<Sequence>(slot))
+  else if (const auto *sequence = std::get_if<Sequence>(&stored))
     ValidateSequenceDevices(*sequence);
-  else if (const auto *map = Find<Map>(slot))
+  else if (const auto *map = std::get_if<Map>(&stored))
     ValidateMapDevices(*map);
 }
 

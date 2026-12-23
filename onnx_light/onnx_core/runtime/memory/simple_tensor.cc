@@ -78,20 +78,6 @@ Tensor &Tensor::operator=(const Tensor &other) {
   return *this;
 }
 
-Tensor::Tensor(Tensor &&other) noexcept
-    : name(std::move(other.name)), data_type(other.data_type), shape(std::move(other.shape)),
-      data(std::move(other.data)), string_data(std::move(other.string_data)),
-      device_storage_(std::move(other.device_storage_)), device_view_(other.device_view_),
-      allocation_(std::move(other.allocation_)), borrow_ptr_(other.borrow_ptr_),
-      borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
-      borrow_owner_(std::move(other.borrow_owner_)), initializer_view_(other.initializer_view_) {
-  other.borrow_ptr_ = nullptr;
-  other.borrow_size_ = 0;
-  other.borrow_string_data_ = nullptr;
-  other.borrow_owner_.reset();
-  other.initializer_view_ = false;
-}
-
 Tensor &Tensor::operator=(Tensor &&other) noexcept {
   if (this == &other) {
     return *this;
@@ -112,7 +98,6 @@ Tensor &Tensor::operator=(Tensor &&other) noexcept {
   other.borrow_ptr_ = nullptr;
   other.borrow_size_ = 0;
   other.borrow_string_data_ = nullptr;
-  other.borrow_owner_.reset();
   other.initializer_view_ = false;
   return *this;
 }

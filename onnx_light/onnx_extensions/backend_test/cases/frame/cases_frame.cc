@@ -187,6 +187,11 @@ void CollectFrameTestCases(std::vector<TestCase> &registry, const std::string &o
       if (frame_case.build != nullptr) {
         frame_case.build(graph);
         shaped = "W";
+        // Declares the intermediate view so that shape inference adds no value_info name.
+        ValueInfoProto &info = *graph.add_value_info();
+        info.set_name("W");
+        info.mutable_type()->mutable_view_type()->mutable_num_rows()->set_dim_value(
+            frame_case.expected[0]);
       }
       AddNode(graph, "FrameShape", {shaped}, "S");
       ValueInfoProto &output = *graph.add_output();

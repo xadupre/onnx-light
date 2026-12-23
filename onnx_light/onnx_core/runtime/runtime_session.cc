@@ -625,11 +625,10 @@ void RuntimeSession::ConsumePreparationSources(size_t index, RuntimeContext &rt)
   }
 }
 
-std::shared_ptr<const ViewProto> RuntimeSession::ResolveViewInitializer(const GraphProto &graph,
-                                                                        const ViewProto &view) {
-  auto resolved = std::make_shared<ViewProto>();
-  resolved->CopyFrom(view);
-  for (auto &block : *resolved->mutable_blocks()) {
+namespace {
+
+void ResolveViewBlocks(const GraphProto &graph, const std::string &view_name, ViewProto &view) {
+  for (auto &block : *view.mutable_blocks()) {
     if (!block.has_initializer())
       continue;
     const std::string name = block.initializer();
@@ -638,7 +637,7 @@ std::shared_ptr<const ViewProto> RuntimeSession::ResolveViewInitializer(const Gr
       if (tensor.name() != name)
         continue;
       EXT_ENFORCE_INVALID(tensor.data_location() != TensorProto::EXTERNAL || tensor.is_raw_data(),
-                          "RuntimeSession: view '", view.name(), "' references initializer '", name,
+                          "RuntimeSession: view '", view_name, "' references initializer '", name,
                           "' whose external data is not loaded.");
       block.mutable_tensor()->CopyFrom(tensor);
       found = true;
@@ -652,9 +651,21 @@ std::shared_ptr<const ViewProto> RuntimeSession::ResolveViewInitializer(const Gr
       block.mutable_encoded_value()->CopyFrom(extended.encoded_value());
       found = true;
     }
-    EXT_ENFORCE_INVALID(found, "RuntimeSession: view '", view.name(),
+    EXT_ENFORCE_INVALID(found, "RuntimeSession: view '", view_name,
                         "' references unknown initializer '", name, "'.");
   }
+  // The verifier allows one level of column index, which has no column index itself.
+  if (view.has_column_index())
+    ResolveViewBlocks(graph, view_name, *view.mutable_column_index());
+}
+
+} // namespace
+
+std::shared_ptr<const ViewProto> RuntimeSession::ResolveViewInitializer(const GraphProto &graph,
+                                                                        const ViewProto &view) {
+  auto resolved = std::make_shared<ViewProto>();
+  resolved->CopyFrom(view);
+  ResolveViewBlocks(graph, std::string(view.name()), *resolved);
   return resolved;
 }
 

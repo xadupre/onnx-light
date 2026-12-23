@@ -81,8 +81,11 @@ keeps an encoded block only when it selects all its columns in order.
 ``TypeProto.view_type`` (a ``ViewTypeProto``) declares the type of a view value:
 an optional number of rows (a dimension, possibly symbolic), the schema of its
 blocks without data and its column order. A view type without blocks accepts
-any columns. Shape inference propagates this type through the ``frame.onnx``
-operators.
+any columns. Declared and inferred view types are compared column by column, so
+the grouping of columns into blocks does not matter. ``FrameConcat`` along rows
+also matches columns by name and type, keeps the block grouping of its first
+input and concatenates the column indexes of views concatenated along columns.
+Shape inference propagates this type through the ``frame.onnx`` operators.
 
 .. autoclass:: onnx_light.onnx.ViewTypeProto
     :members:

@@ -58,12 +58,24 @@ bool SameDeclaredType(const TypeProto &left, const TypeProto &right,
                       std::string *difference = nullptr);
 
 /**
- * Checks whether an inferred view type satisfies a declared one. A declaration without
- * ``num_rows`` accepts any number of rows, a symbolic one any symbolic or known number, and a
- * declaration without blocks accepts any columns.
+ * Checks whether an inferred view type satisfies a declared one. A declaration without a known
+ * ``num_rows`` accepts any number of rows and a declaration without blocks accepts any columns.
+ * Otherwise the logical columns must match in order, by name and type, whatever their grouping
+ * into blocks; a ``column_order`` equal to the block order is the same as no order. A declared
+ * block tensor shape ``[columns, rows]`` only constrains these counts.
  */
 bool CompatibleViewType(const ViewTypeProto &declared, const ViewTypeProto &inferred,
                         std::string *difference = nullptr);
+
+/**
+ * Checks that a runtime view matches a declared view type, see CompatibleViewType(), and binds
+ * a symbolic number of rows in ``dimensions``. ``where`` prefixes the error messages.
+ *
+ * @throws std::invalid_argument Thrown when the view does not match the declaration.
+ */
+void ValidateViewAgainstType(const ViewProto &view, const ViewTypeProto &declared,
+                             std::unordered_map<std::string, int64_t> &dimensions,
+                             const char *where);
 
 /// Checks whether an encoded default is compatible with a public input declaration.
 bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual);

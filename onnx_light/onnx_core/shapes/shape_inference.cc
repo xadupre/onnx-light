@@ -1369,7 +1369,20 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph, const DimRanges &
     // Charts are validated but no type describes them.
     if (initializer.has_view()) {
       catalogue.ValidateView(initializer.view(), true, &graph);
-      SetType(initializer.view().name(), ViewTypeFromView(initializer.view()));
+      const auto &view = initializer.view();
+      const auto input = std::find_if(graph.input().begin(), graph.input().end(),
+                                      [&](const auto &vi) { return vi.name() == view.name(); });
+      if (input == graph.input().end()) {
+        SetType(view.name(), ViewTypeFromView(view));
+      } else if (input->has_type() && input->type().value_case() != TypeProto::VALUE_NOT_SET) {
+        // An overridable default is validated but cannot specialize its public input.
+        std::string difference;
+        EXT_ENFORCE_INVALID(input->type().has_view_type() &&
+                                CompatibleViewType(input->type().view_type(),
+                                                   ViewTypeFromView(view).view_type(), &difference),
+                            "ComputeShapeGraph: view default is incompatible with input '",
+                            view.name(), "'", difference.empty() ? "" : ": ", difference, ".");
+      }
     }
     if (initializer.has_chart())
       catalogue.ValidateChart(initializer.chart(), true, &graph);

@@ -19,6 +19,12 @@ std::vector<TensorType> ViewOrTensorTypes() {
   std::vector<TensorType> types{TensorType::kView};
   for (const TensorType type : core::schema::AllTensorTypes())
     types.push_back(type);
+  // Byte-addressable types missing from AllTensorTypes(); sub-byte types cannot form blocks.
+  for (const TensorType type :
+       {TensorType::kBfloat16, TensorType::kFloat8e4m3fn, TensorType::kFloat8e4m3fnuz,
+        TensorType::kFloat8e5m2, TensorType::kFloat8e5m2fnuz, TensorType::kFloat8e8m0,
+        TensorType::kTimestamp, TensorType::kDuration})
+    types.push_back(type);
   return types;
 }
 

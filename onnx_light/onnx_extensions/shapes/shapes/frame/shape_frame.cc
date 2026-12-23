@@ -4,8 +4,11 @@
 
 #include "onnx_extensions/shapes/shapes/frame/shape_frame.h"
 
+#include <cctype>
+#include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "onnx_core/light_op_schema/frame_rules.h"
@@ -66,11 +69,25 @@ ViewBlockProto BlockSchema(const ViewBlockProto &block) {
   return schema;
 }
 
-void SetRows(ViewTypeProto &view, ShapesContext &ctx, std::optional<int64_t> rows) {
+/**
+ * Returns a symbol for an unknown dimension of value ``name``, distinct for every value so that
+ * unrelated dimensions are not assumed equal.
+ */
+std::string ValueSymbol(ShapesContext &ctx, const std::string &name, const char *suffix) {
+  std::string symbol = "frame_";
+  for (const char c : name)
+    symbol.push_back(std::isalnum(static_cast<unsigned char>(c)) != 0 ? c : '_');
+  symbol += "_";
+  symbol += suffix;
+  return ctx.InferredDimensionName(symbol);
+}
+
+void SetRows(ViewTypeProto &view, ShapesContext &ctx, const std::string &output,
+             std::optional<int64_t> rows) {
   if (rows.has_value())
     view.ref_num_rows().set_dim_value(*rows);
   else
-    view.ref_num_rows().set_dim_param(ctx.InferredDimensionName("frame_rows"));
+    view.ref_num_rows().set_dim_param(ValueSymbol(ctx, output, "rows"));
 }
 
 /// Sets ``column_order`` only when the logical order differs from the block order.
@@ -100,10 +117,10 @@ void InferShape(ShapesContext &ctx, const NodeProto &node) {
   else if (view.has_num_rows() && view.num_rows().has_dim_param())
     values.emplace_back(std::string(view.num_rows().dim_param()));
   else
-    values.emplace_back(ctx.InferredDimensionName("frame_rows"));
+    values.emplace_back(ValueSymbol(ctx, node.input(0), "rows"));
   if (view.blocks().empty()) {
-    values.emplace_back(ctx.InferredDimensionName("frame_columns"));
-    values.emplace_back(ctx.InferredDimensionName("frame_blocks"));
+    values.emplace_back(ValueSymbol(ctx, node.input(0), "columns"));
+    values.emplace_back(ValueSymbol(ctx, node.input(0), "blocks"));
   } else {
     int64_t columns = 0;
     for (const auto &block : view.blocks())
@@ -184,7 +201,7 @@ void InferConcatColumns(ShapesContext &ctx, const NodeProto &node) {
   else if (symbolic_rows.has_value())
     output.ref_num_rows().set_dim_param(*symbolic_rows);
   else
-    SetRows(output, ctx, std::nullopt);
+    SetRows(output, ctx, node.output(0), std::nullopt);
   if (!columns_known) {
     output.clear_blocks();
   } else {
@@ -194,39 +211,47 @@ void InferConcatColumns(ShapesContext &ctx, const NodeProto &node) {
   ctx.SetType(node.output(0), result);
 }
 
-bool SameBlockSchemas(const ViewTypeProto &left, const ViewTypeProto &right) {
-  if (left.blocks().size() != right.blocks().size())
-    return false;
-  for (size_t b = 0; b < static_cast<size_t>(left.blocks().size()); ++b)
-    if (!BlockSchema(left.blocks()[b]).Equals(BlockSchema(right.blocks()[b])))
-      return false;
-  return true;
+/// Returns the logical columns of a view: their names and the schema of their block.
+std::vector<std::pair<std::string, TypeProto>> LogicalColumnTypes(const ViewTypeProto &view) {
+  std::vector<std::pair<std::string, TypeProto>> columns;
+  for (const auto &ref : rules::LogicalColumns(view.blocks(), view.column_order()))
+    columns.emplace_back(std::string(view.blocks()[ref.block].column_names()[ref.column]),
+                         BlockSchema(view.blocks()[ref.block]).type());
+  return columns;
 }
 
 void InferConcatRows(ShapesContext &ctx, const NodeProto &node) {
   const ViewTypeProto *reference = nullptr;
+  std::vector<std::pair<std::string, TypeProto>> columns;
   std::optional<int64_t> rows = 0;
   for (const auto &input : node.input()) {
     const ViewTypeProto &view = *InputView(ctx, input, "FrameConcat");
     const auto known = KnownRows(view);
-    rows = rows.has_value() && known.has_value() ? std::optional<int64_t>(*rows + *known)
-                                                 : std::nullopt;
+    if (rows.has_value() && known.has_value()) {
+      EXT_ENFORCE_INVALID(*rows <= std::numeric_limits<int64_t>::max() - *known,
+                          "frame.onnx:FrameConcat: the number of rows overflows.");
+      rows = *rows + *known;
+    } else {
+      rows = std::nullopt;
+    }
     if (view.blocks().empty())
       continue;
     if (reference == nullptr) {
       reference = &view;
+      columns = LogicalColumnTypes(view);
       continue;
     }
-    EXT_ENFORCE_INVALID(
-        SameBlockSchemas(*reference, view) &&
-            rules::LogicalColumnNames(reference->blocks(), reference->column_order()) ==
-                rules::LogicalColumnNames(view.blocks(), view.column_order()),
-        "frame.onnx:FrameConcat: with axis=0, every view must have the same "
-        "blocks and columns.");
+    // Columns match by name and type, whatever their grouping into blocks.
+    const auto other = LogicalColumnTypes(view);
+    bool same = other.size() == columns.size();
+    for (size_t c = 0; same && c < columns.size(); ++c)
+      same = other[c].first == columns[c].first && other[c].second.Equals(columns[c].second);
+    EXT_ENFORCE_INVALID(same, "frame.onnx:FrameConcat: with axis=0, every view must have the same "
+                              "columns (names and types) in the same order.");
   }
   TypeProto result;
   ViewTypeProto &output = result.ref_view_type();
-  SetRows(output, ctx, rows);
+  SetRows(output, ctx, node.output(0), rows);
   if (reference != nullptr) {
     for (const auto &block : reference->blocks())
       *output.add_blocks() = BlockSchema(block);
@@ -271,10 +296,10 @@ TypeProto SelectColumnsType(const ViewTypeProto &view,
 }
 
 TypeProto SelectRowsType(ShapesContext &ctx, const ViewTypeProto &view,
-                         std::optional<int64_t> rows) {
+                         const std::string &output_name, std::optional<int64_t> rows) {
   TypeProto result;
   ViewTypeProto &output = result.ref_view_type();
-  SetRows(output, ctx, rows);
+  SetRows(output, ctx, output_name, rows);
   for (const auto &block : view.blocks())
     *output.add_blocks() = BlockSchema(block);
   for (const auto &name : view.column_order())
@@ -309,16 +334,19 @@ void InferSlice(ShapesContext &ctx, const NodeProto &node) {
                                      : view.blocks().empty()
                                          ? std::nullopt
                                          : std::optional<int64_t>(ColumnCount(view));
-  std::optional<std::vector<int64_t>> positions;
-  if (known && dim.has_value())
-    positions = rules::SliceIndices(*dim, (*starts)[0], (*ends)[0], steps->front());
-  TypeProto result =
-      axis == 0
-          ? SelectRowsType(ctx, view,
-                           positions.has_value()
-                               ? std::optional<int64_t>(static_cast<int64_t>(positions->size()))
-                               : std::nullopt)
-          : SelectColumnsType(view, positions);
+  TypeProto result;
+  if (axis == 0) {
+    // Only the number of rows matters: compute it without materializing the indices.
+    std::optional<int64_t> rows;
+    if (known && dim.has_value())
+      rows = rules::SliceLength(*dim, (*starts)[0], (*ends)[0], steps->front());
+    result = SelectRowsType(ctx, view, node.output(0), rows);
+  } else {
+    std::optional<std::vector<int64_t>> positions;
+    if (known && dim.has_value())
+      positions = rules::SliceIndices(*dim, (*starts)[0], (*ends)[0], steps->front());
+    result = SelectColumnsType(view, positions);
+  }
   ctx.SetType(node.output(0), result);
 }
 
@@ -340,7 +368,7 @@ void InferGather(ShapesContext &ctx, const NodeProto &node) {
       count = 1;
     else if (indices.Shape()[0].IsInt())
       count = indices.Shape()[0].AsInt();
-    TypeProto result = SelectRowsType(ctx, view, count);
+    TypeProto result = SelectRowsType(ctx, view, node.output(0), count);
     if (!count.has_value() && !indices.Shape()[0].IsInt() && indices.Shape()[0].IsExpr())
       result.ref_view_type().ref_num_rows().set_dim_param(indices.Shape()[0].AsExpr());
     ctx.SetType(node.output(0), result);

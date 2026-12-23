@@ -616,7 +616,8 @@ private:
 
   /// Seeds missing initializer names and returns the names installed by this session.
   std::unordered_set<std::string> SeedInitializers(RuntimeContext &rt) const;
-  /** Copies a view and replaces its block initializer references with the referenced data. */
+  /** Copies a view and replaces the initializer references of its blocks and of the blocks of its
+   * column index with the referenced data. */
   static std::shared_ptr<const ViewProto> ResolveViewInitializer(const GraphProto &graph,
                                                                  const ViewProto &view);
 

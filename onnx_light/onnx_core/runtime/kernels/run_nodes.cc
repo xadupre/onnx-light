@@ -24,6 +24,7 @@
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/kernels/run_nodes_internal.h"
 #include "onnx_core/runtime/runtime_session.h"
+#include "onnx_core/shapes/shapes_context.h"
 #include "onnx_light_helpers.h"
 #include "onnx_light_logger.h"
 #include "onnx_proto/onnx_helper.h"
@@ -1168,6 +1169,8 @@ public:
       if (value.kind == RuntimeValue::Kind::kView) {
         EXT_ENFORCE_INVALID(type.has_view_type(),
                             "Function: view runtime value supplied for a non-view formal.");
+        rt.struct_type_catalogue().ValidateView(value.View());
+        shapes::ValidateViewAgainstType(value.View(), type.view_type(), dimensions, "Function");
         return;
       }
       if (value.kind == RuntimeValue::Kind::kEncoded) {

@@ -1802,6 +1802,9 @@ void GraphBuilder::RebuildStructuredState(bool refresh_ancestors) {
         TypeProto type;
         type.mutable_struct_type();
         shapes.SetType(initializer.name().value(), type);
+      } else if (initializer.has_view()) {
+        shapes.SetType(initializer.name().value(),
+                       core::shapes::ViewTypeFromView(initializer.view()));
       }
     }
   }
@@ -1945,6 +1948,10 @@ const std::string &GraphBuilder::AppendViewInitializer(ExtendedInitializerProto 
   }
   const std::string &reserved = ReserveName(name);
   extended_initializers_.push_back(std::move(value));
+  if (extended_initializers_.back().has_view()) {
+    compute_.Shapes().SetType(reserved,
+                              core::shapes::ViewTypeFromView(extended_initializers_.back().view()));
+  }
   compute_.SeedValueTag(reserved, "weight");
   compute_.SeedReuseInput(reserved, /*is_input=*/false, /*is_initializer=*/true,
                           /*allow_input_overwrite=*/false);

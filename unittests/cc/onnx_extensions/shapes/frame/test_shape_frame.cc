@@ -2,16 +2,22 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include "onnx_core/light_op_schema/frame_rules.h"
+#include "onnx_core/shapes/shapes_context.h"
 #include "onnx_core/symbolic/sym_tensor.h"
 #include "onnx_extensions/shapes/shapes/frame/shape_frame.h"
 #include "onnx_proto/onnx_helper.h"
 #include <gtest/gtest.h>
+#include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
 using namespace ONNX_LIGHT_NAMESPACE::core::symbolic;
+using ONNX_LIGHT_NAMESPACE::core::shapes::CompatibleViewType;
 using ONNX_LIGHT_NAMESPACE::core::shapes::ShapesContext;
+using ONNX_LIGHT_NAMESPACE::core::shapes::ValidateViewAgainstType;
 using ONNX_LIGHT_NAMESPACE::onnx_shapes::shapes::frame::ComputeShapeFrame;
 
 namespace {
@@ -170,4 +176,157 @@ TEST(FrameShape, SliceAndGatherSelectRows) {
   SetConstant(ctx, "indices", {3});
   EXPECT_THROW(ComputeShapeFrame(ctx, Node("FrameGather", {"V", "indices"})),
                std::invalid_argument);
+}
+
+TEST(FrameShape, ConcatRowsMatchesColumnsAcrossBlockGroupings) {
+  ShapesContext ctx;
+  ctx.SetType("V", ViewType());
+  TypeProto split;
+  ViewTypeProto &view = split.ref_view_type();
+  view.ref_num_rows().set_dim_value(2);
+  AddBlock(view, {"a"}, TensorProto::FLOAT);
+  AddBlock(view, {"b"}, TensorProto::FLOAT);
+  AddBlock(view, {"c"}, TensorProto::INT64);
+  AddBlock(view, {"d"}, TensorProto::STRING);
+  ctx.SetType("U", split);
+  ComputeShapeFrame(ctx, Node("FrameConcat", {"V", "U"}, 0));
+  const ViewTypeProto &out = ctx.GetType("W").view_type();
+  EXPECT_EQ(out.num_rows().dim_value(), 5);
+  EXPECT_EQ(out.blocks().size(), 3);
+  EXPECT_EQ(Names(out), (std::vector<std::string>{"a", "b", "c", "d"}));
+}
+
+TEST(FrameShape, ConcatRowsRejectsRowOverflow) {
+  ShapesContext ctx;
+  TypeProto huge = ViewType();
+  huge.ref_view_type().ref_num_rows().set_dim_value(std::numeric_limits<int64_t>::max());
+  ctx.SetType("H", huge);
+  ctx.SetType("V", ViewType());
+  EXPECT_THROW(ComputeShapeFrame(ctx, Node("FrameConcat", {"H", "V"}, 0)), std::invalid_argument);
+}
+
+TEST(FrameShape, UnknownRowsGetDistinctSymbols) {
+  ShapesContext ctx;
+  ctx.SetType("V", ViewType());
+  // Unknown slice starts make the row count unknown.
+  ctx.Set("S", SymTensor(nullptr, TensorType::kInt64, SymShape({SymDim(int64_t{1})})));
+  SetConstant(ctx, "E", {3});
+  NodeProto first = Node("FrameSlice", {"V", "S", "E"});
+  first.clear_output();
+  first.add_output("W1");
+  NodeProto second = first;
+  second.clear_output();
+  second.add_output("W2");
+  ComputeShapeFrame(ctx, first);
+  ComputeShapeFrame(ctx, second);
+  const auto &rows1 = ctx.GetType("W1").view_type().num_rows();
+  const auto &rows2 = ctx.GetType("W2").view_type().num_rows();
+  ASSERT_TRUE(rows1.has_dim_param());
+  ASSERT_TRUE(rows2.has_dim_param());
+  EXPECT_NE(std::string(rows1.dim_param()), std::string(rows2.dim_param()));
+}
+
+TEST(FrameShape, SliceRowsDoesNotMaterializeIndices) {
+  ShapesContext ctx;
+  TypeProto huge = ViewType();
+  huge.ref_view_type().ref_num_rows().set_dim_value(std::numeric_limits<int64_t>::max());
+  ctx.SetType("V", huge);
+  SetConstant(ctx, "S", {0});
+  SetConstant(ctx, "E", {std::numeric_limits<int64_t>::max()});
+  SetConstant(ctx, "T", {2});
+  ComputeShapeFrame(ctx, Node("FrameSlice", {"V", "S", "E", "T"}));
+  EXPECT_EQ(ctx.GetType("W").view_type().num_rows().dim_value(),
+            std::numeric_limits<int64_t>::max() / 2 + 1);
+}
+
+TEST(FrameShape, SliceLengthMatchesSliceIndices) {
+  namespace rules = ONNX_LIGHT_NAMESPACE::core::schema::frame;
+  const int64_t big = std::numeric_limits<int64_t>::max();
+  const int64_t small = std::numeric_limits<int64_t>::min();
+  const std::vector<int64_t> bounds{small, -7, -1, 0, 2, 3, 4, 5, 9, big};
+  for (const int64_t dim : std::vector<int64_t>{0, 1, 5})
+    for (const int64_t start : bounds)
+      for (const int64_t end : bounds)
+        for (const int64_t step : std::vector<int64_t>{small, -3, -1, 1, 2, big})
+          EXPECT_EQ(rules::SliceLength(dim, start, end, step),
+                    static_cast<int64_t>(rules::SliceIndices(dim, start, end, step).size()))
+              << dim << " " << start << " " << end << " " << step;
+}
+
+TEST(FrameShape, CompatibleViewTypeComparesLogicalColumns) {
+  ViewTypeProto inferred = ViewType().view_type();
+  // A block shape [columns, rows] and an order equal to the block order are only constraints.
+  ViewTypeProto declared = inferred;
+  declared.mutable_blocks(0)->ref_type().ref_tensor_type().ref_shape().add_dim()->set_dim_value(2);
+  declared.mutable_blocks(0)->ref_type().ref_tensor_type().ref_shape().add_dim()->set_dim_value(3);
+  for (const char *name : {"a", "b", "c", "d"})
+    declared.add_column_order(name);
+  std::string difference;
+  EXPECT_TRUE(CompatibleViewType(declared, inferred, &difference)) << difference;
+
+  ViewTypeProto wrong_rows = declared;
+  wrong_rows.mutable_blocks(0)
+      ->ref_type()
+      .ref_tensor_type()
+      .ref_shape()
+      .mutable_dim(1)
+      ->set_dim_value(4);
+  EXPECT_FALSE(CompatibleViewType(wrong_rows, inferred));
+
+  ViewTypeProto split;
+  split.ref_num_rows().set_dim_value(3);
+  AddBlock(split, {"a"}, TensorProto::FLOAT);
+  AddBlock(split, {"b"}, TensorProto::FLOAT);
+  AddBlock(split, {"c"}, TensorProto::INT64);
+  AddBlock(split, {"d"}, TensorProto::STRING);
+  EXPECT_TRUE(CompatibleViewType(split, inferred));
+  split.mutable_blocks(1)->ref_type().ref_tensor_type().set_elem_type(TensorProto::DOUBLE);
+  EXPECT_FALSE(CompatibleViewType(split, inferred));
+}
+
+TEST(FrameShape, ValidateViewAgainstTypeBindsRows) {
+  ViewProto view;
+  view.set_num_rows(2);
+  ViewBlockProto &block = *view.add_blocks();
+  block.add_column_names("a");
+  block.ref_type().ref_tensor_type().set_elem_type(TensorProto::FLOAT);
+  ViewTypeProto declared;
+  declared.ref_num_rows().set_dim_param("N");
+  std::unordered_map<std::string, int64_t> dimensions;
+  ValidateViewAgainstType(view, declared, dimensions, "test");
+  EXPECT_EQ(dimensions.at("N"), 2);
+  view.set_num_rows(3);
+  EXPECT_THROW(ValidateViewAgainstType(view, declared, dimensions, "test"), std::invalid_argument);
+  ViewTypeProto typed;
+  AddBlock(typed, {"a"}, TensorProto::INT64);
+  dimensions.clear();
+  EXPECT_THROW(ValidateViewAgainstType(view, typed, dimensions, "test"), std::invalid_argument);
+}
+
+TEST(FrameShape, ViewDefaultKeepsPublicInputDeclaration) {
+  GraphProto graph;
+  ValueInfoProto &input = *graph.add_input();
+  input.set_name("V");
+  input.ref_type().ref_view_type();
+  ViewProto &view = *graph.add_extended_initializer()->mutable_view();
+  view.set_name("V");
+  view.set_num_rows(3);
+  ViewBlockProto &block = *view.add_blocks();
+  block.add_column_names("a");
+  block.ref_type().ref_tensor_type().set_elem_type(TensorProto::FLOAT);
+  TensorProto &data = block.ref_tensor();
+  data.set_data_type(TensorProto::FLOAT);
+  data.add_dims(1);
+  data.add_dims(3);
+  for (const float value : {1.f, 2.f, 3.f})
+    data.add_float_data(value);
+  ShapesContext ctx;
+  ctx.ComputeShapeGraph(graph);
+  ASSERT_TRUE(ctx.HasType("V"));
+  EXPECT_FALSE(ctx.GetType("V").view_type().has_num_rows() &&
+               ctx.GetType("V").view_type().num_rows().has_dim_value());
+
+  graph.mutable_input(0)->ref_type().ref_view_type().ref_num_rows().set_dim_value(5);
+  ShapesContext other;
+  EXPECT_THROW(other.ComputeShapeGraph(graph), std::invalid_argument);
 }

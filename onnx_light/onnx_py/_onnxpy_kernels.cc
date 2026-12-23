@@ -523,9 +523,11 @@ RuntimeValue FeedbackValueFromPython(
   }
   if (nb::isinstance<ViewProto>(value)) {
     const auto &view = nb::cast<const ViewProto &>(value);
-    for (const auto &block : view.blocks())
-      EXT_ENFORCE_INVALID(!block.has_initializer(), "Feedback view '", name,
-                          "' must hold its block data inline.");
+    for (const ViewProto *level = &view; level != nullptr;
+         level = level->has_column_index() ? &level->column_index() : nullptr)
+      for (const auto &block : level->blocks())
+        EXT_ENFORCE_INVALID(!block.has_initializer(), "Feedback view '", name,
+                            "' must hold its block data inline.");
     ViewProto copy;
     copy.CopyFrom(view);
     return RuntimeValue(std::move(copy));
@@ -1119,6 +1121,12 @@ public:
         int32_t element_type =
             tensors.empty() ? 0 : static_cast<int32_t>(tensors.front().data_type);
         rt.PutSequence(slot, Sequence(name, element_type, std::move(tensors)));
+      } else if (nb::isinstance<ViewProto>(value)) {
+        StructTypeCatalogue catalogue;
+        if (model_ != nullptr)
+          catalogue.Build(*model_);
+        catalogue.ValidateView(nb::cast<const ViewProto &>(value), model_ != nullptr);
+        rt.PutValue(slot, FeedbackValueFromPython(name, value));
       } else {
         rt.Set(slot,
                TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name)));
@@ -1144,6 +1152,11 @@ public:
         for (Tensor &tensor : stored->values)
           sequence.append(TensorToNumpy(tensor, rt, nb::cast(this, nb::rv_policy::reference)));
         result = std::move(sequence);
+      } else if (const auto *view = rt.Find<RuntimeValue>(slot);
+                 view != nullptr && view->kind == RuntimeValue::Kind::kView) {
+        ViewProto copy;
+        copy.CopyFrom(view->View());
+        result = nb::cast(std::move(copy));
       } else {
         throw std::runtime_error("Output '" + name + "' was not produced by the graph.");
       }

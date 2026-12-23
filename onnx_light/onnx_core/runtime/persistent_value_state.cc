@@ -5,11 +5,14 @@
 #include "onnx_core/runtime/persistent_value_state.h"
 #include "onnx_core/runtime/kernels/run_nodes.h"
 #include "onnx_core/runtime/quantization.h"
+#include "onnx_core/shapes/shapes_context.h"
 #include "onnx_lib/common/scoped_resource.h"
 #include "onnx_proto/onnx_verify.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 namespace {
+
+using shapes::ValidateViewAgainstType;
 
 using Symbols = std::unordered_map<std::string, int64_t>;
 using ValidationMemos = std::unordered_map<const TypeProto *, RuntimeSequence::Memo<Symbols>>;
@@ -121,8 +124,12 @@ void Validate(const RuntimeValue &value, const TypeProto &type,
               size_t depth = 0, bool paged_cache = false) {
   EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                       "PersistentValueState: maximum nesting depth exceeded.");
-  EXT_ENFORCE_INVALID(value.kind != RuntimeValue::Kind::kView,
-                      "PersistentValueState: views cannot be persistent.");
+  if (value.kind == RuntimeValue::Kind::kView) {
+    // Ordinary inputs and outputs may be views; persistent bindings reject them separately.
+    EXT_ENFORCE_INVALID(type.has_view_type(), "PersistentValueState: expected a view type.");
+    ValidateViewAgainstType(value.View(), type.view_type(), symbols, "PersistentValueState");
+    return;
+  }
   if (value.kind == RuntimeValue::Kind::kEncoded && value.Encoded().has_parameter_ref()) {
     EXT_ENFORCE_INVALID(value.quantization_parameters != nullptr,
                         "PersistentValueState: missing shared quantization parameter catalogue.");
@@ -295,6 +302,8 @@ std::vector<PersistentValue> PersistentValueState::ValidateInitial(RuntimeValueM
     const auto it = initial.find(binding.input);
     EXT_ENFORCE_INVALID(it != initial.end(), "PersistentValueState: missing initial whole input '",
                         binding.input, "'.");
+    EXT_ENFORCE_INVALID(it->second.kind != RuntimeValue::Kind::kView,
+                        "PersistentValueState: views cannot be persistent.");
     Validate(it->second, *binding.input_type, catalogue_, symbols, sequence_validation_);
     result.emplace_back(std::move(it->second), catalogue_);
   }
@@ -453,6 +462,8 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
   Symbols next_symbols;
   for (const auto &binding : state.bindings_) {
     RuntimeValue &value = outputs.at(binding.output);
+    EXT_ENFORCE_INVALID(value.kind != RuntimeValue::Kind::kView,
+                        "PersistentValueState: views cannot be persistent.");
     Validate(value, *binding.input_type, state.catalogue_, next_symbols,
              state.sequence_validation_);
     value = std::move(value).Retain(state.catalogue_);

@@ -10,6 +10,7 @@
 
 #include "onnx_core/expressions/expressions.h"
 #include "onnx_core/graph/graph_manipulations.h"
+#include "onnx_core/light_op_schema/frame_rules.h"
 #include "onnx_core/shapes/dispatch_table.h"
 #include "onnx_proto/onnx_helper.h"
 #include "onnx_proto/onnx_verify.h"
@@ -424,27 +425,92 @@ bool SameDeclaredType(const TypeProto &left, const TypeProto &right, std::string
   return lhs.Equals(rhs, difference);
 }
 
+namespace {
+
+bool ViewTypeMismatch(std::string *difference, const std::string &message) {
+  if (difference != nullptr)
+    *difference = message;
+  return false;
+}
+
+} // namespace
+
 bool CompatibleViewType(const ViewTypeProto &declared, const ViewTypeProto &inferred,
                         std::string *difference) {
+  const bool inferred_rows = inferred.has_num_rows() && inferred.num_rows().has_dim_value();
   if (declared.has_num_rows() && declared.num_rows().has_dim_value() &&
-      (!inferred.has_num_rows() || !inferred.num_rows().has_dim_value() ||
-       inferred.num_rows().dim_value() != declared.num_rows().dim_value())) {
-    if (difference != nullptr)
-      *difference = "num_rows differs";
-    return false;
-  }
+      (!inferred_rows || inferred.num_rows().dim_value() != declared.num_rows().dim_value()))
+    return ViewTypeMismatch(difference, "num_rows differs");
   if (declared.blocks().empty())
     return true;
-  ViewTypeProto lhs, rhs;
-  for (const auto &block : declared.blocks())
-    lhs.add_blocks()->CopyFrom(block);
-  for (const auto &name : declared.column_order())
-    lhs.add_column_order(name);
-  for (const auto &block : inferred.blocks())
-    rhs.add_blocks()->CopyFrom(block);
-  for (const auto &name : inferred.column_order())
-    rhs.add_column_order(name);
-  return lhs.Equals(rhs, difference);
+  if (inferred.blocks().empty())
+    return ViewTypeMismatch(difference, "the columns are unknown");
+  // Compares the logical columns: the block grouping and a column_order equal to the block
+  // order are representation details.
+  const auto left = schema::frame::LogicalColumns(declared.blocks(), declared.column_order());
+  const auto right = schema::frame::LogicalColumns(inferred.blocks(), inferred.column_order());
+  if (left.size() != right.size())
+    return ViewTypeMismatch(difference, "the number of columns differs");
+  for (size_t c = 0; c < left.size(); ++c) {
+    const ViewBlockProto &expected = declared.blocks()[left[c].block];
+    const ViewBlockProto &actual = inferred.blocks()[right[c].block];
+    const std::string name(expected.column_names()[left[c].column]);
+    if (name != std::string(actual.column_names()[right[c].column]))
+      return ViewTypeMismatch(difference, "column " + std::to_string(c) + " is '" +
+                                              std::string(actual.column_names()[right[c].column]) +
+                                              "', expected '" + name + "'");
+    if (!expected.has_type())
+      continue;
+    TypeProto lhs = expected.type();
+    TypeProto rhs = actual.type();
+    lhs.clear_denotation();
+    rhs.clear_denotation();
+    if (lhs.has_tensor_type()) {
+      // A declared block shape [columns, rows] constrains the counts, not the inferred shape.
+      if (lhs.tensor_type().has_shape()) {
+        const auto &dims = lhs.tensor_type().shape().dim();
+        if (dims.size() != 2)
+          return ViewTypeMismatch(difference, "the block of column '" + name +
+                                                  "' declares a shape which is not 2-D");
+        if (dims[0].has_dim_value() &&
+            dims[0].dim_value() != static_cast<int64_t>(expected.column_names().size()))
+          return ViewTypeMismatch(difference, "the block of column '" + name +
+                                                  "' declares a wrong number of columns");
+        if (dims[1].has_dim_value() &&
+            (!inferred_rows || dims[1].dim_value() != inferred.num_rows().dim_value()))
+          return ViewTypeMismatch(difference, "the block of column '" + name +
+                                                  "' declares a different number of rows");
+      }
+      lhs.ref_tensor_type().clear_shape();
+      if (rhs.has_tensor_type()) {
+        rhs.ref_tensor_type().clear_shape();
+        if (lhs.tensor_type().elem_type() == TensorProto::UNDEFINED)
+          rhs.ref_tensor_type().set_elem_type(TensorProto::UNDEFINED);
+      }
+    }
+    std::string detail;
+    if (!lhs.Equals(rhs, &detail))
+      return ViewTypeMismatch(difference, "column '" + name + "' has a different type: " + detail);
+  }
+  return true;
+}
+
+void ValidateViewAgainstType(const ViewProto &view, const ViewTypeProto &declared,
+                             std::unordered_map<std::string, int64_t> &dimensions,
+                             const char *where) {
+  const TypeProto actual = ViewTypeFromView(view);
+  std::string difference;
+  EXT_ENFORCE_INVALID(CompatibleViewType(declared, actual.view_type(), &difference), where,
+                      ": the view does not match its declared type, ", difference, ".");
+  if (!declared.has_num_rows() || !declared.num_rows().has_dim_param() ||
+      declared.num_rows().dim_param().empty() || !actual.view_type().has_num_rows())
+    return;
+  const int64_t rows = actual.view_type().num_rows().dim_value();
+  const auto [found, inserted] =
+      dimensions.emplace(std::string(declared.num_rows().dim_param()), rows);
+  EXT_ENFORCE_INVALID(inserted || found->second == rows, where,
+                      ": inconsistent symbolic number of rows '",
+                      std::string(declared.num_rows().dim_param()), "'.");
 }
 
 bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual) {

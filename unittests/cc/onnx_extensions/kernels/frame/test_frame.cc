@@ -7,6 +7,7 @@
 #include "onnx_proto/onnx_helper.h"
 #include <gtest/gtest.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ONNX_LIGHT_NAMESPACE;
@@ -233,4 +234,64 @@ TEST(FrameKernels, ConcatRowsRejectsDifferentSchemas) {
   NodeProto node = Node("FrameConcat", {"V", "U"});
   AddAttribute<int64_t>(node, "axis", 0);
   EXPECT_THROW(RunKernel<frame::FrameConcat>(rt, node), std::invalid_argument);
+}
+
+TEST(FrameKernels, ConcatRowsMatchesColumnsAcrossBlockGroupings) {
+  RuntimeContext rt;
+  // U holds the FLOAT columns a and b in two blocks instead of one.
+  ViewProto split = MakeView();
+  ViewProto grouped = MakeView();
+  split.clear_blocks();
+  for (const auto &[name, offset] : {std::pair<std::string, float>{"a", 0.f}, {"b", 3.f}}) {
+    TensorProto floats = Matrix(TensorProto::FLOAT, 1, 3);
+    for (const float value : {1.f, 2.f, 3.f})
+      floats.add_float_data(value + offset);
+    *AddBlock(split, {name}, TensorProto::FLOAT).mutable_tensor() = std::move(floats);
+  }
+  split.add_blocks()->CopyFrom(grouped.blocks()[1]);
+  split.add_blocks()->CopyFrom(grouped.blocks()[2]);
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  rt.PutValue("U", RuntimeValue(split));
+  NodeProto node = Node("FrameConcat", {"V", "U"});
+  AddAttribute<int64_t>(node, "axis", 0);
+  const ViewProto out = RunKernel<frame::FrameConcat>(rt, node);
+  ASSERT_EQ(out.blocks().size(), 3);
+  EXPECT_EQ(Names(out.blocks()[0]), (std::vector<std::string>{"a", "b"}));
+  EXPECT_EQ(Values<float>(out.blocks()[0].tensor()),
+            (std::vector<float>{1.f, 2.f, 3.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 4.f, 5.f, 6.f}));
+  EXPECT_EQ(Values<int64_t>(out.blocks()[1].tensor()), (std::vector<int64_t>{7, 8, 9, 7, 8, 9}));
+}
+
+TEST(FrameKernels, ConcatColumnsKeepsColumnIndex) {
+  const auto with_index = [](ViewProto view, const std::vector<int64_t> &labels) {
+    ViewProto &index = view.ref_column_index();
+    index.set_num_rows(static_cast<int64_t>(labels.size()));
+    TensorProto values = Matrix(TensorProto::INT64, 1, static_cast<int64_t>(labels.size()));
+    for (const int64_t label : labels)
+      values.add_int64_data(label);
+    *AddBlock(index, {"level"}, TensorProto::INT64).mutable_tensor() = std::move(values);
+    return view;
+  };
+  ViewProto extra;
+  extra.set_num_rows(3);
+  TensorProto values = Matrix(TensorProto::FLOAT, 1, 3);
+  for (const float value : {0.f, 0.f, 0.f})
+    values.add_float_data(value);
+  *AddBlock(extra, {"e"}, TensorProto::FLOAT).mutable_tensor() = std::move(values);
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(with_index(MakeView(), {0, 1, 2, 3})));
+  rt.PutValue("U", RuntimeValue(with_index(extra, {9})));
+  rt.PutValue("X", RuntimeValue(extra));
+
+  const ViewProto single = RunKernel<frame::FrameConcat>(rt, Node("FrameConcat", {"V"}));
+  ASSERT_TRUE(single.has_column_index());
+  EXPECT_EQ(Values<int64_t>(single.column_index().blocks()[0].tensor()),
+            (std::vector<int64_t>{0, 1, 2, 3}));
+  const ViewProto both = RunKernel<frame::FrameConcat>(rt, Node("FrameConcat", {"V", "U"}));
+  ASSERT_TRUE(both.has_column_index());
+  EXPECT_EQ(both.column_index().known_num_rows(), 5);
+  EXPECT_EQ(Values<int64_t>(both.column_index().blocks()[0].tensor()),
+            (std::vector<int64_t>{0, 1, 2, 3, 9}));
+  EXPECT_THROW(RunKernel<frame::FrameConcat>(rt, Node("FrameConcat", {"V", "X"})),
+               std::invalid_argument);
 }

@@ -99,6 +99,32 @@ inline std::vector<int64_t> SliceIndices(int64_t dim, int64_t start, int64_t end
   return indices;
 }
 
+/**
+ * Returns the number of indices SliceIndices() selects, computed without materializing them.
+ */
+inline int64_t SliceLength(int64_t dim, int64_t start, int64_t end, int64_t step) {
+  EXT_ENFORCE_INVALID(step != 0, "frame.onnx: FrameSlice step cannot be 0.");
+  EXT_ENFORCE_INVALID(dim >= 0, "frame.onnx: negative dimension.");
+  if (dim == 0)
+    return 0;
+  if (start < 0)
+    start += dim;
+  if (end < 0)
+    end += dim;
+  if (step > 0) {
+    start = std::clamp<int64_t>(start, 0, dim);
+    end = std::clamp<int64_t>(end, 0, dim);
+    return start >= end ? 0 : (end - start - 1) / step + 1;
+  }
+  start = std::clamp<int64_t>(start, 0, dim - 1);
+  end = std::clamp<int64_t>(end, -1, dim - 1);
+  if (start <= end)
+    return 0;
+  // 0 - step does not overflow in unsigned arithmetic, even for INT64_MIN.
+  const uint64_t stride = uint64_t{0} - static_cast<uint64_t>(step);
+  return static_cast<int64_t>(static_cast<uint64_t>(start - end - 1) / stride + 1);
+}
+
 /// Normalizes a Gather index against a dimension of size ``dim`` and rejects out-of-range values.
 inline int64_t NormalizeIndex(int64_t index, int64_t dim) {
   EXT_ENFORCE_INVALID(index >= -dim && index < dim, "frame.onnx: index ", index,

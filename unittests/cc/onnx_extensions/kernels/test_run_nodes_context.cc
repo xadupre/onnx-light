@@ -1044,31 +1044,34 @@ TEST(RunNodes, InPlaceReuseKeepsGraphInputs) {
   const GraphProto graph = MakeInPlaceChain(MakeNode("Add", {"b", "a"}, {"y"}), 2, true);
   EXPECT_EQ(RunInPlaceChain(graph, alloc, true, true), (std::vector<float>{2.0f, 0.0f, 6.0f}));
   EXPECT_EQ(alloc.allocations, 2u);
-  ModelProto MakeAddInitializerModel(float weight) {
-    ModelProto model;
-    model.set_ir_version(10);
-    run_nodes_test::AddOpsetImport(model, "", 18);
-    GraphProto &graph = *model.mutable_graph();
-    graph.add_input()->set_name("x");
-    graph.add_output()->set_name("y");
-    TensorProto &initializer = *graph.add_initializer();
-    initializer.set_name("w");
-    initializer.set_data_type(TensorProto::DataType::FLOAT);
-    initializer.add_dims(1);
-    initializer.add_float_data(weight);
-    *graph.add_node() = MakeNode("Add", {"x", "w"}, {"y"});
-    return model;
-  }
+}
 
-  float RunAddInitializer(RuntimeSession & session, RuntimeContext & rt,
-                          std::optional<float> weight = std::nullopt) {
-    rt.ResetInvocation();
-    rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
-    if (weight)
-      rt.Set("w", Tensor::FromFloat("w", {1}, {*weight}));
-    session.Run(rt);
-    return rt.Get("y").AsFloat()[0];
-  }
+namespace {
+ModelProto MakeAddInitializerModel(float weight) {
+  ModelProto model;
+  model.set_ir_version(10);
+  run_nodes_test::AddOpsetImport(model, "", 18);
+  GraphProto &graph = *model.mutable_graph();
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  TensorProto &initializer = *graph.add_initializer();
+  initializer.set_name("w");
+  initializer.set_data_type(TensorProto::DataType::FLOAT);
+  initializer.add_dims(1);
+  initializer.add_float_data(weight);
+  *graph.add_node() = MakeNode("Add", {"x", "w"}, {"y"});
+  return model;
+}
+
+float RunAddInitializer(RuntimeSession &session, RuntimeContext &rt,
+                        std::optional<float> weight = std::nullopt) {
+  rt.ResetInvocation();
+  rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  if (weight)
+    rt.Set("w", Tensor::FromFloat("w", {1}, {*weight}));
+  session.Run(rt);
+  return rt.Get("y").AsFloat()[0];
+}
 } // namespace
 
 TEST(RunNodes, InitializerViewsSurviveInvocationReset) {

@@ -1044,6 +1044,62 @@ TEST(RunNodes, InPlaceReuseKeepsGraphInputs) {
   const GraphProto graph = MakeInPlaceChain(MakeNode("Add", {"b", "a"}, {"y"}), 2, true);
   EXPECT_EQ(RunInPlaceChain(graph, alloc, true, true), (std::vector<float>{2.0f, 0.0f, 6.0f}));
   EXPECT_EQ(alloc.allocations, 2u);
+  ModelProto MakeAddInitializerModel(float weight) {
+    ModelProto model;
+    model.set_ir_version(10);
+    run_nodes_test::AddOpsetImport(model, "", 18);
+    GraphProto &graph = *model.mutable_graph();
+    graph.add_input()->set_name("x");
+    graph.add_output()->set_name("y");
+    TensorProto &initializer = *graph.add_initializer();
+    initializer.set_name("w");
+    initializer.set_data_type(TensorProto::DataType::FLOAT);
+    initializer.add_dims(1);
+    initializer.add_float_data(weight);
+    *graph.add_node() = MakeNode("Add", {"x", "w"}, {"y"});
+    return model;
+  }
+
+  float RunAddInitializer(RuntimeSession & session, RuntimeContext & rt,
+                          std::optional<float> weight = std::nullopt) {
+    rt.ResetInvocation();
+    rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+    if (weight)
+      rt.Set("w", Tensor::FromFloat("w", {1}, {*weight}));
+    session.Run(rt);
+    return rt.Get("y").AsFloat()[0];
+  }
+} // namespace
+
+TEST(RunNodes, InitializerViewsSurviveInvocationReset) {
+  const ModelProto model = MakeAddInitializerModel(2.0f);
+  RuntimeSession session(model);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+  rt.ResetInvocation();
+  EXPECT_TRUE(rt.Has("w"));
+  EXPECT_FALSE(rt.Has("x"));
+  EXPECT_FALSE(rt.Has("y"));
+  // A caller-supplied value replaces the kept view for one invocation only.
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt, 5.0f), 6.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+  rt.Clear();
+  EXPECT_FALSE(rt.Has("w"));
+  EXPECT_FLOAT_EQ(RunAddInitializer(session, rt), 3.0f);
+}
+
+TEST(RunNodes, InitializerViewsAreNotSharedBetweenSessions) {
+  const ModelProto first_model = MakeAddInitializerModel(2.0f);
+  const ModelProto second_model = MakeAddInitializerModel(10.0f);
+  RuntimeSession first(first_model);
+  RuntimeSession second(second_model);
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  EXPECT_FLOAT_EQ(RunAddInitializer(first, rt), 3.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(first, rt), 3.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(second, rt), 11.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(second, rt), 11.0f);
+  EXPECT_FLOAT_EQ(RunAddInitializer(first, rt), 3.0f);
 }
 
 } // namespace Test

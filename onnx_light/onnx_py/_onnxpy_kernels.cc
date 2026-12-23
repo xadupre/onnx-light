@@ -1076,7 +1076,9 @@ public:
     bool outputs_are_declared =
         std::all_of(outputs.begin(), outputs.end(),
                     [this](const std::string &name) { return output_names_set_.contains(name); });
-    rt.Clear();
+    // Initializer views seeded by this session's previous run stay in place.
+    rt.ResetInvocation();
+    rt.ClearEvents();
     input_owners_.clear();
     rt.set_release_intermediates(release_intermediates && outputs_are_declared);
 

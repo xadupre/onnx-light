@@ -1097,13 +1097,25 @@ public:
   RuntimeContext MakeIsolatedContext() const;
 
   /// Clears invocation values while preserving allocators, plans and diagnostics.
+  /// Initializer views marked with :cpp:func:`MarkSeeded` are kept for the next run.
   void ResetInvocation() noexcept;
 
+  /// Keeps the initializer view stored in ``slot`` across invocations on behalf of
+  /// the session identified by ``owner``. Any later write or removal drops the mark.
+  void MarkSeeded(uint32_t slot, uint64_t owner) noexcept {
+    if (slot < slots_.size() && slots_[slot].value.index() != 0)
+      slots_[slot].seed_owner = owner;
+  }
+  /// Returns the session identifier that seeded ``slot``, or zero.
+  uint64_t SeedOwner(uint32_t slot) const noexcept {
+    return slot < slots_.size() ? slots_[slot].seed_owner : 0;
+  }
+
   /// Resets the per-invocation state so the context can be reused for a
-  /// fresh run: clears all value stores and the shared event
-  /// log, and resets :cpp:func:`current_node_index` to ``-1``. The kernel
-  /// context, registered model-local functions and custom kernels, the
-  /// cached :cpp:class:`ExecutionPlan` instances and the
+  /// fresh run: clears all value stores, including the initializer views kept by
+  /// :cpp:func:`ResetInvocation`, and the shared event log, and resets
+  /// :cpp:func:`current_node_index` to ``-1``. The kernel context, registered model-local functions
+  /// and custom kernels, the cached :cpp:class:`ExecutionPlan` instances and the
   /// :cpp:func:`events_enabled` / :cpp:func:`release_intermediates`
   /// settings are intentionally preserved, so the execution-plan cache
   /// is amortised across repeated runs of the same model.
@@ -1332,6 +1344,8 @@ private:
     std::string name;
     SlotValue value;
     bool retained = false;
+    /// Identifies the session whose initializer view survives ResetInvocation; zero otherwise.
+    uint64_t seed_owner = 0;
   };
   /// Stores slots in fixed-size chunks so that appending bindings never invalidates
   /// references to existing values while indexing stays a shift and a mask.

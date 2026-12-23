@@ -1120,13 +1120,11 @@ class TestBenchmarkModel(unittest.TestCase):
                         "1",
                         "--prefill-length",
                         "8",
-                        "--new-tokens",
-                        "3",
                         "--quiet",
                     ]
                 )
                 return _measure_variant(
-                    _Variant("onnxruntime", "step"), "generate", "cuda", path, info, root, 1, args
+                    _Variant("onnxruntime", "step"), "forward", "cuda", path, info, root, 1, args
                 )
 
             result = measure(shape_path, 1)
@@ -1134,7 +1132,7 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertGreater(result["prefill_ms"], 0)
             self.assertGreater(result["decode_ms_per_token"], 0)
             first = result["tokens"][0]
-            self.assertEqual(result["tokens"], [(first + i) % 4 for i in range(3)])
+            self.assertEqual(result["tokens"], [(first + i) % 4 for i in range(2)])
 
             result = measure(transfer_path, 0)
             self.assertIn("unsupported", result)

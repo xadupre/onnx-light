@@ -73,10 +73,12 @@ and error status are read back afterward. Model metadata such as shapes and
 axes can stay on the host without moving model data through it. Prompts are
 reproducible across backends on each device.
 
-CPU generation uses ONNX Runtime GenAI as its baseline. CPU forward and both
-CUDA workloads use ONNX Runtime. The CUDA baseline requires the CUDA execution
-provider, DLPack, ONNX Runtime's input/output memory placement APIs, and PyTorch
-CUDA profiling. CPU operations on shape metadata, such as the two ``Squeeze``
+Generation uses ONNX Runtime GenAI as its baseline on both devices; CUDA
+generation requires ``onnxruntime-genai-cuda`` and receives the same prompt as
+the onnx-light CUDA runners. Forward uses ONNX Runtime. The CUDA forward
+baseline requires the CUDA execution provider, DLPack, ONNX Runtime's
+input/output memory placement APIs, and PyTorch CUDA profiling. CPU operations
+on shape metadata, such as the two ``Squeeze``
 nodes seen in Qwen2, do not disqualify a measurement. The baseline binds model
 inputs and outputs to CUDA and checks for actual CPU-to-GPU and GPU-to-CPU
 copies in an untimed run. It uses the first warm-up for this check, or runs the

@@ -318,7 +318,9 @@ def _empty_caches(info):
     }
 
 
-def _genai_directory(model, folder, info, threads, total_length, profile_prefix=None):
+def _genai_directory(
+    model, folder, info, threads, total_length, profile_prefix=None, device="cpu"
+):
     """Stages the model and its external data for the GenAI decoder."""
     model_dir = model.parent.resolve(strict=True)
     paths = {}
@@ -356,7 +358,7 @@ def _genai_directory(model, folder, info, threads, total_length, profile_prefix=
     session_options = {
         "log_id": "onnxruntime-genai",
         "intra_op_num_threads": threads,
-        "provider_options": [],
+        "provider_options": [{"cuda": {"device_id": "0"}}] if device == "cuda" else [],
     }
     if profile_prefix is not None:
         session_options["enable_profiling"] = str(profile_prefix)
@@ -616,6 +618,16 @@ def _cuda_torch():
     return torch
 
 
+def _cuda_prompt(vocab_size, length, device):
+    """Returns the reproducible CUDA prompt shared by every CUDA backend."""
+    import torch
+
+    generator = torch.Generator(device=device).manual_seed(42)
+    return torch.randint(
+        vocab_size, (1, length), dtype=torch.int64, generator=generator, device=device
+    )
+
+
 class _CudaStepRunner:
     """Runs prefill, decode and greedy selection without reading GPU data on the host."""
 
@@ -649,14 +661,7 @@ class _CudaStepRunner:
         import torch
 
         with torch.cuda.stream(self.stream):
-            generator = torch.Generator(device=self.device).manual_seed(42)
-            return torch.randint(
-                self.info.vocab_size,
-                (1, length),
-                dtype=torch.int64,
-                generator=generator,
-                device=self.device,
-            )
+            return _cuda_prompt(self.info.vocab_size, length, self.device)
 
     def run(self, prompt, steps, *, verbose=0):
         import torch
@@ -994,6 +999,7 @@ def _measure_variant(
             threads,
             total_length,
             None if profile is None else profile.staging / "onnxruntime-genai",
+            device,
         )
         try:
             runner = _GenaiRunner(onnxruntime_genai, folder, total_length)
@@ -1029,6 +1035,12 @@ def _measure_variant(
             runner = _GenerationRunner(model, info, threads, pipeline, args, profile)
     if isinstance(runner, _CudaStepRunner):
         prompt = runner.make_prompt(args.prompt_length)
+    elif device == "cuda":
+        prompt = (
+            _cuda_prompt(info.vocab_size, args.prompt_length, _cuda_torch().device("cuda", 0))
+            .cpu()
+            .numpy()
+        )
     else:
         prompt = numpy.random.default_rng(42).integers(
             0, info.vocab_size, size=(1, args.prompt_length), dtype=numpy.int64
@@ -1129,7 +1141,7 @@ def _variants(mode, device, compare):
         native += (_Variant(backend, "pipeline"),)
     reference = (
         _Variant("onnxruntime-genai", "generator")
-        if mode == "generate" and device == "cpu"
+        if mode == "generate"
         else _Variant("onnxruntime", "step")
     )
     return (reference, *native) if compare else native

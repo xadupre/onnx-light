@@ -19,6 +19,7 @@ Concrete functions are organized per operator domain.
 
     ai_time/index
     controlflow/index
+    frame/index
     generator/index
     image/index
     logical/index

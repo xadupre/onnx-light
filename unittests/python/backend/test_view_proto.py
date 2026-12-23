@@ -9,7 +9,7 @@ import numpy
 
 from onnx_light import onnx
 import onnx_light.onnx.checker as checker
-from onnx_light.ext_test_case import ExtTestCase
+from onnx_light.ext_test_case import ExtTestCase, import_or_skip
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
 from onnx_light.onnx_core.graph_builder import GraphBuilder
@@ -105,6 +105,116 @@ class TestViewProto(ExtTestCase):
             [entry.WhichOneof("value") for entry in builder.extended_initializers()],
             ["view", "chart"],
         )
+
+    def test_graph_builder_refines_partial_view_declarations(self):
+        # The backend test cases are missing from a reduced build (ONNX_LIGHT_BUILD_KERNELS=OFF).
+        collect_test_cases_by_name = import_or_skip(
+            "onnx_light.onnx.backend", "collect_test_cases_by_name"
+        )
+        cases = collect_test_cases_by_name("test_cc_frame_")
+        self.assertEqual(len(cases), 8)
+        refined = 0
+        for case in cases:
+            with self.subTest(name=case.name):
+                # W only declares its number of rows, inference adds the blocks.
+                builder = GraphBuilder(case.model)
+                if builder.shapes.has_type("W"):
+                    refined += len(builder.shapes.get_type("W").view_type.blocks) > 0
+        self.assertEqual(refined, 7)
+
+    def test_reference_evaluator_checks_declared_view_inputs(self):
+        ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")
+
+        def make_input(name):
+            info = onnx.ValueInfoProto()
+            info.name = name
+            info.type.view_type.num_rows.dim_param = "N"
+            block = info.type.view_type.blocks.add()
+            block.column_names = ["a"]
+            block.type.CopyFrom(oh.make_tensor_type_proto(onnx.TensorProto.FLOAT, None))
+            return info
+
+        def make_feed(rows, dtype):
+            view = onnx.ViewProto()
+            view.num_rows = rows
+            block = view.blocks.add()
+            block.column_names = ["a"]
+            block.type.CopyFrom(oh.make_tensor_type_proto(onnx.TensorProto.FLOAT, None))
+            block.tensor = onh.from_array(numpy.arange(rows, dtype=dtype).reshape(1, rows))
+            return view
+
+        model = oh.make_model(
+            oh.make_graph(
+                [
+                    oh.make_node("FrameShape", ["V"], ["S"], domain="frame.onnx"),
+                    oh.make_node("FrameShape", ["U"], ["T"], domain="frame.onnx"),
+                ],
+                "views",
+                [make_input("V"), make_input("U")],
+                [
+                    oh.make_tensor_value_info("S", onnx.TensorProto.INT64, [3]),
+                    oh.make_tensor_value_info("T", onnx.TensorProto.INT64, [3]),
+                ],
+            ),
+            opset_imports=[oh.make_opsetid("frame.onnx", 1)],
+            ir_version=10,
+        )
+        ref = ReferenceEvaluator(model)
+        got = ref.run(None, {"V": make_feed(3, numpy.float32), "U": make_feed(3, numpy.float32)})
+        self.assertEqual(got[0][0], 3)
+        with self.assertRaisesRegex(ValueError, "type of the block"):
+            ref.run(None, {"V": make_feed(3, numpy.int64), "U": make_feed(3, numpy.float32)})
+        with self.assertRaisesRegex(ValueError, "symbolic dimension 'N'"):
+            ref.run(None, {"V": make_feed(3, numpy.float32), "U": make_feed(5, numpy.float32)})
+
+        # A tensor input shares the symbol N with the views, whatever the order of the feeds.
+        mixed = oh.make_model(
+            oh.make_graph(
+                [
+                    oh.make_node("FrameShape", ["V"], ["S"], domain="frame.onnx"),
+                    oh.make_node("Identity", ["X"], ["Y"]),
+                ],
+                "mixed",
+                [oh.make_tensor_value_info("X", onnx.TensorProto.FLOAT, ["N"]), make_input("V")],
+                [
+                    oh.make_tensor_value_info("S", onnx.TensorProto.INT64, [3]),
+                    oh.make_tensor_value_info("Y", onnx.TensorProto.FLOAT, ["N"]),
+                ],
+            ),
+            opset_imports=[oh.make_opsetid("", 18), oh.make_opsetid("frame.onnx", 1)],
+            ir_version=10,
+        )
+        ref = ReferenceEvaluator(mixed)
+        x = numpy.arange(3, dtype=numpy.float32)
+        got = ref.run(None, {"X": x, "V": make_feed(3, numpy.float32)})
+        self.assertEqual(got[0][0], 3)
+        for feeds in (
+            {"X": x, "V": make_feed(5, numpy.float32)},
+            {"V": make_feed(5, numpy.float32), "X": x},
+        ):
+            with self.assertRaisesRegex(ValueError, "symbolic dimension 'N'"):
+                ref.run(None, feeds)
+
+    def test_reference_evaluator_rejects_views_for_tensor_inputs(self):
+        ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")
+        model = oh.make_model(
+            oh.make_graph(
+                [oh.make_node("Identity", ["X"], ["Y"])],
+                "identity",
+                [oh.make_tensor_value_info("X", onnx.TensorProto.FLOAT, [3])],
+                [oh.make_tensor_value_info("Y", onnx.TensorProto.FLOAT, [3])],
+            ),
+            opset_imports=[oh.make_opsetid("", 18)],
+            ir_version=10,
+        )
+        view = onnx.ViewProto()
+        view.num_rows = 3
+        block = view.blocks.add()
+        block.column_names = ["a"]
+        block.type.CopyFrom(oh.make_tensor_type_proto(onnx.TensorProto.FLOAT, None))
+        block.tensor = onh.from_array(numpy.arange(3, dtype=numpy.float32).reshape(1, 3))
+        with self.assertRaisesRegex(ValueError, "not declared as a view"):
+            ReferenceEvaluator(model).run(None, {"X": view})
 
 
 if __name__ == "__main__":

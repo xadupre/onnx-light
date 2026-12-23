@@ -27,6 +27,7 @@
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_core/runtime/runtime_session_loader.h"
 #include "onnx_core/runtime/tuning/kernel_tuning_cache.h"
+#include "onnx_core/shapes/shapes_context.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
 #include "onnx_extensions/patterns/dispatch_table.h"
 #include "onnx_op/operator_sets.h"
@@ -521,6 +522,17 @@ RuntimeValue FeedbackValueFromPython(
       elements.push_back(FeedbackValueFromPython(name, element, depth + 1, model, parameters));
     return RuntimeValue(std::move(elements));
   }
+  if (nb::isinstance<ViewProto>(value)) {
+    const auto &view = nb::cast<const ViewProto &>(value);
+    for (const ViewProto *level = &view; level != nullptr;
+         level = level->has_column_index() ? &level->column_index() : nullptr)
+      for (const auto &block : level->blocks())
+        EXT_ENFORCE_INVALID(!block.has_initializer(), "Feedback view '", name,
+                            "' must hold its block data inline.");
+    ViewProto copy;
+    copy.CopyFrom(view);
+    return RuntimeValue(std::move(copy));
+  }
   if (nb::isinstance<EncodedValueProto>(value)) {
     RuntimeValue result = RuntimeValue::FromEncodedView(nb::cast<const EncodedValueProto &>(value),
                                                         RetainFeedbackOwner(value));
@@ -645,6 +657,11 @@ nb::object FeedbackValueToPython(RuntimeValue value, const StructTypeCatalogue &
         value.tensor = value.tensor.ToOwned();
     }
     return nb::cast(std::move(value.tensor));
+  }
+  if (value.kind == RuntimeValue::Kind::kView) {
+    ViewProto copy;
+    copy.CopyFrom(value.View());
+    return nb::cast(std::move(copy));
   }
   if (value.kind == RuntimeValue::Kind::kEncoded) {
     if (value.encoded.use_count() == 0) {
@@ -1083,6 +1100,10 @@ public:
     rt.set_release_intermediates(release_intermediates && outputs_are_declared);
 
     EnsureSession();
+    // Symbolic dimensions bound by the view inputs, shared by every input.
+    std::unordered_map<std::string, int64_t> view_dimensions;
+    bool has_view_feeds = false;
+    std::vector<std::pair<std::string, std::vector<int64_t>>> tensor_feeds;
     for (auto [key, value] : feeds) {
       std::string name = nb::cast<std::string>(key);
       auto slot = session_->FindInvocationSlot(rt, name);
@@ -1107,11 +1128,51 @@ public:
         int32_t element_type =
             tensors.empty() ? 0 : static_cast<int32_t>(tensors.front().data_type);
         rt.PutSequence(slot, Sequence(name, element_type, std::move(tensors)));
+      } else if (nb::isinstance<ViewProto>(value)) {
+        StructTypeCatalogue catalogue;
+        if (model_ != nullptr)
+          catalogue.Build(*model_);
+        const auto &view = nb::cast<const ViewProto &>(value);
+        catalogue.ValidateView(view, model_ != nullptr);
+        if (const TypeProto *declared = DeclaredInputType(name); declared != nullptr) {
+          if (!declared->has_view_type())
+            throw std::invalid_argument("Input '" + name +
+                                        "' receives a ViewProto but is not declared as a view.");
+          core::shapes::ValidateViewAgainstType(view, declared->view_type(), view_dimensions,
+                                                "ReferenceEvaluator");
+          has_view_feeds = true;
+        }
+        rt.PutValue(slot, FeedbackValueFromPython(name, value));
       } else {
-        rt.Set(slot,
-               TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name)));
+        Tensor tensor =
+            TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name));
+        tensor_feeds.emplace_back(name,
+                                  std::vector<int64_t>(tensor.shape.begin(), tensor.shape.end()));
+        rt.Set(slot, std::move(tensor));
       }
     }
+    // The tensor axes share their symbols with the views, whatever the order of the feeds.
+    if (has_view_feeds)
+      for (const auto &[name, shape] : tensor_feeds) {
+        const TypeProto *declared = DeclaredInputType(name);
+        if (declared == nullptr || !declared->has_tensor_type() ||
+            !declared->tensor_type().has_shape() ||
+            static_cast<size_t>(declared->tensor_type().shape().dim().size()) != shape.size())
+          continue;
+        const auto &dims = declared->tensor_type().shape().dim();
+        for (size_t axis = 0; axis < shape.size(); ++axis) {
+          const auto &dim = dims[axis];
+          if (!dim.has_dim_param() || dim.dim_param().empty())
+            continue;
+          const std::string symbol(dim.dim_param());
+          const auto [found, inserted] = view_dimensions.emplace(symbol, shape[axis]);
+          if (!inserted && found->second != shape[axis])
+            throw std::invalid_argument("ReferenceEvaluator: inconsistent symbolic dimension '" +
+                                        symbol + "' (" + std::to_string(found->second) + " and " +
+                                        std::to_string(shape[axis]) + ") for input '" + name +
+                                        "'.");
+        }
+      }
 
     session_->Run(rt);
 
@@ -1132,6 +1193,11 @@ public:
         for (Tensor &tensor : stored->values)
           sequence.append(TensorToNumpy(tensor, rt, nb::cast(this, nb::rv_policy::reference)));
         result = std::move(sequence);
+      } else if (const auto *view = rt.Find<RuntimeValue>(slot);
+                 view != nullptr && view->kind == RuntimeValue::Kind::kView) {
+        ViewProto copy;
+        copy.CopyFrom(view->View());
+        result = nb::cast(std::move(copy));
       } else {
         throw std::runtime_error("Output '" + name + "' was not produced by the graph.");
       }
@@ -1142,15 +1208,22 @@ public:
   }
 
 private:
-  int32_t DeclaredTensorInputType(const std::string &name) const {
+  /// Returns the declared type of a graph input, nullptr if it is unknown.
+  const TypeProto *DeclaredInputType(const std::string &name) const {
     if (graph_ == nullptr)
-      return TensorProto::UNDEFINED;
+      return nullptr;
     const auto value_info =
         std::find_if(graph_->input().begin(), graph_->input().end(),
                      [&name](const ValueInfoProto &input) { return input.name() == name; });
     if (value_info == graph_->input().end() || !value_info->has_type())
+      return nullptr;
+    return &value_info->type();
+  }
+
+  int32_t DeclaredTensorInputType(const std::string &name) const {
+    const TypeProto *type = DeclaredInputType(name);
+    if (type == nullptr)
       return TensorProto::UNDEFINED;
-    const TypeProto *type = &value_info->type();
     if (type->has_sequence_type() && type->sequence_type().has_elem_type())
       type = &type->sequence_type().elem_type();
     return type->has_tensor_type() ? type->tensor_type().elem_type() : TensorProto::UNDEFINED;

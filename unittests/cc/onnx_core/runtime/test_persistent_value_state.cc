@@ -2765,3 +2765,40 @@ TEST(PersistentValueState, RejectsNullAffinePayloadsBeforeContentValidation) {
       EXPECT_EQ(Number(state.Values().at("past")), 1);
     }
 }
+
+TEST(PersistentValueState, ValidatesViewPayloadsBeforeTheirDeclaration) {
+  ModelProto model = Model();
+  auto *table = model.mutable_graph()->add_input();
+  table->set_name("table");
+  ViewBlockProto &declared = *table->mutable_type()->mutable_view_type()->add_blocks();
+  declared.add_column_names("a");
+  declared.mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  const auto view = [](int32_t dtype) {
+    ViewProto value;
+    value.set_num_rows(2);
+    ViewBlockProto &block = *value.add_blocks();
+    block.add_column_names("a");
+    block.mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+    TensorProto &tensor = *block.mutable_tensor();
+    tensor.set_data_type(dtype);
+    tensor.add_dims(1);
+    tensor.add_dims(2);
+    if (dtype == TensorProto::FLOAT) {
+      tensor.add_float_data(1.f);
+      tensor.add_float_data(2.f);
+    } else {
+      tensor.add_int64_data(1);
+      tensor.add_int64_data(2);
+    }
+    return RuntimeValue(value);
+  };
+  RuntimeContext context(KernelContext(DefaultOpset(18)));
+  RegisterStep(context);
+  RuntimeSession state_session(model, {{"past", Number(1)}});
+  EXPECT_NO_THROW(
+      state_session.Run(context, {{"tokens", Number(1)}, {"table", view(TensorProto::FLOAT)}}));
+  // The declaration matches the logical type of the block but not its INT64 payload.
+  EXPECT_THROW(
+      state_session.Run(context, {{"tokens", Number(1)}, {"table", view(TensorProto::INT64)}}),
+      std::invalid_argument);
+}

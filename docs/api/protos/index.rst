@@ -76,7 +76,10 @@ references are explicitly marked rather than expanded as nested messages.
    │   │   │   ├── optional_type → TypeProto.Optional
    │   │   │   │   └── elem_type → TypeProto (↑)
    │   │   │   ├── opaque_type → TypeProto.Opaque
-   │   │   │   └── struct_type → StructTypeProto (expanded below)
+   │   │   │   ├── struct_type → StructTypeProto (expanded below)
+   │   │   │   └── view_type → ViewTypeProto
+   │   │   │       ├── num_rows → Dimension (↑)
+   │   │   │       └── blocks → ViewBlockProto (expanded below)
    │   │   └── metadata_props → StringStringEntryProto
    │   ├── quantization_annotation → TensorAnnotation
    │   │   └── quant_parameter_tensor_names → StringStringEntryProto

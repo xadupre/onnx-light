@@ -100,6 +100,7 @@ class TestCoverage(ExtTestCase):
                 _TestCaseTag.PEAK_MEMORY,
                 _TestCaseTag.CONSTANT,
                 _TestCaseTag.AI_TIME,
+                _TestCaseTag.FRAME_ONNX,
             },
             set(counts),
         )

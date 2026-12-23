@@ -1339,6 +1339,7 @@ SerializeSizeResult TypeProto::SerializeSize(utils::BinaryWriteStream &stream,
   SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, sparse_tensor_type)
   SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, optional_type)
   SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, struct_type)
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, view_type)
   return size;
 }
 void TypeProto::SerializeToStream(utils::BinaryWriteStream &stream,
@@ -1351,6 +1352,7 @@ void TypeProto::SerializeToStream(utils::BinaryWriteStream &stream,
   WRITE_OPTIONAL_PROTO_FIELD(options, stream, sparse_tensor_type)
   WRITE_OPTIONAL_PROTO_FIELD(options, stream, optional_type)
   WRITE_OPTIONAL_PROTO_FIELD(options, stream, struct_type)
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, view_type)
 }
 bool TypeProto::ParseFromStream(utils::BinaryStream &stream, ParseOptions &options) {
   READ_BEGIN(options, stream, TypeProto)                      //
@@ -1362,15 +1364,16 @@ bool TypeProto::ParseFromStream(utils::BinaryStream &stream, ParseOptions &optio
   READ_ONEOF_PROTO_FIELD(options, stream, sparse_tensor_type) //
   READ_ONEOF_PROTO_FIELD(options, stream, optional_type)      //
   READ_ONEOF_PROTO_FIELD(options, stream, struct_type)        //
+  READ_ONEOF_PROTO_FIELD(options, stream, view_type)          //
   READ_END(options, stream, TypeProto)                        //
   return true;
 }
 void TypeProto::PrintToStringStream(std::stringstream &ss, utils::PrintOptions &options) const {
-  write_proto_into_vector_string(ss, options, NAME_EXIST_VALUE(tensor_type),
-                                 NAME_EXIST_VALUE(sequence_type), NAME_EXIST_VALUE(map_type),
-                                 NAME_EXIST_VALUE(opaque_type), NAME_EXIST_VALUE(denotation),
-                                 NAME_EXIST_VALUE(sparse_tensor_type),
-                                 NAME_EXIST_VALUE(optional_type), NAME_EXIST_VALUE(struct_type));
+  write_proto_into_vector_string(
+      ss, options, NAME_EXIST_VALUE(tensor_type), NAME_EXIST_VALUE(sequence_type),
+      NAME_EXIST_VALUE(map_type), NAME_EXIST_VALUE(opaque_type), NAME_EXIST_VALUE(denotation),
+      NAME_EXIST_VALUE(sparse_tensor_type), NAME_EXIST_VALUE(optional_type),
+      NAME_EXIST_VALUE(struct_type), NAME_EXIST_VALUE(view_type));
 }
 
 // AffineLayoutProto
@@ -1872,6 +1875,38 @@ void ViewProto::PrintToStringStream(std::stringstream &ss, utils::PrintOptions &
                                  NAME_EXIST_VALUE(blocks), NAME_EXIST_VALUE(doc_string),
                                  NAME_EXIST_VALUE(column_order), NAME_EXIST_VALUE(metadata_props),
                                  NAME_EXIST_VALUE(index_columns), NAME_EXIST_VALUE(column_index));
+}
+
+void ViewTypeProto::CopyFrom(const ViewTypeProto &proto) {
+  ViewTypeProto copy;
+  CopyProtoFrom(copy, proto);
+  *this = std::move(copy);
+}
+SerializeSizeResult ViewTypeProto::SerializeSize(utils::BinaryWriteStream &stream,
+                                                 SerializeOptions &options) const {
+  SerializeSizeResult size;
+  SIZE_OPTIONAL_PROTO_FIELD(size, options, stream, num_rows)
+  SIZE_REPEATED_FIELD(size, options, stream, blocks)
+  SIZE_REPEATED_FIELD(size, options, stream, column_order)
+  return size;
+}
+void ViewTypeProto::SerializeToStream(utils::BinaryWriteStream &stream,
+                                      SerializeOptions &options) const {
+  WRITE_OPTIONAL_PROTO_FIELD(options, stream, num_rows)
+  WRITE_REPEATED_FIELD(options, stream, blocks)
+  WRITE_REPEATED_FIELD(options, stream, column_order)
+}
+bool ViewTypeProto::ParseFromStream(utils::BinaryStream &stream, ParseOptions &options) {
+  READ_BEGIN(options, stream, ViewTypeProto)
+  READ_OPTIONAL_PROTO_FIELD(options, stream, num_rows)
+  READ_REPEATED_FIELD(options, stream, blocks)
+  READ_REPEATED_FIELD(options, stream, column_order)
+  READ_END(options, stream, ViewTypeProto)
+  return true;
+}
+void ViewTypeProto::PrintToStringStream(std::stringstream &ss, utils::PrintOptions &options) const {
+  write_proto_into_vector_string(ss, options, NAME_EXIST_VALUE(num_rows), NAME_EXIST_VALUE(blocks),
+                                 NAME_EXIST_VALUE(column_order));
 }
 
 void ChartProto::CopyFrom(const ChartProto &proto) {
@@ -3198,6 +3233,7 @@ bool VisitProtoFields(const TypeProto &left, Right &right, Visitor &&visitor) {
   VISIT_FIELD(sparse_tensor_type)
   VISIT_FIELD(optional_type)
   VISIT_FIELD(struct_type)
+  VISIT_FIELD(view_type)
   return true;
 }
 
@@ -3533,6 +3569,14 @@ bool VisitProtoFields(const ViewProto &left, Right &right, Visitor &&visitor) {
   VISIT_FIELD(metadata_props)
   VISIT_FIELD(index_columns)
   VISIT_FIELD(column_index)
+  return true;
+}
+
+template <typename Right, typename Visitor>
+bool VisitProtoFields(const ViewTypeProto &left, Right &right, Visitor &&visitor) {
+  VISIT_FIELD(num_rows)
+  VISIT_FIELD(blocks)
+  VISIT_FIELD(column_order)
   return true;
 }
 
@@ -4138,6 +4182,7 @@ void utils::detail::ValidateDeferredSubmessageExport(const void *source, uint16_
     CHECK_DEFERRED_CASE(ViewBlockProto, ViewBlockProto)
     CHECK_DEFERRED_CASE(ViewProto, ViewProto)
     CHECK_DEFERRED_CASE(ChartProto, ChartProto)
+    CHECK_DEFERRED_CASE(ViewTypeProto, ViewTypeProto)
     CHECK_DEFERRED_CASE(ExtendedInitializerProto, ExtendedInitializerProto)
     CHECK_DEFERRED_CASE(EncodedValueProto, EncodedValueProto)
     CHECK_DEFERRED_CASE(AffineLayoutProto, AffineLayoutProto)
@@ -4201,6 +4246,7 @@ DEFINE_PROTO_EQUALS(PagedCacheProto)
 DEFINE_PROTO_EQUALS(ViewBlockProto)
 DEFINE_PROTO_EQUALS(ViewProto)
 DEFINE_PROTO_EQUALS(ChartProto)
+DEFINE_PROTO_EQUALS(ViewTypeProto)
 DEFINE_PROTO_EQUALS(ExtendedInitializerProto)
 DEFINE_PROTO_EQUALS(EncodedValueProto)
 DEFINE_PROTO_EQUALS(AffineLayoutProto)
@@ -4315,6 +4361,7 @@ void utils::detail::CopyProtoWithSharedTensorStorage(void *destination, const vo
     COPY_PROTO_CASE(ViewBlockProto, ViewBlockProto, COPY_ONEOF(data))
     COPY_PROTO_CASE(ViewProto, ViewProto)
     COPY_PROTO_CASE(ChartProto, ChartProto)
+    COPY_PROTO_CASE(ViewTypeProto, ViewTypeProto)
     COPY_PROTO_CASE(ExtendedInitializerProto, ExtendedInitializerProto, COPY_ONEOF(value))
     COPY_PROTO_CASE(EncodedValueProto, EncodedValueProto, COPY_ONEOF(layout))
     COPY_PROTO_CASE(AffineLayoutProto, AffineLayoutProto)

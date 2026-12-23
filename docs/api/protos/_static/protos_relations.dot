@@ -45,6 +45,7 @@ digraph protos {
         ExtendedInitializerProto;
         ViewProto;
         ViewBlockProto;
+        ViewTypeProto;
         ChartProto;
 
         subgraph cluster_quantization {
@@ -174,6 +175,9 @@ digraph protos {
     TypeProto -> "TypeProto.Optional" [label="optional_type"];
     TypeProto -> "TypeProto.Opaque" [label="opaque_type"];
     TypeProto -> StructTypeProto [label="struct_type"];
+    TypeProto -> ViewTypeProto [label="view_type"];
+    ViewTypeProto -> Dimension [label="num_rows"];
+    ViewTypeProto -> ViewBlockProto [label="blocks"];
     "TypeProto.Tensor" -> TensorShapeProto [label="shape"];
     "TypeProto.SparseTensor" -> TensorShapeProto [label="shape"];
     "TypeProto.Sequence" -> TypeProto [label="elem_type"];

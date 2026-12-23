@@ -92,13 +92,15 @@ RuntimeValueFields::Map &RuntimeValueFields::GetOrCreate() {
 
 RuntimeSequence::Node::Node(RuntimeValue element, bool is_retained)
     : value(std::make_shared<RuntimeValue>(std::move(element))), depth(value->Depth()),
-      retained(is_retained), catalogue_independent(value->CatalogueIndependent()) {}
+      retained(is_retained), catalogue_independent(value->CatalogueIndependent()),
+      contains_view(value->ContainsView()) {}
 
 RuntimeSequence::Node::Node(Root first, Root second)
     : left(std::move(first)), right(std::move(second)), size(left->size + right->size),
       height(1 + std::max(left->height, right->height)), depth(std::max(left->depth, right->depth)),
       retained(left->retained && right->retained),
-      catalogue_independent(left->catalogue_independent && right->catalogue_independent) {}
+      catalogue_independent(left->catalogue_independent && right->catalogue_independent),
+      contains_view(left->contains_view || right->contains_view) {}
 
 RuntimeSequence::Root RuntimeSequence::Append(Root root, Root leaf) {
   if (!root)
@@ -235,6 +237,14 @@ bool RuntimeValue::CatalogueIndependent(size_t depth) const {
     return false;
   if (kind == Kind::kEncoded)
     return encoded && encoded->has_affine() && !encoded->has_parameter_ref();
+  if (kind == Kind::kView) {
+    if (!view)
+      return false;
+    for (const auto &block : view->blocks())
+      if (!block.has_tensor() || !block.has_type() || !block.type().has_tensor_type())
+        return false;
+    return true;
+  }
   if (kind == Kind::kSequence)
     return !elements.root_ || elements.root_->catalogue_independent;
   if (kind == Kind::kStruct)
@@ -242,6 +252,19 @@ bool RuntimeValue::CatalogueIndependent(size_t depth) const {
       if (!value.CatalogueIndependent(depth + 1))
         return false;
   return true;
+}
+
+bool RuntimeValue::ContainsView(size_t depth) const {
+  // Values this deep cannot be retained, so reporting a view keeps the answer conservative.
+  if (depth > kMaxDepth || kind == Kind::kView)
+    return true;
+  if (kind == Kind::kSequence)
+    return elements.contains_view();
+  if (kind == Kind::kStruct)
+    for (const auto &[name, value] : fields)
+      if (value.ContainsView(depth + 1))
+        return true;
+  return false;
 }
 
 namespace {
@@ -337,6 +360,14 @@ RuntimeValue RuntimeValue::FromEncodedView(const EncodedValueProto &value,
 const EncodedValueProto &RuntimeValue::Encoded() const {
   EXT_ENFORCE_INVALID(encoded != nullptr, "RuntimeValue: missing encoded message.");
   return *encoded;
+}
+
+RuntimeValue::RuntimeValue(ViewProto value)
+    : kind(Kind::kView), view(std::make_shared<ViewProto>(std::move(value))) {}
+
+const ViewProto &RuntimeValue::View() const {
+  EXT_ENFORCE_INVALID(view != nullptr, "RuntimeValue: missing view message.");
+  return *view;
 }
 
 RuntimeValue
@@ -523,6 +554,14 @@ void RuntimeValue::RetainAtDepth(size_t depth, const StructTypeCatalogue &catalo
       retain_payload(Encoded().affine().scale().raw_data());
       retain_payload(Encoded().affine().zero_point().raw_data());
     }
+  } else if (kind == Kind::kView) {
+    for (const auto &block : View().blocks())
+      EXT_ENFORCE_INVALID(!block.has_initializer(),
+                          "RuntimeValue::Retain: view blocks must hold their data inline.");
+    // A serialization round trip owns every payload, including borrowed raw data.
+    ViewProto copy;
+    copy.ParseFromString(View().SerializeAsString());
+    view = std::make_shared<ViewProto>(std::move(copy));
   } else if (kind == Kind::kSequence) {
     elements.Retain(catalogue, depth + 1);
   } else
@@ -550,6 +589,17 @@ RuntimeValue RuntimeValue::CopyAtDepth(size_t depth, CopyMode mode) const {
     RuntimeValue result(std::move(copy));
     result.quantization_parameters = quantization_parameters;
     return result;
+  }
+  if (kind == Kind::kView) {
+    if (mode == CopyMode::kBorrow) {
+      RuntimeValue result;
+      result.kind = kind;
+      result.view = view;
+      return result;
+    }
+    ViewProto copy;
+    copy.ParseFromString(View().SerializeAsString());
+    return RuntimeValue(std::move(copy));
   }
   RuntimeValue result;
   result.kind = kind;

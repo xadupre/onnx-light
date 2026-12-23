@@ -69,7 +69,8 @@ bool CompatibleViewType(const ViewTypeProto &declared, const ViewTypeProto &infe
 
 /**
  * Checks that a runtime view matches a declared view type, see CompatibleViewType(), and binds
- * a symbolic number of rows in ``dimensions``. ``where`` prefixes the error messages.
+ * the symbols of its number of rows and of its declared block shapes in ``dimensions``. ``where``
+ * prefixes the error messages.
  *
  * @throws std::invalid_argument Thrown when the view does not match the declaration.
  */

@@ -568,6 +568,14 @@ void RuntimeSession::SetConsumableInitializers(GraphProto &graph) {
   for (const auto &annotation : graph.quantization_annotation())
     for (const auto &mapping : annotation.quant_parameter_tensor_names())
       preserved.insert(mapping.value());
+  // Views are rebuilt from their initializers whenever the session binds another context.
+  for (const auto &value : graph.extended_initializer())
+    if (value.has_view())
+      for (const ViewProto *view = &value.view(); view != nullptr;
+           view = view->has_column_index() ? &view->column_index() : nullptr)
+        for (const auto &block : view->blocks())
+          if (block.has_initializer())
+            preserved.insert(std::string(block.initializer()));
   for (auto &tensor : graph.ref_initializer())
     if (immutable_initializer_names_.contains(tensor.name()) && readers[tensor.name()] == 1 &&
         !preserved.contains(tensor.name()) &&

@@ -164,6 +164,21 @@ void InferConcatColumns(ShapesContext &ctx, const NodeProto &node) {
       symbolic_rows = std::string(dim->dim_param());
     }
   };
+  // A symbolic tensor width is deduced from 'names' when it is the only one.
+  size_t unknown_widths = 0;
+  int64_t known_widths = 0;
+  for (const auto &input : node.input()) {
+    const std::string name = input;
+    if (name.empty() || IsView(ctx, name))
+      continue;
+    const SymShape &shape = ctx.Get(name).Shape();
+    if (shape.Rank() == 2 && !shape[1].IsInt())
+      ++unknown_widths;
+    else if (shape.Rank() == 2)
+      known_widths += shape[1].AsInt();
+    else
+      ++known_widths;
+  }
   for (const auto &input : node.input()) {
     const std::string name = input;
     EXT_ENFORCE_INVALID(!name.empty(), "frame.onnx:FrameConcat: empty input name.");
@@ -189,10 +204,15 @@ void InferConcatColumns(ShapesContext &ctx, const NodeProto &node) {
       dim.set_dim_value(shape[0].AsInt());
     merge_rows(&dim);
     int64_t width = 1;
-    if (shape.Rank() == 2) {
-      EXT_ENFORCE_INVALID(shape[1].IsInt(), "frame.onnx:FrameConcat: the number of columns of '",
-                          name, "' must be known.");
+    if (shape.Rank() == 2 && shape[1].IsInt()) {
       width = shape[1].AsInt();
+    } else if (shape.Rank() == 2) {
+      if (unknown_widths > 1) {
+        // The columns of the tensors cannot be matched with 'names', the runtime checks them.
+        columns_known = false;
+        continue;
+      }
+      width = static_cast<int64_t>(names.size()) - known_widths;
     }
     EXT_ENFORCE_INVALID(width >= 1 && next_name + static_cast<size_t>(width) <= names.size(),
                         "frame.onnx:FrameConcat: attribute 'names' does not name every column of "
@@ -204,7 +224,7 @@ void InferConcatColumns(ShapesContext &ctx, const NodeProto &node) {
     }
     block->ref_type() = rules::TensorBlockType(TensorTypeToDataType(tensor.Dtype()));
   }
-  EXT_ENFORCE_INVALID(next_name == names.size(),
+  EXT_ENFORCE_INVALID(unknown_widths > 1 || next_name == names.size(),
                       "frame.onnx:FrameConcat: attribute 'names' has more names than columns.");
   if (rows.has_value())
     output.ref_num_rows().set_dim_value(*rows);

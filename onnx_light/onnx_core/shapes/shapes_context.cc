@@ -502,15 +502,32 @@ void ValidateViewAgainstType(const ViewProto &view, const ViewTypeProto &declare
   std::string difference;
   EXT_ENFORCE_INVALID(CompatibleViewType(declared, actual.view_type(), &difference), where,
                       ": the view does not match its declared type, ", difference, ".");
-  if (!declared.has_num_rows() || !declared.num_rows().has_dim_param() ||
-      declared.num_rows().dim_param().empty() || !actual.view_type().has_num_rows())
-    return;
-  const int64_t rows = actual.view_type().num_rows().dim_value();
-  const auto [found, inserted] =
-      dimensions.emplace(std::string(declared.num_rows().dim_param()), rows);
-  EXT_ENFORCE_INVALID(inserted || found->second == rows, where,
-                      ": inconsistent symbolic number of rows '",
-                      std::string(declared.num_rows().dim_param()), "'.");
+  // Binds the symbols of the outer row count and of the declared block shapes [columns, rows].
+  const auto bind = [&](const auto &dim, int64_t value) {
+    if (!dim.has_dim_param() || dim.dim_param().empty())
+      return;
+    const std::string symbol(dim.dim_param());
+    const auto [found, inserted] = dimensions.emplace(symbol, value);
+    EXT_ENFORCE_INVALID(inserted || found->second == value, where,
+                        ": inconsistent symbolic dimension '", symbol, "' (", found->second,
+                        " and ", value, ").");
+  };
+  const bool known_rows =
+      actual.view_type().has_num_rows() && actual.view_type().num_rows().has_dim_value();
+  const int64_t rows = known_rows ? actual.view_type().num_rows().dim_value() : 0;
+  if (known_rows && declared.has_num_rows())
+    bind(declared.num_rows(), rows);
+  for (const auto &block : declared.blocks()) {
+    if (!block.has_type() || !block.type().has_tensor_type() ||
+        !block.type().tensor_type().has_shape())
+      continue;
+    const auto &dims = block.type().tensor_type().shape().dim();
+    if (dims.size() != 2)
+      continue;
+    bind(dims[0], static_cast<int64_t>(block.column_names().size()));
+    if (known_rows)
+      bind(dims[1], rows);
+  }
 }
 
 bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual) {

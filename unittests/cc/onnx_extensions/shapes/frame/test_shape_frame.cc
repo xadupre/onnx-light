@@ -319,6 +319,54 @@ TEST(FrameShape, ValidateViewAgainstTypeBindsRows) {
   EXPECT_THROW(ValidateViewAgainstType(view, typed, dimensions, "test"), std::invalid_argument);
 }
 
+TEST(FrameShape, ValidateViewAgainstTypeBindsBlockShapeSymbols) {
+  const auto view = [](int64_t rows) {
+    ViewProto value;
+    value.set_num_rows(rows);
+    ViewBlockProto &block = *value.add_blocks();
+    block.add_column_names("a");
+    block.ref_type().ref_tensor_type().set_elem_type(TensorProto::FLOAT);
+    return value;
+  };
+  ViewTypeProto declared;
+  AddBlock(declared, {"a"}, TensorProto::FLOAT);
+  auto &shape = declared.mutable_blocks(0)->ref_type().ref_tensor_type().ref_shape();
+  shape.add_dim()->set_dim_param("C");
+  shape.add_dim()->set_dim_param("N");
+  std::unordered_map<std::string, int64_t> dimensions;
+  ValidateViewAgainstType(view(3), declared, dimensions, "test");
+  EXPECT_EQ(dimensions.at("C"), 1);
+  EXPECT_EQ(dimensions.at("N"), 3);
+  EXPECT_THROW(ValidateViewAgainstType(view(5), declared, dimensions, "test"),
+               std::invalid_argument);
+  // The outer row symbol and the block row symbol must agree.
+  declared.ref_num_rows().set_dim_param("M");
+  dimensions = {{"M", 3}, {"N", 4}};
+  EXPECT_THROW(ValidateViewAgainstType(view(3), declared, dimensions, "test"),
+               std::invalid_argument);
+}
+
+TEST(FrameShape, ConcatColumnsDeducesSymbolicTensorWidth) {
+  ShapesContext ctx;
+  ctx.SetType("V", ViewType());
+  ctx.Set("T",
+          SymTensor(nullptr, TensorType::kDouble, SymShape({SymDim(3), SymDim(std::string("K"))})));
+  NodeProto node = Node("FrameConcat", {"T", "V"});
+  AddAttribute(node, "names", std::vector<std::string>{"e", "f"});
+  ComputeShapeFrame(ctx, node);
+  EXPECT_EQ(Names(ctx.GetType("W").view_type()),
+            (std::vector<std::string>{"e", "f", "a", "b", "c", "d"}));
+
+  // Two symbolic widths cannot be matched with the names: the columns stay unknown.
+  ctx.Set("U",
+          SymTensor(nullptr, TensorType::kDouble, SymShape({SymDim(3), SymDim(std::string("L"))})));
+  NodeProto both = Node("FrameConcat", {"T", "U", "V"});
+  AddAttribute(both, "names", std::vector<std::string>{"e", "f", "g"});
+  ComputeShapeFrame(ctx, both);
+  EXPECT_EQ(ctx.GetType("W").view_type().num_rows().dim_value(), 3);
+  EXPECT_TRUE(ctx.GetType("W").view_type().blocks().empty());
+}
+
 TEST(FrameShape, ViewDefaultKeepsPublicInputDeclaration) {
   GraphProto graph;
   ValueInfoProto &input = *graph.add_input();

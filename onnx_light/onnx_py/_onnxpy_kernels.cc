@@ -1100,6 +1100,8 @@ public:
     EnsureSession();
     // Symbolic dimensions bound by the view inputs, shared by every input.
     std::unordered_map<std::string, int64_t> view_dimensions;
+    bool has_view_feeds = false;
+    std::vector<std::pair<std::string, std::vector<int64_t>>> tensor_feeds;
     for (auto [key, value] : feeds) {
       std::string name = nb::cast<std::string>(key);
       auto slot = session_->FindInvocationSlot(rt, name);
@@ -1130,16 +1132,45 @@ public:
           catalogue.Build(*model_);
         const auto &view = nb::cast<const ViewProto &>(value);
         catalogue.ValidateView(view, model_ != nullptr);
-        if (const TypeProto *declared = DeclaredInputType(name);
-            declared != nullptr && declared->has_view_type())
+        if (const TypeProto *declared = DeclaredInputType(name); declared != nullptr) {
+          if (!declared->has_view_type())
+            throw std::invalid_argument("Input '" + name +
+                                        "' receives a ViewProto but is not declared as a view.");
           core::shapes::ValidateViewAgainstType(view, declared->view_type(), view_dimensions,
                                                 "ReferenceEvaluator");
+          has_view_feeds = true;
+        }
         rt.PutValue(slot, FeedbackValueFromPython(name, value));
       } else {
-        rt.Set(slot,
-               TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name)));
+        Tensor tensor =
+            TensorFromPythonInput(name, value, input_owners_, DeclaredTensorInputType(name));
+        tensor_feeds.emplace_back(name,
+                                  std::vector<int64_t>(tensor.shape.begin(), tensor.shape.end()));
+        rt.Set(slot, std::move(tensor));
       }
     }
+    // The tensor axes share their symbols with the views, whatever the order of the feeds.
+    if (has_view_feeds)
+      for (const auto &[name, shape] : tensor_feeds) {
+        const TypeProto *declared = DeclaredInputType(name);
+        if (declared == nullptr || !declared->has_tensor_type() ||
+            !declared->tensor_type().has_shape() ||
+            static_cast<size_t>(declared->tensor_type().shape().dim().size()) != shape.size())
+          continue;
+        const auto &dims = declared->tensor_type().shape().dim();
+        for (size_t axis = 0; axis < shape.size(); ++axis) {
+          const auto &dim = dims[axis];
+          if (!dim.has_dim_param() || dim.dim_param().empty())
+            continue;
+          const std::string symbol(dim.dim_param());
+          const auto [found, inserted] = view_dimensions.emplace(symbol, shape[axis]);
+          if (!inserted && found->second != shape[axis])
+            throw std::invalid_argument("ReferenceEvaluator: inconsistent symbolic dimension '" +
+                                        symbol + "' (" + std::to_string(found->second) + " and " +
+                                        std::to_string(shape[axis]) + ") for input '" + name +
+                                        "'.");
+        }
+      }
 
     session_->Run(rt);
 

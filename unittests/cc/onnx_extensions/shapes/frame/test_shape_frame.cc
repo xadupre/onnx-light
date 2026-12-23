@@ -458,3 +458,25 @@ TEST(FrameShape, CompatibleChartTypeComparesTypeAndView) {
   EXPECT_THROW(ValidateChartAgainstType(chart, symbolic, dimensions, "test"),
                std::invalid_argument);
 }
+
+TEST(FrameShape, SqlSelectsColumnTypes) {
+  ShapesContext ctx;
+  ctx.SetType("V", ViewType());
+  NodeProto node = Node("FrameSQL", {"V"});
+  AddAttribute(node, "query", std::string("SELECT d, a FROM t"));
+  AddAttribute(node, "table_names", std::vector<std::string>{"t"});
+  ComputeShapeFrame(ctx, node);
+  const ViewTypeProto &out = ctx.GetType("W").view_type();
+  EXPECT_EQ(out.num_rows().dim_value(), 3);
+  EXPECT_EQ(Names(out), (std::vector<std::string>{"a", "d"}));
+  EXPECT_EQ(Order(out), (std::vector<std::string>{"d", "a"}));
+
+  NodeProto unknown = Node("FrameSQL", {"V"});
+  AddAttribute(unknown, "query", std::string("SELECT z FROM t"));
+  AddAttribute(unknown, "table_names", std::vector<std::string>{"t"});
+  EXPECT_THROW(ComputeShapeFrame(ctx, unknown), std::invalid_argument);
+  NodeProto where = Node("FrameSQL", {"V"});
+  AddAttribute(where, "query", std::string("SELECT a FROM t WHERE a > 0"));
+  AddAttribute(where, "table_names", std::vector<std::string>{"t"});
+  EXPECT_THROW(ComputeShapeFrame(ctx, where), std::invalid_argument);
+}

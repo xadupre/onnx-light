@@ -159,6 +159,22 @@ const std::vector<FrameCase> &FrameCases() {
          AddInitializer(graph, "indices", {3, 0});
          AddAttribute<int64_t>(AddNode(graph, "FrameGather", {"V", "indices"}, "W"), "axis", 1);
        }},
+      {"sql_select_all",
+       "FrameSQL",
+       {3, 4, 3},
+       [](GraphProto &graph) {
+         NodeProto &node = AddNode(graph, "FrameSQL", {"V"}, "W");
+         AddAttribute(node, "query", std::string("SELECT * FROM t"));
+         AddAttribute(node, "table_names", std::vector<std::string>{"t"});
+       }},
+      {"sql_select_columns",
+       "FrameSQL",
+       {3, 2, 2},
+       [](GraphProto &graph) {
+         NodeProto &node = AddNode(graph, "FrameSQL", {"V"}, "W");
+         AddAttribute(node, "query", std::string("select d, \"a\" from t;"));
+         AddAttribute(node, "table_names", std::vector<std::string>{"t"});
+       }},
       {"graph_hist",
        "FrameGraph",
        {3, 4, 3},

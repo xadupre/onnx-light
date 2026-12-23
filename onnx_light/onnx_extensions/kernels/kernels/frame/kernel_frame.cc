@@ -710,4 +710,17 @@ void FrameGraph::Run(RuntimeContext &rt) {
   rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(chart)));
 }
 
+void FrameSQL::Run(RuntimeContext &rt) {
+  const NodeProto &node = *node_;
+  EXT_ENFORCE_INVALID(node.input_size() >= 1, "frame.onnx:FrameSQL expects at least one input.");
+  RequireOutputCount(node, 1);
+  const rules::SqlSelect select = rules::ReadSqlSelect(node);
+  for (int i = 0; i < node.input_size(); ++i)
+    InputView(node, i, rt, "FrameSQL");
+  const ViewProto &view = InputView(node, select.input, rt, "FrameSQL");
+  const auto positions = rules::SqlColumnPositions(select, view.blocks(), view.column_order());
+  rt.PutValue(OutputValueSlot(node, 0, rt),
+              RuntimeValue(SelectColumns(view, positions, "FrameSQL")));
+}
+
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::frame

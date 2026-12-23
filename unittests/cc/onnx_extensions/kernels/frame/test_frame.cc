@@ -404,3 +404,50 @@ TEST(FrameKernels, GraphRejectsInvalidOptions) {
   EXPECT_THROW(RunGraph(rt, GraphNode("hist", {"x", "bins"}, {"a", "-3"})), std::invalid_argument);
   EXPECT_THROW(RunGraph(rt, GraphNode("", {}, {})), std::invalid_argument);
 }
+
+namespace {
+
+NodeProto SqlNode(const std::string &query, const std::vector<std::string> &inputs = {"V"},
+                  const std::vector<std::string> &tables = {"t"}) {
+  NodeProto node = Node("FrameSQL", inputs);
+  AddAttribute(node, "query", query);
+  AddAttribute(node, "table_names", tables);
+  return node;
+}
+
+} // namespace
+
+TEST(FrameKernels, SqlSelectsColumnsInQueryOrder) {
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  ViewProto all = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT * FROM t"));
+  EXPECT_EQ(all.blocks().size(), 3);
+  EXPECT_TRUE(Order(all).empty());
+  ViewProto out = RunKernel<frame::FrameSQL>(rt, SqlNode("select d, \"a\" FROM t ;"));
+  ASSERT_EQ(out.blocks().size(), 2);
+  EXPECT_EQ(Names(out.blocks()[0]), (std::vector<std::string>{"a"}));
+  EXPECT_EQ(Names(out.blocks()[1]), (std::vector<std::string>{"d"}));
+  EXPECT_EQ(Order(out), (std::vector<std::string>{"d", "a"}));
+  EXPECT_EQ(Values<float>(out.blocks()[0].tensor()), (std::vector<float>{1.f, 2.f, 3.f}));
+  EXPECT_EQ(Strings(out.blocks()[1].dictionary()), (std::vector<std::string>{"x", "y"}));
+
+  rt.PutValue("U", RuntimeValue(MakeView()));
+  out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT c FROM u", {"V", "U"}, {"t", "u"}));
+  EXPECT_EQ(Names(out.blocks()[0]), (std::vector<std::string>{"c"}));
+}
+
+TEST(FrameKernels, SqlRejectsAnythingButSelectFrom) {
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  for (const char *query :
+       {"SELECT a FROM t WHERE a > 1", "SELECT a FROM t LIMIT 2", "SELECT a FROM t ORDER BY a",
+        "SELECT c, SUM(a) FROM t GROUP BY c", "SELECT a AS b FROM t", "SELECT a + b FROM t",
+        "SELECT *, a FROM t", "SELECT a, a FROM t", "SELECT a FROM t, t", "SELECT FROM t",
+        "SELECT a", "FROM t", "SELECT \"\" FROM t", "SELECT \"a FROM t", "SELECT z FROM t",
+        "SELECT a FROM z", ""})
+    EXPECT_THROW(RunKernel<frame::FrameSQL>(rt, SqlNode(query)), std::invalid_argument) << query;
+  EXPECT_THROW(RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT a FROM t", {"V"}, {})),
+               std::invalid_argument);
+  EXPECT_THROW(RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT a FROM t", {"V", "V"}, {"t", "t"})),
+               std::invalid_argument);
+}

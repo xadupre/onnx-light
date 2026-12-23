@@ -427,6 +427,18 @@ void InferGraph(ShapesContext &ctx, const NodeProto &node) {
   ctx.SetType(node.output(0), result);
 }
 
+void InferSQL(ShapesContext &ctx, const NodeProto &node) {
+  EXT_ENFORCE_INVALID(node.input_size() >= 1, "frame.onnx:FrameSQL expects at least one input.");
+  const rules::SqlSelect select = rules::ReadSqlSelect(node);
+  for (int i = 0; i < node.input_size(); ++i)
+    InputView(ctx, node.input(i), "FrameSQL");
+  const ViewTypeProto &view = *InputView(ctx, node.input(select.input), "FrameSQL");
+  std::optional<std::vector<int64_t>> positions;
+  if (!view.blocks().empty())
+    positions = rules::SqlColumnPositions(select, view.blocks(), view.column_order());
+  ctx.SetType(node.output(0), SelectColumnsType(view, positions));
+}
+
 } // namespace
 
 void ComputeShapeFrame(ShapesContext &ctx, const NodeProto &node) {
@@ -442,6 +454,8 @@ void ComputeShapeFrame(ShapesContext &ctx, const NodeProto &node) {
     InferGather(ctx, node);
   else if (op == "FrameGraph")
     InferGraph(ctx, node);
+  else if (op == "FrameSQL")
+    InferSQL(ctx, node);
   else
     EXT_THROW("frame.onnx: unknown operator '", op, "'.");
 }

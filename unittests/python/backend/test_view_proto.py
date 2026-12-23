@@ -12,7 +12,6 @@ import onnx_light.onnx.checker as checker
 from onnx_light.ext_test_case import ExtTestCase, import_or_skip
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
-from onnx_light.onnx.backend import collect_test_cases_by_name
 from onnx_light.onnx_core.graph_builder import GraphBuilder
 from onnx_light.onnx_proto import verify
 
@@ -108,6 +107,10 @@ class TestViewProto(ExtTestCase):
         )
 
     def test_graph_builder_refines_partial_view_declarations(self):
+        # The backend test cases are missing from a reduced build (ONNX_LIGHT_BUILD_KERNELS=OFF).
+        collect_test_cases_by_name = import_or_skip(
+            "onnx_light.onnx.backend", "collect_test_cases_by_name"
+        )
         cases = collect_test_cases_by_name("test_cc_frame_")
         self.assertEqual(len(cases), 8)
         refined = 0

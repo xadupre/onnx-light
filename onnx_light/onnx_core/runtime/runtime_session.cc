@@ -625,6 +625,39 @@ void RuntimeSession::ConsumePreparationSources(size_t index, RuntimeContext &rt)
   }
 }
 
+std::shared_ptr<const ViewProto> RuntimeSession::ResolveViewInitializer(const GraphProto &graph,
+                                                                        const ViewProto &view) {
+  auto resolved = std::make_shared<ViewProto>();
+  resolved->CopyFrom(view);
+  for (auto &block : *resolved->mutable_blocks()) {
+    if (!block.has_initializer())
+      continue;
+    const std::string name = block.initializer();
+    bool found = false;
+    for (const auto &tensor : graph.initializer()) {
+      if (tensor.name() != name)
+        continue;
+      EXT_ENFORCE_INVALID(tensor.data_location() != TensorProto::EXTERNAL || tensor.is_raw_data(),
+                          "RuntimeSession: view '", view.name(), "' references initializer '", name,
+                          "' whose external data is not loaded.");
+      block.mutable_tensor()->CopyFrom(tensor);
+      found = true;
+      break;
+    }
+    for (const auto &extended : graph.extended_initializer()) {
+      if (found)
+        break;
+      if (extended.name() != name || !extended.has_encoded_value())
+        continue;
+      block.mutable_encoded_value()->CopyFrom(extended.encoded_value());
+      found = true;
+    }
+    EXT_ENFORCE_INVALID(found, "RuntimeSession: view '", view.name(),
+                        "' references unknown initializer '", name, "'.");
+  }
+  return resolved;
+}
+
 std::unordered_set<std::string> RuntimeSession::SeedInitializers(RuntimeContext &rt) const {
   std::unordered_set<std::string> seeded;
   if (struct_type_catalogue_)
@@ -669,6 +702,19 @@ std::unordered_set<std::string> RuntimeSession::SeedInitializers(RuntimeContext 
         rt.PutValue(slot, std::move(value), RuntimeEventKind::kInitializer);
         if (!kernels_initialized_)
           seeded.insert(initializer.name());
+      }
+    }
+    for (size_t i = 0; i < extended_initializer_slots_.size() && i < resolved_views_.size(); ++i) {
+      if (!resolved_views_[i])
+        continue;
+      const auto slot = extended_initializer_slots_[i];
+      if (!rt.HasValue(slot)) {
+        RuntimeValue value;
+        value.kind = RuntimeValue::Kind::kView;
+        value.view = resolved_views_[i];
+        rt.PutValue(slot, std::move(value), RuntimeEventKind::kInitializer);
+        if (!kernels_initialized_)
+          seeded.insert(resolved_views_[i]->name());
       }
     }
     for (size_t i = 0; i < extended_initializer_slots_.size(); ++i) {
@@ -1001,6 +1047,7 @@ void RuntimeSession::BindInvocationSlots(RuntimeContext &rt) {
     bind(name);
   initializer_slots_.clear();
   extended_initializer_slots_.clear();
+  resolved_views_.clear();
   if (initializer_graph_) {
     for (const auto &input : initializer_graph_->input())
       bind(input.name());
@@ -1008,6 +1055,8 @@ void RuntimeSession::BindInvocationSlots(RuntimeContext &rt) {
       initializer_slots_.push_back(bind(tensor.name()));
     for (const auto &value : initializer_graph_->extended_initializer()) {
       extended_initializer_slots_.push_back(bind(value.name()));
+      resolved_views_.push_back(
+          value.has_view() ? ResolveViewInitializer(*initializer_graph_, value.view()) : nullptr);
     }
   }
   action_value_slots_.clear();
@@ -1945,7 +1994,8 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
                             "RuntimeSession: maximum structured output depth exceeded.");
         if (item.kind == RuntimeValue::Kind::kTensor) {
           materialize_tensor(item.tensor);
-        } else if (item.kind == RuntimeValue::Kind::kEncoded)
+        } else if (item.kind == RuntimeValue::Kind::kEncoded ||
+                   item.kind == RuntimeValue::Kind::kView)
           item = item.DeepCopy();
         else if (item.kind == RuntimeValue::Kind::kStruct)
           for (auto &[field, child] : item.fields)

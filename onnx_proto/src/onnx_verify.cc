@@ -244,6 +244,8 @@ bool BitSizeOfType(Walk &walk, const TypeProto &type, uint64_t &bits, std::strin
     return Fail(reason, "a sparse tensor field has no fixed inline size");
   case TypeProto::kOpaqueType:
     return Fail(reason, "an opaque field has no fixed inline size");
+  case TypeProto::kViewType:
+    return Fail(reason, "a view field has no fixed inline size");
   default:
     return Fail(reason, "an unset type has no fixed inline size");
   }
@@ -341,6 +343,8 @@ void ValidateStructType(Walk &walk, const StructTypeProto &type, StructRole role
  * nested ``struct_type``, including the ones hidden inside sequence, map and
  * optional element types, so no reference escapes catalogue resolution.
  */
+void ValidateViewType(Walk &walk, const ViewTypeProto &type);
+
 void ValidateTypeProto(Walk &walk, const TypeProto &type) {
   DepthGuard guard(walk);
   if (!guard.valid()) {
@@ -401,8 +405,53 @@ void ValidateTypeProto(Walk &walk, const TypeProto &type) {
   case TypeProto::kStructType:
     ValidateStructType(walk, type.ref_struct_type(), StructRole::kNested);
     break;
+  case TypeProto::kViewType:
+    if (walk.persistent) {
+      Invalid("View types cannot be persistent.");
+    }
+    ValidateViewType(walk, type.ref_view_type());
+    break;
   default:
     Invalid("A TypeProto has no value set.");
+  }
+}
+
+/**
+ * Validates the schema of a view type: blocks with unique named columns, a tensor or structure
+ * element type, no data, and an optional permutation of the columns.
+ */
+void ValidateViewType(Walk &walk, const ViewTypeProto &type) {
+  if (type.has_num_rows() && type.num_rows().has_dim_value() && type.num_rows().dim_value() < 0) {
+    Invalid("A view type has a negative 'num_rows'.");
+  }
+  std::unordered_set<std::string> names;
+  for (const auto &block : type.blocks()) {
+    if (block.column_names().empty()) {
+      Invalid("A view type has a block without any column.");
+    }
+    for (const auto &column : block.column_names()) {
+      if (column.empty() || !names.insert(ToStdString(column)).second) {
+        Invalid("A view type has an empty or duplicated column name.");
+      }
+    }
+    if (!block.has_type() || !(block.type().has_tensor_type() || block.type().has_struct_type())) {
+      Invalid("A view type has a block whose type is neither a tensor nor a structure.");
+    }
+    if (block.has_data() || block.has_validity() || block.has_dictionary()) {
+      Invalid("A view type has a block with data, a validity mask or a dictionary.");
+    }
+    ValidateTypeProto(walk, block.type());
+  }
+  if (!type.column_order().empty()) {
+    std::unordered_set<std::string> seen;
+    bool valid = type.column_order().size() == names.size();
+    for (const auto &column : type.column_order()) {
+      std::string name = ToStdString(column);
+      valid = valid && names.count(name) != 0 && seen.insert(std::move(name)).second;
+    }
+    if (!valid) {
+      Invalid("A view type has a 'column_order' which is not a permutation of its columns.");
+    }
   }
 }
 
@@ -1562,6 +1611,9 @@ void VerifyValueInfo(const ValueInfoProto &value_info, bool is_main_graph) {
     break;
   case TypeProto::kOpaqueType:
     // domain/name are both optional per spec; nothing further to check.
+    break;
+  case TypeProto::kViewType:
+    // The schema is checked by StructTypeCatalogue::ValidateType.
     break;
   case TypeProto::kStructType: {
     // A structured value may be an unconstrained category, a reference or an

@@ -1,0 +1,581 @@
+// Copyright (c) ONNX Project Contributors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#include "onnx_extensions/kernels/kernels/frame/kernel_frame.h"
+
+#include <cstring>
+#include <limits>
+#include <numeric>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "onnx_core/light_op_schema/frame_rules.h"
+#include "onnx_core/runtime/kernels/node_helpers.h"
+#include "onnx_core/runtime/runtime_context.h"
+#include "onnx_core/runtime/runtime_value.h"
+#include "onnx_extensions/kernels/kernel_run_helpers.h"
+
+namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::frame {
+using namespace core::runtime;
+namespace rules = core::schema::frame;
+
+namespace {
+
+bool IsSubByte(int32_t dtype) {
+  return dtype == TensorProto::INT4 || dtype == TensorProto::UINT4 || dtype == TensorProto::INT2 ||
+         dtype == TensorProto::UINT2 || dtype == TensorProto::FLOAT4E2M1;
+}
+
+std::vector<int64_t> Iota(int64_t n) {
+  std::vector<int64_t> values(static_cast<size_t>(n));
+  std::iota(values.begin(), values.end(), int64_t{0});
+  return values;
+}
+
+/// A decoded [columns, rows] matrix, stored column by column.
+struct Matrix {
+  Tensor tensor;
+  int64_t columns = 0;
+  int64_t rows = 0;
+  size_t width = 0;
+  bool strings = false;
+
+  const uint8_t *Bytes(int64_t column, int64_t row) const {
+    return tensor.bytes() + static_cast<size_t>(column * rows + row) * width;
+  }
+  const std::string &String(int64_t column, int64_t row) const {
+    return tensor.AsStrings()[static_cast<size_t>(column * rows + row)];
+  }
+};
+
+Matrix ReadMatrix(const TensorProto &proto, int64_t columns, int64_t rows, const char *op) {
+  EXT_ENFORCE_INVALID(!IsSubByte(proto.data_type()), "frame.onnx:", op,
+                      ": sub-byte element types are not supported.");
+  Matrix matrix;
+  matrix.tensor = TensorFromProto(proto);
+  EXT_ENFORCE_INVALID(matrix.tensor.shape.size() == 2 && matrix.tensor.shape[0] == columns &&
+                          matrix.tensor.shape[1] == rows,
+                      "frame.onnx:", op, ": a block tensor does not have the shape [", columns,
+                      ", ", rows, "].");
+  matrix.columns = columns;
+  matrix.rows = rows;
+  matrix.strings = proto.data_type() == TensorProto::STRING;
+  matrix.width = matrix.strings ? 0 : ElementSize(proto.data_type());
+  return matrix;
+}
+
+/// Returns the matrix of the elements (columns[c], rows[r]).
+TensorProto SelectMatrix(const Matrix &matrix, int32_t dtype, const std::vector<int64_t> &columns,
+                         const std::vector<int64_t> &rows) {
+  TensorProto out;
+  out.set_data_type(dtype);
+  out.add_dims(static_cast<int64_t>(columns.size()));
+  out.add_dims(static_cast<int64_t>(rows.size()));
+  if (matrix.strings) {
+    for (const int64_t c : columns)
+      for (const int64_t r : rows)
+        out.add_string_data(utils::String(matrix.String(c, r)));
+    return out;
+  }
+  std::string bytes(columns.size() * rows.size() * matrix.width, '\0');
+  char *dst = bytes.data();
+  const bool all_rows =
+      static_cast<int64_t>(rows.size()) == matrix.rows && rows == Iota(matrix.rows);
+  for (const int64_t c : columns) {
+    if (all_rows) {
+      if (!rows.empty())
+        std::memcpy(dst, matrix.Bytes(c, 0), rows.size() * matrix.width);
+      dst += rows.size() * matrix.width;
+      continue;
+    }
+    for (const int64_t r : rows) {
+      std::memcpy(dst, matrix.Bytes(c, r), matrix.width);
+      dst += matrix.width;
+    }
+  }
+  out.set_raw_data(bytes.data(), bytes.size());
+  return out;
+}
+
+int64_t ColumnCount(const ViewProto &view) {
+  int64_t count = 0;
+  for (const auto &block : view.blocks())
+    count += static_cast<int64_t>(block.column_names().size());
+  return count;
+}
+
+int64_t RowCount(const ViewProto &view, const char *op) {
+  if (view.known_num_rows() >= 0)
+    return view.known_num_rows();
+  for (const auto &block : view.blocks()) {
+    if (block.has_tensor() && block.tensor().dims().size() == 2)
+      return block.tensor().dims()[1];
+    if (block.has_encoded_value() && block.encoded_value().has_logical_type() &&
+        block.encoded_value().logical_type().has_tensor_type()) {
+      const auto &shape = block.encoded_value().logical_type().tensor_type().shape();
+      if (shape.dim().size() == 2 && shape.dim()[1].has_dim_value())
+        return shape.dim()[1].dim_value();
+    }
+  }
+  EXT_THROW_INVALID("frame.onnx:", op, ": the number of rows of a view is unknown.");
+}
+
+/// Copies the names, the type without its shape and the documentation of a block.
+void CopyBlockSchema(const ViewBlockProto &block, ViewBlockProto &out) {
+  for (const auto &name : block.column_names())
+    out.add_column_names(name);
+  if (block.has_type()) {
+    out.ref_type() = block.type();
+    if (out.type().has_tensor_type())
+      out.ref_type().ref_tensor_type().clear_shape();
+  }
+  if (!block.doc_string().empty())
+    out.set_doc_string(block.doc_string());
+}
+
+void CopyMetadata(const ViewProto &view, ViewProto &out) {
+  for (const auto &entry : view.metadata_props())
+    out.add_metadata_props()->CopyFrom(entry);
+}
+
+const TensorProto &DenseData(const ViewBlockProto &block, const char *op, const char *what) {
+  EXT_ENFORCE_INVALID(block.has_tensor(), "frame.onnx:", op, ": ", what,
+                      " needs dense blocks, a block is encoded or has no data.");
+  return block.tensor();
+}
+
+ViewProto SelectRows(const ViewProto &view, const std::vector<int64_t> &rows, const char *op) {
+  const int64_t num_rows = RowCount(view, op);
+  ViewProto out;
+  out.set_num_rows(static_cast<int64_t>(rows.size()));
+  for (const auto &block : view.blocks()) {
+    const int64_t columns = static_cast<int64_t>(block.column_names().size());
+    const TensorProto &data = DenseData(block, op, "a row selection");
+    ViewBlockProto &result = *out.add_blocks();
+    CopyBlockSchema(block, result);
+    const auto all_columns = Iota(columns);
+    result.ref_tensor() =
+        SelectMatrix(ReadMatrix(data, columns, num_rows, op), data.data_type(), all_columns, rows);
+    if (block.has_validity())
+      result.ref_validity() = SelectMatrix(ReadMatrix(block.validity(), columns, num_rows, op),
+                                           block.validity().data_type(), all_columns, rows);
+    if (block.has_dictionary())
+      result.ref_dictionary().CopyFrom(block.dictionary());
+  }
+  for (const auto &name : view.column_order())
+    out.add_column_order(name);
+  CopyMetadata(view, out);
+  for (const auto &name : view.index_columns())
+    out.add_index_columns(name);
+  if (view.has_column_index())
+    out.ref_column_index().CopyFrom(view.column_index());
+  return out;
+}
+
+ViewProto SelectColumns(const ViewProto &view, const std::vector<int64_t> &positions,
+                        const char *op) {
+  const auto selection = rules::SelectColumns(view.blocks(), view.column_order(), positions);
+  ViewProto out;
+  const bool has_blocks = !view.blocks().empty();
+  const int64_t num_rows = has_blocks ? RowCount(view, op) : view.known_num_rows();
+  if (num_rows >= 0)
+    out.set_num_rows(num_rows);
+  for (size_t b = 0; b < selection.per_block.size(); ++b) {
+    const auto &selected = selection.per_block[b];
+    if (selected.empty())
+      continue;
+    const ViewBlockProto &block = view.blocks()[b];
+    const int64_t columns = static_cast<int64_t>(block.column_names().size());
+    ViewBlockProto &result = *out.add_blocks();
+    CopyBlockSchema(block, result);
+    result.clear_column_names();
+    std::vector<int64_t> indices;
+    for (const size_t c : selected) {
+      result.add_column_names(block.column_names()[c]);
+      indices.push_back(static_cast<int64_t>(c));
+    }
+    const bool whole = indices == Iota(columns);
+    if (block.has_tensor()) {
+      const auto all_rows = Iota(num_rows);
+      result.ref_tensor() = SelectMatrix(ReadMatrix(block.tensor(), columns, num_rows, op),
+                                         block.tensor().data_type(), indices, all_rows);
+      if (block.has_validity())
+        result.ref_validity() = SelectMatrix(ReadMatrix(block.validity(), columns, num_rows, op),
+                                             block.validity().data_type(), indices, all_rows);
+    } else {
+      EXT_ENFORCE_INVALID(block.has_encoded_value() && whole, "frame.onnx:", op,
+                          ": an encoded block is only kept when all its columns are selected "
+                          "in order.");
+      result.ref_encoded_value().CopyFrom(block.encoded_value());
+      if (block.has_validity())
+        result.ref_validity().CopyFrom(block.validity());
+    }
+    if (block.has_dictionary())
+      result.ref_dictionary().CopyFrom(block.dictionary());
+  }
+  if (selection.reordered)
+    for (const auto &name : selection.order)
+      out.add_column_order(name);
+  CopyMetadata(view, out);
+  std::unordered_set<std::string> chosen(selection.order.begin(), selection.order.end());
+  std::unordered_set<std::string> index_columns;
+  for (const auto &name : view.index_columns()) {
+    index_columns.emplace(name);
+    if (chosen.count(std::string(name)) != 0)
+      out.add_index_columns(name);
+  }
+  if (view.has_column_index()) {
+    std::unordered_map<std::string, int64_t> data_rows;
+    for (const auto &name : rules::LogicalColumnNames(view.blocks(), view.column_order()))
+      if (index_columns.count(name) == 0)
+        data_rows.emplace(name, static_cast<int64_t>(data_rows.size()));
+    std::vector<int64_t> rows;
+    for (const auto &name : selection.order)
+      if (index_columns.count(name) == 0)
+        rows.push_back(data_rows.at(name));
+    out.ref_column_index() = SelectRows(view.column_index(), rows, op);
+  }
+  return out;
+}
+
+const ViewProto *FindView(const NodeProto &node, int index, const RuntimeContext &rt) {
+  const auto *value = rt.Find<RuntimeValue>(InputValueSlot(node, index, rt));
+  return value != nullptr && value->kind == RuntimeValue::Kind::kView ? &value->View() : nullptr;
+}
+
+const ViewProto &InputView(const NodeProto &node, int index, const RuntimeContext &rt,
+                           const char *op) {
+  const ViewProto *view = FindView(node, index, rt);
+  EXT_ENFORCE_INVALID(view != nullptr, "frame.onnx:", op, ": input ", index, " is not a view.");
+  return *view;
+}
+
+int64_t GetAxis(const NodeProto &node, int64_t default_value, const char *op) {
+  const int64_t axis = GetAttributeOr<int64_t>(node, "axis", default_value);
+  EXT_ENFORCE_INVALID(axis == 0 || axis == 1, "frame.onnx:", op, ": axis must be 0 or 1, got ",
+                      axis, ".");
+  return axis;
+}
+
+std::vector<int64_t> ReadIndices(const Tensor &tensor, const char *op) {
+  EXT_ENFORCE_INVALID(tensor.shape.size() <= 1, "frame.onnx:", op,
+                      ": indices must be a scalar or a 1-D tensor.");
+  const int64_t count = tensor.element_count();
+  std::vector<int64_t> values(static_cast<size_t>(count));
+  if (tensor.data_type == TensorProto::INT64) {
+    for (int64_t i = 0; i < count; ++i)
+      values[static_cast<size_t>(i)] = tensor.AsInt64()[i];
+  } else {
+    EXT_ENFORCE_INVALID(tensor.data_type == TensorProto::INT32, "frame.onnx:", op,
+                        ": indices must be INT32 or INT64.");
+    for (int64_t i = 0; i < count; ++i)
+      values[static_cast<size_t>(i)] = tensor.AsInt32()[i];
+  }
+  return values;
+}
+
+int64_t ReadOneIndex(const Tensor &tensor, const char *op) {
+  const auto values = ReadIndices(tensor, op);
+  EXT_ENFORCE_INVALID(values.size() == 1, "frame.onnx:", op,
+                      ": starts, ends and steps hold one element.");
+  return values[0];
+}
+
+/// Converts a 1-D tensor [N] or a 2-D tensor [N, k] into a block matrix [k, N].
+TensorProto TensorToBlock(const Tensor &tensor, int64_t &rows, int64_t &columns) {
+  EXT_ENFORCE_INVALID(tensor.shape.size() == 1 || tensor.shape.size() == 2,
+                      "frame.onnx:FrameConcat: a tensor input must be 1-D or 2-D.");
+  EXT_ENFORCE_INVALID(!IsSubByte(tensor.data_type),
+                      "frame.onnx:FrameConcat: sub-byte element types are not supported.");
+  rows = tensor.shape[0];
+  columns = tensor.shape.size() == 2 ? tensor.shape[1] : 1;
+  TensorProto out;
+  out.set_data_type(tensor.data_type);
+  out.add_dims(columns);
+  out.add_dims(rows);
+  if (tensor.data_type == TensorProto::STRING) {
+    const auto &strings = tensor.AsStrings();
+    for (int64_t c = 0; c < columns; ++c)
+      for (int64_t r = 0; r < rows; ++r)
+        out.add_string_data(utils::String(strings[static_cast<size_t>(r * columns + c)]));
+    return out;
+  }
+  const size_t width = ElementSize(tensor.data_type);
+  std::string bytes(static_cast<size_t>(rows * columns) * width, '\0');
+  for (int64_t c = 0; c < columns; ++c)
+    for (int64_t r = 0; r < rows; ++r)
+      std::memcpy(bytes.data() + static_cast<size_t>(c * rows + r) * width,
+                  tensor.bytes() + static_cast<size_t>(r * columns + c) * width, width);
+  out.set_raw_data(bytes.data(), bytes.size());
+  return out;
+}
+
+ViewProto ConcatColumns(const NodeProto &node, const RuntimeContext &rt) {
+  const std::vector<std::string> names = rules::NamesAttribute(node);
+  size_t next_name = 0;
+  ViewProto out;
+  int64_t rows = -1;
+  bool metadata = false;
+  std::vector<std::string> order;
+  std::unordered_set<std::string> index_columns;
+  const auto merge_rows = [&](int64_t value) {
+    EXT_ENFORCE_INVALID(rows < 0 || rows == value,
+                        "frame.onnx:FrameConcat: inputs have different numbers of rows (", rows,
+                        " and ", value, ").");
+    rows = value;
+  };
+  for (int i = 0; i < node.input_size(); ++i) {
+    if (const ViewProto *view = FindView(node, i, rt)) {
+      if (!view->blocks().empty() || view->known_num_rows() >= 0)
+        merge_rows(RowCount(*view, "FrameConcat"));
+      for (const auto &block : view->blocks())
+        out.add_blocks()->CopyFrom(block);
+      for (auto &name : rules::LogicalColumnNames(view->blocks(), view->column_order()))
+        order.push_back(std::move(name));
+      for (const auto &name : view->index_columns())
+        if (index_columns.insert(std::string(name)).second)
+          out.add_index_columns(name);
+      if (!metadata) {
+        CopyMetadata(*view, out);
+        metadata = true;
+      }
+      continue;
+    }
+    const Tensor &tensor = GetInput(node, i, rt);
+    int64_t tensor_rows = 0, columns = 0;
+    TensorProto data = TensorToBlock(tensor, tensor_rows, columns);
+    merge_rows(tensor_rows);
+    EXT_ENFORCE_INVALID(columns >= 1 && next_name + static_cast<size_t>(columns) <= names.size(),
+                        "frame.onnx:FrameConcat: attribute 'names' does not name every column of "
+                        "the tensor inputs.");
+    ViewBlockProto &block = *out.add_blocks();
+    for (int64_t c = 0; c < columns; ++c) {
+      block.add_column_names(names[next_name]);
+      order.push_back(names[next_name++]);
+    }
+    block.ref_type() = rules::TensorBlockType(tensor.data_type);
+    block.ref_tensor() = std::move(data);
+  }
+  EXT_ENFORCE_INVALID(next_name == names.size(),
+                      "frame.onnx:FrameConcat: attribute 'names' has more names than columns.");
+  rules::CheckUniqueColumnNames(out.blocks(), "FrameConcat");
+  if (rows >= 0)
+    out.set_num_rows(rows);
+  std::vector<std::string> block_order;
+  for (const auto &block : out.blocks())
+    for (const auto &name : block.column_names())
+      block_order.emplace_back(name);
+  if (block_order != order)
+    for (const auto &name : order)
+      out.add_column_order(name);
+  return out;
+}
+
+bool SameSchema(const ViewBlockProto &left, const ViewBlockProto &right) {
+  ViewBlockProto a, b;
+  CopyBlockSchema(left, a);
+  CopyBlockSchema(right, b);
+  a.clear_doc_string();
+  b.clear_doc_string();
+  return a.Equals(b) && left.has_dictionary() == right.has_dictionary();
+}
+
+/// Concatenates the rows of one block over every input, remapping dictionary codes.
+void ConcatBlockRows(const std::vector<const ViewProto *> &views, const std::vector<int64_t> &rows,
+                     size_t b, int64_t total, ViewBlockProto &result) {
+  const ViewBlockProto &first = views[0]->blocks()[b];
+  const int64_t columns = static_cast<int64_t>(first.column_names().size());
+  std::vector<Matrix> data;
+  for (size_t i = 0; i < views.size(); ++i)
+    data.push_back(ReadMatrix(DenseData(views[i]->blocks()[b], "FrameConcat", "axis=0"), columns,
+                              rows[i], "FrameConcat"));
+  const int32_t dtype = first.tensor().data_type();
+  for (size_t i = 1; i < views.size(); ++i)
+    EXT_ENFORCE_INVALID(views[i]->blocks()[b].tensor().data_type() == dtype,
+                        "frame.onnx:FrameConcat: blocks have different element types.");
+  TensorProto &out = result.ref_tensor();
+  out.set_data_type(dtype);
+  out.add_dims(columns);
+  out.add_dims(total);
+  if (first.has_dictionary()) {
+    EXT_ENFORCE_INVALID(dtype == TensorProto::INT32,
+                        "frame.onnx:FrameConcat: dictionary codes must be INT32.");
+    std::vector<std::string> merged;
+    std::unordered_map<std::string, int32_t> codes;
+    std::vector<std::vector<int32_t>> remap(views.size());
+    for (size_t i = 0; i < views.size(); ++i) {
+      const Tensor dictionary = TensorFromProto(views[i]->blocks()[b].dictionary());
+      for (const auto &value : dictionary.AsStrings()) {
+        const auto inserted = codes.emplace(value, static_cast<int32_t>(merged.size()));
+        if (inserted.second)
+          merged.push_back(value);
+        remap[i].push_back(inserted.first->second);
+      }
+    }
+    std::vector<int32_t> values;
+    values.reserve(static_cast<size_t>(columns * total));
+    for (int64_t c = 0; c < columns; ++c)
+      for (size_t i = 0; i < views.size(); ++i)
+        for (int64_t r = 0; r < rows[i]; ++r) {
+          int32_t code = 0;
+          std::memcpy(&code, data[i].Bytes(c, r), sizeof(code));
+          EXT_ENFORCE_INVALID(code >= -1 && code < static_cast<int32_t>(remap[i].size()),
+                              "frame.onnx:FrameConcat: a code is outside its dictionary.");
+          values.push_back(code < 0 ? -1 : remap[i][static_cast<size_t>(code)]);
+        }
+    out.set_raw_data(values.data(), values.size() * sizeof(int32_t));
+    TensorProto &dictionary = result.ref_dictionary();
+    dictionary.set_data_type(TensorProto::STRING);
+    dictionary.add_dims(static_cast<int64_t>(merged.size()));
+    for (const auto &value : merged)
+      dictionary.add_string_data(utils::String(value));
+  } else if (dtype == TensorProto::STRING) {
+    for (int64_t c = 0; c < columns; ++c)
+      for (size_t i = 0; i < views.size(); ++i)
+        for (int64_t r = 0; r < rows[i]; ++r)
+          out.add_string_data(utils::String(data[i].String(c, r)));
+  } else {
+    const size_t width = data[0].width;
+    std::string bytes;
+    bytes.reserve(static_cast<size_t>(columns * total) * width);
+    for (int64_t c = 0; c < columns; ++c)
+      for (size_t i = 0; i < views.size(); ++i)
+        if (rows[i] > 0)
+          bytes.append(reinterpret_cast<const char *>(data[i].Bytes(c, 0)),
+                       static_cast<size_t>(rows[i]) * width);
+    out.set_raw_data(bytes.data(), bytes.size());
+  }
+  bool has_validity = false;
+  int32_t validity_type = TensorProto::BOOL;
+  for (const auto *view : views) {
+    const auto &block = view->blocks()[b];
+    if (block.has_validity()) {
+      has_validity = true;
+      if (block.validity().data_type() == TensorProto::UINT8)
+        validity_type = TensorProto::UINT8;
+    }
+  }
+  if (!has_validity)
+    return;
+  std::vector<Matrix> masks(views.size());
+  for (size_t i = 0; i < views.size(); ++i) {
+    const auto &block = views[i]->blocks()[b];
+    if (block.has_validity()) {
+      EXT_ENFORCE_INVALID(block.validity().data_type() == TensorProto::BOOL ||
+                              block.validity().data_type() == TensorProto::UINT8,
+                          "frame.onnx:FrameConcat: a validity mask is neither BOOL nor UINT8.");
+      masks[i] = ReadMatrix(block.validity(), columns, rows[i], "FrameConcat");
+    }
+  }
+  std::string bytes;
+  bytes.reserve(static_cast<size_t>(columns * total));
+  for (int64_t c = 0; c < columns; ++c)
+    for (size_t i = 0; i < views.size(); ++i)
+      for (int64_t r = 0; r < rows[i]; ++r)
+        bytes.push_back(!views[i]->blocks()[b].has_validity() || *masks[i].Bytes(c, r) != 0 ? 1
+                                                                                            : 0);
+  TensorProto &validity = result.ref_validity();
+  validity.set_data_type(validity_type);
+  validity.add_dims(columns);
+  validity.add_dims(total);
+  validity.set_raw_data(bytes.data(), bytes.size());
+}
+
+ViewProto ConcatRows(const NodeProto &node, const RuntimeContext &rt) {
+  std::vector<const ViewProto *> views;
+  std::vector<int64_t> rows;
+  int64_t total = 0;
+  for (int i = 0; i < node.input_size(); ++i) {
+    views.push_back(&InputView(node, i, rt, "FrameConcat"));
+    rows.push_back(RowCount(*views.back(), "FrameConcat"));
+    EXT_ENFORCE_INVALID(total <= std::numeric_limits<int64_t>::max() - rows.back(),
+                        "frame.onnx:FrameConcat: the number of rows overflows.");
+    total += rows.back();
+  }
+  const ViewProto &first = *views[0];
+  const auto order = rules::LogicalColumnNames(first.blocks(), first.column_order());
+  for (const auto *view : views) {
+    bool same = view->blocks().size() == first.blocks().size() &&
+                rules::LogicalColumnNames(view->blocks(), view->column_order()) == order;
+    for (size_t b = 0; same && b < static_cast<size_t>(first.blocks().size()); ++b)
+      same = SameSchema(first.blocks()[b], view->blocks()[b]);
+    EXT_ENFORCE_INVALID(same, "frame.onnx:FrameConcat: with axis=0, every view must have the same "
+                              "blocks, columns and dictionary layout.");
+  }
+  ViewProto out;
+  out.set_num_rows(total);
+  for (size_t b = 0; b < static_cast<size_t>(first.blocks().size()); ++b) {
+    ViewBlockProto &result = *out.add_blocks();
+    CopyBlockSchema(first.blocks()[b], result);
+    ConcatBlockRows(views, rows, b, total, result);
+  }
+  for (const auto &name : first.column_order())
+    out.add_column_order(name);
+  CopyMetadata(first, out);
+  for (const auto &name : first.index_columns())
+    out.add_index_columns(name);
+  if (first.has_column_index())
+    out.ref_column_index().CopyFrom(first.column_index());
+  return out;
+}
+
+} // namespace
+
+void FrameShape::Run(RuntimeContext &rt) {
+  const NodeProto &node = *node_;
+  RequireInputCount(node, 1);
+  RequireOutputCount(node, 1);
+  const ViewProto &view = InputView(node, 0, rt, "FrameShape");
+  const std::vector<int64_t> values{RowCount(view, "FrameShape"), ColumnCount(view),
+                                    static_cast<int64_t>(view.blocks().size())};
+  SetOutput(node, 0, Tensor::FromInt64(node.output(0), Shape({3}), values), rt);
+}
+
+void FrameConcat::Run(RuntimeContext &rt) {
+  const NodeProto &node = *node_;
+  RequireOutputCount(node, 1);
+  EXT_ENFORCE_INVALID(node.input_size() >= 1, "frame.onnx:FrameConcat expects inputs.");
+  ViewProto out =
+      GetAxis(node, 1, "FrameConcat") == 1 ? ConcatColumns(node, rt) : ConcatRows(node, rt);
+  rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(out)));
+}
+
+void FrameSlice::Run(RuntimeContext &rt) {
+  const NodeProto &node = *node_;
+  RequireInputRange(node, 3, 4);
+  RequireOutputCount(node, 1);
+  const ViewProto &view = InputView(node, 0, rt, "FrameSlice");
+  const int64_t axis = GetAxis(node, 0, "FrameSlice");
+  const int64_t start = ReadOneIndex(GetInput(node, 1, rt), "FrameSlice");
+  const int64_t end = ReadOneIndex(GetInput(node, 2, rt), "FrameSlice");
+  const Tensor *steps = GetOptionalInput(node, 3, rt);
+  const int64_t step = steps == nullptr ? 1 : ReadOneIndex(*steps, "FrameSlice");
+  ViewProto out;
+  if (axis == 0)
+    out = SelectRows(view, rules::SliceIndices(RowCount(view, "FrameSlice"), start, end, step),
+                     "FrameSlice");
+  else
+    out =
+        SelectColumns(view, rules::SliceIndices(ColumnCount(view), start, end, step), "FrameSlice");
+  rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(out)));
+}
+
+void FrameGather::Run(RuntimeContext &rt) {
+  const NodeProto &node = *node_;
+  RequireInputCount(node, 2);
+  RequireOutputCount(node, 1);
+  const ViewProto &view = InputView(node, 0, rt, "FrameGather");
+  const int64_t axis = GetAxis(node, 0, "FrameGather");
+  std::vector<int64_t> indices = ReadIndices(GetInput(node, 1, rt), "FrameGather");
+  const int64_t dim = axis == 0 ? RowCount(view, "FrameGather") : ColumnCount(view);
+  for (int64_t &index : indices)
+    index = rules::NormalizeIndex(index, dim);
+  ViewProto out = axis == 0 ? SelectRows(view, indices, "FrameGather")
+                            : SelectColumns(view, indices, "FrameGather");
+  rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(out)));
+}
+
+} // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::frame

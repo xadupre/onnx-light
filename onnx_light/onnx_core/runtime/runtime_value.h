@@ -174,7 +174,8 @@ public:
   }
 };
 /**
- * Represents tensors, typed sequences, named structures and immutable encoded proto values.
+ * Represents tensors, typed sequences, named structures, immutable encoded proto values and
+ * immutable views (tables of columns).
  *
  * RuntimeContext stores ordinary tensor edges directly in value slots, not
  * here. This recursive representation supplies the structured/encoded edges
@@ -182,13 +183,15 @@ public:
  */
 struct RuntimeValue {
   static constexpr size_t kMaxDepth = 64;
-  enum class Kind { kTensor, kStruct, kEncoded, kSequence };
+  enum class Kind { kTensor, kStruct, kEncoded, kSequence, kView };
   Kind kind = Kind::kStruct;
   Tensor tensor;
   RuntimeValueFields fields;
   RuntimeSequence elements;
   std::shared_ptr<const EncodedValueProto> encoded;
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters;
+  /** Immutable table whose blocks hold their data inline (no initializer references). */
+  std::shared_ptr<const ViewProto> view;
 
   RuntimeValue() = default;
   RuntimeValue(const RuntimeValue &) = default;
@@ -207,6 +210,8 @@ struct RuntimeValue {
   explicit RuntimeValue(std::vector<RuntimeValue> value)
       : kind(Kind::kSequence), elements(std::move(value)) {}
   explicit RuntimeValue(EncodedValueProto value);
+  /** Stores a view whose blocks hold their data inline. */
+  explicit RuntimeValue(ViewProto value);
 
   /** Returns an immutable message view with an explicit lifetime owner. */
   static RuntimeValue FromEncodedView(const EncodedValueProto &value, std::shared_ptr<void> owner);
@@ -230,6 +235,9 @@ struct RuntimeValue {
 
   /** Returns the immutable encoded message. */
   const EncodedValueProto &Encoded() const;
+
+  /** Returns the immutable view message. */
+  const ViewProto &View() const;
 
   /** Borrows numeric storage and materializes ordinary string fields without changing this value.
    */

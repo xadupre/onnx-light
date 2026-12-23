@@ -43,12 +43,27 @@ struct EncodedValueLayout;
 
 namespace ONNX_LIGHT_NAMESPACE::core::shapes {
 
-/// Returns whether a type contains a structured branch, including nested containers.
+/// Returns whether a type contains a structured branch or a view, including nested containers.
 bool HasStructuredType(const TypeProto &type);
+
+/**
+ * Returns the type of a view: its number of rows (from ``num_rows`` or, when unknown, from the
+ * first block with inline dense or encoded data), the schema of its blocks without data and its
+ * column order.
+ */
+TypeProto ViewTypeFromView(const ViewProto &view);
 
 /// Compares declared types without their outer denotation annotations.
 bool SameDeclaredType(const TypeProto &left, const TypeProto &right,
                       std::string *difference = nullptr);
+
+/**
+ * Checks whether an inferred view type satisfies a declared one. A declaration without
+ * ``num_rows`` accepts any number of rows, a symbolic one any symbolic or known number, and a
+ * declaration without blocks accepts any columns.
+ */
+bool CompatibleViewType(const ViewTypeProto &declared, const ViewTypeProto &inferred,
+                        std::string *difference = nullptr);
 
 /// Checks whether an encoded default is compatible with a public input declaration.
 bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual);

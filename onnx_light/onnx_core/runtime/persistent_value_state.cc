@@ -121,6 +121,8 @@ void Validate(const RuntimeValue &value, const TypeProto &type,
               size_t depth = 0, bool paged_cache = false) {
   EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                       "PersistentValueState: maximum nesting depth exceeded.");
+  EXT_ENFORCE_INVALID(value.kind != RuntimeValue::Kind::kView,
+                      "PersistentValueState: views cannot be persistent.");
   if (value.kind == RuntimeValue::Kind::kEncoded && value.Encoded().has_parameter_ref()) {
     EXT_ENFORCE_INVALID(value.quantization_parameters != nullptr,
                         "PersistentValueState: missing shared quantization parameter catalogue.");

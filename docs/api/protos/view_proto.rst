@@ -65,10 +65,27 @@ Validation and graph transformations
 within a model when one is given. ``check_model`` and ``verify_model`` validate
 every view of a graph. External data is checked as metadata, without reading it.
 
-A view is not a runtime value: it has no shape, and no operator reads it. The
-runtime ignores it. ``GraphBuilder`` always keeps views and the initializers they
-refer to, even when no node uses them. A rewriting removing such an initializer
-is rejected.
+``GraphBuilder`` always keeps views and the initializers they refer to, even
+when no node uses them. A rewriting removing such an initializer is rejected.
+
+Views at runtime
+================
+
+A view is a runtime value read by the operators of the ``frame.onnx`` domain
+(``FrameShape``, ``FrameConcat``, ``FrameSlice`` and ``FrameGather``). The
+runtime resolves the ``initializer`` references of a view initializer into
+inline data before the first node runs; the operators return views whose blocks
+hold their data inline. Row selections need dense blocks, and a column selection
+keeps an encoded block only when it selects all its columns in order.
+
+``TypeProto.view_type`` (a ``ViewTypeProto``) declares the type of a view value:
+an optional number of rows (a dimension, possibly symbolic), the schema of its
+blocks without data and its column order. A view type without blocks accepts
+any columns. Shape inference propagates this type through the ``frame.onnx``
+operators.
+
+.. autoclass:: onnx_light.onnx.ViewTypeProto
+    :members:
 
 .. autoclass:: onnx_light.onnx.ViewProto
     :members:

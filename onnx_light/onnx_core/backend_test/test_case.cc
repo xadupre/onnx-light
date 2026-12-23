@@ -73,6 +73,8 @@ std::string_view TestCaseTagName(TestCaseTag tag) {
     return "ai.rt";
   case TestCaseTag::AI_TIME:
     return "ai.time";
+  case TestCaseTag::FRAME_ONNX:
+    return "frame.onnx";
   case TestCaseTag::CONSTANT:
     return "constant";
   case TestCaseTag::EMPTY_SHAPE:

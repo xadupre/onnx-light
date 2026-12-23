@@ -18,9 +18,9 @@ onnx-light extensions are handled as follows:
   as JSON in the ``onnx_light.persistent_bindings`` metadata entry;
 * ``ModelProto.rewritings`` is removed: these replay plans do not change the
   canonical model;
-* extended initializers, struct types, TIMESTAMP and DURATION tensor types,
-  and ``ai.rt`` or ``ai.time`` operators that are not model-local functions cannot be
-  represented in standard ONNX. The export raises :class:`PipelineExportError`
+* extended initializers, struct and view types, TIMESTAMP and DURATION tensor types,
+  and ``ai.rt``, ``ai.time`` or ``frame.onnx`` operators that are not model-local functions
+  cannot be represented in standard ONNX. The export raises :class:`PipelineExportError`
   and lists every occurrence instead of silently dropping them;
 * external tensors must have materialized ``raw_data``. Their old external
   references are removed from the copies before exporting.
@@ -63,7 +63,7 @@ GENERATION_METADATA_KEY = "onnx_light.pipeline.generation"
 PERSISTENT_BINDINGS_METADATA_KEY = "onnx_light.persistent_bindings"
 
 _ONNX_LIGHT_RUNTIME_DOMAIN = "ai.rt"
-_ONNX_LIGHT_OPERATOR_DOMAINS = {_ONNX_LIGHT_RUNTIME_DOMAIN, "ai.time"}
+_ONNX_LIGHT_OPERATOR_DOMAINS = {_ONNX_LIGHT_RUNTIME_DOMAIN, "ai.time", "frame.onnx"}
 _DEFAULT_INTERFACE_NAMES = {
     "input_ids_name": "input_ids",
     "logits_name": "logits",
@@ -87,6 +87,8 @@ def _check_type(type_proto: TypeProto, where: str, issues: list[str]) -> None:
     kind = type_proto.WhichOneof("value")
     if kind == "struct_type":
         issues.append(f"{where} uses a struct type (onnx-light extension).")
+    elif kind == "view_type":
+        issues.append(f"{where} uses a view type (onnx-light extension).")
     elif kind in ("tensor_type", "sparse_tensor_type"):
         tensor_type = getattr(type_proto, kind)
         if tensor_type.HasField("elem_type"):

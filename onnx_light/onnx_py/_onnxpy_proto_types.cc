@@ -111,6 +111,7 @@ void AddProtoTypes(nb::module_ &m) {
       .PYFIELD_OPTIONAL_PROTO(TypeProto, sparse_tensor_type)
       .PYFIELD_OPTIONAL_PROTO(TypeProto, optional_type)
       .PYFIELD_OPTIONAL_PROTO(TypeProto, struct_type)
+      .PYFIELD_OPTIONAL_PROTO(TypeProto, view_type)
       .def(
           "WhichOneof",
           [](const TypeProto &self, const std::string &oneof_name) -> nb::object {
@@ -130,6 +131,8 @@ void AddProtoTypes(nb::module_ &m) {
               return nb::str("optional_type");
             if (self.has_struct_type())
               return nb::str("struct_type");
+            if (self.has_view_type())
+              return nb::str("view_type");
             return nb::none();
           },
           nb::arg("oneof_name"),
@@ -152,6 +155,8 @@ void AddProtoTypes(nb::module_ &m) {
               return self.has_optional_type();
             if (field_name == "struct_type")
               return self.has_struct_type();
+            if (field_name == "view_type")
+              return self.has_view_type();
             if (field_name == "denotation")
               return self.has_denotation();
             throw nb::attribute_error(
@@ -380,6 +385,11 @@ void AddProtoTypes(nb::module_ &m) {
   PYADD_PROTO_SERIALIZATION(ChartProto);
   DECLARE_REPEATED_FIELD_PROTO(ChartProto, rep_chart);
   define_repeated_field_type_proto(rep_chart, rep_chart_proto);
+  PYDEFINE_PROTO(m, ViewTypeProto)
+      .PYFIELD_OPTIONAL_PROTO(ViewTypeProto, num_rows)
+      .PYFIELD(ViewTypeProto, blocks)
+      .PYFIELD_REPEATED_STR(ViewTypeProto, column_order);
+  PYADD_PROTO_SERIALIZATION(ViewTypeProto);
 
   PYDEFINE_PROTO(m, ExtendedInitializerProto)
       .PYFIELD_OPTIONAL_PROTO(ExtendedInitializerProto, encoded_value)
@@ -431,6 +441,7 @@ void AddProtoTypes(nb::module_ &m) {
   bind_structured_presence(nb_ViewBlockProto);
   bind_structured_presence(nb_ViewProto);
   bind_structured_presence(nb_ChartProto);
+  bind_structured_presence(nb_ViewTypeProto);
   bind_structured_presence(nb_ExtendedInitializerProto);
 }
 

@@ -700,6 +700,7 @@ END_PROTO()
 // TypeProto
 
 class StructTypeProto;
+class ViewTypeProto;
 
 // message TypeProto {
 //   message Tensor {
@@ -732,6 +733,7 @@ class StructTypeProto;
 //     SparseTensor sparse_tensor_type = 8;
 //     Opaque opaque_type = 7;
 //     StructTypeProto struct_type = 1000;  // onnx-light extension
+//     ViewTypeProto view_type = 1001;      // onnx-light extension
 //   }
 //   optional string denotation = 6;
 // }
@@ -822,11 +824,14 @@ FIELD_OPTIONAL_ONEOF(StructTypeProto, struct_type, 1000, type,
                      "onnx-light extensions so upstream ONNX keeps the low-numbered range. A "
                      "StructTypeProto with no kind is an unconstrained category, permitted only "
                      "here (never as a declaration or an encoded payload layout).")
+FIELD_OPTIONAL_ONEOF(ViewTypeProto, view_type, 1001, type,
+                     "The type of a view (a table, see ViewProto): its number of rows and the "
+                     "schema of its blocks.")
 ONEOF(type, tensor_type_, sequence_type_, map_type_, opaque_type_, sparse_tensor_type_,
-      optional_type_, struct_type_)
+      optional_type_, struct_type_, view_type_)
 inline bool has_type() const {
   return has_tensor_type() || has_sequence_type() || has_map_type() || has_sparse_tensor_type() ||
-         has_optional_type() || has_opaque_type() || has_struct_type();
+         has_optional_type() || has_opaque_type() || has_struct_type() || has_view_type();
 }
 inline bool is_set() const { return has_type(); }
 enum ValueCase : int32_t {
@@ -838,6 +843,7 @@ enum ValueCase : int32_t {
   kOptionalType = 5,
   kOpaqueType = 6,
   kStructType = 7,
+  kViewType = 8,
 };
 static const ValueCase VALUE_NOT_SET = ValueCase::kUndefined;
 inline ValueCase value_case() const {
@@ -855,6 +861,8 @@ inline ValueCase value_case() const {
     return ValueCase::kOpaqueType;
   if (has_struct_type())
     return ValueCase::kStructType;
+  if (has_view_type())
+    return ValueCase::kViewType;
   return ValueCase::kUndefined;
 }
 END_PROTO()
@@ -1249,6 +1257,21 @@ FIELD_OPTIONAL(ViewProto, column_index, 8,
                "empty name.")
 /** Returns the number of rows, or -1 when it is unknown. */
 inline int64_t known_num_rows() const { return has_num_rows() ? *num_rows_ : -1; }
+END_PROTO()
+
+// message ViewTypeProto {
+//   optional TensorShapeProto.Dimension num_rows = 1;
+//   repeated ViewBlockProto blocks = 2;
+//   repeated string column_order = 3;
+// }
+BEGIN_PROTO(ViewTypeProto,
+            "The type of a view: its number of rows and the schema of its blocks. The blocks "
+            "carry column names and types but no data. No block means the columns are unknown.")
+FIELD_OPTIONAL(TensorShapeProto::Dimension, num_rows, 1,
+               "Number of rows, a value, a symbolic name or unset when it is unknown.")
+FIELD_REPEATED_PROTO(ViewBlockProto, blocks, 2, "Schema of the blocks, without data.")
+FIELD_REPEATED(utils::String, column_order, 3,
+               "Display order, a permutation of all column names. Empty keeps the block order.")
 END_PROTO()
 
 // message ChartProto {

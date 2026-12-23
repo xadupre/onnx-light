@@ -204,6 +204,13 @@ void ShapesContext::RecordDimensionNames(const TypeProto &type) {
       record_shape(current->tensor_type().shape());
     } else if (current->has_sparse_tensor_type()) {
       record_shape(current->sparse_tensor_type().shape());
+    } else if (current->has_view_type()) {
+      const auto &view = current->view_type();
+      if (view.has_num_rows() && view.num_rows().has_dim_param())
+        RecordDimensionName(view.num_rows().dim_param().value());
+      for (const auto &block : view.blocks())
+        if (block.has_type())
+          pending.push_back(&block.type());
     } else if (current->has_struct_type()) {
       const StructTypeProto *structure = &current->struct_type();
       if (structure->has_type_ref()) {
@@ -376,7 +383,37 @@ bool HasStructuredType(const TypeProto &type) {
   if (type.has_map_type()) {
     return HasStructuredType(type.ref_map_type().ref_value_type());
   }
-  return false;
+  return type.has_view_type();
+}
+
+TypeProto ViewTypeFromView(const ViewProto &view) {
+  TypeProto result;
+  auto &type = result.ref_view_type();
+  int64_t rows = view.known_num_rows();
+  for (const auto &block : view.blocks()) {
+    if (rows >= 0)
+      break;
+    if (block.has_tensor() && block.tensor().dims().size() == 2)
+      rows = block.tensor().dims()[1];
+    else if (block.has_encoded_value() && block.encoded_value().has_logical_type() &&
+             block.encoded_value().logical_type().has_tensor_type() &&
+             block.encoded_value().logical_type().tensor_type().has_shape() &&
+             block.encoded_value().logical_type().tensor_type().shape().dim().size() == 2 &&
+             block.encoded_value().logical_type().tensor_type().shape().dim()[1].has_dim_value())
+      rows = block.encoded_value().logical_type().tensor_type().shape().dim()[1].dim_value();
+  }
+  if (rows >= 0)
+    type.ref_num_rows().set_dim_value(rows);
+  for (const auto &block : view.blocks()) {
+    auto *schema = type.add_blocks();
+    for (const auto &name : block.column_names())
+      schema->add_column_names(name);
+    if (block.has_type())
+      schema->ref_type() = block.type();
+  }
+  for (const auto &name : view.column_order())
+    type.add_column_order(name);
+  return result;
 }
 
 bool SameDeclaredType(const TypeProto &left, const TypeProto &right, std::string *difference) {
@@ -384,6 +421,29 @@ bool SameDeclaredType(const TypeProto &left, const TypeProto &right, std::string
   TypeProto rhs = right;
   lhs.clear_denotation();
   rhs.clear_denotation();
+  return lhs.Equals(rhs, difference);
+}
+
+bool CompatibleViewType(const ViewTypeProto &declared, const ViewTypeProto &inferred,
+                        std::string *difference) {
+  if (declared.has_num_rows() && declared.num_rows().has_dim_value() &&
+      (!inferred.has_num_rows() || !inferred.num_rows().has_dim_value() ||
+       inferred.num_rows().dim_value() != declared.num_rows().dim_value())) {
+    if (difference != nullptr)
+      *difference = "num_rows differs";
+    return false;
+  }
+  if (declared.blocks().empty())
+    return true;
+  ViewTypeProto lhs, rhs;
+  for (const auto &block : declared.blocks())
+    lhs.add_blocks()->CopyFrom(block);
+  for (const auto &name : declared.column_order())
+    lhs.add_column_order(name);
+  for (const auto &block : inferred.blocks())
+    rhs.add_blocks()->CopyFrom(block);
+  for (const auto &name : inferred.column_order())
+    rhs.add_column_order(name);
   return lhs.Equals(rhs, difference);
 }
 
@@ -422,6 +482,10 @@ void CheckCatalogueCompatibility(const ShapesContext &left, const ShapesContext 
     CheckCatalogueCompatibility(left, right, type.ref_optional_type().ref_elem_type(), visited);
   } else if (type.has_map_type()) {
     CheckCatalogueCompatibility(left, right, type.ref_map_type().ref_value_type(), visited);
+  } else if (type.has_view_type()) {
+    for (const auto &block : type.ref_view_type().blocks())
+      if (block.has_type())
+        CheckCatalogueCompatibility(left, right, block.type(), visited);
   } else if (type.has_struct_type()) {
     const StructTypeProto &structure = type.ref_struct_type();
     if (structure.has_type_ref() && !visited.insert(structure.ref_type_ref()).second) {

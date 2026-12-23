@@ -1366,9 +1366,11 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph, const DimRanges &
   current_node_index_ = -2;
   for (const auto &initializer : graph.extended_initializer()) {
     EXT_ENFORCE_INVALID(initializer.has_value(), "Extended initializer has no payload.");
-    // Views and charts are validated but no type describes them.
-    if (initializer.has_view())
+    // Charts are validated but no type describes them.
+    if (initializer.has_view()) {
       catalogue.ValidateView(initializer.view(), true, &graph);
+      SetType(initializer.view().name(), ViewTypeFromView(initializer.view()));
+    }
     if (initializer.has_chart())
       catalogue.ValidateChart(initializer.chart(), true, &graph);
     if (!initializer.has_paged_cache())
@@ -1541,7 +1543,12 @@ void ShapesContext::ComputeShapeGraphNodes(const GraphProto &graph,
                           "ComputeShapeGraph: no inferred type for structured output '", vi.name(),
                           "'.");
       std::string difference;
-      EXT_ENFORCE_INVALID(SameDeclaredType(GetType(vi.name()), vi.type(), &difference),
+      const TypeProto &inferred = GetType(vi.name());
+      const bool compatible =
+          vi.type().has_view_type() && inferred.has_view_type()
+              ? CompatibleViewType(vi.type().view_type(), inferred.view_type(), &difference)
+              : SameDeclaredType(inferred, vi.type(), &difference);
+      EXT_ENFORCE_INVALID(compatible,
                           "ComputeShapeGraph: incompatible structured output type for '", vi.name(),
                           "': ", difference);
     }

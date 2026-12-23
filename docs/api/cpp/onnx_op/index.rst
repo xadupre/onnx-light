@@ -7,6 +7,7 @@ onnx_op
     operator_sets
     operator_sets_controlflow
     operator_sets_controlflow_doc
+    operator_sets_frame
     operator_sets_generator
     operator_sets_generator_doc
     operator_sets_image

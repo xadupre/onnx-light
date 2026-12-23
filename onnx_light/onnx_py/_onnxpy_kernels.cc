@@ -521,6 +521,15 @@ RuntimeValue FeedbackValueFromPython(
       elements.push_back(FeedbackValueFromPython(name, element, depth + 1, model, parameters));
     return RuntimeValue(std::move(elements));
   }
+  if (nb::isinstance<ViewProto>(value)) {
+    const auto &view = nb::cast<const ViewProto &>(value);
+    for (const auto &block : view.blocks())
+      EXT_ENFORCE_INVALID(!block.has_initializer(), "Feedback view '", name,
+                          "' must hold its block data inline.");
+    ViewProto copy;
+    copy.CopyFrom(view);
+    return RuntimeValue(std::move(copy));
+  }
   if (nb::isinstance<EncodedValueProto>(value)) {
     RuntimeValue result = RuntimeValue::FromEncodedView(nb::cast<const EncodedValueProto &>(value),
                                                         RetainFeedbackOwner(value));
@@ -645,6 +654,11 @@ nb::object FeedbackValueToPython(RuntimeValue value, const StructTypeCatalogue &
         value.tensor = value.tensor.ToOwned();
     }
     return nb::cast(std::move(value.tensor));
+  }
+  if (value.kind == RuntimeValue::Kind::kView) {
+    ViewProto copy;
+    copy.CopyFrom(value.View());
+    return nb::cast(std::move(copy));
   }
   if (value.kind == RuntimeValue::Kind::kEncoded) {
     if (value.encoded.use_count() == 0) {

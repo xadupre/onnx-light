@@ -1165,6 +1165,11 @@ public:
         check_tensor(value.tensor, formal);
         return;
       }
+      if (value.kind == RuntimeValue::Kind::kView) {
+        EXT_ENFORCE_INVALID(type.has_view_type(),
+                            "Function: view runtime value supplied for a non-view formal.");
+        return;
+      }
       if (value.kind == RuntimeValue::Kind::kEncoded) {
         const EncodedValueProto &encoded = value.Encoded();
         const StructTypeCatalogue &catalogue = rt.struct_type_catalogue();

@@ -14,6 +14,7 @@
 
 #include "onnx_extensions/backend_test/cases/ai_time/cases_time.h"
 #include "onnx_extensions/backend_test/cases/controlflow/include_controlflow_cases.h"
+#include "onnx_extensions/backend_test/cases/frame/cases_frame.h"
 #include "onnx_extensions/backend_test/cases/generator/include_generator_cases.h"
 #include "onnx_extensions/backend_test/cases/image/include_image_cases.h"
 #include "onnx_extensions/backend_test/cases/logical/include_logical_cases.h"
@@ -66,6 +67,9 @@ namespace {
   });
   RegisterTestCasesCollector([](std::vector<TestCase> &r, const std::string &op, bool, TestMode m) {
     onnx_backend_test::CollectControlflowTestCases(r, op, m);
+  });
+  RegisterTestCasesCollector([](std::vector<TestCase> &r, const std::string &op, bool, TestMode m) {
+    onnx_backend_test::CollectFrameTestCases(r, op, m);
   });
   RegisterTestCasesCollector([](std::vector<TestCase> &r, const std::string &op, bool, TestMode m) {
     onnx_backend_test::CollectGeneratorTestCases(r, op, m);

@@ -621,6 +621,39 @@ void RuntimeContext::ValidateStoredValueDevices(uint32_t slot) const {
     ValidateMapDevices(*map);
 }
 
+bool RuntimeContext::TryReuseInputBuffer(int output, int32_t data_type, const Shape &shape,
+                                         size_t n_bytes, RawBufferAllocator *allocator,
+                                         Tensor &result) {
+  if (output < 0 || static_cast<size_t>(output) >= inplace_inputs_->size())
+    return false;
+  const int32_t input = (*inplace_inputs_)[static_cast<size_t>(output)];
+  if (input < 0 || current_input_slots_ == nullptr ||
+      static_cast<size_t>(input) >= current_input_slots_->size())
+    return false;
+  const uint32_t slot = (*current_input_slots_)[static_cast<size_t>(input)];
+  if (slot == kMissingSlot || slot >= slots_.size() || slots_[slot].retained)
+    return false;
+  // Only intermediates of the execution allocator qualify: graph inputs, I/O
+  // allocations, initializers and views keep their storage.
+  Tensor *donor = std::get_if<Tensor>(&slots_[slot].value);
+  if (donor == nullptr || n_bytes == 0 || allocator == nullptr || allocator != allocator_ ||
+      donor->is_device_resident() || donor->is_borrowed() || !donor->has_allocation() ||
+      donor->data_type == DataType::STRING || donor->allocation_owner() != allocator ||
+      donor->size_bytes() != n_bytes || donor->allocation()->size() != n_bytes)
+    return false;
+  Tensor view = donor->BorrowView();
+  // A leased allocation may still be read asynchronously: its view keeps the lease.
+  if (view.borrowed_owner() != nullptr)
+    return false;
+  RawBuffer *buffer = donor->ReleaseAllocation().Release();
+  *donor = std::move(view);
+  result = Tensor();
+  result.data_type = data_type;
+  result.shape = shape;
+  result.SetAllocation(allocator, buffer);
+  return true;
+}
+
 bool RuntimeContext::kernel_usage_enabled() const noexcept {
   return kernel_usage_->enabled.load(std::memory_order_relaxed);
 }

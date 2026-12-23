@@ -208,6 +208,21 @@ public:
   virtual void Run(RuntimeContext &rt);
 
   /**
+   * Returns whether output ``output_index`` may be written into the buffer of
+   * input ``input_index`` (the onnxruntime ``MayInplace`` contract).
+   *
+   * When the execution plan reuses that input in place and this method returns
+   * ``true``, :cpp:func:`RuntimeContext::MakeOutputTensor` with the output index
+   * hands the input buffer to the output, and the input becomes a read-only view
+   * of the same bytes until the plan releases it. A kernel returning ``true``
+   * must allocate that output once through the slot-aware
+   * :cpp:func:`RuntimeContext::MakeOutputTensor`, keep it as the node result, and
+   * never read an input element after writing the output element it overlaps.
+   * The default returns ``false``, so every output gets its own buffer.
+   */
+  virtual bool MayRunInPlace(int input_index, int output_index) const noexcept;
+
+  /**
    * Returns the tuning key for this implementation and ``element_type``.
    *
    * The default returns an undefined key, indicating that the kernel has no

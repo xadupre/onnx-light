@@ -810,9 +810,24 @@ public:
     EXT_ENFORCE_INVALID(!device_arena_ || allow_host_tensors_,
                         "RuntimeContext: enable allow_host_tensors for CPU metadata on device '",
                         symbolic::DeviceName(device_), "'.");
+    RawBufferAllocator *allocator = AllocatorForOutput(slot);
+    if (inplace_inputs_ != nullptr) {
+      Tensor reused;
+      if (TryReuseInputBuffer(slot, data_type, shape, n_bytes, allocator, reused))
+        return reused;
+    }
     return ONNX_LIGHT_NAMESPACE::core::runtime::MakeOutputTensor(data_type, shape, n_bytes,
-                                                                 AllocatorForOutput(slot));
+                                                                 allocator);
   }
+
+  /// Records, for the node being dispatched, the input whose buffer each output
+  /// may reuse (``-1`` for none), or ``nullptr`` to disable in-place reuse.
+  /// :cpp:class:`RuntimeSession` sets it only for kernels whose
+  /// :cpp:func:`KernelBase::MayRunInPlace` accepts the planned reuse.
+  void SetCurrentInPlaceInputs(const std::vector<int32_t> *inputs) noexcept {
+    inplace_inputs_ = inputs;
+  }
+  const std::vector<int32_t> *current_inplace_inputs() const noexcept { return inplace_inputs_; }
 
   /**
    * Records an event in the shared log when events_enabled() is true.
@@ -1236,6 +1251,11 @@ private:
   void ValidateSequenceDevices(const Sequence &sequence) const;
   void ValidateMapDevices(const Map &map) const;
   void ValidateStoredValueDevices(uint32_t slot) const;
+  /// Moves the buffer of the input planned for in-place reuse by ``output`` into
+  /// ``result`` when it is an execution-arena allocation of exactly ``n_bytes``
+  /// that nothing else retains, and leaves a read-only view in the input slot.
+  bool TryReuseInputBuffer(int output, int32_t data_type, const Shape &shape, size_t n_bytes,
+                           RawBufferAllocator *allocator, Tensor &result);
   std::shared_ptr<DeviceArena> device_arena_;
   bool allow_host_tensors_ = false;
   friend class RuntimeSession;
@@ -1375,6 +1395,7 @@ private:
   ValueDirectoryIdentity value_directory_identity_;
   const std::vector<uint32_t> *current_input_slots_ = nullptr;
   const std::vector<uint32_t> *current_output_slots_ = nullptr;
+  const std::vector<int32_t> *inplace_inputs_ = nullptr;
   const RuntimeSession *dispatch_session_ = nullptr;
   bool events_enabled_ = false;
   int verbose_ = 0;

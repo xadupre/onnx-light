@@ -52,7 +52,7 @@ def _require_native_runtime():
 
 
 def _make_model(path, dtype=numpy.float32, *, weights="weights.bin", token_shift=1):
-    fp_type = TensorProto.FLOAT if dtype == numpy.float32 else TensorProto.FLOAT16
+    fp_type = oh.np_dtype_to_tensor_dtype(numpy.dtype(dtype))
     inputs = [
         oh.make_tensor_value_info("input_ids", TensorProto.INT64, [1, "sequence"]),
         oh.make_tensor_value_info("attention_mask", TensorProto.INT64, [1, "total"]),
@@ -1102,6 +1102,29 @@ class TestBenchmarkModel(unittest.TestCase):
             _, tokens = runner.run(torch.full_like(prompt, 4), 2)
             with self.assertRaisesRegex(ValueError, "Gather index out of bounds"):
                 runner.finish(tokens)
+
+    def test_ort_missing_kernel_is_unsupported(self):
+        import_or_skip("onnxruntime")
+        ml_dtypes = import_or_skip("ml_dtypes")
+        with TemporaryDirectory() as workdir:
+            root = Path(workdir)
+            model = root / "model.onnx"
+            _make_model(model, ml_dtypes.bfloat16)
+            args = _build_parser().parse_args(
+                ["benchmark", str(model), "--warmup", "0", "--repeat", "1", "--quiet"]
+            )
+            result = _measure_variant(
+                _Variant("onnxruntime", "step"),
+                "forward",
+                "cpu",
+                model,
+                _model_info(model),
+                root,
+                1,
+                args,
+            )
+            self.assertIn("NOT_IMPLEMENTED", result["unsupported"])
+            self.assertNotIn("prefill_ms", result)
 
     def test_ort_cuda_distinguishes_shape_metadata_from_host_transfers(self):
         torch = self._require_torch_cuda()

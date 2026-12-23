@@ -1223,6 +1223,17 @@ static void check_graph_impl(const GraphProto &graph, const CheckerContext &ctx,
     if (init.has_encoded_value()) {
       check_structured(
           [&]() { ctx.get_struct_type_catalogue().ValidateEncodedValue(init.encoded_value()); });
+    } else if (init.has_view() || init.has_chart()) {
+      if (std::any_of(graph.input().begin(), graph.input().end(),
+                      [&](const auto &vi) { return vi.name() == name; }))
+        fail_check(name + " view or chart cannot be the default value of a graph input");
+      check_structured([&]() {
+        const auto &catalogue = ctx.get_struct_type_catalogue();
+        if (init.has_view())
+          catalogue.ValidateView(init.view(), true, &graph);
+        else
+          catalogue.ValidateChart(init.chart(), true, &graph);
+      });
     } else {
       const auto input = std::find_if(graph.input().begin(), graph.input().end(),
                                       [&](const auto &vi) { return vi.name() == name; });
@@ -1769,6 +1780,13 @@ static void check_quantization_parameter_references(const ModelProto &model,
                                       block.has_encoded_value() ? &block.encoded_value() : nullptr})
             if (encoded && encoded->has_parameter_ref())
               check_structured([&]() { parameters->Validate(*encoded, types); });
+      } else if (initializer.has_view() || initializer.has_chart()) {
+        const ViewProto *view =
+            initializer.has_view() ? &initializer.view() : &initializer.chart().view();
+        for (; view != nullptr; view = view->has_column_index() ? &view->column_index() : nullptr)
+          for (const auto &block : view->blocks())
+            if (block.has_encoded_value() && block.encoded_value().has_parameter_ref())
+              check_structured([&]() { parameters->Validate(block.encoded_value(), types); });
       } else {
         fail_check("Extended initializer has no payload");
       }
@@ -1937,6 +1955,35 @@ void check_utf8_encoded(const EncodedValueProto &value, size_t depth) {
   }
 }
 
+void check_utf8_view(const ViewProto &view, size_t depth) {
+  check_utf8_depth(depth);
+  check_utf8(view.name().sv(), "ViewProto", "name");
+  check_utf8(view.doc_string().sv(), "ViewProto", "doc_string");
+  for (const auto &column : view.column_order())
+    check_utf8(column.sv(), "ViewProto", "column_order");
+  for (const auto &column : view.index_columns())
+    check_utf8(column.sv(), "ViewProto", "index_columns");
+  check_utf8_entries(view.metadata_props(), "ViewProto.metadata_props");
+  for (const auto &block : view.blocks()) {
+    for (const auto &column : block.column_names())
+      check_utf8(column.sv(), "ViewBlockProto", "column_names");
+    check_utf8(block.initializer().sv(), "ViewBlockProto", "initializer");
+    check_utf8(block.doc_string().sv(), "ViewBlockProto", "doc_string");
+    if (block.has_type())
+      check_utf8_type(block.type(), depth + 1);
+    if (block.has_tensor())
+      check_utf8_tensor(block.tensor());
+    if (block.has_encoded_value())
+      check_utf8_encoded(block.encoded_value(), depth + 1);
+    if (block.has_validity())
+      check_utf8_tensor(block.validity());
+    if (block.has_dictionary())
+      check_utf8_tensor(block.dictionary());
+  }
+  if (view.has_column_index())
+    check_utf8_view(view.column_index(), depth + 1);
+}
+
 void check_utf8_graph(const GraphProto &graph, size_t depth = 1);
 
 void check_utf8_attribute(const AttributeProto &attr, size_t graph_depth) {
@@ -2014,6 +2061,17 @@ void check_utf8_graph(const GraphProto &graph, size_t depth) {
         if (block.has_encoded_value())
           check_utf8_encoded(block.encoded_value(), depth + 1);
       }
+    }
+    if (initializer.has_view())
+      check_utf8_view(initializer.view(), depth + 1);
+    if (initializer.has_chart()) {
+      const auto &chart = initializer.chart();
+      check_utf8(chart.name().sv(), "ChartProto", "name");
+      check_utf8(chart.type().sv(), "ChartProto", "type");
+      check_utf8(chart.doc_string().sv(), "ChartProto", "doc_string");
+      check_utf8_entries(chart.metadata_props(), "ChartProto.metadata_props");
+      if (chart.has_view())
+        check_utf8_view(chart.view(), depth + 1);
     }
   }
   for (const auto &input : graph.input())

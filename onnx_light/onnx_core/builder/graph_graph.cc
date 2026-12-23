@@ -2979,6 +2979,10 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
                          "the graph.");
     if (!removed_extended.insert(position).second)
       throw BuilderError("ApplyRewriting: duplicate removed extended initializer position.");
+    const auto &initializer = extended_initializers_[position];
+    if (initializer.has_view() || initializer.has_chart())
+      throw BuilderError("ApplyRewriting: view or chart '" + initializer.name().value() +
+                         "' cannot be removed.");
   }
   utils::RepeatedProtoField<ExtendedInitializerProto> rebuilt_extended_initializers;
   if (!removed_extended.empty()) {
@@ -3211,6 +3215,24 @@ void GraphBuilder::ApplyRewriting(const LocalRewritingProto &rewrite,
       throw BuilderError(
           "ApplyRewriting: an initializer name conflicts with an extended initializer.");
     }
+  }
+  if (!removed_initializers.empty() || !removed_extended.empty()) {
+    auto view_references = ViewNamesAndReferences(remaining_extended_initializers);
+    for (const auto &initializer : remaining_extended_initializers)
+      view_references.erase(initializer.name().value());
+    bool replaced = false;
+    for (const auto &name : view_references) {
+      if (initializer_names.count(name) == 0)
+        throw BuilderError("ApplyRewriting: initializer '" + name + "' is used by a view.");
+      replaced |= std::any_of(
+          added_initializers.begin(), added_initializers.end(),
+          [&](const auto &addition) { return addition.initializer->name().value() == name; });
+    }
+    if (replaced)
+      for (const auto &initializer : remaining_extended_initializers)
+        if (initializer.has_view() || initializer.has_chart())
+          ValidateViewInitializer(initializer, rebuilt_initializers,
+                                  remaining_extended_initializers);
   }
 
   for (const auto &addition : added_initializers) {
@@ -3747,6 +3769,18 @@ RewritingProto GraphBuilder::DiffRewritings(const GraphBuilder &target, const st
               (block.has_encoded_key() && external(block.encoded_key())) ||
               (block.has_encoded_value() && external(block.encoded_value())))
             throw BuilderError("DiffRewritings: external cache declarations require the same "
+                               "storage directory.");
+      if (!initializer.has_view() && !initializer.has_chart())
+        continue;
+      const ViewProto *view =
+          initializer.has_view() ? &initializer.view() : &initializer.chart().view();
+      for (; view != nullptr; view = view->has_column_index() ? &view->column_index() : nullptr)
+        for (const auto &block : view->blocks())
+          if ((block.has_tensor() && external(block.tensor())) ||
+              (block.has_encoded_value() && external(block.encoded_value())) ||
+              (block.has_validity() && external(block.validity())) ||
+              (block.has_dictionary() && external(block.dictionary())))
+            throw BuilderError("DiffRewritings: external view declarations require the same "
                                "storage directory.");
     }
   };

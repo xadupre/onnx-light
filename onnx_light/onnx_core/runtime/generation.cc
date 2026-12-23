@@ -45,10 +45,8 @@ void GenerationNames(const GraphProto &graph, std::unordered_set<std::string> &n
     names.insert(value.indices().name());
   }
   for (const auto &value : graph.extended_initializer()) {
-    if (value.has_encoded_value())
-      names.insert(value.encoded_value().name());
-    if (value.has_paged_cache())
-      names.insert(value.paged_cache().name());
+    if (value.has_value())
+      names.insert(value.name());
   }
   for (const auto &binding : graph.persistent_bindings()) {
     names.insert(binding.input_name());
@@ -1039,10 +1037,8 @@ void PrepareGenerationModel(ModelProto &model, const std::string &logits_name) {
   for (const auto &value : graph.sparse_initializer())
     initializer_names.insert(value.values().name());
   for (const auto &value : graph.extended_initializer()) {
-    if (value.has_encoded_value())
-      initializer_names.insert(value.encoded_value().name());
-    if (value.has_paged_cache())
-      initializer_names.insert(value.paged_cache().name());
+    if (value.has_value())
+      initializer_names.insert(value.name());
   }
   for (const auto &name : changed)
     EXT_ENFORCE_INVALID(!initializer_names.count(name),

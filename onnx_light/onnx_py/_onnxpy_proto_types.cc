@@ -333,9 +333,59 @@ void AddProtoTypes(nb::module_ &m) {
   DECLARE_REPEATED_FIELD_PROTO(PagedCacheProto, rep_paged_cache);
   define_repeated_field_type_proto(rep_paged_cache, rep_paged_cache_proto);
 
+  PYDEFINE_PROTO(m, ViewBlockProto)
+      .PYFIELD_REPEATED_STR(ViewBlockProto, column_names)
+      .PYFIELD_OPTIONAL_PROTO(ViewBlockProto, type)
+      .PYFIELD_STR(ViewBlockProto, initializer)
+      .PYFIELD_OPTIONAL_PROTO(ViewBlockProto, tensor)
+      .PYFIELD_OPTIONAL_PROTO(ViewBlockProto, encoded_value)
+      .PYFIELD_STR(ViewBlockProto, doc_string)
+      .PYFIELD_OPTIONAL_PROTO(ViewBlockProto, validity)
+      .PYFIELD_OPTIONAL_PROTO(ViewBlockProto, dictionary)
+      .def(
+          "WhichOneof",
+          [](const ViewBlockProto &self, const std::string &name) -> nb::object {
+            if (name != "data")
+              throw nb::value_error("ViewBlockProto has no such oneof.");
+            if (self.has_initializer())
+              return nb::str("initializer");
+            if (self.has_tensor())
+              return nb::str("tensor");
+            if (self.has_encoded_value())
+              return nb::str("encoded_value");
+            return nb::none();
+          },
+          nb::arg("oneof_name"));
+  PYADD_PROTO_SERIALIZATION(ViewBlockProto);
+  DECLARE_REPEATED_FIELD_PROTO(ViewBlockProto, rep_view_block);
+  define_repeated_field_type_proto(rep_view_block, rep_view_block_proto);
+  PYDEFINE_PROTO(m, ViewProto)
+      .PYFIELD_STR(ViewProto, name)
+      .PYFIELD_OPTIONAL_INT(ViewProto, num_rows)
+      .PYFIELD(ViewProto, blocks)
+      .PYFIELD_STR(ViewProto, doc_string)
+      .PYFIELD_REPEATED_STR(ViewProto, column_order)
+      .PYFIELD(ViewProto, metadata_props)
+      .PYFIELD_REPEATED_STR(ViewProto, index_columns)
+      .PYFIELD_OPTIONAL_PROTO(ViewProto, column_index);
+  PYADD_PROTO_SERIALIZATION(ViewProto);
+  DECLARE_REPEATED_FIELD_PROTO(ViewProto, rep_view);
+  define_repeated_field_type_proto(rep_view, rep_view_proto);
+  PYDEFINE_PROTO(m, ChartProto)
+      .PYFIELD_STR(ChartProto, name)
+      .PYFIELD_OPTIONAL_PROTO(ChartProto, view)
+      .PYFIELD_STR(ChartProto, type)
+      .PYFIELD(ChartProto, metadata_props)
+      .PYFIELD_STR(ChartProto, doc_string);
+  PYADD_PROTO_SERIALIZATION(ChartProto);
+  DECLARE_REPEATED_FIELD_PROTO(ChartProto, rep_chart);
+  define_repeated_field_type_proto(rep_chart, rep_chart_proto);
+
   PYDEFINE_PROTO(m, ExtendedInitializerProto)
       .PYFIELD_OPTIONAL_PROTO(ExtendedInitializerProto, encoded_value)
       .PYFIELD_OPTIONAL_PROTO(ExtendedInitializerProto, paged_cache)
+      .PYFIELD_OPTIONAL_PROTO(ExtendedInitializerProto, view)
+      .PYFIELD_OPTIONAL_PROTO(ExtendedInitializerProto, chart)
       .def(
           "WhichOneof",
           [](const ExtendedInitializerProto &self, const std::string &name) -> nb::object {
@@ -345,6 +395,10 @@ void AddProtoTypes(nb::module_ &m) {
               return nb::str("encoded_value");
             if (self.has_paged_cache())
               return nb::str("paged_cache");
+            if (self.has_view())
+              return nb::str("view");
+            if (self.has_chart())
+              return nb::str("chart");
             return nb::none();
           },
           nb::arg("oneof_name"));
@@ -374,6 +428,9 @@ void AddProtoTypes(nb::module_ &m) {
   bind_structured_presence(nb_EncodedValueProto);
   bind_structured_presence(nb_PagedCacheBlockProto);
   bind_structured_presence(nb_PagedCacheProto);
+  bind_structured_presence(nb_ViewBlockProto);
+  bind_structured_presence(nb_ViewProto);
+  bind_structured_presence(nb_ChartProto);
   bind_structured_presence(nb_ExtendedInitializerProto);
 }
 

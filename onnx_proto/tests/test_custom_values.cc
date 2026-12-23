@@ -1595,6 +1595,42 @@ TEST(custom_values, OneofSettersClearSiblings) {
   EXPECT_EQ(moved_from.value_case(), TypeProto::kUndefined);
 }
 
+TEST(custom_values, OneofSettersAcceptValuesStoredInSiblings) {
+  for (const bool move : {false, true}) {
+    ExtendedInitializerProto entry;
+    auto *view = entry.mutable_chart()->mutable_view();
+    view->set_name("a table name too long for the small string optimization");
+    view->add_blocks()->add_column_names("a");
+    if (move)
+      entry.set_view(std::move(*view));
+    else
+      entry.set_view(entry.chart().view());
+    EXPECT_FALSE(entry.has_chart());
+    ASSERT_TRUE(entry.has_view());
+    EXPECT_EQ(entry.view().name(), "a table name too long for the small string optimization");
+    ASSERT_EQ(entry.view().blocks().size(), 1u);
+    EXPECT_EQ(entry.view().blocks(0).column_names()[0], "a");
+
+    ViewBlockProto block;
+    auto *scale = block.mutable_encoded_value()->mutable_affine()->mutable_scale();
+    *scale = MakeFloatConstant({0.25f, 0.5f}, {2});
+    if (move)
+      block.set_tensor(std::move(*scale));
+    else
+      block.set_tensor(block.encoded_value().affine().scale());
+    EXPECT_FALSE(block.has_encoded_value());
+    ASSERT_TRUE(block.has_tensor());
+    EXPECT_TRUE(block.tensor().Equals(MakeFloatConstant({0.25f, 0.5f}, {2})));
+  }
+
+  // The value may also be stored inside the field it replaces.
+  ChartProto chart;
+  chart.mutable_view()->mutable_column_index()->set_name("levels");
+  chart.set_view(chart.view().column_index());
+  EXPECT_EQ(chart.view().name(), "levels");
+  EXPECT_FALSE(chart.view().has_column_index());
+}
+
 TEST(custom_values, OneofClearResetsEveryBackingField) {
   // Populate the backing fields directly so clearing must visit every alternative.
   TypeProto type;

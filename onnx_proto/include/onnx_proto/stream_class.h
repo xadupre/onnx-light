@@ -78,6 +78,9 @@ enum class ProtoId : uint16_t {
   RewritingProto,
   ExtendedInitializerProto,
   MoveNodeProto,
+  ViewBlockProto,
+  ViewProto,
+  ChartProto,
 };
 
 } // namespace onnx_light::proto_serialization_detail
@@ -466,13 +469,19 @@ public:                                                                         
     name##_.set_empty_value();                                                                     \
     return &(*name##_);                                                                            \
   }                                                                                                \
+  /** Takes the value before entering the alternative, which destroys its siblings: the value      \
+   *  may be stored in one of them. */                                                             \
   inline void set_##name(const type &v) {                                                          \
+    utils::OptionalField<type> snapshot;                                                           \
+    snapshot = v;                                                                                  \
     enter_oneof_##name();                                                                          \
-    name##_ = v;                                                                                   \
+    name##_ = std::move(snapshot);                                                                 \
   }                                                                                                \
   inline void set_##name(type &&v) {                                                               \
+    utils::OptionalField<type> snapshot;                                                           \
+    snapshot = std::move(v);                                                                       \
     enter_oneof_##name();                                                                          \
-    name##_ = std::move(v);                                                                        \
+    name##_ = std::move(snapshot);                                                                 \
   }                                                                                                \
   inline void reset_##name() {                                                                     \
     if (oneof_case_##oneof() == order) {                                                           \
@@ -489,6 +498,48 @@ public:                                                                         
   utils::OptionalField<type> name##_;                                                              \
   using name##_t = type;                                                                           \
   inline bool has_oneof_##name() const { return has_##oneof(); }
+
+/** Declares one string alternative governed by the discriminator declared with ``ONEOF``.
+ *  Setting an absent value clears the alternative instead of leaving an active empty case. */
+#define FIELD_STR_ONEOF(name, order, oneof, doc)                                                   \
+public:                                                                                            \
+  inline void enter_oneof_##name() {                                                               \
+    if (oneof_case_##oneof() != order) {                                                           \
+      clear_##oneof();                                                                             \
+      set_oneof_case_##oneof(order);                                                               \
+    }                                                                                              \
+  }                                                                                                \
+  inline const utils::OptionalString &ref_##name() const { return name##_; }                       \
+  inline const utils::OptionalString &name() const { return name##_; }                             \
+  inline const std::string &str_##name() const { return name##_.value(); }                         \
+  inline const utils::OptionalString *ptr_##name() const { return &name##_; }                      \
+  inline bool has_##name() const { return name##_.has_value(); }                                   \
+  inline bool has_oneof_##name() const { return has_##oneof(); }                                   \
+  /** Takes the value by copy because entering the alternative destroys its siblings. */           \
+  inline void set_##name(utils::OptionalString v) {                                                \
+    if (!v.has_value()) {                                                                          \
+      clear_##name();                                                                              \
+      return;                                                                                      \
+    }                                                                                              \
+    enter_oneof_##name();                                                                          \
+    name##_ = std::move(v);                                                                        \
+  }                                                                                                \
+  inline void set_##name(const char *data, size_t len) { set_##name(std::string(data, len)); }     \
+  inline std::string *mutable_##name() {                                                           \
+    enter_oneof_##name();                                                                          \
+    return name##_.mutable_ptr();                                                                  \
+  }                                                                                                \
+  inline void reset_##name() {                                                                     \
+    if (oneof_case_##oneof() == order) {                                                           \
+      clear_##oneof();                                                                             \
+    }                                                                                              \
+  }                                                                                                \
+  inline void clear_##name() { reset_##name(); }                                                   \
+  inline int order_##name() const { return order; }                                                \
+  static inline constexpr const char *DOC_##name = doc;                                            \
+  static inline constexpr const char *_name_##name = #name;                                        \
+  utils::OptionalString name##_;                                                                   \
+  using name##_t = utils::OptionalString;
 
 #define FIELD_OPTIONAL_ENUM(type, name, order, doc)                                                \
 public:                                                                                            \

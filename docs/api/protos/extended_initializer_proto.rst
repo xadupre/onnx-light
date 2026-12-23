@@ -2,10 +2,11 @@
 ExtendedInitializerProto
 ========================
 
-Wraps one nonstandard graph initializer. Its ``value`` oneof contains either
-``encoded_value`` (:doc:`encoded_value_proto`, field 1) or ``paged_cache``
-(:doc:`paged_cache_proto`, field 2). Selecting one alternative clears the other;
-graph validation rejects entries without a payload.
+Wraps one nonstandard graph initializer. Its ``value`` oneof contains one of
+``encoded_value`` (:doc:`encoded_value_proto`, field 1), ``paged_cache``
+(:doc:`paged_cache_proto`, field 2), ``view`` (:doc:`view_proto`, field 3) or
+``chart`` (:doc:`chart_proto`, field 4). Selecting one alternative clears the
+others; graph validation rejects entries without a payload.
 
 .. code-block:: python
 

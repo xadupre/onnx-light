@@ -168,8 +168,9 @@ Paged cache extension
 
 ``GraphProto.extended_initializer`` uses field 1000 (repeated, ``LEN``).
 Each entry is an ``ExtendedInitializerProto`` with a ``value`` oneof:
-``encoded_value`` (field 1, ``EncodedValueProto``) or ``paged_cache``
-(field 2, ``PagedCacheProto``). Persistent bindings retain field 1001.
+``encoded_value`` (field 1, ``EncodedValueProto``), ``paged_cache``
+(field 2, ``PagedCacheProto``), ``view`` (field 3, ``ViewProto``) or
+``chart`` (field 4, ``ChartProto``). Persistent bindings retain field 1001.
 The former separate encoded and paged-cache initializer wire format is no
 longer supported; files using it must be regenerated.
 
@@ -191,6 +192,25 @@ payload groups, contiguous positive-length blocks and valid page dimensions.
 These are onnx-light extensions, not upstream ONNX messages. Shared type and
 quantization references remain model-scoped. See
 :doc:`../../howto/cpp/persistent_feedback` for initialization and runtime conversion.
+
+View and chart extension
+------------------------
+
+``ViewProto`` contains ``name`` (1), ``int64 num_rows`` (2, ``VARINT``),
+repeated ``ViewBlockProto blocks`` (3), ``doc_string`` (4), repeated
+``column_order`` (5), repeated ``StringStringEntryProto metadata_props`` (6),
+repeated ``index_columns`` (7) and ``ViewProto column_index`` (8).
+
+``ViewBlockProto`` contains repeated ``column_names`` (1), ``TypeProto type``
+(2), a ``data`` oneof, ``doc_string`` (6), ``TensorProto validity`` (7) and
+``TensorProto dictionary`` (8). The oneof selects ``string initializer`` (3),
+``TensorProto tensor`` (4) or ``EncodedValueProto encoded_value`` (5).
+
+``ChartProto`` contains ``name`` (1), ``ViewProto view`` (2), ``type`` (3),
+repeated ``StringStringEntryProto metadata_props`` (4) and ``doc_string`` (5).
+
+Every field except ``num_rows`` uses ``LEN``. See :doc:`/api/protos/view_proto`
+for their meaning.
 
 How ONNX uses the wire format
 -----------------------------

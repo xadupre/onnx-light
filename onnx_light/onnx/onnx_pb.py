@@ -7,6 +7,7 @@ package so that ``from onnx_light.onnx.onnx_pb import ModelProto`` works.
 from . import (  # noqa: F401
     AffineLayoutProto,
     AttributeProto,
+    ChartProto,
     DeviceConfigurationProto,
     EncodedValueProto,
     ExtendedInitializerProto,
@@ -31,4 +32,6 @@ from . import (  # noqa: F401
     TensorShapeProto,
     TypeProto,
     ValueInfoProto,
+    ViewBlockProto,
+    ViewProto,
 )

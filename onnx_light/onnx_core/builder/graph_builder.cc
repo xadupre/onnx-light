@@ -1798,7 +1798,7 @@ void GraphBuilder::RebuildStructuredState(bool refresh_ancestors) {
     if (input_names.count(initializer.name().value()) == 0) {
       if (initializer.has_encoded_value()) {
         shapes.SetEncodedValue(initializer.name().value(), initializer.encoded_value());
-      } else {
+      } else if (initializer.has_paged_cache()) {
         TypeProto type;
         type.mutable_struct_type();
         shapes.SetType(initializer.name().value(), type);
@@ -1884,6 +1884,87 @@ const std::string &GraphBuilder::MakeEncodedInitializer(const EncodedValueProto 
   }
   RefreshAfterMutation();
   return reserved;
+}
+
+std::unordered_set<std::string> GraphBuilder::ViewNamesAndReferences(
+    const utils::RepeatedProtoField<ExtendedInitializerProto> &initializers) {
+  std::unordered_set<std::string> names;
+  for (const auto &initializer : initializers) {
+    if (!initializer.has_view() && !initializer.has_chart()) {
+      continue;
+    }
+    names.insert(initializer.name().value());
+    const ViewProto *view =
+        initializer.has_view() ? &initializer.view() : &initializer.chart().view();
+    for (; view != nullptr; view = view->has_column_index() ? &view->column_index() : nullptr) {
+      for (const auto &block : view->blocks()) {
+        if (block.has_initializer()) {
+          names.insert(block.initializer().value());
+        }
+      }
+    }
+  }
+  return names;
+}
+
+void GraphBuilder::ValidateViewInitializer(
+    const ExtendedInitializerProto &value,
+    const utils::RepeatedProtoField<TensorProto> &initializers,
+    const utils::RepeatedProtoField<ExtendedInitializerProto> &extended_initializers) const {
+  // Only the initializers the view refers to are exposed, sharing their payloads.
+  GraphProto graph;
+  utils::RepeatedProtoField<ExtendedInitializerProto> views;
+  views.push_back(utils::CopyWithSharedTensorStorage(value));
+  const auto references = ViewNamesAndReferences(views);
+  for (const auto &initializer : initializers) {
+    if (references.count(initializer.name().value()) != 0) {
+      *graph.add_initializer() = utils::CopyWithSharedTensorStorage(initializer);
+    }
+  }
+  for (const auto &initializer : extended_initializers) {
+    if (initializer.has_encoded_value() && references.count(initializer.name().value()) != 0) {
+      *graph.add_extended_initializer() = utils::CopyWithSharedTensorStorage(initializer);
+    }
+  }
+  ModelProto declarations;
+  declarations.ref_struct_types() = Shapes().StructTypes();
+  StructTypeCatalogue catalogue;
+  catalogue.Build(declarations);
+  if (value.has_view()) {
+    catalogue.ValidateView(value.view(), true, &graph);
+  } else {
+    catalogue.ValidateChart(value.chart(), true, &graph);
+  }
+}
+
+const std::string &GraphBuilder::AppendViewInitializer(ExtendedInitializerProto &&value) {
+  const std::string name = value.name().value();
+  if (name.empty() || HasName(name)) {
+    throw BuilderError("GraphBuilder: view or chart name is empty or already defined: '" + name +
+                       "'.");
+  }
+  const std::string &reserved = ReserveName(name);
+  extended_initializers_.push_back(std::move(value));
+  compute_.SeedValueTag(reserved, "weight");
+  compute_.SeedReuseInput(reserved, /*is_input=*/false, /*is_initializer=*/true,
+                          /*allow_input_overwrite=*/false);
+  compute_.SeedConstant(reserved);
+  RefreshAfterMutation();
+  return reserved;
+}
+
+const std::string &GraphBuilder::MakeViewInitializer(const ViewProto &value) {
+  ExtendedInitializerProto initializer;
+  *initializer.mutable_view() = utils::CopyWithSharedTensorStorage(value);
+  ValidateViewInitializer(initializer, initializers_, extended_initializers_);
+  return AppendViewInitializer(std::move(initializer));
+}
+
+const std::string &GraphBuilder::MakeChartInitializer(const ChartProto &value) {
+  ExtendedInitializerProto initializer;
+  *initializer.mutable_chart() = utils::CopyWithSharedTensorStorage(value);
+  ValidateViewInitializer(initializer, initializers_, extended_initializers_);
+  return AppendViewInitializer(std::move(initializer));
 }
 
 const std::string &GraphBuilder::MakePagedCacheInitializer(const PagedCacheProto &value) {
@@ -2612,8 +2693,15 @@ void GraphBuilder::ImportGraph(const GraphProto &graph) {
       MakeEncodedInitializer(initializer.encoded_value());
     else if (initializer.has_paged_cache())
       MakePagedCacheInitializer(initializer.paged_cache());
+    else if (initializer.has_view() || initializer.has_chart())
+      AppendViewInitializer(utils::CopyWithSharedTensorStorage(initializer));
     else
       throw BuilderError("GraphBuilder: extended initializer has no payload.");
+  }
+  // A view may refer to an initializer declared after it.
+  for (const auto &initializer : extended_initializers_) {
+    if (initializer.has_view() || initializer.has_chart())
+      ValidateViewInitializer(initializer, initializers_, extended_initializers_);
   }
   std::unordered_set<std::string> sparse_names;
   for (const auto &initializer : graph.sparse_initializer()) {
@@ -3312,6 +3400,7 @@ std::size_t GraphBuilder::RemoveUnusedNodesImpl(bool recursive,
     CollectNodeReferences(node, refs);
     used.insert(refs.begin(), refs.end());
   }
+  used.merge(ViewNamesAndReferences(extended_initializers_));
   for (auto it = initializers_.begin(); it != initializers_.end();) {
     if (used.find(it->name().value()) == used.end()) {
       declared_devices_.erase(it->name().value());
@@ -4123,8 +4212,7 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
     MakeInitializer(clone);
     rename.emplace(old_name, new_name);
   }
-  for (const auto &initializer : function.extended_initializers_) {
-    const std::string &old_name = initializer.name().value();
+  const auto fresh_extended_name = [&](const std::string &old_name) {
     if (rename.count(old_name) != 0) {
       throw BuilderError("GraphBuilder: cannot inline an extended function initializer that is "
                          "also a formal input or output.");
@@ -4134,6 +4222,14 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
     while (HasName(new_name)) {
       new_name = function.name() + "_" + old_name + "_" + std::to_string(suffix++);
     }
+    return new_name;
+  };
+  for (const auto &initializer : function.extended_initializers_) {
+    if (initializer.has_view() || initializer.has_chart()) {
+      continue;
+    }
+    const std::string &old_name = initializer.name().value();
+    const std::string new_name = fresh_extended_name(old_name);
     if (initializer.has_encoded_value()) {
       EncodedValueProto clone = utils::CopyWithSharedTensorStorage(initializer.encoded_value());
       clone.set_name(new_name);
@@ -4142,6 +4238,35 @@ void GraphBuilder::AppendInlinedBody(GraphBuilder &function, const NodeProto &ca
       PagedCacheProto clone = initializer.paged_cache();
       clone.set_name(new_name);
       MakePagedCacheInitializer(clone);
+    }
+    rename.emplace(old_name, new_name);
+  }
+  // Views refer to other initializers, whose new names are all known and reserved at this point.
+  for (const auto &initializer : function.extended_initializers_) {
+    if (!initializer.has_view() && !initializer.has_chart()) {
+      continue;
+    }
+    const std::string &old_name = initializer.name().value();
+    const std::string new_name = fresh_extended_name(old_name);
+    ExtendedInitializerProto clone = utils::CopyWithSharedTensorStorage(initializer);
+    ViewProto *view =
+        clone.has_view() ? clone.mutable_view() : clone.mutable_chart()->mutable_view();
+    for (; view != nullptr;
+         view = view->has_column_index() ? view->mutable_column_index() : nullptr) {
+      for (auto &block : view->ref_blocks()) {
+        const auto found =
+            block.has_initializer() ? rename.find(block.initializer().value()) : rename.end();
+        if (found != rename.end()) {
+          block.set_initializer(found->second);
+        }
+      }
+    }
+    if (clone.has_view()) {
+      clone.mutable_view()->set_name(new_name);
+      MakeViewInitializer(clone.view());
+    } else {
+      clone.mutable_chart()->set_name(new_name);
+      MakeChartInitializer(clone.chart());
     }
     rename.emplace(old_name, new_name);
   }
@@ -4745,6 +4870,7 @@ std::size_t GraphBuilder::DeduplicateInitializers(
   // Declared graph outputs must keep their own name; they are never dropped as
   // duplicates (but can still act as the survivor for a later duplicate).
   auto output_names = keep_names;
+  output_names.merge(ViewNamesAndReferences(extended_initializers_));
   for (const ValueInfoProto &output : outputs_) {
     output_names.insert(output.name().value());
   }
@@ -4823,6 +4949,7 @@ GraphBuilder::DeduplicateEncodedInitializers(std::vector<const EncodedValueProto
                                              const std::unordered_set<std::string> &keep_names) {
   std::unordered_set<std::string> input_names;
   auto output_names = keep_names;
+  output_names.merge(ViewNamesAndReferences(extended_initializers_));
   for (const auto &input : inputs_) {
     input_names.insert(input.name().value());
   }

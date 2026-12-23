@@ -1366,6 +1366,11 @@ void ShapesContext::ComputeShapeGraph(const GraphProto &graph, const DimRanges &
   current_node_index_ = -2;
   for (const auto &initializer : graph.extended_initializer()) {
     EXT_ENFORCE_INVALID(initializer.has_value(), "Extended initializer has no payload.");
+    // Views and charts are validated but no type describes them.
+    if (initializer.has_view())
+      catalogue.ValidateView(initializer.view(), true, &graph);
+    if (initializer.has_chart())
+      catalogue.ValidateChart(initializer.chart(), true, &graph);
     if (!initializer.has_paged_cache())
       continue;
     const auto &init = initializer.paged_cache();

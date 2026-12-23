@@ -486,6 +486,33 @@ void AddProtoModels(nb::module_ &m) {
       "onnx_light.checker.check_model for that). Raises ValueError on failure.");
 
   verify_mod.def(
+      "verify_view",
+      [](const ViewProto &view, const ModelProto *model) {
+        StructTypeCatalogue catalogue;
+        if (model != nullptr)
+          catalogue.Build(*model);
+        catalogue.ValidateView(view, model != nullptr,
+                               model != nullptr && model->has_graph() ? &model->graph() : nullptr);
+      },
+      nb::arg("view"), nb::arg("model") = nb::none(),
+      "Validates a ViewProto: column names, block types, data shapes, validity masks, "
+      "dictionaries and indices. 'model' resolves the structured types and the initializers the "
+      "blocks refer to; without it they are not checked. Raises ValueError on failure.");
+
+  verify_mod.def(
+      "verify_chart",
+      [](const ChartProto &chart, const ModelProto *model) {
+        StructTypeCatalogue catalogue;
+        if (model != nullptr)
+          catalogue.Build(*model);
+        catalogue.ValidateChart(chart, model != nullptr,
+                                model != nullptr && model->has_graph() ? &model->graph() : nullptr);
+      },
+      nb::arg("chart"), nb::arg("model") = nb::none(),
+      "Validates a ChartProto: its type is set and its view is valid, see verify_view. Raises "
+      "ValueError on failure.");
+
+  verify_mod.def(
       "verify_pipeline", [](const PipelineProto &pipeline) { VerifyPipeline(pipeline); },
       nb::arg("pipeline"),
       "Validates an LLM PipelineProto: the prefill model is present, every contained model is "

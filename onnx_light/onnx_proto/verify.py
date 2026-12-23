@@ -24,9 +24,12 @@ verify_graph = _verify.verify_graph
 verify_function = _verify.verify_function
 verify_model = _verify.verify_model
 verify_pipeline = _verify.verify_pipeline
+verify_view = _verify.verify_view
+verify_chart = _verify.verify_chart
 
 __all__ = [
     "verify_attribute",
+    "verify_chart",
     "verify_function",
     "verify_graph",
     "verify_model",
@@ -35,4 +38,5 @@ __all__ = [
     "verify_sparse_tensor",
     "verify_tensor",
     "verify_value_info",
+    "verify_view",
 ]

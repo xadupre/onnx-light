@@ -210,6 +210,24 @@ public:
   void ValidatePagedCache(const PagedCacheProto &value, bool require_resolved_reference = true,
                           const TypeProto *declared_type = nullptr) const;
 
+  /**
+   * Validates a table: column names, block types, data shapes, validity masks, dictionaries and
+   * both indices. External payloads are validated as metadata only.
+   *
+   * @param value View to validate.
+   * @param require_resolved_reference When false, unresolved ``type_ref`` are tolerated.
+   * @param graph Graph holding the initializers the blocks refer to. When null, the view is
+   * standalone: a block referring to an initializer only needs a non-empty name.
+   *
+   * @throws std::invalid_argument Thrown when validation fails.
+   */
+  void ValidateView(const ViewProto &value, bool require_resolved_reference = true,
+                    const GraphProto *graph = nullptr) const;
+
+  /** Validates a chart: a non-empty type and a valid view, see ValidateView(). */
+  void ValidateChart(const ChartProto &value, bool require_resolved_reference = true,
+                     const GraphProto *graph = nullptr) const;
+
 private:
   const utils::RepeatedProtoField<StructTypeProto> *declarations_ = nullptr;
 };

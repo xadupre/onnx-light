@@ -1184,6 +1184,335 @@ void StructTypeCatalogue::ValidatePagedCache(const PagedCacheProto &value,
   }
 }
 
+namespace {
+
+/** Validates the views of one graph, or a standalone view when no graph is given. */
+class ViewValidator {
+public:
+  ViewValidator(const StructTypeCatalogue &catalogue, bool require_resolved_reference,
+                const GraphProto *graph)
+      : catalogue_(catalogue), require_resolved_reference_(require_resolved_reference),
+        graph_(graph) {}
+
+  /** Validates @p view. A nested view holds the levels of the column labels of another one. */
+  void Validate(const ViewProto &view, bool nested) {
+    name_ = &view.name();
+    rows_ = view.known_num_rows();
+    Check(rows_ >= -1, "has an invalid 'num_rows'.");
+    Check(!nested || (!view.has_column_index() && view.index_columns().empty()),
+          "is a column index and cannot have an index itself.");
+    // Levels may be unnamed, any other column needs a unique name.
+    std::unordered_set<std::string> names;
+    size_t columns = 0;
+    for (const auto &block : view.blocks()) {
+      Check(!block.column_names().empty(), "has a block without any column.");
+      for (const auto &column : block.column_names()) {
+        if (column.empty()) {
+          Check(nested, "has a column without a name.");
+        } else {
+          Check(names.insert(ToStdString(column)).second, "has duplicated column names.");
+        }
+      }
+      columns += block.column_names().size();
+      ValidateBlock(block);
+    }
+    if (!view.column_order().empty()) {
+      Check(!nested || names.size() == columns, "orders columns without a name.");
+      Check(view.column_order().size() == columns && AreDistinctColumns(view.column_order(), names),
+            "has a 'column_order' which is not a permutation of its columns.");
+    }
+    Check(AreDistinctColumns(view.index_columns(), names),
+          "has unknown or duplicated 'index_columns'.");
+    if (view.has_column_index()) {
+      const size_t data_columns = columns - view.index_columns().size();
+      ViewValidator levels(catalogue_, require_resolved_reference_, graph_);
+      levels.Validate(view.column_index(), true);
+      Check(levels.rows_ >= 0 && static_cast<uint64_t>(levels.rows_) == data_columns,
+            "needs one row in 'column_index' for every data column.");
+    }
+  }
+
+private:
+  void Check(bool condition, const char *message) const {
+    Require(condition, "ViewProto", *name_, message);
+  }
+
+  static bool AreDistinctColumns(const utils::RepeatedField<utils::String> &selection,
+                                 const std::unordered_set<std::string> &names) {
+    std::unordered_set<std::string> seen;
+    for (const auto &column : selection) {
+      std::string name = ToStdString(column);
+      if (names.count(name) == 0 || !seen.insert(std::move(name)).second)
+        return false;
+    }
+    return true;
+  }
+
+  /** Checks a [columns, rows] shape. The first known number of rows applies to every block. */
+  void CheckShape(const std::vector<uint64_t> &dims, uint64_t columns) {
+    Check(dims.size() == 2 && dims[0] == columns &&
+              dims[1] <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+          "has data whose shape is not [number of columns, number of rows].");
+    CheckRows(dims[1]);
+  }
+
+  void CheckRows(uint64_t rows) {
+    if (rows_ < 0)
+      rows_ = static_cast<int64_t>(rows);
+    Check(rows == static_cast<uint64_t>(rows_), "has blocks with different numbers of rows.");
+  }
+
+  /** Checks the external metadata of a tensor embedded in a view, without opening any file. */
+  void CheckExternalMetadata(const TensorProto &tensor, uint64_t bytes) const {
+    Check(tensor.data_type() != TensorProto::STRING, "stores a STRING tensor externally.");
+    const utils::OptionalString *location = nullptr, *offset = nullptr, *length = nullptr;
+    std::unordered_set<std::string> keys;
+    for (const auto &entry : tensor.ref_external_data()) {
+      const std::string key = ToStdString(entry.key());
+      Check(!key.empty() && keys.insert(key).second,
+            "has a tensor with an empty or repeated external_data key.");
+      if (key == "location")
+        location = &entry.ref_value();
+      else if (key == "offset")
+        offset = &entry.ref_value();
+      else if (key == "length")
+        length = &entry.ref_value();
+    }
+    // Backslashes and drive letters are path syntax on some platforms only.
+    std::string path = location == nullptr ? std::string() : std::string(location->sv());
+    std::replace(path.begin(), path.end(), '\\', '/');
+    Check(IsSafeExternalDataLocation(path) && !(path.size() >= 2 && path[1] == ':'),
+          "has a tensor whose external 'location' is not a relative path inside the model "
+          "directory.");
+    uint64_t start = 0, extent = bytes, end = 0;
+    Check(offset == nullptr || ParseExternalInteger(offset, start),
+          "has a tensor whose external 'offset' is not a non-negative integer.");
+    Check(length == nullptr || ParseExternalInteger(length, extent),
+          "has a tensor whose external 'length' is not a non-negative integer.");
+    Check(extent >= bytes, "has a tensor whose external 'length' is too small for its shape.");
+    Check(CheckedAdd(start, extent, end) &&
+              end <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+          "has a tensor whose external data exceeds the addressable file range.");
+  }
+
+  /**
+   * Checks a dense tensor, including the exact extent of an inline payload. The external metadata
+   * is only checked for a tensor the view owns, an initializer follows the rules of its graph.
+   */
+  std::vector<uint64_t> CheckTensor(const TensorProto &tensor, bool owned) const {
+    const auto dims =
+        ParameterDims(tensor, "ViewProto", *name_, "has a tensor with a negative dimension.");
+    Check(!tensor.has_segment(), "has a segmented tensor.");
+    uint64_t count = 1;
+    for (const auto dim : dims)
+      Check(CheckedMultiply(count, dim, count), "has a tensor whose size overflows.");
+    uint64_t bits = 0;
+    const uint32_t width = FixedBitWidth(tensor.data_type());
+    Check(CheckedMultiply(count, std::max<uint32_t>(width, 8), bits) &&
+              bits <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+          "has a tensor whose size overflows.");
+    VerifyTensor(tensor);
+    const uint64_t bytes = CeilBytes(count * width);
+    if (tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL) {
+      if (owned)
+        CheckExternalMetadata(tensor, bytes);
+      return dims;
+    }
+    uint64_t expected = count, actual = 0;
+    if (!tensor.raw_data().empty()) {
+      expected = bytes;
+      actual = tensor.raw_data().size();
+    } else {
+      switch (tensor.data_type()) {
+      case TensorProto::COMPLEX64:
+        expected = 2 * count;
+        [[fallthrough]];
+      case TensorProto::FLOAT:
+        actual = tensor.float_data().size();
+        break;
+      case TensorProto::COMPLEX128:
+        expected = 2 * count;
+        [[fallthrough]];
+      case TensorProto::DOUBLE:
+        actual = tensor.double_data().size();
+        break;
+      case TensorProto::INT64:
+      case TensorProto::TIMESTAMP:
+      case TensorProto::DURATION:
+        actual = tensor.int64_data().size();
+        break;
+      case TensorProto::UINT32:
+      case TensorProto::UINT64:
+        actual = tensor.uint64_data().size();
+        break;
+      case TensorProto::STRING:
+        actual = tensor.string_data().size();
+        break;
+      default:
+        // Every int32_data entry holds one element, or one byte of 2-bit or 4-bit elements.
+        if (width < 6)
+          expected = bytes;
+        actual = tensor.int32_data().size();
+        break;
+      }
+    }
+    Check(actual == expected, "has a tensor whose payload does not match its shape.");
+    return dims;
+  }
+
+  bool IsUnresolved(const StructTypeProto &type) const {
+    return !require_resolved_reference_ && type.kind_case() == StructTypeProto::kTypeRef &&
+           catalogue_.Find(type.type_ref()) == nullptr;
+  }
+
+  bool SameStructType(const StructTypeProto &left, const StructTypeProto &right) const {
+    return left.Equals(right) || IsUnresolved(left) || IsUnresolved(right) ||
+           catalogue_.Resolve(left).Equals(catalogue_.Resolve(right));
+  }
+
+  void ValidateBlock(const ViewBlockProto &block) {
+    const uint64_t columns = block.column_names().size();
+    Check(block.has_type() && (block.type().has_tensor_type() || block.type().has_struct_type()),
+          "has a block whose type is neither a tensor nor a structure.");
+    const TypeProto &type = block.type();
+    auto element = TensorProto::UNDEFINED;
+    if (type.has_tensor_type()) {
+      const auto &tensor_type = type.tensor_type();
+      Check(tensor_type.has_elem_type() && TensorProto::DataType_IsValid(tensor_type.elem_type()) &&
+                tensor_type.elem_type() != TensorProto::UNDEFINED,
+            "has a block without any element type.");
+      element = static_cast<TensorProto::DataType>(tensor_type.elem_type());
+      if (tensor_type.has_shape())
+        CheckDeclaredShape(tensor_type.shape(), columns);
+    }
+    if (!type.has_struct_type() || !IsUnresolved(type.struct_type()))
+      catalogue_.ValidateType(type);
+
+    int64_t categories = -1;
+    if (block.has_dictionary()) {
+      Check(element == TensorProto::STRING, "has a dictionary for a block which is not STRING.");
+      const auto dims = CheckTensor(block.dictionary(), true);
+      Check(block.dictionary().data_type() == TensorProto::STRING && dims.size() == 1,
+            "has a dictionary which is not a 1-D STRING tensor.");
+      categories = static_cast<int64_t>(dims[0]);
+      element = TensorProto::INT32;
+    }
+    ValidateData(block, columns, element, categories);
+    if (block.has_validity()) {
+      const auto &validity = block.validity();
+      Check(validity.data_type() == TensorProto::BOOL || validity.data_type() == TensorProto::UINT8,
+            "has a validity mask which is neither BOOL nor UINT8.");
+      CheckShape(CheckTensor(validity, true), columns);
+    }
+  }
+
+  /** Checks the concrete dimensions of the optional shape of a block type. */
+  void CheckDeclaredShape(const TensorShapeProto &shape, uint64_t columns) {
+    Check(shape.dim_size() == 2, "has a block type whose rank is not 2.");
+    if (shape.dim(0).has_dim_value())
+      Check(shape.dim(0).dim_value() >= 0 &&
+                static_cast<uint64_t>(shape.dim(0).dim_value()) == columns,
+            "has a block type whose shape does not match its columns.");
+    if (shape.dim(1).has_dim_value()) {
+      Check(shape.dim(1).dim_value() >= 0, "has a block type with a negative dimension.");
+      CheckRows(static_cast<uint64_t>(shape.dim(1).dim_value()));
+    }
+  }
+
+  void ValidateData(const ViewBlockProto &block, uint64_t columns, TensorProto::DataType element,
+                    int64_t categories) {
+    const TensorProto *tensor = block.has_tensor() ? &block.tensor() : nullptr;
+    const EncodedValueProto *encoded = block.has_encoded_value() ? &block.encoded_value() : nullptr;
+    if (block.has_initializer()) {
+      Check(!block.initializer().empty(), "refers to an initializer without a name.");
+      if (graph_ == nullptr)
+        return;
+      for (const auto &initializer : graph_->initializer())
+        if (initializer.name() == block.initializer())
+          tensor = &initializer;
+      for (const auto &initializer : graph_->extended_initializer())
+        if (initializer.has_encoded_value() &&
+            initializer.encoded_value().name() == block.initializer())
+          encoded = &initializer.encoded_value();
+      if (tensor == nullptr && encoded == nullptr)
+        Invalid(Named("ViewProto", *name_) + "refers to '" + ToStdString(block.initializer()) +
+                "' which is neither a dense nor an encoded initializer of the graph.");
+    }
+    if (tensor != nullptr) {
+      Check(tensor->data_type() == element && element != TensorProto::UNDEFINED,
+            "has data whose type is not the type of the block.");
+      CheckShape(CheckTensor(*tensor, block.has_tensor()), columns);
+      if (categories >= 0)
+        CheckCodes(*tensor, categories);
+    } else if (encoded != nullptr) {
+      // The range of encoded codes cannot be checked without decoding them.
+      Check(categories < 0, "has a dictionary for encoded data, its codes must be dense.");
+      ValidateEncoded(*encoded, block.type(), columns, element);
+    }
+  }
+
+  void ValidateEncoded(const EncodedValueProto &value, const TypeProto &type, uint64_t columns,
+                       TensorProto::DataType element) {
+    const auto layout = catalogue_.ValidateEncodedValue(value, require_resolved_reference_);
+    if (element != TensorProto::UNDEFINED) {
+      Check(value.has_logical_type() && value.logical_type().has_tensor_type() &&
+                value.logical_type().tensor_type().elem_type() == element,
+            "has encoded data whose logical type is not the type of the block.");
+      CheckShape(ConcreteDims(value.logical_type().tensor_type(), "ViewProto", *name_,
+                              "has encoded data without a concrete logical shape."),
+                 columns);
+      return;
+    }
+    Check(value.has_struct_type() && SameStructType(value.struct_type(), type.struct_type()),
+          "has encoded data whose structure is not the type of the block.");
+    Check(!value.has_logical_type() ||
+              (value.logical_type().has_struct_type() &&
+               SameStructType(value.logical_type().struct_type(), type.struct_type())),
+          "has encoded data whose logical type is not the type of the block.");
+    if (layout.unresolved_reference)
+      return;
+    Check(layout.record_count % columns == 0,
+          "has encoded data whose size is not a multiple of the number of columns.");
+    CheckRows(layout.record_count / columns);
+  }
+
+  /** Checks the range of the inline codes of a dictionary. */
+  void CheckCodes(const TensorProto &codes, int64_t categories) const {
+    const auto check = [&](int32_t code) {
+      Check(code >= -1 && code < categories, "has a code outside its dictionary.");
+    };
+    for (const auto code : codes.int32_data())
+      check(code);
+    const auto &raw = codes.raw_data();
+    for (size_t i = 0; i + sizeof(int32_t) <= raw.size(); i += sizeof(int32_t)) {
+      uint32_t code = 0; // raw_data is little-endian on every platform.
+      for (size_t byte = 0; byte < sizeof(int32_t); ++byte)
+        code |= static_cast<uint32_t>(static_cast<uint8_t>(raw.data()[i + byte])) << (8 * byte);
+      check(static_cast<int32_t>(code));
+    }
+  }
+
+  const StructTypeCatalogue &catalogue_;
+  const bool require_resolved_reference_;
+  const GraphProto *graph_;
+  const utils::OptionalString *name_ = nullptr;
+  int64_t rows_ = -1;
+};
+
+} // namespace
+
+void StructTypeCatalogue::ValidateView(const ViewProto &value, bool require_resolved_reference,
+                                       const GraphProto *graph) const {
+  ViewValidator(*this, require_resolved_reference, graph).Validate(value, false);
+}
+
+void StructTypeCatalogue::ValidateChart(const ChartProto &value, bool require_resolved_reference,
+                                        const GraphProto *graph) const {
+  Require(!value.type().empty(), "ChartProto", value.name(), "needs a non-empty 'type'.");
+  Require(value.has_view(), "ChartProto", value.name(), "has no view.");
+  ValidateView(value.view(), require_resolved_reference, graph);
+}
+
 void VerifyValueInfo(const ValueInfoProto &value_info, bool is_main_graph) {
   EXT_ENFORCE_INVALID(!value_info.name().empty(),
                       "ValueInfoProto is missing a non-empty 'name' field.");
@@ -1983,6 +2312,18 @@ void VerifyGraph(const StructTypeCatalogue *struct_types, const GraphProto &grap
     register_initializer(initializer.name());
     if (initializer.has_encoded_value()) {
       catalogue.ValidateEncodedValue(initializer.encoded_value(), struct_types != nullptr);
+      continue;
+    }
+    if (initializer.has_view() || initializer.has_chart()) {
+      EXT_ENFORCE_INVALID(
+          std::none_of(graph.input().begin(), graph.input().end(),
+                       [&](const auto &input) { return input.name() == initializer.name(); }),
+          "Graph '", graph.name(), "' uses view or chart '", initializer.name(),
+          "' as the default value of an input.");
+      if (initializer.has_view())
+        catalogue.ValidateView(initializer.view(), struct_types != nullptr, &graph);
+      else
+        catalogue.ValidateChart(initializer.chart(), struct_types != nullptr, &graph);
       continue;
     }
     const auto &cache = initializer.paged_cache();

@@ -81,6 +81,78 @@ TEST(onnx_proto, ExtendedInitializerOneofRoundTrip) {
   EXPECT_FALSE(copied.has_value());
 }
 
+TEST(onnx_proto, ViewAndChartRoundTrip) {
+  ExtendedInitializerProto entry;
+  ViewProto &view = *entry.mutable_view();
+  view.set_name("table");
+  view.set_num_rows(0);
+  view.set_doc_string("doc");
+  view.add_column_order("b");
+  view.add_column_order("a");
+  view.add_index_columns("a");
+  auto *metadata = view.add_metadata_props();
+  metadata->set_key("data_cube.format");
+  metadata->set_value("%d");
+  ViewBlockProto &block = *view.add_blocks();
+  block.add_column_names("a");
+  block.add_column_names("b");
+  block.mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::STRING);
+  block.set_initializer("codes");
+  block.set_doc_string("block");
+  block.mutable_validity()->set_data_type(TensorProto::BOOL);
+  block.mutable_dictionary()->add_string_data("x");
+  view.mutable_column_index()->set_name("levels");
+  view.mutable_column_index()->add_blocks()->add_column_names("");
+  ExtendedInitializerProto loaded;
+  ASSERT_TRUE(loaded.ParseFromString(entry.SerializeAsString()));
+  std::string difference;
+  EXPECT_TRUE(loaded.Equals(entry, &difference)) << difference;
+  EXPECT_EQ(loaded.name(), "table");
+  EXPECT_TRUE(loaded.view().has_num_rows());
+  EXPECT_EQ(loaded.view().known_num_rows(), 0);
+  EXPECT_EQ(loaded.view().column_order(0), "b");
+  EXPECT_EQ(loaded.view().index_columns(0), "a");
+  EXPECT_EQ(loaded.view().metadata_props(0).value(), "%d");
+  EXPECT_EQ(loaded.view().blocks(0).initializer(), "codes");
+  EXPECT_EQ(loaded.view().blocks(0).dictionary().string_data(0), "x");
+  EXPECT_EQ(loaded.view().column_index().blocks(0).column_names().size(), 1u);
+
+  ExtendedInitializerProto drawn;
+  drawn.mutable_chart()->set_name("plot");
+  drawn.mutable_chart()->set_type("line");
+  *drawn.mutable_chart()->mutable_view() = view;
+  drawn.mutable_chart()->add_metadata_props()->set_key("title");
+  ASSERT_TRUE(loaded.ParseFromString(entry.SerializeAsString() + drawn.SerializeAsString()));
+  EXPECT_FALSE(loaded.has_view());
+  EXPECT_TRUE(loaded.Equals(drawn, &difference)) << difference;
+  EXPECT_EQ(loaded.name(), "plot");
+  loaded.mutable_chart()->mutable_view()->mutable_blocks(0)->set_initializer("other");
+  EXPECT_FALSE(loaded.Equals(drawn));
+  EXPECT_EQ(ViewProto().known_num_rows(), -1);
+}
+
+TEST(onnx_proto, ViewBlockStringAlternativeOfOneof) {
+  ViewBlockProto block;
+  block.mutable_tensor()->set_name("dense");
+  block.set_initializer("reference");
+  EXPECT_FALSE(block.has_tensor());
+  EXPECT_TRUE(block.has_initializer());
+  // The value is read before the alternative holding it is destroyed.
+  block.mutable_tensor()->set_name("dense");
+  block.set_initializer(block.tensor().name());
+  EXPECT_EQ(block.initializer(), "dense");
+  ViewBlockProto copied;
+  copied.CopyFrom(block);
+  EXPECT_TRUE(copied.Equals(block));
+  copied.mutable_encoded_value();
+  EXPECT_FALSE(copied.has_initializer());
+  // Clearing an inactive alternative keeps the active one.
+  copied.clear_initializer();
+  EXPECT_TRUE(copied.has_encoded_value());
+  block.set_initializer(utils::OptionalString());
+  EXPECT_FALSE(block.has_data());
+}
+
 TEST(onnx_proto, RewritingProto_AllFieldsRoundTrip) {
   RewritingProto source;
   auto &edit = *source.add_rewrites();

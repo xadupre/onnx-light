@@ -14,6 +14,7 @@ __version__ = "1.25.0"
 from ..onnx_py._onnxpyprotoop import (  # type: ignore # noqa: F401
     AffineLayoutProto,
     AttributeProto,
+    ChartProto,
     DeviceConfigurationProto,
     EncodedValueProto,
     ExtendedInitializerProto,
@@ -54,6 +55,8 @@ from ..onnx_py._onnxpyprotoop import (  # type: ignore # noqa: F401
     TensorShapeProto,
     TypeProto,
     ValueInfoProto,
+    ViewBlockProto,
+    ViewProto,
     align_external_data_streaming,
     collect_external_inputs,
     collect_node_inputs,
@@ -82,6 +85,7 @@ save_model = save
 __all__ = [
     "AffineLayoutProto",
     "AttributeProto",
+    "ChartProto",
     "DeviceConfigurationProto",
     "EncodedValueProto",
     "ExtendedInitializerProto",
@@ -122,6 +126,8 @@ __all__ = [
     "TensorShapeProto",
     "TypeProto",
     "ValueInfoProto",
+    "ViewBlockProto",
+    "ViewProto",
     "align_external_data_streaming",
     "collect_external_inputs",
     "collect_node_inputs",

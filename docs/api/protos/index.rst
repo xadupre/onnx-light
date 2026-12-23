@@ -7,7 +7,7 @@ Relations between protos
 
 The following graph shows containment relations between ONNX protos and the
 onnx-light extensions, including structured types, encoded values, persistent
-bindings, paged caches and rewrite records. Solid edges represent nested messages; dashed edges
+bindings, paged caches, views, charts and rewrite records. Solid edges represent nested messages; dashed edges
 show selected model-scoped references, not containment or storage ownership.
 Each edge label is the attribute name (or names) that carries the nested proto.
 The diagram groups messages into **Data**, **Container**, and **Struct and Types**.
@@ -88,10 +88,20 @@ references are explicitly marked rather than expanded as nested messages.
    │   │   │   ├── logical_type → TypeProto (↑)
    │   │   │   ├── external_data → StringStringEntryProto
    │   │   │   └── parameter_ref → TensorAnnotation (model catalogue name reference)
-   │   │   └── paged_cache → PagedCacheProto
-   │   │       └── blocks → PagedCacheBlockProto
-   │   │           ├── key, value → TensorProto (↑)
-   │   │           └── encoded_key, encoded_value → EncodedValueProto (↑)
+   │   │   ├── paged_cache → PagedCacheProto
+   │   │   │   └── blocks → PagedCacheBlockProto
+   │   │   │       ├── key, value → TensorProto (↑)
+   │   │   │       └── encoded_key, encoded_value → EncodedValueProto (↑)
+   │   │   ├── view → ViewProto
+   │   │   │   ├── blocks → ViewBlockProto
+   │   │   │   │   ├── type → TypeProto (↑)
+   │   │   │   │   ├── tensor, validity, dictionary → TensorProto (↑)
+   │   │   │   │   └── encoded_value → EncodedValueProto (↑)
+   │   │   │   ├── column_index → ViewProto (↑)
+   │   │   │   └── metadata_props → StringStringEntryProto
+   │   │   └── chart → ChartProto
+   │   │       ├── view → ViewProto (↑)
+   │   │       └── metadata_props → StringStringEntryProto
    │   ├── persistent_bindings → PersistentBindingProto
    │   │   └── input_name, output_name → ValueInfoProto (graph IO name references)
    │   └── metadata_props → StringStringEntryProto
@@ -171,7 +181,9 @@ Quick attribute list used in the graph:
 * :doc:`pipeline_proto`: ``embedding``, ``prefill``, ``decode``, ``metadata_props``
 * :doc:`model_proto`: ``graph``, ``opset_import``, ``functions``, ``configuration``, ``metadata_props``, ``struct_types``, ``rewritings``
 * :doc:`graph_proto`: ``node``, ``initializer``, ``sparse_initializer``, ``input``, ``output``, ``value_info``, ``quantization_annotation``, ``metadata_props``, ``extended_initializer``, ``persistent_bindings``
-* :doc:`extended_initializer_proto`: ``encoded_value`` or ``paged_cache``
+* :doc:`extended_initializer_proto`: ``encoded_value``, ``paged_cache``, ``view`` or ``chart``
+* :doc:`view_proto`: ``blocks``, ``column_index``, ``metadata_props``; ``ViewBlockProto``: ``type``, ``tensor`` or ``encoded_value``, ``validity``, ``dictionary``
+* :doc:`chart_proto`: ``view``, ``metadata_props``
 * :doc:`function_proto`: ``attribute_proto``, ``node``, ``opset_import``, ``value_info``, ``metadata_props``
 * :doc:`node_proto`: ``attribute``, ``device_configurations``, ``metadata_props``
 * :doc:`node_device_configuration_proto`: ``sharding_spec`` (and ``configuration_id``, a name reference to a :doc:`device_configuration_proto` declared in ``ModelProto.configuration``)
@@ -202,6 +214,7 @@ Quick attribute list used in the graph:
 
     affine_layout_proto
     attribute_proto
+    chart_proto
     device_configuration_proto
     encoded_value_proto
     extended_initializer_proto
@@ -230,3 +243,4 @@ Quick attribute list used in the graph:
     tensor_shape_proto
     type_proto
     value_info_proto
+    view_proto

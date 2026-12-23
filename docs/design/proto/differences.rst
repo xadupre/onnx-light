@@ -188,6 +188,10 @@ unknown extension fields without understanding or executing those fields.
    * - **PagedCacheProto** and **PagedCacheBlockProto**
      - Paged KV cache storage, including pages with encoded keys or values.
        See :doc:`/api/protos/paged_cache_proto`.
+   * - **ViewProto**, **ViewBlockProto**, and **ChartProto**
+     - Tables and charts stored next to the graph they describe. Only
+       onnx-light reads them. See :doc:`/api/protos/view_proto` and
+       :doc:`/api/protos/chart_proto`.
    * - **RewritingProto**, **LocalRewritingProto**, and **MoveNodeProto**
      - The replayable edit log is an optimizer artifact, not an ONNX model.
        The rewritten graph can still use only standard ONNX features.

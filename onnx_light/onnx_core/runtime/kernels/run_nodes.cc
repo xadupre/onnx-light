@@ -335,10 +335,8 @@ SubgraphSession::SubgraphSession(const GraphProto &graph, const OpsetImports *op
   for (const auto &initializer : graph.initializer())
     local_names_.push_back(initializer.name());
   for (const auto &initializer : graph.extended_initializer()) {
-    if (initializer.has_encoded_value())
-      local_names_.push_back(initializer.encoded_value().name());
-    else if (initializer.has_paged_cache())
-      local_names_.push_back(initializer.paged_cache().name());
+    if (initializer.has_value())
+      local_names_.push_back(initializer.name());
   }
   std::unordered_set<std::string> locals(local_names_.begin(), local_names_.end());
   std::unordered_set<std::string> seen;

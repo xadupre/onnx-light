@@ -69,6 +69,17 @@ ValueInfoProto BuilderStructuredInfo(const std::string &name, uint64_t id = 1) {
   return info;
 }
 
+// Returns a view with one FLOAT column of two rows stored in `initializer`.
+ViewProto BuilderView(const std::string &name, const std::string &initializer) {
+  ViewProto view;
+  view.set_name(name);
+  auto *block = view.add_blocks();
+  block->add_column_names("a");
+  block->mutable_type()->mutable_tensor_type()->set_elem_type(TensorProto::FLOAT);
+  block->set_initializer(initializer);
+  return view;
+}
+
 } // namespace
 
 TEST(GraphBuilder, AdoptedSubgraphSharesDimensionReservations) {
@@ -344,6 +355,140 @@ TEST(GraphBuilderStructured, PrunesEncodedInitializersAndKeepsCapturedValues) {
   EXPECT_FALSE(builder.Shapes().HasEncodedValue("dead"));
   const auto model = builder.ToModel();
   EXPECT_EQ(model.graph().node()[0].attribute()[0].g().output()[0].name(), "local_live");
+}
+
+TEST(GraphBuilderStructured, ViewsAndTheirInitializersSurviveCleanup) {
+  core::builder::GraphBuilder builder("views", SchemaLookup(), {{"", 28}});
+  EXPECT_THROW(builder.MakeViewInitializer(BuilderView("table", "values")), std::invalid_argument);
+  EXPECT_FALSE(builder.HasName("table"));
+  builder.MakeInitializer(MakeInitializer<float>("first", {1, 2}, {1.f, 2.f}));
+  builder.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
+  builder.MakeInitializer(MakeInitializer<float>("dead", {1, 2}, {3.f, 4.f}));
+  EXPECT_EQ(builder.MakeViewInitializer(BuilderView("table", "values")), "table");
+  EXPECT_THROW(builder.MakeViewInitializer(BuilderView("table", "values")),
+               core::builder::BuilderError);
+  ChartProto chart;
+  chart.set_name("plot");
+  *chart.mutable_view() = BuilderView("", "values");
+  EXPECT_THROW(builder.MakeChartInitializer(chart), std::invalid_argument);
+  chart.set_type("line");
+  EXPECT_EQ(builder.MakeChartInitializer(chart), "plot");
+  EXPECT_FALSE(builder.HasShape("table"));
+  builder.MakeNode("Add", {"first", "values"}, {"result"});
+  builder.MakeOutput("result");
+
+  EXPECT_EQ(builder.RemoveDuplicateInitializers(), 0u);
+  builder.RemoveUnusedNodes();
+  ASSERT_EQ(builder.Initializers().size(), 2u);
+  EXPECT_EQ(builder.Initializers()[1].name(), "values");
+  ASSERT_EQ(builder.ExtendedInitializers().size(), 2u);
+  const auto model = builder.ToModel();
+  EXPECT_NO_THROW(VerifyModel(model));
+
+  // Imports keep the declaration order, even when a view precedes an encoded initializer.
+  core::builder::GraphBuilder imported(model, SchemaLookup());
+  ASSERT_EQ(imported.ExtendedInitializers().size(), 2u);
+  EXPECT_TRUE(imported.ExtendedInitializers()[0].has_view());
+  EXPECT_TRUE(imported.ExtendedInitializers()[1].has_chart());
+  auto broken = model;
+  broken.mutable_graph()
+      ->mutable_extended_initializer(0)
+      ->mutable_view()
+      ->mutable_blocks(0)
+      ->set_initializer("missing");
+  EXPECT_THROW(core::builder::GraphBuilder(broken, SchemaLookup()), std::invalid_argument);
+}
+
+TEST(GraphBuilderStructured, InliningRenamesTheInitializersOfViews) {
+  core::builder::GraphBuilder builder("inline", SchemaLookup(), {{"", 28}, {"local", 1}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({1, 2}));
+  builder.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {5.f, 6.f}));
+  auto &function = builder.MakeLocalFunction("F", "local");
+  function.MakeInput("a", core::symbolic::TensorType::kFloat, MakeShape({1, 2}));
+  function.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
+  function.MakeViewInitializer(BuilderView("table", "values"));
+  function.MakeNode("Add", {"a", "values"}, {"b"});
+  function.MakeOutput("b");
+  builder.MakeNode("F", {"x"}, {"y"}, "local");
+  builder.MakeNode("Add", {"y", "values"}, {"z"});
+  builder.MakeOutput("z");
+  EXPECT_EQ(builder.InlineLocalFunctions(), 1u);
+  ASSERT_EQ(builder.Initializers().size(), 2u);
+  ASSERT_EQ(builder.ExtendedInitializers().size(), 1u);
+  EXPECT_NE(builder.Initializers()[1].name(), "values");
+  EXPECT_EQ(builder.ExtendedInitializers()[0].view().blocks(0).initializer(),
+            builder.Initializers()[1].name());
+}
+
+TEST(GraphBuilderStructured, InliningReservesViewNamesAfterTheOtherInitializers) {
+  core::builder::GraphBuilder builder("inline", SchemaLookup(), {{"", 28}, {"local", 1}});
+  builder.MakeStructType(BuilderRecord());
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({1, 2}));
+  builder.MakeInitializer(MakeInitializer<float>("F_table", {1, 2}, {5.f, 6.f}));
+  auto &function = builder.MakeLocalFunction("F", "local");
+  function.MakeInput("a", core::symbolic::TensorType::kFloat, MakeShape({1, 2}));
+  function.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
+  function.MakeViewInitializer(BuilderView("table", "values"));
+  function.MakeEncodedInitializer(BuilderEncoded("table_0"));
+  function.MakeNode("Add", {"a", "values"}, {"b"});
+  function.MakeOutput("b");
+  builder.MakeNode("F", {"x"}, {"y"}, "local");
+  builder.MakeNode("Add", {"y", "F_table"}, {"z"});
+  builder.MakeOutput("z");
+  EXPECT_EQ(builder.InlineLocalFunctions(), 1u);
+  std::size_t views = 0;
+  for (const auto &initializer : builder.ExtendedInitializers()) {
+    if (initializer.has_view()) {
+      ++views;
+      EXPECT_EQ(initializer.name(), "F_table_1");
+    }
+  }
+  EXPECT_EQ(views, 1u);
+}
+
+TEST(GraphBuilderStructured, RewritingValidatesTheViewsOfReplacedInitializers) {
+  const auto replace = [](const TensorProto &replacement, bool remove_view) {
+    core::builder::GraphBuilder builder("rewrite", SchemaLookup(), {{"", 28}});
+    builder.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
+    builder.MakeViewInitializer(BuilderView("table", "values"));
+    builder.MakeNode("Shape", {"values"}, {"y"});
+    builder.MakeOutput("y");
+    RewritingProto plan;
+    auto &edit = *plan.add_rewrites();
+    edit.add_removed_initializers(0);
+    if (remove_view)
+      edit.add_removed_extended_initializers(0);
+    *edit.add_added_initializers() = replacement;
+    edit.add_added_initializer_positions(0);
+    builder.ApplyRewritings(builder.CaptureRewritings(plan));
+    ASSERT_EQ(builder.ExtendedInitializers().size(), 1u);
+    EXPECT_NO_THROW(VerifyModel(builder.ToModel()));
+  };
+  const auto same_type = MakeInitializer<float>("values", {1, 2}, {3.f, 4.f});
+  EXPECT_NO_THROW(replace(same_type, false));
+  EXPECT_THROW(replace(same_type, true), core::builder::BuilderError);
+  EXPECT_THROW(replace(MakeInitializer<int32_t>("values", {1, 2}, {3, 4}), false),
+               std::invalid_argument);
+}
+
+TEST(GraphBuilderStructured, RewritingKeepsTheInitializersOfViews) {
+  core::builder::GraphBuilder builder("rewrite", SchemaLookup(), {{"", 28}});
+  builder.MakeInitializer(MakeInitializer<float>("values", {1, 2}, {1.f, 2.f}));
+  builder.MakeViewInitializer(BuilderView("table", "values"));
+  builder.MakeNode("Neg", {"values"}, {"y"});
+  builder.MakeOutput("y");
+  RewritingProto plan;
+  auto &edit = *plan.add_rewrites();
+  edit.add_matched_nodes(0);
+  edit.add_removed_initializers(0);
+  *edit.add_added_initializers() = MakeInitializer<float>("y", {1, 2}, {-1.f, -2.f});
+  edit.add_added_initializer_positions(0);
+  try {
+    builder.ApplyRewritings(builder.CaptureRewritings(plan));
+    FAIL() << "The initializer of a view was removed.";
+  } catch (const core::builder::BuilderError &error) {
+    EXPECT_NE(std::string(error.what()).find("used by a view"), std::string::npos) << error.what();
+  }
 }
 
 TEST(GraphBuilderStructured, NestedDedupRewritesCapturesAndOwnsCatalogue) {

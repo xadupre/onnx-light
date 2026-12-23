@@ -719,6 +719,12 @@ void FrameSQL::Run(RuntimeContext &rt) {
     InputView(node, i, rt, "FrameSQL");
   const ViewProto &view = InputView(node, select.input, rt, "FrameSQL");
   const auto positions = rules::SqlColumnPositions(select, view.blocks(), view.column_order());
+  if (select.all) {
+    ViewProto out;
+    out.CopyFrom(view);
+    rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(out)));
+    return;
+  }
   rt.PutValue(OutputValueSlot(node, 0, rt),
               RuntimeValue(SelectColumns(view, positions, "FrameSQL")));
 }

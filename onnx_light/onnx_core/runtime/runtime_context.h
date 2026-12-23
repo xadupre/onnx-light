@@ -29,6 +29,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -612,8 +613,16 @@ public:
   void RestoreSlot(uint32_t slot, SlotValue value);
 
   /// Returns a tensor directly from its stable value slot.
-  const Tensor &GetTensor(uint32_t slot) const;
-  Tensor &GetTensor(uint32_t slot);
+  const Tensor &GetTensor(uint32_t slot) const {
+    const Tensor *tensor = Find<Tensor>(slot);
+    if (tensor == nullptr)
+      ThrowEmptyTensorSlot(slot);
+    ValidateTensorDevice(*tensor);
+    return *tensor;
+  }
+  Tensor &GetTensor(uint32_t slot) {
+    return const_cast<Tensor &>(std::as_const(*this).GetTensor(slot));
+  }
 
   /// Publishes a tensor directly to its stable value slot.
   void Put(uint32_t slot, Tensor tensor, RuntimeEventKind kind = RuntimeEventKind::kIntermediate);
@@ -1246,7 +1255,13 @@ private:
   void PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind kind, bool migrate);
   Tensor MakeSubmittedWorkspace(int32_t data_type, const Shape &shape, size_t n_bytes);
   Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
-  void ValidateTensorDevice(const Tensor &tensor) const;
+  void ValidateTensorDevice(const Tensor &tensor) const {
+    if (tensor.is_device_resident() ? tensor.device() != device_
+                                    : (device_arena_ && !allow_host_tensors_))
+      ThrowTensorDeviceMismatch(tensor);
+  }
+  [[noreturn]] void ThrowTensorDeviceMismatch(const Tensor &tensor) const;
+  [[noreturn]] void ThrowEmptyTensorSlot(uint32_t slot) const;
   void ValidateValueDevices(const RuntimeValue &value, size_t depth = 0) const;
   void ValidateSequenceDevices(const Sequence &sequence) const;
   void ValidateMapDevices(const Map &map) const;

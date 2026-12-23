@@ -1700,6 +1700,7 @@ Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
                         "' was not produced by the model.");
     Tensor output = std::move(rt.GetTensor(slot));
     outputs.push_back(output.ToOwned());
+    outputs.back().name = name;
   }
   return outputs;
 }

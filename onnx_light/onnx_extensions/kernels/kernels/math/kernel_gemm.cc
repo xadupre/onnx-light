@@ -338,7 +338,8 @@ void Gemm::Configure(const KernelTuningParameters &parameters) {
   tuning::ConfigureGemmTuning(parameters, tuning_, kTuningAbi);
 }
 
-PreparedGemmB Gemm::PrepareConstantB(const Tensor &b, int64_t transB, ValueStore &store) const {
+PreparedGemmB Gemm::PrepareConstantB(const std::string &source, const Tensor &b, int64_t transB,
+                                     ValueStore &store) const {
   ValidateConstantB(b, transB);
 
   uint64_t digest = 14695981039346656037ULL;
@@ -346,7 +347,7 @@ PreparedGemmB Gemm::PrepareConstantB(const Tensor &b, int64_t transB, ValueStore
     digest = (digest ^ byte) * 1099511628211ULL;
   }
   std::ostringstream key;
-  key << "Gemm:B:column-major-k-v1:value=" << b.name << ":type=" << b.data_type
+  key << "Gemm:B:column-major-k-v1:value=" << source << ":type=" << b.data_type
       << ":shape=" << b.shape[0] << 'x' << b.shape[1] << ":transB=" << transB
       << ":digest=" << digest;
   const auto slot = store.Bind(key.str());
@@ -401,7 +402,7 @@ void Gemm::DeclarePreparations(const std::unordered_set<std::string> &immutable_
                                    packed_bytes};
   };
   preparation.execute = [this, source, trans_b](RuntimeContext &rt) {
-    prepared_b_ = PrepareConstantB(rt.Get(source), trans_b, rt.value_store());
+    prepared_b_ = PrepareConstantB(source, rt.Get(source), trans_b, rt.value_store());
   };
   preparations.push_back(std::move(preparation));
 }

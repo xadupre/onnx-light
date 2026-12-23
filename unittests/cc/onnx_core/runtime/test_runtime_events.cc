@@ -390,7 +390,8 @@ TEST(RuntimeContext, ReplacementAndRemovalPreserveAliasedNames) {
   context.Put(context.GetSequence(name).name, Tensor::FromFloat(name, {1}, {42}));
   ASSERT_TRUE(context.Has(name));
   EXPECT_FLOAT_EQ(context.Get(name).AsFloat()[0], 42);
-  EXPECT_TRUE(context.Remove(context.Get(name).name));
+  EXPECT_TRUE(context.Get(name).name.empty());
+  EXPECT_TRUE(context.Remove(context.ValueName(context.Get(name).slot)));
   EXPECT_EQ(context.events().back().name, name);
   context.PutMap(name, Map{});
   EXPECT_TRUE(context.Remove(context.GetMap(name).name));

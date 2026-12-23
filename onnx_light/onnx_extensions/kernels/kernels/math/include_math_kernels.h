@@ -97,6 +97,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 
 private:
   tuning::ParallelTuning tuning_;
@@ -389,6 +392,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 
 private:
   tuning::ParallelTuning tuning_;
@@ -437,6 +443,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise square root: y = sqrt(x), with x >= 0 (NaN otherwise).
@@ -452,6 +461,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise logistic sigmoid: y = 1 / (1 + exp(-x)).
@@ -467,6 +479,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise HardSigmoid activation:
@@ -704,6 +719,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise rectified linear unit: ``y = max(0, x)``. Defined for both
@@ -720,6 +738,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise exponential linear unit:
@@ -898,6 +919,9 @@ public:
   /// when that input is not broadcast-expanded (i.e. its shape equals the
   /// output shape).
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 
 private:
   tuning::ParallelTuning tuning_;
@@ -917,6 +941,9 @@ public:
   /// when that input is not broadcast-expanded (i.e. its shape equals the
   /// output shape).
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise multiplication with NumPy-style broadcasting.
@@ -939,6 +966,9 @@ public:
   /// when that input is not broadcast-expanded (i.e. its shape equals the
   /// output shape).
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 
 private:
   tuning::ParallelTuning tuning_;
@@ -981,6 +1011,9 @@ public:
   /// when that input is not broadcast-expanded (i.e. its shape equals the
   /// output shape).
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise modulo with NumPy-style broadcasting. The ``fmod`` flag
@@ -1020,6 +1053,9 @@ public:
 
   /// Element-wise unary kernel: the output buffer may alias the input buffer.
   static constexpr bool CanRunInPlace() noexcept { return true; }
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
 };
 
 /// Element-wise exponentiation ``z = x ^ y`` with NumPy-style multidirectional

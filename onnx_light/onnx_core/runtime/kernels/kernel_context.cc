@@ -53,6 +53,10 @@ void KernelBase::Run(RuntimeContext & /*rt*/) {
   EXT_THROW_INVALID("KernelBase::Run: this kernel does not implement Run().");
 }
 
+bool KernelBase::MayRunInPlace(int /*input_index*/, int /*output_index*/) const noexcept {
+  return false;
+}
+
 shapes::PeakMemoryEstimate
 KernelBase::ComputePeakMemory(symbolic::Device device,
                               const std::vector<symbolic::SymShape> &input_shapes) const {

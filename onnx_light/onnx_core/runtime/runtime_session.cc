@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -72,7 +73,8 @@ public:
   explicit NodeDispatchScope(RuntimeContext &rt)
       : rt_(rt), node_index_(rt.current_node_index()), input_slots_(rt.current_input_slots()),
         output_slots_(rt.current_output_slots()), dispatch_session_(rt.dispatch_session()),
-        output_slot_io_roles_(rt.prepared_output_roles()), allocator_(rt.allocator()),
+        output_slot_io_roles_(rt.prepared_output_roles()),
+        inplace_inputs_(rt.current_inplace_inputs()), allocator_(rt.allocator()),
         execution_allocator_(rt.execution_allocator()) {}
 
   NodeDispatchScope(const NodeDispatchScope &) = delete;
@@ -82,6 +84,7 @@ public:
     rt_.set_current_node_index(node_index_);
     rt_.SetCurrentNodeValueSlots(input_slots_, output_slots_, dispatch_session_);
     rt_.SetPreparedOutputRoles(output_slot_io_roles_);
+    rt_.SetCurrentInPlaceInputs(inplace_inputs_);
     RawBufferAllocator *allocator =
         rt_.execution_allocator() == execution_allocator_ ? allocator_ : rt_.execution_allocator();
     if (allocator != nullptr)
@@ -95,6 +98,7 @@ private:
   const std::vector<uint32_t> *output_slots_;
   const RuntimeSession *dispatch_session_;
   const std::vector<bool> *output_slot_io_roles_;
+  const std::vector<int32_t> *inplace_inputs_;
   RawBufferAllocator *allocator_;
   RawBufferAllocator *execution_allocator_;
 };
@@ -919,10 +923,29 @@ void RuntimeSession::InitializeKernels(RuntimeContext &rt,
       preparable_inputs.insert(node.output(0));
     }
   }
+  // In-place reuse actions precede the execution of the node they belong to.
+  // A reuse is kept only when the plan also releases the donor right after that
+  // node, so graph inputs, initializers, outputs and longer-lived intermediates
+  // keep their buffers even if the reuse metadata is stale.
+  std::vector<compute::InPlaceReuse> pending_inplace;
+  std::vector<std::string> pending_inplace_targets;
+  std::set<std::pair<size_t, std::string>> released_after_node;
   for (const ExecuteAction &action : plan_.actions()) {
+    if (action.kind() == ExecuteActionKind::kRemoveBuffer)
+      released_after_node.emplace(action.node_index(), action.name());
+  }
+  for (const ExecuteAction &action : plan_.actions()) {
+    if (action.kind() == ExecuteActionKind::kAllocateBuffer && action.is_inplace()) {
+      pending_inplace.push_back(action.inplace());
+      pending_inplace_targets.push_back(action.target());
+    }
     if (action.kind() != ExecuteActionKind::kExecuteNode) {
       continue;
     }
+    const std::vector<compute::InPlaceReuse> node_inplace = std::move(pending_inplace);
+    const std::vector<std::string> node_inplace_targets = std::move(pending_inplace_targets);
+    pending_inplace.clear();
+    pending_inplace_targets.clear();
     const size_t index = action.node_index();
     EXT_ENFORCE_INVALID(index < nodes.size(), "RuntimeSession: plan references node index ", index,
                         " but only ", nodes.size(), " node(s) are available.");
@@ -948,6 +971,22 @@ void RuntimeSession::InitializeKernels(RuntimeContext &rt,
       kernel_context.model_functions = EffectiveModelFunctions();
       prepared.instance =
           ResolveNodeKernel(node, rt, domain, op_type, kernel_context, preparable_inputs);
+    }
+    prepared.inplace_inputs.clear();
+    for (size_t r = 0; r < node_inplace.size(); ++r) {
+      const compute::InPlaceReuse &reuse = node_inplace[r];
+      if (reuse.kind != compute::InPlaceReuseKind::kEqual || reuse.output_index < 0 ||
+          reuse.output_index >= node.output_size() || reuse.input_index < 0 ||
+          reuse.input_index >= node.input_size() || node_inplace_targets[r].empty() ||
+          node.input(static_cast<int>(reuse.input_index)) != node_inplace_targets[r] ||
+          released_after_node.count({index, node_inplace_targets[r]}) == 0 ||
+          !prepared.instance->MayRunInPlace(static_cast<int>(reuse.input_index),
+                                            static_cast<int>(reuse.output_index)))
+        continue;
+      if (prepared.inplace_inputs.empty())
+        prepared.inplace_inputs.assign(static_cast<size_t>(node.output_size()), -1);
+      prepared.inplace_inputs[static_cast<size_t>(reuse.output_index)] =
+          static_cast<int32_t>(reuse.input_index);
     }
   }
 
@@ -1914,6 +1953,13 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     static const std::vector<bool> no_roles;
     rt.SetPreparedOutputRoles(session_io_allocator_ != nullptr ? &prepared.output_io_roles
                                                                : &no_roles);
+    // Planned in-place reuse runs only sequentially on the host and when
+    // released intermediates are not observed after the run.
+    rt.SetCurrentInPlaceInputs(!prepared.inplace_inputs.empty() && launch == nullptr &&
+                                       !execution_executor_ && !rt.device_arena() &&
+                                       rt.release_intermediates()
+                                   ? &prepared.inplace_inputs
+                                   : nullptr);
 
     // Measures the dispatch only when event logging is active.
     NodeDispatchProfiler profiler(rt);

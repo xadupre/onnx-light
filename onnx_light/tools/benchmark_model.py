@@ -48,6 +48,7 @@ class _ModelInfo:
     token_inputs: set[str]
     heads: int
     external_data: tuple[str, ...]
+    opset: int
 
 
 @dataclass(frozen=True)
@@ -303,8 +304,17 @@ def _model_info(path):
         for entry in tensor.external_data
         if entry.key == "location"
     }
+    opset = next(
+        (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 0
+    )
     return _ModelInfo(
-        dims[-1].dim_value, len(layers), caches, token_inputs, heads, tuple(sorted(external_data))
+        dims[-1].dim_value,
+        len(layers),
+        caches,
+        token_inputs,
+        heads,
+        tuple(sorted(external_data)),
+        opset,
     )
 
 
@@ -1012,6 +1022,12 @@ def _measure_variant(
             runner = _ort_runner(model, info, device, threads, profile)
         except _CudaBaselineUnavailable as error:
             return {"unsupported": str(error)}
+        except Exception as error:
+            # onnxruntime does not export its status exceptions, so a missing kernel
+            # (for example BFLOAT16 on CPU) is recognized by its status code.
+            if " : NOT_IMPLEMENTED : " not in str(error):
+                raise
+            return {"unsupported": next(iter(str(error).splitlines()))}
     else:
         registrations = args.benchmark_registrations
         if device == "cuda" and not any(
@@ -1296,6 +1312,18 @@ def _run_benchmark(args, parser):
         parser.error("--output must not overwrite the model or its external weights")
     report_rows: list[dict[str, CellValue]] = []
     validation_warnings = []
+    from ..onnx import TensorProto
+
+    # Identifies the model in every row so that reports can be concatenated.
+    first_cache = next(iter(info.caches.values()))
+    model_columns: dict[str, CellValue] = {
+        "model": args.test_model or args.model_id or str(args.model),
+        "layers": info.layers,
+        "opset": info.opset,
+        "kv_heads": first_cache.shape[1],
+        "head_dim": first_cache.shape[3],
+        "cache_dtype": TensorProto.DataType(first_cache.dtype).name.lower(),
+    }
     worker_args = argparse.Namespace(
         **{name: value for name, value in vars(args).items() if name != "func"}
     )
@@ -1378,6 +1406,7 @@ def _run_benchmark(args, parser):
                         )
                 report_rows.append(
                     {
+                        **model_columns,
                         "mode": mode,
                         "device": device,
                         "backend": variant.backend,
@@ -1394,7 +1423,6 @@ def _run_benchmark(args, parser):
                         "error": result.get("unsupported"),
                         "profile": result.get("profile"),
                         "model_path": str(model),
-                        "layers": info.layers,
                         "prompt_length": args.prompt_length,
                         "new_tokens": steps,
                         "warmup": args.warmup,
@@ -1433,6 +1461,7 @@ def profile_benchmark(
     test_model: str = "qwen2",
     num_hidden_layers: int | None = None,
     model_dtype: str | None = None,
+    model_opset: int | None = None,
     prefill_length: int = 256,
     new_tokens: int = 10,
     mode: Literal["forward", "generate"] = "generate",
@@ -1458,7 +1487,8 @@ def profile_benchmark(
         prefix: File name prefix of the outputs, its directory must exist.
         test_model: Offline model, ``"qwen2"`` or ``"qwen3"``.
         num_hidden_layers: Overrides the number of decoder layers.
-        model_dtype: ``"float32"`` (default) or ``"float16"``.
+        model_dtype: ``"float32"`` (default), ``"float16"`` or ``"bfloat16"``.
+        model_opset: ONNX opset of the exported model, 18 by default.
         prefill_length: Number of prompt tokens.
         new_tokens: Tokens per generation (``generate`` mode).
         mode: ``"forward"`` or ``"generate"``.
@@ -1494,12 +1524,15 @@ def profile_benchmark(
         not isinstance(num_hidden_layers, int) or num_hidden_layers < -1 or num_hidden_layers == 0
     ):
         raise ValueError("num_hidden_layers must be a positive integer, -1, or None")
+    if model_opset is not None and (not isinstance(model_opset, int) or model_opset < 18):
+        raise ValueError("model_opset must be an integer >= 18 or None")
     args = argparse.Namespace(
         model=None,
         model_id=None,
         test_model=test_model,
         pretrained=False,
         model_dtype=model_dtype,
+        model_opset=model_opset,
         num_hidden_layers=num_hidden_layers,
         model_cache=None if model_cache is None else Path(model_cache),
         mode=mode,

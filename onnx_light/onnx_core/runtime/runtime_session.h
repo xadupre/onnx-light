@@ -587,6 +587,10 @@ private:
     bool aliased_view_output = false;
     /// Output 0 of a view node outlives its input and needs its own buffer.
     bool owned_view_output = false;
+    /// Input whose buffer each output reuses in place (``-1`` for none), kept
+    /// only for reuses the plan schedules and the kernel accepts; empty when the
+    /// node reuses nothing.
+    std::vector<int32_t> inplace_inputs;
   };
 
   /// Resolves and builds the kernel instance for every node the plan executes,

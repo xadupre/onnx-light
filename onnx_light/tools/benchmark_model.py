@@ -48,6 +48,7 @@ class _ModelInfo:
     token_inputs: set[str]
     heads: int
     external_data: tuple[str, ...]
+    opset: int
 
 
 @dataclass(frozen=True)
@@ -303,8 +304,17 @@ def _model_info(path):
         for entry in tensor.external_data
         if entry.key == "location"
     }
+    opset = next(
+        (entry.version for entry in model.opset_import if entry.domain in ("", "ai.onnx")), 0
+    )
     return _ModelInfo(
-        dims[-1].dim_value, len(layers), caches, token_inputs, heads, tuple(sorted(external_data))
+        dims[-1].dim_value,
+        len(layers),
+        caches,
+        token_inputs,
+        heads,
+        tuple(sorted(external_data)),
+        opset,
     )
 
 
@@ -1296,6 +1306,18 @@ def _run_benchmark(args, parser):
         parser.error("--output must not overwrite the model or its external weights")
     report_rows: list[dict[str, CellValue]] = []
     validation_warnings = []
+    from ..onnx import TensorProto
+
+    # Identifies the model in every row so that reports can be concatenated.
+    first_cache = next(iter(info.caches.values()))
+    model_columns: dict[str, CellValue] = {
+        "model": args.test_model or args.model_id or str(args.model),
+        "layers": info.layers,
+        "opset": info.opset,
+        "kv_heads": first_cache.shape[1],
+        "head_dim": first_cache.shape[3],
+        "cache_dtype": TensorProto.DataType(first_cache.dtype).name.lower(),
+    }
     worker_args = argparse.Namespace(
         **{name: value for name, value in vars(args).items() if name != "func"}
     )
@@ -1378,6 +1400,7 @@ def _run_benchmark(args, parser):
                         )
                 report_rows.append(
                     {
+                        **model_columns,
                         "mode": mode,
                         "device": device,
                         "backend": variant.backend,
@@ -1394,7 +1417,6 @@ def _run_benchmark(args, parser):
                         "error": result.get("unsupported"),
                         "profile": result.get("profile"),
                         "model_path": str(model),
-                        "layers": info.layers,
                         "prompt_length": args.prompt_length,
                         "new_tokens": steps,
                         "warmup": args.warmup,

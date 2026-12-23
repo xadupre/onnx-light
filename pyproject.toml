@@ -177,4 +177,4 @@ ignore_missing_imports = true
 
 [tool.pyrefly]
 project-includes = ["onnx_light/**/*.py"]
-ignore-missing-imports = ["onnx", "onnx.backend.test.loader", "onnx.numpy_helper", "onnxruntime", "onnxruntime.capi", "onnxruntime_genai", "onnx_light_cuda", "onnx_light.onnx_py._onnxpykernels", "torch", "torch.profiler", "transformers", "yobx", "yobx.torch.in_transformers.builders", "yobx.transformers_model", "pandas", "matplotlib", "matplotlib.axes", "matplotlib.figure", "matplotlib.lines", "matplotlib.pyplot", "matplotlib.patches", "umap"]
+ignore-missing-imports = ["onnx", "onnx.backend.test.loader", "onnx.numpy_helper", "onnxruntime", "onnxruntime_genai", "onnx_light_cuda", "onnx_light.onnx_py._onnxpykernels", "torch", "torch.profiler", "transformers", "yobx", "yobx.torch.in_transformers.builders", "yobx.transformers_model", "pandas", "matplotlib", "matplotlib.axes", "matplotlib.figure", "matplotlib.lines", "matplotlib.pyplot", "matplotlib.patches", "umap"]

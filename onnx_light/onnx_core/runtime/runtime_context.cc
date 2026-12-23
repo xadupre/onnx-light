@@ -678,6 +678,8 @@ void RuntimeContext::AppendEvents(RuntimeEventLog events) {
 }
 
 void RuntimeContext::Clear() noexcept {
+  for (auto &slot : slots_)
+    slot.seed_owner = 0;
   ResetInvocation();
   ClearEvents();
 }
@@ -686,8 +688,9 @@ void RuntimeContext::Set(const std::string &name, Tensor tensor, RuntimeEventKin
   Set(BindValueSlot(*this, name), std::move(tensor), kind);
 }
 void RuntimeContext::Set(uint32_t slot, Tensor tensor, RuntimeEventKind kind) {
-  EXT_ENFORCE(!HasValue(slot), "RuntimeContext::Set: a value named '", ValueName(slot),
-              "' already exists.");
+  // A seeded initializer view acts as a default that a caller-supplied value replaces.
+  EXT_ENFORCE(!HasValue(slot) || SeedOwner(slot) != 0, "RuntimeContext::Set: a value named '",
+              ValueName(slot), "' already exists.");
   Put(slot, std::move(tensor), kind);
 }
 
@@ -720,6 +723,7 @@ void RuntimeContext::PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind ki
   // Stored values are identified by their slot; ValueName(slot) gives the graph name.
   tensor.name.clear();
   tensor.slot = slot;
+  slots_[slot].seed_owner = 0;
   slots_[slot].value = std::move(tensor);
 }
 
@@ -845,6 +849,7 @@ bool RuntimeContext::Remove(uint32_t slot) {
   if (!HasValue(slot))
     return false;
   const bool log = events_enabled_ && Has(slot);
+  slots_[slot].seed_owner = 0;
   slots_[slot].value.emplace<std::monostate>();
   if (log)
     RecordEvent({.action = RuntimeEventAction::kRemove, .name = ValueName(slot)});
@@ -853,10 +858,12 @@ bool RuntimeContext::Remove(uint32_t slot) {
 
 RuntimeContext::SlotValue RuntimeContext::TakeSlot(uint32_t slot) {
   ValueName(slot);
+  slots_[slot].seed_owner = 0;
   return std::exchange(slots_[slot].value, std::monostate{});
 }
 void RuntimeContext::RestoreSlot(uint32_t slot, SlotValue value) {
   ValueName(slot);
+  slots_[slot].seed_owner = 0;
   slots_[slot].value = std::move(value);
 }
 
@@ -1138,7 +1145,8 @@ void RuntimeContext::SwapValues(RuntimeContext &other) noexcept {
 
 void RuntimeContext::ResetInvocation() noexcept {
   for (auto &slot : slots_)
-    slot.value.emplace<std::monostate>();
+    if (slot.seed_owner == 0)
+      slot.value.emplace<std::monostate>();
   current_node_index_ = -1;
 }
 

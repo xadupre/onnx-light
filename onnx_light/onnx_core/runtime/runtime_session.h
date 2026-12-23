@@ -749,6 +749,10 @@ private:
   /// :cpp:func:`VerifyOutputAllocators`.
   std::unordered_set<std::string> output_names_set_;
   bool kernels_initialized_ = false;
+  /// Unique, never reused identifier marking the initializer views this session
+  /// keeps in a RuntimeContext across invocations.
+  uint64_t seed_owner_id_ = NextSeedOwnerId();
+  static uint64_t NextSeedOwnerId() noexcept;
   symbolic::Device kernel_device_ = symbolic::Device::kUndefined;
   /// When ``true``, :cpp:func:`Run` validates concrete tensor shapes against
   /// the declarations in :cpp:member:`declared_shapes_`.

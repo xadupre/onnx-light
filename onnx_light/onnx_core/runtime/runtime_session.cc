@@ -7,6 +7,7 @@
 #include "onnx_core/runtime/quantization.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -625,66 +626,93 @@ void RuntimeSession::ConsumePreparationSources(size_t index, RuntimeContext &rt)
   }
 }
 
+uint64_t RuntimeSession::NextSeedOwnerId() noexcept {
+  static std::atomic<uint64_t> next{1};
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 std::unordered_set<std::string> RuntimeSession::SeedInitializers(RuntimeContext &rt) const {
   std::unordered_set<std::string> seeded;
   if (struct_type_catalogue_)
     rt.set_struct_type_catalogue(*struct_type_catalogue_);
   if (quantization_parameters_)
     rt.set_quantization_parameters(quantization_parameters_);
-  if (initializer_graph_ != nullptr) {
-    for (size_t i = 0; i < initializer_slots_.size(); ++i) {
-      const auto &initializer = initializer_graph_->initializer(i);
-      const auto slot = initializer_slots_[i];
-      if (!consumed_initializer_names_.contains(initializer.name()) && !rt.HasValue(slot) &&
-          (initializer.HasDeferredWeight() ||
-           initializer.data_location() != TensorProto::EXTERNAL || initializer.is_raw_data())) {
-        rt.Set(slot, Tensor::BorrowInitializer(initializer), RuntimeEventKind::kInitializer);
-        if (!kernels_initialized_)
-          seeded.insert(initializer.name());
-      }
+  if (initializer_graph_ == nullptr)
+    return seeded;
+  // Initializer views are kept across invocations (ResetInvocation leaves them in
+  // place), so a repeated run skips them. Views seeded by another session sharing
+  // the slot directory are replaced. Graph outputs are excluded because callers
+  // may move them out, and event logging keeps one kInitializer event per run.
+  const bool keep = kernels_initialized_ && !rt.events_enabled();
+  const auto may_seed = [&](uint32_t slot) {
+    const uint64_t owner = rt.SeedOwner(slot);
+    if (owner == seed_owner_id_)
+      return false;
+    if (owner != 0)
+      rt.Remove(slot);
+    return !rt.HasValue(slot);
+  };
+  const auto mark = [&](uint32_t slot) {
+    if (keep && std::find(output_slots_.begin(), output_slots_.end(), slot) == output_slots_.end())
+      rt.MarkSeeded(slot, seed_owner_id_);
+  };
+  for (size_t i = 0; i < initializer_slots_.size(); ++i) {
+    const auto slot = initializer_slots_[i];
+    if (!may_seed(slot))
+      continue;
+    const auto &initializer = initializer_graph_->initializer(i);
+    if (!consumed_initializer_names_.contains(initializer.name()) &&
+        (initializer.HasDeferredWeight() || initializer.data_location() != TensorProto::EXTERNAL ||
+         initializer.is_raw_data())) {
+      rt.Set(slot, Tensor::BorrowInitializer(initializer), RuntimeEventKind::kInitializer);
+      if (!initializer.HasDeferredWeight())
+        mark(slot);
+      if (!kernels_initialized_)
+        seeded.insert(initializer.name());
     }
-    for (size_t i = 0; i < extended_initializer_slots_.size(); ++i) {
-      const auto &extended = initializer_graph_->extended_initializer(i);
-      const auto slot = extended_initializer_slots_[i];
-      EXT_ENFORCE_INVALID(extended.has_value(), "Extended initializer has no payload.");
-      if (!extended.has_encoded_value())
-        continue;
-      const auto &initializer = extended.encoded_value();
-      if (!rt.HasValue(slot)) {
-        rt.struct_type_catalogue().ValidateEncodedValue(initializer);
-        RuntimeValue value;
-        if (initializer.has_parameter_ref()) {
-          EXT_ENFORCE_INVALID(rt.quantization_parameters() != nullptr,
-                              "Missing shared quantization parameter catalogue.");
-          const auto &entry =
-              rt.quantization_parameters()->Validate(initializer, rt.struct_type_catalogue());
-          EncodedValueProto owned;
-          owned.ParseFromString(initializer.SerializeAsString());
-          *owned.mutable_struct_type() = entry.local_type;
-          value = RuntimeValue(std::move(owned));
-          value.quantization_parameters = rt.quantization_parameters();
-        } else {
-          value = RuntimeValue::FromEncodedView(initializer);
-        }
-        rt.PutValue(slot, std::move(value), RuntimeEventKind::kInitializer);
-        if (!kernels_initialized_)
-          seeded.insert(initializer.name());
+  }
+  for (size_t i = 0; i < extended_initializer_slots_.size(); ++i) {
+    const auto &extended = initializer_graph_->extended_initializer(i);
+    const auto slot = extended_initializer_slots_[i];
+    EXT_ENFORCE_INVALID(extended.has_value(), "Extended initializer has no payload.");
+    if (!extended.has_encoded_value())
+      continue;
+    const auto &initializer = extended.encoded_value();
+    if (may_seed(slot)) {
+      rt.struct_type_catalogue().ValidateEncodedValue(initializer);
+      RuntimeValue value;
+      if (initializer.has_parameter_ref()) {
+        EXT_ENFORCE_INVALID(rt.quantization_parameters() != nullptr,
+                            "Missing shared quantization parameter catalogue.");
+        const auto &entry =
+            rt.quantization_parameters()->Validate(initializer, rt.struct_type_catalogue());
+        EncodedValueProto owned;
+        owned.ParseFromString(initializer.SerializeAsString());
+        *owned.mutable_struct_type() = entry.local_type;
+        value = RuntimeValue(std::move(owned));
+        value.quantization_parameters = rt.quantization_parameters();
+      } else {
+        value = RuntimeValue::FromEncodedView(initializer);
       }
+      rt.PutValue(slot, std::move(value), RuntimeEventKind::kInitializer);
+      mark(slot);
+      if (!kernels_initialized_)
+        seeded.insert(initializer.name());
     }
-    for (size_t i = 0; i < extended_initializer_slots_.size(); ++i) {
-      const auto &extended = initializer_graph_->extended_initializer(i);
-      if (!extended.has_paged_cache())
-        continue;
-      const auto &initializer = extended.paged_cache();
-      const auto slot = extended_initializer_slots_[i];
-      if (!rt.HasValue(slot)) {
-        rt.PutValue(slot,
-                    RuntimeValue::FromPagedCache(initializer, rt.struct_type_catalogue(),
-                                                 rt.quantization_parameters()),
-                    RuntimeEventKind::kInitializer);
-        if (!kernels_initialized_)
-          seeded.insert(initializer.name());
-      }
+  }
+  for (size_t i = 0; i < extended_initializer_slots_.size(); ++i) {
+    const auto &extended = initializer_graph_->extended_initializer(i);
+    if (!extended.has_paged_cache())
+      continue;
+    const auto &initializer = extended.paged_cache();
+    const auto slot = extended_initializer_slots_[i];
+    if (may_seed(slot)) {
+      rt.PutValue(slot,
+                  RuntimeValue::FromPagedCache(initializer, rt.struct_type_catalogue(),
+                                               rt.quantization_parameters()),
+                  RuntimeEventKind::kInitializer);
+      if (!kernels_initialized_)
+        seeded.insert(initializer.name());
     }
   }
   return seeded;

@@ -67,7 +67,7 @@ class RuntimeSequence {
     std::shared_ptr<const Node> left, right;
     std::shared_ptr<const RuntimeValue> value;
     size_t size = 1, height = 1, depth = 0;
-    bool retained = false, catalogue_independent = false;
+    bool retained = false, catalogue_independent = false, contains_view = false;
 
     Node(RuntimeValue value, bool retained);
     Node(std::shared_ptr<const Node> left, std::shared_ptr<const Node> right);
@@ -93,6 +93,8 @@ public:
   void clear() noexcept { root_.reset(); }
   size_t depth() const noexcept { return root_ ? root_->depth : 0; }
   bool retained() const noexcept { return !root_ || root_->retained; }
+  /** Tells whether an element, or a value nested inside one, is a view. */
+  bool contains_view() const noexcept { return root_ && root_->contains_view; }
   const RuntimeValue &at(size_t index) const;
   const RuntimeValue &operator[](size_t index) const { return at(index); }
   const RuntimeValue &front() const { return at(0); }
@@ -251,6 +253,9 @@ struct RuntimeValue {
 
   /** Consumes a selected whole value and explicitly retains its backing storage. */
   RuntimeValue Retain(const StructTypeCatalogue &catalogue = {}) &&;
+
+  /** Tells whether this value is a view or nests one inside a sequence or a struct. */
+  bool ContainsView(size_t depth = 0) const;
 
 private:
   enum class CopyMode { kBorrow, kDeep, kPreserveDevice };

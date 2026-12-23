@@ -149,8 +149,9 @@ PersistentValue::PersistentValue(PersistentTensor tensor)
 PersistentValue PersistentValue::FromRetained(RuntimeValue value, size_t depth) {
   EXT_ENFORCE_INVALID(depth <= RuntimeValue::kMaxDepth,
                       "PersistentValue: maximum nesting depth exceeded.");
-  EXT_ENFORCE_INVALID(value.kind != RuntimeValue::Kind::kView,
-                      "PersistentValue: views cannot be persistent.");
+  // Struct fields are checked when recursing; sequences are moved whole, so their subtree is.
+  EXT_ENFORCE_INVALID(value.kind == RuntimeValue::Kind::kStruct || !value.ContainsView(depth),
+                      "PersistentValue: views cannot be persistent, even inside a sequence.");
   PersistentValue result;
   result.kind_ = value.kind;
   if (value.kind == RuntimeValue::Kind::kTensor)

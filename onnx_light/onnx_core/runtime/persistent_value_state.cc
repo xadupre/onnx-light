@@ -304,7 +304,7 @@ std::vector<PersistentValue> PersistentValueState::ValidateInitial(RuntimeValueM
     const auto it = initial.find(binding.input);
     EXT_ENFORCE_INVALID(it != initial.end(), "PersistentValueState: missing initial whole input '",
                         binding.input, "'.");
-    EXT_ENFORCE_INVALID(it->second.kind != RuntimeValue::Kind::kView,
+    EXT_ENFORCE_INVALID(!it->second.ContainsView(),
                         "PersistentValueState: views cannot be persistent.");
     Validate(it->second, *binding.input_type, catalogue_, symbols, sequence_validation_);
     result.emplace_back(std::move(it->second), catalogue_);
@@ -464,8 +464,7 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
   Symbols next_symbols;
   for (const auto &binding : state.bindings_) {
     RuntimeValue &value = outputs.at(binding.output);
-    EXT_ENFORCE_INVALID(value.kind != RuntimeValue::Kind::kView,
-                        "PersistentValueState: views cannot be persistent.");
+    EXT_ENFORCE_INVALID(!value.ContainsView(), "PersistentValueState: views cannot be persistent.");
     Validate(value, *binding.input_type, state.catalogue_, next_symbols,
              state.sequence_validation_);
     value = std::move(value).Retain(state.catalogue_);

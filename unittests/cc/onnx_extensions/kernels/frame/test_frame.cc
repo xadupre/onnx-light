@@ -314,12 +314,13 @@ TEST(FrameKernels, ConcatRowsEncodesPlainStringsIntoDictionary) {
   EXPECT_EQ(Strings(out.blocks()[2].dictionary()), (std::vector<std::string>{"x", "y", "z"}));
   EXPECT_EQ(Values<int32_t>(out.blocks()[2].tensor()), (std::vector<int32_t>{0, -1, 1, 2, 0, 2}));
 
-  // The same inputs in the other order give a dictionary-coded output as well.
+  // The same inputs in the other order give a dictionary-coded output as well. Existing
+  // dictionaries are merged before plain strings are encoded, so V's entries come first.
   NodeProto reversed = Node("FrameConcat", {"U", "V"});
   AddAttribute<int64_t>(reversed, "axis", 0);
   const ViewProto back = RunKernel<frame::FrameConcat>(rt, reversed);
-  EXPECT_EQ(Strings(back.blocks()[2].dictionary()), (std::vector<std::string>{"z", "x", "y"}));
-  EXPECT_EQ(Values<int32_t>(back.blocks()[2].tensor()), (std::vector<int32_t>{0, 1, 0, 1, -1, 2}));
+  EXPECT_EQ(Strings(back.blocks()[2].dictionary()), (std::vector<std::string>{"x", "y", "z"}));
+  EXPECT_EQ(Values<int32_t>(back.blocks()[2].tensor()), (std::vector<int32_t>{2, 0, 2, 0, -1, 1}));
 }
 
 TEST(FrameKernels, ConcatColumnsKeepsUnnamedColumnIndexLevels) {

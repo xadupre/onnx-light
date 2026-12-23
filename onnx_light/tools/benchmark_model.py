@@ -1433,6 +1433,7 @@ def profile_benchmark(
     test_model: str = "qwen2",
     num_hidden_layers: int | None = None,
     model_dtype: str | None = None,
+    model_opset: int | None = None,
     prefill_length: int = 256,
     new_tokens: int = 10,
     mode: Literal["forward", "generate"] = "generate",
@@ -1459,6 +1460,7 @@ def profile_benchmark(
         test_model: Offline model, ``"qwen2"`` or ``"qwen3"``.
         num_hidden_layers: Overrides the number of decoder layers.
         model_dtype: ``"float32"`` (default) or ``"float16"``.
+        model_opset: ONNX opset of the exported model, 18 by default.
         prefill_length: Number of prompt tokens.
         new_tokens: Tokens per generation (``generate`` mode).
         mode: ``"forward"`` or ``"generate"``.
@@ -1494,12 +1496,15 @@ def profile_benchmark(
         not isinstance(num_hidden_layers, int) or num_hidden_layers < -1 or num_hidden_layers == 0
     ):
         raise ValueError("num_hidden_layers must be a positive integer, -1, or None")
+    if model_opset is not None and (not isinstance(model_opset, int) or model_opset < 18):
+        raise ValueError("model_opset must be an integer >= 18 or None")
     args = argparse.Namespace(
         model=None,
         model_id=None,
         test_model=test_model,
         pretrained=False,
         model_dtype=model_dtype,
+        model_opset=model_opset,
         num_hidden_layers=num_hidden_layers,
         model_cache=None if model_cache is None else Path(model_cache),
         mode=mode,

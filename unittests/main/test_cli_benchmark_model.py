@@ -168,10 +168,11 @@ class TestBenchmarkModel(unittest.TestCase):
     )
     def test_offline_qwen_exports_report_default_and_overridden_depth(self):
         _require_native_runtime()
-        for model, extra, layers in (
-            ("qwen2", [], 2),
-            ("qwen3", [], 1),
-            ("qwen2", ["--num-hidden-layers", "3"], 3),
+        for model, extra, layers, opset in (
+            ("qwen2", [], 2, 18),
+            ("qwen3", [], 1, 18),
+            ("qwen2", ["--num-hidden-layers", "3"], 3, 18),
+            ("qwen2", ["--model-opset", "24"], 2, 24),
         ):
             with self.subTest(model=model, layers=layers), TemporaryDirectory() as workdir:
                 result = subprocess.run(
@@ -205,6 +206,39 @@ class TestBenchmarkModel(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"generate: {layers} decoder layer", result.stdout)
                 self.assertRegex(result.stdout, r"onnx-light-cpu\s+pipeline\s+")
+                exported = load(
+                    str(
+                        Path(workdir)
+                        / "unit-test-models"
+                        / model
+                        / f"random-{layers}layers-float32-standard-opset{opset}"
+                        / "model.onnx"
+                    ),
+                    load_external_data=False,
+                )
+                versions = {op.domain: op.version for op in exported.opset_import}
+                self.assertEqual(versions[""], opset)
+                op_types = {node.op_type for node in exported.graph.node}
+                self.assertEqual("Attention" in op_types, opset >= 23)
+
+    def test_model_opset_rejects_versions_below_18(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "onnx_light",
+                "benchmark",
+                "--test-model",
+                "qwen2",
+                "--model-opset",
+                "17",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--model-opset must be at least 18", result.stderr)
 
     def test_test_model_rejects_other_sources_and_pretrained_weights(self):
         for extra in (["model.onnx"], ["--model-id", "Qwen/model"], ["--pretrained"]):
@@ -233,7 +267,7 @@ class TestBenchmarkModel(unittest.TestCase):
         _require_native_runtime()
         with TemporaryDirectory() as workdir:
             root = Path(workdir)
-            model = root / "Tiny" / "random-4layers-float32-standard" / "model.onnx"
+            model = root / "Tiny" / "random-4layers-float32-standard-opset18" / "model.onnx"
             model.parent.mkdir(parents=True)
             _make_model(model)
             original = {path.name: path.read_bytes() for path in model.parent.iterdir()}

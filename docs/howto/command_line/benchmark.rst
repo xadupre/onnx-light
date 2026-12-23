@@ -197,11 +197,16 @@ architecture used by the yobx block-builder unit tests. Weights are
 initialized locally; no Hugging Face download is needed. The defaults are
 two decoder layers for Qwen2 and one for Qwen3. Use ``--num-hidden-layers``
 to override them. The benchmark report shows the actual layer count.
+``--model-opset`` selects the ONNX opset of the export, 18 by default. From
+opset 23, the attention is exported as one ``Attention`` node per layer
+instead of basic operators. The opset is part of the cache folder name, such
+as ``random-4layers-float16-standard-opset24``.
 
 .. code-block:: bash
 
     python -m onnx_light benchmark --test-model qwen2 --no-compare
     python -m onnx_light benchmark --test-model qwen3 --no-compare
     python -m onnx_light benchmark --test-model qwen2 --num-hidden-layers 4 --no-compare
+    python -m onnx_light benchmark --test-model qwen2 --model-opset 24 --no-compare
 
 Run ``python -m onnx_light benchmark --help`` for the full list of options.

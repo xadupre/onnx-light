@@ -29,6 +29,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -612,8 +613,16 @@ public:
   void RestoreSlot(uint32_t slot, SlotValue value);
 
   /// Returns a tensor directly from its stable value slot.
-  const Tensor &GetTensor(uint32_t slot) const;
-  Tensor &GetTensor(uint32_t slot);
+  const Tensor &GetTensor(uint32_t slot) const {
+    const Tensor *tensor = Find<Tensor>(slot);
+    if (tensor == nullptr)
+      ThrowEmptyTensorSlot(slot);
+    ValidateTensorDevice(*tensor);
+    return *tensor;
+  }
+  Tensor &GetTensor(uint32_t slot) {
+    return const_cast<Tensor &>(std::as_const(*this).GetTensor(slot));
+  }
 
   /// Publishes a tensor directly to its stable value slot.
   void Put(uint32_t slot, Tensor tensor, RuntimeEventKind kind = RuntimeEventKind::kIntermediate);
@@ -1073,13 +1082,25 @@ public:
   RuntimeContext MakeIsolatedContext() const;
 
   /// Clears invocation values while preserving allocators, plans and diagnostics.
+  /// Initializer views marked with :cpp:func:`MarkSeeded` are kept for the next run.
   void ResetInvocation() noexcept;
 
+  /// Keeps the initializer view stored in ``slot`` across invocations on behalf of
+  /// the session identified by ``owner``. Any later write or removal drops the mark.
+  void MarkSeeded(uint32_t slot, uint64_t owner) noexcept {
+    if (slot < slots_.size() && slots_[slot].value.index() != 0)
+      slots_[slot].seed_owner = owner;
+  }
+  /// Returns the session identifier that seeded ``slot``, or zero.
+  uint64_t SeedOwner(uint32_t slot) const noexcept {
+    return slot < slots_.size() ? slots_[slot].seed_owner : 0;
+  }
+
   /// Resets the per-invocation state so the context can be reused for a
-  /// fresh run: clears all value stores and the shared event
-  /// log, and resets :cpp:func:`current_node_index` to ``-1``. The kernel
-  /// context, registered model-local functions and custom kernels, the
-  /// cached :cpp:class:`ExecutionPlan` instances and the
+  /// fresh run: clears all value stores, including the initializer views kept by
+  /// :cpp:func:`ResetInvocation`, and the shared event log, and resets
+  /// :cpp:func:`current_node_index` to ``-1``. The kernel context, registered model-local functions
+  /// and custom kernels, the cached :cpp:class:`ExecutionPlan` instances and the
   /// :cpp:func:`events_enabled` / :cpp:func:`release_intermediates`
   /// settings are intentionally preserved, so the execution-plan cache
   /// is amortised across repeated runs of the same model.
@@ -1231,7 +1252,13 @@ private:
   void PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind kind, bool migrate);
   Tensor MakeSubmittedWorkspace(int32_t data_type, const Shape &shape, size_t n_bytes);
   Tensor MakeDeviceTensor(int32_t data_type, const Shape &shape, size_t n_bytes) const;
-  void ValidateTensorDevice(const Tensor &tensor) const;
+  void ValidateTensorDevice(const Tensor &tensor) const {
+    if (tensor.is_device_resident() ? tensor.device() != device_
+                                    : (device_arena_ && !allow_host_tensors_))
+      ThrowTensorDeviceMismatch(tensor);
+  }
+  [[noreturn]] void ThrowTensorDeviceMismatch(const Tensor &tensor) const;
+  [[noreturn]] void ThrowEmptyTensorSlot(uint32_t slot) const;
   void ValidateValueDevices(const RuntimeValue &value, size_t depth = 0) const;
   void ValidateSequenceDevices(const Sequence &sequence) const;
   void ValidateMapDevices(const Map &map) const;
@@ -1297,9 +1324,70 @@ private:
     std::string name;
     SlotValue value;
     bool retained = false;
+    /// Identifies the session whose initializer view survives ResetInvocation; zero otherwise.
+    uint64_t seed_owner = 0;
   };
-  // Appending bindings must not invalidate references to existing values.
-  std::deque<Slot> slots_;
+  /// Stores slots in fixed-size chunks so that appending bindings never invalidates
+  /// references to existing values while indexing stays a shift and a mask.
+  class SlotStorage {
+  public:
+    static constexpr size_t kChunkBits = 6;
+    static constexpr size_t kChunkSize = size_t{1} << kChunkBits;
+
+    SlotStorage() = default;
+    SlotStorage(const SlotStorage &other) { *this = other; }
+    SlotStorage &operator=(const SlotStorage &other) {
+      if (this == &other)
+        return *this;
+      chunks_.clear();
+      size_ = 0;
+      for (const auto &slot : other)
+        push_back(slot);
+      return *this;
+    }
+    SlotStorage(SlotStorage &&) noexcept = default;
+    SlotStorage &operator=(SlotStorage &&) noexcept = default;
+
+    void swap(SlotStorage &other) noexcept {
+      chunks_.swap(other.chunks_);
+      std::swap(size_, other.size_);
+    }
+    size_t size() const noexcept { return size_; }
+    Slot &operator[](size_t i) noexcept { return chunks_[i >> kChunkBits][i & (kChunkSize - 1)]; }
+    const Slot &operator[](size_t i) const noexcept {
+      return chunks_[i >> kChunkBits][i & (kChunkSize - 1)];
+    }
+    void push_back(Slot slot) {
+      if ((size_ & (kChunkSize - 1)) == 0)
+        chunks_.push_back(std::make_unique<Slot[]>(kChunkSize));
+      (*this)[size_] = std::move(slot);
+      ++size_;
+    }
+
+    template <class Owner, class Ref> class Iterator {
+    public:
+      Iterator(Owner *owner, size_t index) noexcept : owner_(owner), index_(index) {}
+      Ref operator*() const noexcept { return (*owner_)[index_]; }
+      Iterator &operator++() noexcept {
+        ++index_;
+        return *this;
+      }
+      bool operator!=(const Iterator &other) const noexcept { return index_ != other.index_; }
+
+    private:
+      Owner *owner_;
+      size_t index_;
+    };
+    Iterator<SlotStorage, Slot &> begin() noexcept { return {this, 0}; }
+    Iterator<SlotStorage, Slot &> end() noexcept { return {this, size_}; }
+    Iterator<const SlotStorage, const Slot &> begin() const noexcept { return {this, 0}; }
+    Iterator<const SlotStorage, const Slot &> end() const noexcept { return {this, size_}; }
+
+  private:
+    std::vector<std::unique_ptr<Slot[]>> chunks_;
+    size_t size_ = 0;
+  };
+  SlotStorage slots_;
   StructTypeCatalogue struct_type_catalogue_;
   std::shared_ptr<const QuantizationParameterCatalogue> quantization_parameters_;
   KernelContext kernel_ctx_;

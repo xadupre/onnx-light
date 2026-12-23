@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <iterator>
 #include <new>
 #include <optional>
@@ -31,34 +32,6 @@ AllocationHandle::AllocationHandle(RawBufferAllocator *owner, IOLease lease)
   EXT_ENFORCE(owner != nullptr, "AllocationHandle: allocator owner must not be null.");
   EXT_ENFORCE(static_cast<bool>(lease), "AllocationHandle: lease must pin an allocation.");
   lease_ = std::make_shared<IOLease>(std::move(lease));
-}
-
-AllocationHandle::~AllocationHandle() { Reset(); }
-
-AllocationHandle::AllocationHandle(AllocationHandle &&other) noexcept
-    : owner_(other.owner_), buffer_(other.buffer_), logical_size_(other.logical_size_),
-      retained_capacity_(other.retained_capacity_), lease_(std::move(other.lease_)) {
-  other.owner_ = nullptr;
-  other.buffer_ = nullptr;
-  other.logical_size_ = 0;
-  other.retained_capacity_ = 0;
-}
-
-AllocationHandle &AllocationHandle::operator=(AllocationHandle &&other) noexcept {
-  if (this == &other) {
-    return *this;
-  }
-  Reset();
-  owner_ = other.owner_;
-  buffer_ = other.buffer_;
-  logical_size_ = other.logical_size_;
-  retained_capacity_ = other.retained_capacity_;
-  lease_ = std::move(other.lease_);
-  other.owner_ = nullptr;
-  other.buffer_ = nullptr;
-  other.logical_size_ = 0;
-  other.retained_capacity_ = 0;
-  return *this;
 }
 
 RawBuffer *AllocationHandle::Release() noexcept {
@@ -139,14 +112,49 @@ size_t SimpleRawBufferAllocator::capacity() const noexcept { return buffers_.siz
 size_t SimpleRawBufferAllocator::allocated_count() const noexcept { return allocated_count_; }
 
 ExecutionArena::ExecutionArena(size_t capacity, size_t retention_cap)
-    : buffers_(capacity), live_slots_(capacity, false), slot_capacities_(capacity, 0),
-      retention_(retention_cap), live_capacities_(capacity, 0) {
+    : buffers_(capacity), live_slots_(capacity, false), lru_prev_(capacity, kNoSlot),
+      lru_next_(capacity, kNoSlot), slot_capacities_(capacity, 0), retention_(retention_cap),
+      live_capacities_(capacity, 0) {
   unused_slots_.reserve(capacity);
-  slot_indices_.reserve(capacity);
+  spare_bucket_nodes_.reserve(capacity);
   for (size_t i = capacity; i-- > 0;) {
     unused_slots_.push_back(i);
-    slot_indices_.emplace(&buffers_[i], i);
   }
+}
+
+size_t ExecutionArena::SlotIndex(const RawBuffer *buf) const noexcept {
+  const std::uintptr_t address = reinterpret_cast<std::uintptr_t>(buf);
+  const std::uintptr_t first = reinterpret_cast<std::uintptr_t>(buffers_.data());
+  if (buffers_.empty() || address < first) {
+    return buffers_.size();
+  }
+  const std::uintptr_t offset = address - first;
+  if (offset % sizeof(RawBuffer) != 0 || offset / sizeof(RawBuffer) >= buffers_.size()) {
+    return buffers_.size();
+  }
+  return static_cast<size_t>(offset / sizeof(RawBuffer));
+}
+
+void ExecutionArena::PushFreeBucket(size_t capacity, size_t i) {
+  auto bucket = free_buckets_.lower_bound(capacity);
+  if (bucket == free_buckets_.end() || bucket->first != capacity) {
+    if (spare_bucket_nodes_.empty()) {
+      bucket = free_buckets_.emplace_hint(bucket, capacity, std::vector<size_t>{});
+    } else {
+      FreeBucketNode node = std::move(spare_bucket_nodes_.back());
+      spare_bucket_nodes_.pop_back();
+      node.key() = capacity;
+      node.mapped().clear();
+      bucket = free_buckets_.insert(bucket, std::move(node));
+    }
+  }
+  bucket->second.push_back(i);
+}
+
+void ExecutionArena::EraseFreeBucket(
+    std::map<size_t, std::vector<size_t>>::iterator bucket) noexcept {
+  // At most one bucket exists per slot, so the reserved spare vector never reallocates.
+  spare_bucket_nodes_.push_back(free_buckets_.extract(bucket));
 }
 
 RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
@@ -170,7 +178,7 @@ RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
     SyncCapacity(i);
     bucket->second.pop_back();
     if (bucket->second.empty()) {
-      free_buckets_.erase(bucket);
+      EraseFreeBucket(bucket);
     }
     UntrackFreeSlot(i);
     retained_size_ -= previous_capacity;
@@ -188,7 +196,7 @@ RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
     SyncCapacity(i);
     bucket->second.pop_back();
     if (bucket->second.empty()) {
-      free_buckets_.erase(bucket);
+      EraseFreeBucket(bucket);
     }
     UntrackFreeSlot(i);
     retained_size_ -= previous_capacity;
@@ -208,15 +216,14 @@ RawBuffer *ExecutionArena::Allocate(size_t n_bytes) {
 }
 
 void ExecutionArena::Free(RawBuffer *buf) {
-  const auto slot = slot_indices_.find(buf);
-  if (slot == slot_indices_.end() || !live_slots_[slot->second]) {
+  const size_t i = SlotIndex(buf);
+  if (i >= buffers_.size() || !live_slots_[i]) {
     throw std::invalid_argument("ExecutionArena::Free: buffer is not live in this arena.");
   }
 
-  const size_t i = slot->second;
   const size_t logical_size = buffers_[i].size();
   const size_t retained_capacity = buffers_[i].capacity();
-  free_buckets_[retained_capacity].push_back(i);
+  PushFreeBucket(retained_capacity, i);
   buffers_[i].resize(0);
   SyncCapacity(i);
   total_allocated_size_ -= logical_size;
@@ -291,14 +298,31 @@ void ExecutionArena::EndRun() noexcept {
 }
 
 void ExecutionArena::TrackFreeSlot(size_t i) {
-  lru_order_.push_back(i);
-  lru_iter_[i] = std::prev(lru_order_.end());
+  lru_prev_[i] = lru_tail_;
+  lru_next_[i] = kNoSlot;
+  if (lru_tail_ == kNoSlot) {
+    lru_head_ = i;
+  } else {
+    lru_next_[lru_tail_] = i;
+  }
+  lru_tail_ = i;
 }
 
 void ExecutionArena::UntrackFreeSlot(size_t i) {
-  const auto it = lru_iter_.find(i);
-  lru_order_.erase(it->second);
-  lru_iter_.erase(it);
+  const size_t prev = lru_prev_[i];
+  const size_t next = lru_next_[i];
+  if (prev == kNoSlot) {
+    lru_head_ = next;
+  } else {
+    lru_next_[prev] = next;
+  }
+  if (next == kNoSlot) {
+    lru_tail_ = prev;
+  } else {
+    lru_prev_[next] = prev;
+  }
+  lru_prev_[i] = kNoSlot;
+  lru_next_[i] = kNoSlot;
 }
 
 size_t ExecutionArena::EnforceRetentionCap() noexcept {
@@ -307,24 +331,22 @@ size_t ExecutionArena::EnforceRetentionCap() noexcept {
 
 size_t ExecutionArena::EvictAbove(size_t cap) noexcept {
   size_t evicted = 0;
-  while (retained_size_ > cap && !lru_order_.empty()) {
-    const size_t i = lru_order_.front();
+  while (retained_size_ > cap && lru_head_ != kNoSlot) {
+    const size_t i = lru_head_;
     const size_t retained_capacity = buffers_[i].capacity();
     const auto bucket = free_buckets_.find(retained_capacity);
     auto &slots = bucket->second;
     slots.erase(std::find(slots.begin(), slots.end(), i));
     if (slots.empty()) {
-      free_buckets_.erase(bucket);
+      EraseFreeBucket(bucket);
     }
-    // Assigning an empty buffer releases the retained bytes; the slot address
-    // stays stable, so slot_indices_ remains valid.
+    // Assigning an empty buffer releases the retained bytes; the slot address stays stable.
     buffers_[i] = RawBuffer{};
     SyncCapacity(i);
     unused_slots_.push_back(i);
     retained_size_ -= retained_capacity;
     --retained_count_;
-    lru_order_.pop_front();
-    lru_iter_.erase(i);
+    UntrackFreeSlot(i);
     evicted += retained_capacity;
   }
   return evicted;
@@ -332,18 +354,20 @@ size_t ExecutionArena::EvictAbove(size_t cap) noexcept {
 
 size_t ExecutionArena::Trim() noexcept {
   const size_t released = retained_size_;
-  for (auto &bucket : free_buckets_) {
-    for (const size_t i : bucket.second) {
-      // Assigning an empty buffer releases the retained bytes; the slot address
-      // stays stable, so slot_indices_ remains valid.
+  while (!free_buckets_.empty()) {
+    const auto bucket = free_buckets_.begin();
+    for (const size_t i : bucket->second) {
+      // Assigning an empty buffer releases the retained bytes; the slot address stays stable.
       buffers_[i] = RawBuffer{};
       SyncCapacity(i);
       unused_slots_.push_back(i);
+      lru_prev_[i] = kNoSlot;
+      lru_next_[i] = kNoSlot;
     }
+    EraseFreeBucket(bucket);
   }
-  free_buckets_.clear();
-  lru_order_.clear();
-  lru_iter_.clear();
+  lru_head_ = kNoSlot;
+  lru_tail_ = kNoSlot;
   retained_size_ = 0;
   retained_count_ = 0;
   return released;

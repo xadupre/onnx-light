@@ -565,14 +565,18 @@ Tensor RuntimeContext::MakeDeviceTensor(int32_t dtype, const Shape &shape, size_
   return tensor;
 }
 
-void RuntimeContext::ValidateTensorDevice(const Tensor &tensor) const {
-  if (tensor.is_device_resident()) {
-    EXT_ENFORCE_INVALID(tensor.device() == device_,
-                        "RuntimeContext: tensor storage is on a different execution device.");
-  } else {
-    EXT_ENFORCE_INVALID(!device_arena_ || allow_host_tensors_,
-                        "RuntimeContext: host tensors require an explicit device transfer.");
-  }
+void RuntimeContext::ThrowTensorDeviceMismatch(const Tensor &tensor) const {
+  if (tensor.is_device_resident())
+    onnx_light_helpers::ThrowInvalidArgument(
+        "RuntimeContext: tensor storage is on a different execution device.");
+  onnx_light_helpers::ThrowInvalidArgument(
+      "RuntimeContext: host tensors require an explicit device transfer.");
+}
+
+void RuntimeContext::ThrowEmptyTensorSlot(uint32_t slot) const {
+  onnx_light_helpers::ThrowInvalidArgument(onnx_light_helpers::MakeString(
+      "RuntimeContext: tensor slot ", slot, " ('",
+      slot < slots_.size() ? slots_[slot].name : std::string("?"), "') is empty."));
 }
 
 void RuntimeContext::ValidateValueDevices(const RuntimeValue &value, size_t depth) const {
@@ -609,14 +613,16 @@ void RuntimeContext::ValidateMapDevices(const Map &map) const {
 void RuntimeContext::ValidateStoredValueDevices(uint32_t slot) const {
   if (slot == kMissingSlot)
     return;
-  ValueName(slot);
-  if (const auto *tensor = Find<Tensor>(slot))
+  EXT_ENFORCE_INVALID(slot < slots_.size(), "RuntimeContext: value slot ", slot,
+                      " is outside the directory of ", slots_.size(), " names.");
+  const SlotValue &stored = slots_[slot].value;
+  if (const auto *tensor = std::get_if<Tensor>(&stored))
     ValidateTensorDevice(*tensor);
-  else if (const auto *value = Find<RuntimeValue>(slot))
+  else if (const auto *value = std::get_if<RuntimeValue>(&stored))
     ValidateValueDevices(*value);
-  else if (const auto *sequence = Find<Sequence>(slot))
+  else if (const auto *sequence = std::get_if<Sequence>(&stored))
     ValidateSequenceDevices(*sequence);
-  else if (const auto *map = Find<Map>(slot))
+  else if (const auto *map = std::get_if<Map>(&stored))
     ValidateMapDevices(*map);
 }
 
@@ -673,6 +679,8 @@ void RuntimeContext::AppendEvents(RuntimeEventLog events) {
 }
 
 void RuntimeContext::Clear() noexcept {
+  for (auto &slot : slots_)
+    slot.seed_owner = 0;
   ResetInvocation();
   ClearEvents();
 }
@@ -681,8 +689,9 @@ void RuntimeContext::Set(const std::string &name, Tensor tensor, RuntimeEventKin
   Set(BindValueSlot(*this, name), std::move(tensor), kind);
 }
 void RuntimeContext::Set(uint32_t slot, Tensor tensor, RuntimeEventKind kind) {
-  EXT_ENFORCE(!HasValue(slot), "RuntimeContext::Set: a value named '", ValueName(slot),
-              "' already exists.");
+  // A seeded initializer view acts as a default that a caller-supplied value replaces.
+  EXT_ENFORCE(!HasValue(slot) || SeedOwner(slot) != 0, "RuntimeContext::Set: a value named '",
+              ValueName(slot), "' already exists.");
   Put(slot, std::move(tensor), kind);
 }
 
@@ -704,15 +713,18 @@ void RuntimeContext::PutView(uint32_t slot, Tensor view) {
 
 void RuntimeContext::PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind kind, bool migrate) {
   ValidateTensorDevice(tensor);
-  const std::string &name = ValueName(slot);
   if (migrate && async_workspaces_ == nullptr && !retains_output(slot))
     EnsureAllocatorBacked(tensor, allocator_, kind, device_);
   if (events_enabled_) {
     const RuntimeEventAction action =
         HasValue(slot) ? RuntimeEventAction::kReplace : RuntimeEventAction::kAdd;
-    RecordEvent(MakeAddOrReplaceEvent(action, kind, name, tensor, async_workspaces_ == nullptr));
+    RecordEvent(
+        MakeAddOrReplaceEvent(action, kind, ValueName(slot), tensor, async_workspaces_ == nullptr));
   }
-  tensor.name = name;
+  // Stored values are identified by their slot; ValueName(slot) gives the graph name.
+  tensor.name.clear();
+  tensor.slot = slot;
+  slots_[slot].seed_owner = 0;
   slots_[slot].value = std::move(tensor);
 }
 
@@ -838,6 +850,7 @@ bool RuntimeContext::Remove(uint32_t slot) {
   if (!HasValue(slot))
     return false;
   const bool log = events_enabled_ && Has(slot);
+  slots_[slot].seed_owner = 0;
   slots_[slot].value.emplace<std::monostate>();
   if (log)
     RecordEvent({.action = RuntimeEventAction::kRemove, .name = ValueName(slot)});
@@ -846,10 +859,12 @@ bool RuntimeContext::Remove(uint32_t slot) {
 
 RuntimeContext::SlotValue RuntimeContext::TakeSlot(uint32_t slot) {
   ValueName(slot);
+  slots_[slot].seed_owner = 0;
   return std::exchange(slots_[slot].value, std::monostate{});
 }
 void RuntimeContext::RestoreSlot(uint32_t slot, SlotValue value) {
   ValueName(slot);
+  slots_[slot].seed_owner = 0;
   slots_[slot].value = std::move(value);
 }
 
@@ -904,18 +919,6 @@ const std::string &RuntimeContext::ValueName(uint32_t slot) const {
   EXT_ENFORCE_INVALID(slot < slots_.size(), "RuntimeContext: value slot ", slot,
                       " is outside the directory of ", slots_.size(), " names.");
   return slots_[slot].name;
-}
-
-const Tensor &RuntimeContext::GetTensor(uint32_t slot) const {
-  const Tensor *tensor = Find<Tensor>(slot);
-  EXT_ENFORCE_INVALID(tensor != nullptr, "RuntimeContext: tensor slot ", slot, " ('",
-                      slot < slots_.size() ? slots_[slot].name : std::string("?"), "') is empty.");
-  ValidateTensorDevice(*tensor);
-  return *tensor;
-}
-
-Tensor &RuntimeContext::GetTensor(uint32_t slot) {
-  return const_cast<Tensor &>(std::as_const(*this).GetTensor(slot));
 }
 
 uint32_t RuntimeContext::CurrentInputSlot(int index) const {
@@ -1143,7 +1146,8 @@ void RuntimeContext::SwapValues(RuntimeContext &other) noexcept {
 
 void RuntimeContext::ResetInvocation() noexcept {
   for (auto &slot : slots_)
-    slot.value.emplace<std::monostate>();
+    if (slot.seed_owner == 0)
+      slot.value.emplace<std::monostate>();
   current_node_index_ = -1;
 }
 

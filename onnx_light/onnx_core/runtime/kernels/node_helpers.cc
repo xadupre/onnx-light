@@ -9,7 +9,7 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
-uint32_t InputValueSlot(const NodeProto &node, int index, const RuntimeContext &rt) {
+uint32_t ResolveInputValueSlot(const NodeProto &node, int index, const RuntimeContext &rt) {
   EXT_ENFORCE_INVALID(index >= 0 && index < node.input_size(), "RunNode: op '", node.op_type(),
                       "' input #", index, " is outside the declared input range.");
   const std::string &name = node.input(index);
@@ -18,7 +18,7 @@ uint32_t InputValueSlot(const NodeProto &node, int index, const RuntimeContext &
   return rt.current_input_slots() ? rt.CurrentInputSlot(index) : FindValueSlot(rt, name);
 }
 
-uint32_t OutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt) {
+uint32_t ResolveOutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt) {
   EXT_ENFORCE_INVALID(index >= 0 && index < node.output_size(), "RunNode: op '", node.op_type(),
                       "' output #", index, " is outside the declared output range.");
   const std::string &name = node.output(index);
@@ -27,11 +27,10 @@ uint32_t OutputValueSlot(const NodeProto &node, int index, RuntimeContext &rt) {
   return rt.current_output_slots() ? rt.CurrentOutputSlot(index) : BindValueSlot(rt, name);
 }
 
-const Tensor &GetInput(const NodeProto &node, int index, const RuntimeContext &rt) {
-  const auto slot = InputValueSlot(node, index, rt);
-  EXT_ENFORCE_INVALID(rt.Has(slot), "RunNode: input '", node.input(index), "' of op '",
-                      node.op_type(), "' is missing from the context.");
-  return rt.GetTensor(slot);
+void ThrowMissingInput(const NodeProto &node, int index) {
+  onnx_light_helpers::ThrowInvalidArgument(
+      onnx_light_helpers::MakeString("RunNode: input '", node.input(index), "' of op '",
+                                     node.op_type(), "' is missing from the context."));
 }
 
 const Tensor *GetOptionalInput(const NodeProto &node, int index, const RuntimeContext &rt) {
@@ -106,15 +105,12 @@ void OwnViewOutput(const NodeProto &node, RuntimeContext &rt) {
   if (view.is_device_resident() || !view.is_borrowed())
     return;
   if (view.borrowed_owner().use_count() != 0) {
-    Tensor stored = view.BorrowView();
-    stored.name = name;
-    rt.Put(slot, std::move(stored));
+    rt.Put(slot, view.BorrowView());
     return;
   }
   const bool is_string = view.data_type == DataType::STRING;
   Tensor owned =
       rt.MakeHostOutputTensor(0, view.data_type, view.shape, is_string ? 0 : view.size_bytes());
-  owned.name = name;
   if (is_string)
     owned.string_data = view.AsStrings();
   else if (view.size_bytes() != 0)
@@ -147,22 +143,22 @@ void SetOutputSequence(const NodeProto &node, int index, Sequence result, Runtim
   rt.PutSequence(slot, std::move(result));
 }
 
-void RequireInputCount(const NodeProto &node, int expected) {
-  EXT_ENFORCE_INVALID(!(static_cast<int>(node.input_size()) != expected), "RunNode: op '",
-                      node.op_type(), "' expects ", expected, " input(s), got ", node.input_size(),
-                      ".");
+void ThrowInputCount(const NodeProto &node, int expected) {
+  onnx_light_helpers::ThrowInvalidArgument(
+      onnx_light_helpers::MakeString("RunNode: op '", node.op_type(), "' expects ", expected,
+                                     " input(s), got ", node.input_size(), "."));
 }
 
-void RequireMinInputCount(const NodeProto &node, int min_expected) {
-  EXT_ENFORCE_INVALID(!(static_cast<int>(node.input_size()) < min_expected), "RunNode: op '",
-                      node.op_type(), "' expects at least ", min_expected, " input(s), got ",
-                      node.input_size(), ".");
+void ThrowMinInputCount(const NodeProto &node, int min_expected) {
+  onnx_light_helpers::ThrowInvalidArgument(
+      onnx_light_helpers::MakeString("RunNode: op '", node.op_type(), "' expects at least ",
+                                     min_expected, " input(s), got ", node.input_size(), "."));
 }
 
-void RequireOutputCount(const NodeProto &node, int expected) {
-  EXT_ENFORCE_INVALID(!(static_cast<int>(node.output_size()) != expected), "RunNode: op '",
-                      node.op_type(), "' expects ", expected, " output(s), got ",
-                      node.output_size(), ".");
+void ThrowOutputCount(const NodeProto &node, int expected) {
+  onnx_light_helpers::ThrowInvalidArgument(
+      onnx_light_helpers::MakeString("RunNode: op '", node.op_type(), "' expects ", expected,
+                                     " output(s), got ", node.output_size(), "."));
 }
 
 const AttributeProto *FindAttribute(const NodeProto &node, std::string_view name) {

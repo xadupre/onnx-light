@@ -170,7 +170,8 @@ TEST(RunNodes, RunNodeSingleAdd) {
   RunNode(node, rt);
   ASSERT_TRUE(rt.Has("z"));
   const Tensor &z = rt.Get("z");
-  EXPECT_EQ(z.name, "z");
+  EXPECT_TRUE(z.name.empty());
+  EXPECT_EQ(rt.ValueName(z.slot), "z");
   EXPECT_EQ(z.shape, std::vector<int64_t>({3}));
   ASSERT_EQ(z.element_count(), 3);
   const float *got = z.AsFloat();
@@ -365,7 +366,7 @@ TEST(RunNodes, RunNodesOnRepeatedProtoFieldChain) {
   ASSERT_EQ(rt.Get("out").element_count(), 2);
   EXPECT_FLOAT_EQ(out[0], 1.0f * 3.0f - 0.5f);
   EXPECT_FLOAT_EQ(out[1], 2.0f * 4.0f - 0.25f);
-  EXPECT_EQ(rt.Get("out").name, "out");
+  EXPECT_EQ(rt.ValueName(rt.Get("out").slot), "out");
 }
 
 TEST(RunNodes, RunNodesOnIteratorRangeFromVector) {

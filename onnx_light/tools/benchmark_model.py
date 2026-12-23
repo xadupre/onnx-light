@@ -1018,10 +1018,15 @@ def _measure_variant(
         if profile is not None:
             profile.finish = partial(_genai_profile, runner, profile.staging)
     elif variant.backend == "onnxruntime":
+        from onnxruntime.capi import onnxruntime_pybind11_state
+
         try:
             runner = _ort_runner(model, info, device, threads, profile)
         except _CudaBaselineUnavailable as error:
             return {"unsupported": str(error)}
+        except onnxruntime_pybind11_state.NotImplemented as error:
+            # For example, the CPU provider has no BFLOAT16 kernel for many operators.
+            return {"unsupported": next(iter(str(error).splitlines()), type(error).__name__)}
     else:
         registrations = args.benchmark_registrations
         if device == "cuda" and not any(
@@ -1481,7 +1486,7 @@ def profile_benchmark(
         prefix: File name prefix of the outputs, its directory must exist.
         test_model: Offline model, ``"qwen2"`` or ``"qwen3"``.
         num_hidden_layers: Overrides the number of decoder layers.
-        model_dtype: ``"float32"`` (default) or ``"float16"``.
+        model_dtype: ``"float32"`` (default), ``"float16"`` or ``"bfloat16"``.
         model_opset: ONNX opset of the exported model, 18 by default.
         prefill_length: Number of prompt tokens.
         new_tokens: Tokens per generation (``generate`` mode).

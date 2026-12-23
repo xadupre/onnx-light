@@ -37,7 +37,9 @@ def add_model_arguments(parser):
         action=argparse.BooleanOptionalAction,
         help="Download pretrained weights instead of using random ones (default: random)",
     )
-    group.add_argument("--model-dtype", choices=("float32", "float16"), help="Default: float32")
+    group.add_argument(
+        "--model-dtype", choices=("float32", "float16", "bfloat16"), help="Default: float32"
+    )
     group.add_argument(
         "--model-opset",
         type=int,

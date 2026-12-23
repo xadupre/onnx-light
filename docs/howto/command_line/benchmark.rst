@@ -203,7 +203,10 @@ to override them. The benchmark report shows the actual layer count.
 ``--model-opset`` selects the ONNX opset of the export, 18 by default. From
 opset 23, the attention is exported as one ``Attention`` node per layer
 instead of basic operators. The opset is part of the cache folder name, such
-as ``random-4layers-float16-standard-opset24``.
+as ``random-4layers-float16-standard-opset24``. ``--model-dtype`` selects
+``float32`` (default), ``float16`` or ``bfloat16``. When ONNX Runtime has no
+kernel for the model, for example ``bfloat16`` on CPU, its row is reported as
+unsupported and the other backends are still measured.
 
 .. code-block:: bash
 

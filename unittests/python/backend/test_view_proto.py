@@ -112,7 +112,7 @@ class TestViewProto(ExtTestCase):
             "onnx_light.onnx.backend", "collect_test_cases_by_name"
         )
         cases = collect_test_cases_by_name("test_cc_frame_")
-        self.assertEqual(len(cases), 10)
+        self.assertEqual(len(cases), 12)
         refined = 0
         for case in cases:
             with self.subTest(name=case.name):
@@ -120,7 +120,7 @@ class TestViewProto(ExtTestCase):
                 builder = GraphBuilder(case.model)
                 if builder.shapes.has_type("W"):
                     refined += len(builder.shapes.get_type("W").view_type.blocks) > 0
-        self.assertEqual(refined, 7)
+        self.assertEqual(refined, 9)
 
     def test_reference_evaluator_checks_declared_view_inputs(self):
         ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")

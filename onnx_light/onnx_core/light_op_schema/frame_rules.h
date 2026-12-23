@@ -276,4 +276,215 @@ void CheckChartColumns(const ChartOptions &options, const Blocks &blocks, const 
                           "' names unknown column '", value, "'.");
 }
 
+/// Query of FrameSQL: ``SELECT * FROM table`` or ``SELECT c1, c2 FROM table``.
+struct SqlSelect {
+  /// Index of the input named by the FROM clause.
+  int input = 0;
+  /// True for ``SELECT *``.
+  bool all = false;
+  /// Selected columns, in query order, when ``all`` is false.
+  std::vector<std::string> columns;
+};
+
+namespace detail {
+
+inline bool IsSqlSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+inline bool IsSqlWordStart(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+inline bool IsSqlWordChar(char c) { return IsSqlWordStart(c) || (c >= '0' && c <= '9'); }
+
+/// One token of a FrameSQL query: a word, a quoted identifier or a symbol.
+struct SqlToken {
+  std::string text;
+  bool quoted = false;
+  size_t position = 0;
+};
+
+[[noreturn]] inline void SqlUnsupported(const std::string &query, size_t position,
+                                        const std::string &found) {
+  EXT_THROW_INVALID("frame.onnx:FrameSQL only supports 'SELECT * FROM <table>' or 'SELECT "
+                    "<column>, ... FROM <table>', unexpected ",
+                    found, " at position ", position, " in query '", query, "'.");
+}
+
+inline std::vector<SqlToken> TokenizeSql(const std::string &query) {
+  std::vector<SqlToken> tokens;
+  size_t i = 0;
+  while (i < query.size()) {
+    const char c = query[i];
+    if (IsSqlSpace(c)) {
+      ++i;
+    } else if (IsSqlWordStart(c)) {
+      const size_t start = i;
+      while (i < query.size() && IsSqlWordChar(query[i]))
+        ++i;
+      tokens.push_back({query.substr(start, i - start), false, start});
+    } else if (c == '"') {
+      const size_t start = i++;
+      std::string text;
+      for (;;) {
+        if (i >= query.size())
+          SqlUnsupported(query, start, "an unterminated quoted identifier");
+        if (query[i] == '"') {
+          if (i + 1 < query.size() && query[i + 1] == '"') {
+            text += '"';
+            i += 2;
+            continue;
+          }
+          ++i;
+          break;
+        }
+        text += query[i++];
+      }
+      if (text.empty())
+        SqlUnsupported(query, start, "an empty quoted identifier");
+      tokens.push_back({std::move(text), true, start});
+    } else if (c == '*' || c == ',' || c == ';') {
+      tokens.push_back({std::string(1, c), false, i++});
+    } else {
+      SqlUnsupported(query, i, std::string("'") + c + "'");
+    }
+  }
+  return tokens;
+}
+
+inline bool IsSqlKeyword(const SqlToken &token, const char *keyword) {
+  if (token.quoted || token.text.size() != std::char_traits<char>::length(keyword))
+    return false;
+  for (size_t i = 0; i < token.text.size(); ++i) {
+    char c = token.text[i];
+    if (c >= 'a' && c <= 'z')
+      c = static_cast<char>(c - 'a' + 'A');
+    if (c != keyword[i])
+      return false;
+  }
+  return true;
+}
+
+/// Tells whether a token is a column or table name: a quoted identifier or a non-keyword word.
+inline bool IsSqlIdentifier(const SqlToken &token) {
+  if (token.quoted)
+    return true;
+  return !token.text.empty() && IsSqlWordStart(token.text[0]) && !IsSqlKeyword(token, "SELECT") &&
+         !IsSqlKeyword(token, "FROM");
+}
+
+} // namespace detail
+
+/**
+ * Parses the query of FrameSQL and resolves its table among ``table_names``. Only
+ * ``SELECT * FROM <table>`` and ``SELECT <column>, ... FROM <table>`` are supported, with an
+ * optional final ``;``. Keywords are case-insensitive, identifiers are words or double-quoted
+ * strings (``""`` escapes a quote). Any other syntax throws std::invalid_argument.
+ */
+inline SqlSelect ParseSqlSelect(const std::string &query,
+                                const std::vector<std::string> &table_names) {
+  const auto tokens = detail::TokenizeSql(query);
+  size_t i = 0;
+  const auto at = [&](size_t k) -> const detail::SqlToken * {
+    return k < tokens.size() ? &tokens[k] : nullptr;
+  };
+  const auto fail = [&](size_t k) {
+    if (k >= tokens.size())
+      detail::SqlUnsupported(query, query.size(), "the end of the query");
+    detail::SqlUnsupported(query, tokens[k].position, "'" + tokens[k].text + "'");
+  };
+  if (at(i) == nullptr || !detail::IsSqlKeyword(*at(i), "SELECT"))
+    fail(i);
+  ++i;
+  SqlSelect select;
+  if (at(i) != nullptr && !at(i)->quoted && at(i)->text == "*") {
+    select.all = true;
+    ++i;
+  } else {
+    std::unordered_set<std::string> seen;
+    for (;;) {
+      if (at(i) == nullptr || !detail::IsSqlIdentifier(*at(i)))
+        fail(i);
+      EXT_ENFORCE_INVALID(seen.insert(at(i)->text).second, "frame.onnx:FrameSQL: column '",
+                          at(i)->text, "' is selected twice in query '", query, "'.");
+      select.columns.push_back(at(i)->text);
+      ++i;
+      if (at(i) == nullptr || at(i)->quoted || at(i)->text != ",")
+        break;
+      ++i;
+    }
+  }
+  if (at(i) == nullptr || !detail::IsSqlKeyword(*at(i), "FROM"))
+    fail(i);
+  ++i;
+  if (at(i) == nullptr || !detail::IsSqlIdentifier(*at(i)))
+    fail(i);
+  const std::string &table = at(i)->text;
+  ++i;
+  if (at(i) != nullptr && !at(i)->quoted && at(i)->text == ";")
+    ++i;
+  if (at(i) != nullptr)
+    fail(i);
+  const auto found = std::find(table_names.begin(), table_names.end(), table);
+  EXT_ENFORCE_INVALID(found != table_names.end(), "frame.onnx:FrameSQL: unknown table '", table,
+                      "' in query '", query, "'.");
+  select.input = static_cast<int>(found - table_names.begin());
+  return select;
+}
+
+/**
+ * Reads and validates the attributes of FrameSQL: ``query`` is required, ``table_names`` names
+ * every input with unique names, then parses the query, see ParseSqlSelect().
+ */
+inline SqlSelect ReadSqlSelect(const NodeProto &node) {
+  std::string query;
+  bool has_query = false;
+  std::vector<std::string> table_names;
+  for (const auto &attribute : node.attribute()) {
+    if (attribute.name() == "query") {
+      EXT_ENFORCE_INVALID(attribute.type() == AttributeProto::STRING,
+                          "frame.onnx:FrameSQL: attribute 'query' must be a STRING.");
+      query = std::string(attribute.s());
+      has_query = true;
+    } else if (attribute.name() == "table_names") {
+      EXT_ENFORCE_INVALID(attribute.type() == AttributeProto::STRINGS,
+                          "frame.onnx:FrameSQL: attribute 'table_names' must be STRINGS.");
+      for (const auto &name : attribute.strings())
+        table_names.emplace_back(name);
+    }
+  }
+  EXT_ENFORCE_INVALID(has_query, "frame.onnx:FrameSQL: attribute 'query' is required.");
+  EXT_ENFORCE_INVALID(table_names.size() == static_cast<size_t>(node.input_size()),
+                      "frame.onnx:FrameSQL: ", table_names.size(), " table_names for ",
+                      node.input_size(), " inputs.");
+  std::unordered_set<std::string> unique;
+  for (const auto &name : table_names)
+    EXT_ENFORCE_INVALID(!name.empty() && unique.insert(name).second,
+                        "frame.onnx:FrameSQL: table names must be unique and not empty, got '",
+                        name, "'.");
+  return ParseSqlSelect(query, table_names);
+}
+
+/// Returns the logical positions of the columns selected by a FrameSQL query.
+template <typename Blocks, typename Order>
+std::vector<int64_t> SqlColumnPositions(const SqlSelect &select, const Blocks &blocks,
+                                        const Order &order) {
+  const auto names = LogicalColumnNames(blocks, order);
+  std::vector<int64_t> positions;
+  if (select.all) {
+    for (size_t i = 0; i < names.size(); ++i)
+      positions.push_back(static_cast<int64_t>(i));
+    return positions;
+  }
+  std::unordered_map<std::string, int64_t> index;
+  for (size_t i = 0; i < names.size(); ++i)
+    index.emplace(names[i], static_cast<int64_t>(i));
+  for (const auto &column : select.columns) {
+    const auto found = index.find(column);
+    EXT_ENFORCE_INVALID(found != index.end(), "frame.onnx:FrameSQL: unknown column '", column,
+                        "'.");
+    positions.push_back(found->second);
+  }
+  return positions;
+}
+
 } // namespace ONNX_LIGHT_NAMESPACE::core::schema::frame

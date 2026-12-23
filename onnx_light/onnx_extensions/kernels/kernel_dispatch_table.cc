@@ -107,6 +107,7 @@ const std::unordered_map<std::string, NodeKernelFn> &BuiltinKernelFunctions() {
       {"frame.onnx:FrameSlice", MakeKernel<onnx_kernels::kernel::frame::FrameSlice>()},
       {"frame.onnx:FrameGather", MakeKernel<onnx_kernels::kernel::frame::FrameGather>()},
       {"frame.onnx:FrameGraph", MakeKernel<onnx_kernels::kernel::frame::FrameGraph>()},
+      {"frame.onnx:FrameSQL", MakeKernel<onnx_kernels::kernel::frame::FrameSQL>()},
       {"ai.time:Add", MakeKernel<onnx_kernels::kernel::ai_time::Add>()},
       {"ai.time:Sub", MakeKernel<onnx_kernels::kernel::ai_time::Sub>()},
       {"ai.time:Mul", MakeKernel<onnx_kernels::kernel::ai_time::Mul>()},

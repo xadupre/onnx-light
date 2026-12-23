@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
+- `frame.onnx:FrameSQL` selects columns of a view with `SELECT * FROM t` or `SELECT c1, c2 FROM t`; any other SQL syntax raises an error ([#6291](https://github.com/xadupre/onnx-light/issues/6291)).
 - `frame.onnx:FrameGraph` builds a chart (`ChartProto`) drawing a view, with its type (`hist`, `xy`, ...) and options given as attributes. `TypeProto.chart_type` (`ChartTypeProto`) types chart values with their type and view type, and the reference evaluator returns charts as `ChartProto` ([#6291](https://github.com/xadupre/onnx-light/issues/6291)).
 - Views are runtime values: the new `frame.onnx` domain provides `FrameShape`, `FrameConcat`, `FrameSlice` and `FrameGather`, which return the view dimensions, concatenate views and tensors along columns or rows, and slice or gather rows and logical columns. `TypeProto.view_type` (`ViewTypeProto`) types view values with their number of rows, block schemas and column order, and shape inference propagates it ([#6291](https://github.com/xadupre/onnx-light/issues/6291)).
 - `ViewProto` and `ChartProto` store tables and charts in a model as extended initializers, or alone. They are validated by `check_model`, `verify_model`, `verify_view` and `verify_chart`, and `GraphBuilder` keeps them with the initializers they refer to ([#6291](https://github.com/xadupre/onnx-light/issues/6291)).

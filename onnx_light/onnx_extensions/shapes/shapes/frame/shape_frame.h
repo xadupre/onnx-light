@@ -11,9 +11,9 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_shapes::shapes::frame {
 
 /**
  * Infers the output of the ``frame.onnx`` operators FrameShape, FrameConcat, FrameSlice,
- * FrameGather and FrameGraph. The view outputs receive a ViewTypeProto with their number of rows,
- * the schema of their blocks and their column order whenever the inputs determine them. The
- * chart output of FrameGraph receives a ChartTypeProto with its type and the type of its view.
+ * FrameGather, FrameGraph and FrameSQL. The view outputs receive a ViewTypeProto with their number
+ * of rows, the schema of their blocks and their column order whenever the inputs determine them.
+ * The chart output of FrameGraph receives a ChartTypeProto with its type and the type of its view.
  */
 void ComputeShapeFrame(core::shapes::ShapesContext &ctx, const NodeProto &node);
 

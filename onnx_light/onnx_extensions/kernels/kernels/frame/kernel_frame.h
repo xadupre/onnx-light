@@ -47,4 +47,11 @@ public:
   void Run(core::runtime::RuntimeContext &rt) override;
 };
 
+/// Selects columns of a view with ``SELECT * FROM t`` or ``SELECT c1, ... FROM t``.
+class FrameSQL : public core::runtime::KernelBase {
+public:
+  explicit FrameSQL(const core::runtime::KernelContext &ctx) : KernelBase(ctx) {}
+  void Run(core::runtime::RuntimeContext &rt) override;
+};
+
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel::frame

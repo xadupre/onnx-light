@@ -111,6 +111,22 @@ LightOpSchema MakeFrameGraph() {
         false, std::monostate{}}});
 }
 
+LightOpSchema MakeFrameSQL() {
+  return LightOpSchema(
+      "FrameSQL", kDomain, 1,
+      "Selects columns of a view with a SQL query. Only 'SELECT * FROM <table>' and "
+      "'SELECT <column>, ... FROM <table>' are supported, with an optional final ';': keywords "
+      "are case-insensitive and identifiers are words or double-quoted strings. Any other "
+      "syntax (WHERE, GROUP BY, ORDER BY, LIMIT, JOIN, expressions, aliases...) raises an "
+      "error. The table is one of 'table_names', the output holds the selected columns in query "
+      "order, like FrameGather along columns.",
+      {{"views", "Views named by 'table_names'.", "V"}}, {{"output", "Selected columns.", "V"}},
+      {{"V", {TensorType::kView}, "A view."}},
+      {{"query", "SQL query.", AttributeType::STRING, true, std::monostate{}},
+       {"table_names", "Name of every input in the query, unique.", AttributeType::STRINGS, true,
+        std::monostate{}}});
+}
+
 } // namespace
 
 std::vector<LightOpSchema> GetAllOnnxOpFrameSchemasWithHistory(const std::string &op_type,
@@ -119,6 +135,7 @@ std::vector<LightOpSchema> GetAllOnnxOpFrameSchemasWithHistory(const std::string
       {"FrameConcat", [] { return std::vector{MakeFrameConcat()}; }},
       {"FrameGather", [] { return std::vector{MakeFrameGather()}; }},
       {"FrameGraph", [] { return std::vector{MakeFrameGraph()}; }},
+      {"FrameSQL", [] { return std::vector{MakeFrameSQL()}; }},
       {"FrameShape", [] { return std::vector{MakeFrameShape()}; }},
       {"FrameSlice", [] { return std::vector{MakeFrameSlice()}; }},
   };

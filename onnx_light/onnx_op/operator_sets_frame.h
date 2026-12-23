@@ -15,7 +15,7 @@ inline constexpr const char *kDomain = "frame.onnx";
 
 /**
  * Returns the versioned schema history of the operators of the ``frame.onnx`` domain:
- * FrameShape, FrameConcat, FrameSlice, FrameGather and FrameGraph.
+ * FrameShape, FrameConcat, FrameSlice, FrameGather, FrameGraph and FrameSQL.
  */
 std::vector<LightOpSchema> GetAllOnnxOpFrameSchemasWithHistory(const std::string &op_type = "",
                                                                bool init_doc = true);

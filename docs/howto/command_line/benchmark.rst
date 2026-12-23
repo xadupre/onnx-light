@@ -122,7 +122,10 @@ end of the benchmark, and the command prints its absolute path on success.
 Both formats contain one row per mode, device, backend, runner
 and thread count, with median timings in ``prefill_ms`` and
 ``decode_ms_per_token``, benchmark settings, and speedups when a comparison
-is available.
+is available. Every row starts with the model given on the command line
+(``model``), its ``layers``, ``opset``, and the cache ``kv_heads``,
+``head_dim`` and ``cache_dtype``, so reports of several models can be
+concatenated.
 
 .. code-block:: bash
 

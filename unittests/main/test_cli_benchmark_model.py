@@ -363,6 +363,27 @@ class TestBenchmarkModel(unittest.TestCase):
                 ],
             )
             for row in rows:
+                self.assertEqual(
+                    {
+                        name: row[name]
+                        for name in (
+                            "model",
+                            "layers",
+                            "opset",
+                            "kv_heads",
+                            "head_dim",
+                            "cache_dtype",
+                        )
+                    },
+                    {
+                        "model": "Tiny",
+                        "layers": "1",
+                        "opset": "18",
+                        "kv_heads": "1",
+                        "head_dim": "4",
+                        "cache_dtype": "float",
+                    },
+                )
                 self.assertEqual(row["status"], "completed")
                 self.assertGreater(float(row["prefill_ms"]), 0)
                 self.assertGreater(float(row["decode_ms_per_token"]), 0)

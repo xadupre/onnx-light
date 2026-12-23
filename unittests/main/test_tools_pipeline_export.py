@@ -110,6 +110,19 @@ class TestPipelineExport(ExtTestCase):
         self.assertIn("frame.onnx::FrameShape", issues)
         self.assertIn("view type", issues)
 
+    def test_reports_chart_types(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 23]>'
+            "bad (float[3] x) => (float[3] y)"
+            "{ y = Identity(x) }"
+        )
+        model.graph.value_info.add().CopyFrom(
+            onnx.ValueInfoProto(name="c", type=onnx.TypeProto(chart_type=onnx.ChartTypeProto()))
+        )
+        with self.assertRaises(PipelineExportError) as context:
+            pipeline_to_onnx_models(onnx.PipelineProto(prefill=model))
+        self.assertIn("chart type", "\n".join(context.exception.issues))
+
     def test_requires_prefill(self):
         with self.assertRaises(ValueError):
             pipeline_to_onnx_models(onnx.PipelineProto())

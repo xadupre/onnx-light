@@ -414,6 +414,19 @@ void InferGather(ShapesContext &ctx, const NodeProto &node) {
               SelectColumnsType(view, view.blocks().empty() ? std::nullopt : values));
 }
 
+void InferGraph(ShapesContext &ctx, const NodeProto &node) {
+  EXT_ENFORCE_INVALID(node.input_size() == 1, "frame.onnx:FrameGraph expects one input.");
+  const ViewTypeProto &view = *InputView(ctx, node.input(0), "FrameGraph");
+  const rules::ChartOptions options = rules::ReadChartOptions(node);
+  if (!view.blocks().empty())
+    rules::CheckChartColumns(options, view.blocks(), view.column_order());
+  TypeProto result;
+  auto &chart = result.ref_chart_type();
+  chart.set_type(options.type);
+  chart.ref_view() = view;
+  ctx.SetType(node.output(0), result);
+}
+
 } // namespace
 
 void ComputeShapeFrame(ShapesContext &ctx, const NodeProto &node) {
@@ -427,6 +440,8 @@ void ComputeShapeFrame(ShapesContext &ctx, const NodeProto &node) {
     InferSlice(ctx, node);
   else if (op == "FrameGather")
     InferGather(ctx, node);
+  else if (op == "FrameGraph")
+    InferGraph(ctx, node);
   else
     EXT_THROW("frame.onnx: unknown operator '", op, "'.");
 }

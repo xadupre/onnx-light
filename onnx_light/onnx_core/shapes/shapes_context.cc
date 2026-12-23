@@ -205,8 +205,10 @@ void ShapesContext::RecordDimensionNames(const TypeProto &type) {
       record_shape(current->tensor_type().shape());
     } else if (current->has_sparse_tensor_type()) {
       record_shape(current->sparse_tensor_type().shape());
-    } else if (current->has_view_type()) {
-      const auto &view = current->view_type();
+    } else if (current->has_view_type() ||
+               (current->has_chart_type() && current->chart_type().has_view())) {
+      const auto &view =
+          current->has_view_type() ? current->view_type() : current->chart_type().view();
       if (view.has_num_rows() && view.num_rows().has_dim_param())
         RecordDimensionName(view.num_rows().dim_param().value());
       for (const auto &block : view.blocks())
@@ -384,7 +386,7 @@ bool HasStructuredType(const TypeProto &type) {
   if (type.has_map_type()) {
     return HasStructuredType(type.ref_map_type().ref_value_type());
   }
-  return type.has_view_type();
+  return type.has_view_type() || type.has_chart_type();
 }
 
 TypeProto ViewTypeFromView(const ViewProto &view) {
@@ -530,6 +532,37 @@ void ValidateViewAgainstType(const ViewProto &view, const ViewTypeProto &declare
   }
 }
 
+bool CompatibleChartType(const ChartTypeProto &declared, const ChartTypeProto &inferred,
+                         std::string *difference) {
+  if (!declared.type().empty() && declared.type() != inferred.type())
+    return ViewTypeMismatch(difference, "the chart type is '" + std::string(inferred.type()) +
+                                            "', expected '" + std::string(declared.type()) + "'");
+  if (!declared.has_view())
+    return true;
+  if (!inferred.has_view())
+    return ViewTypeMismatch(difference, "the view of the chart is unknown");
+  return CompatibleViewType(declared.view(), inferred.view(), difference);
+}
+
+bool CompatibleDeclaredType(const TypeProto &declared, const TypeProto &inferred,
+                            std::string *difference) {
+  if (declared.has_view_type() && inferred.has_view_type())
+    return CompatibleViewType(declared.view_type(), inferred.view_type(), difference);
+  if (declared.has_chart_type() && inferred.has_chart_type())
+    return CompatibleChartType(declared.chart_type(), inferred.chart_type(), difference);
+  return SameDeclaredType(inferred, declared, difference);
+}
+
+void ValidateChartAgainstType(const ChartProto &chart, const ChartTypeProto &declared,
+                              std::unordered_map<std::string, int64_t> &dimensions,
+                              const char *where) {
+  EXT_ENFORCE_INVALID(declared.type().empty() || declared.type() == chart.type(), where,
+                      ": the chart type is '", chart.type(), "', expected '", declared.type(),
+                      "'.");
+  if (declared.has_view())
+    ValidateViewAgainstType(chart.view(), declared.view(), dimensions, where);
+}
+
 bool CompatibleEncodedDefault(const TypeProto &declared, const TypeProto &actual) {
   if (!declared.has_tensor_type() || !actual.has_tensor_type()) {
     return SameDeclaredType(declared, actual);
@@ -565,8 +598,10 @@ void CheckCatalogueCompatibility(const ShapesContext &left, const ShapesContext 
     CheckCatalogueCompatibility(left, right, type.ref_optional_type().ref_elem_type(), visited);
   } else if (type.has_map_type()) {
     CheckCatalogueCompatibility(left, right, type.ref_map_type().ref_value_type(), visited);
-  } else if (type.has_view_type()) {
-    for (const auto &block : type.ref_view_type().blocks())
+  } else if (type.has_view_type() || type.has_chart_type()) {
+    const ViewTypeProto &view =
+        type.has_view_type() ? type.ref_view_type() : type.ref_chart_type().ref_view();
+    for (const auto &block : view.blocks())
       if (block.has_type())
         CheckCatalogueCompatibility(left, right, block.type(), visited);
   } else if (type.has_struct_type()) {

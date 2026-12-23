@@ -237,10 +237,10 @@ bool RuntimeValue::CatalogueIndependent(size_t depth) const {
     return false;
   if (kind == Kind::kEncoded)
     return encoded && encoded->has_affine() && !encoded->has_parameter_ref();
-  if (kind == Kind::kView) {
-    if (!view)
+  if (kind == Kind::kView || kind == Kind::kChart) {
+    if (kind == Kind::kView ? !view : !chart)
       return false;
-    for (const auto &block : view->blocks())
+    for (const auto &block : (kind == Kind::kView ? *view : chart->view()).blocks())
       if (!block.has_tensor() || !block.has_type() || !block.type().has_tensor_type())
         return false;
     return true;
@@ -256,7 +256,7 @@ bool RuntimeValue::CatalogueIndependent(size_t depth) const {
 
 bool RuntimeValue::ContainsView(size_t depth) const {
   // Values this deep cannot be retained, so reporting a view keeps the answer conservative.
-  if (depth > kMaxDepth || kind == Kind::kView)
+  if (depth > kMaxDepth || kind == Kind::kView || kind == Kind::kChart)
     return true;
   if (kind == Kind::kSequence)
     return elements.contains_view();
@@ -364,6 +364,14 @@ const EncodedValueProto &RuntimeValue::Encoded() const {
 
 RuntimeValue::RuntimeValue(ViewProto value)
     : kind(Kind::kView), view(std::make_shared<ViewProto>(std::move(value))) {}
+
+RuntimeValue::RuntimeValue(ChartProto value)
+    : kind(Kind::kChart), chart(std::make_shared<ChartProto>(std::move(value))) {}
+
+const ChartProto &RuntimeValue::Chart() const {
+  EXT_ENFORCE_INVALID(chart != nullptr, "RuntimeValue: missing chart message.");
+  return *chart;
+}
 
 const ViewProto &RuntimeValue::View() const {
   EXT_ENFORCE_INVALID(view != nullptr, "RuntimeValue: missing view message.");
@@ -562,6 +570,13 @@ void RuntimeValue::RetainAtDepth(size_t depth, const StructTypeCatalogue &catalo
     ViewProto copy;
     copy.ParseFromString(View().SerializeAsString());
     view = std::make_shared<ViewProto>(std::move(copy));
+  } else if (kind == Kind::kChart) {
+    for (const auto &block : Chart().view().blocks())
+      EXT_ENFORCE_INVALID(!block.has_initializer(),
+                          "RuntimeValue::Retain: chart blocks must hold their data inline.");
+    ChartProto copy;
+    copy.ParseFromString(Chart().SerializeAsString());
+    chart = std::make_shared<ChartProto>(std::move(copy));
   } else if (kind == Kind::kSequence) {
     elements.Retain(catalogue, depth + 1);
   } else
@@ -599,6 +614,17 @@ RuntimeValue RuntimeValue::CopyAtDepth(size_t depth, CopyMode mode) const {
     }
     ViewProto copy;
     copy.ParseFromString(View().SerializeAsString());
+    return RuntimeValue(std::move(copy));
+  }
+  if (kind == Kind::kChart) {
+    if (mode == CopyMode::kBorrow) {
+      RuntimeValue result;
+      result.kind = kind;
+      result.chart = chart;
+      return result;
+    }
+    ChartProto copy;
+    copy.ParseFromString(Chart().SerializeAsString());
     return RuntimeValue(std::move(copy));
   }
   RuntimeValue result;

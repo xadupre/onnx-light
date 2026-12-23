@@ -112,7 +112,7 @@ class TestViewProto(ExtTestCase):
             "onnx_light.onnx.backend", "collect_test_cases_by_name"
         )
         cases = collect_test_cases_by_name("test_cc_frame_")
-        self.assertEqual(len(cases), 8)
+        self.assertEqual(len(cases), 10)
         refined = 0
         for case in cases:
             with self.subTest(name=case.name):
@@ -215,6 +215,57 @@ class TestViewProto(ExtTestCase):
         block.tensor = onh.from_array(numpy.arange(3, dtype=numpy.float32).reshape(1, 3))
         with self.assertRaisesRegex(ValueError, "not declared as a view"):
             ReferenceEvaluator(model).run(None, {"X": view})
+
+    def test_reference_evaluator_returns_charts(self):
+        ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")
+
+        def make_info(name, kind):
+            info = onnx.ValueInfoProto()
+            info.name = name
+            if kind == "view":
+                info.type.view_type.num_rows.dim_param = "N"
+            else:
+                info.type.chart_type.type = "hist"
+            return info
+
+        def make_chart_model(column):
+            node = oh.make_node(
+                "FrameGraph",
+                ["V"],
+                ["C"],
+                domain="frame.onnx",
+                type="hist",
+                metadata_keys=["x", "bins"],
+                metadata_values=[column, "4"],
+            )
+            return oh.make_model(
+                oh.make_graph(
+                    [node], "chart", [make_info("V", "view")], [make_info("C", "chart")]
+                ),
+                opset_imports=[oh.make_opsetid("frame.onnx", 1)],
+                ir_version=10,
+            )
+
+        model = make_chart_model("a")
+        view = onnx.ViewProto()
+        view.num_rows = 3
+        block = view.blocks.add()
+        block.column_names = ["a"]
+        block.type.CopyFrom(oh.make_tensor_type_proto(onnx.TensorProto.FLOAT, None))
+        block.tensor = onh.from_array(numpy.arange(3, dtype=numpy.float32).reshape(1, 3))
+        chart = ReferenceEvaluator(model).run(None, {"V": view})[0]
+        self.assertIsInstance(chart, onnx.ChartProto)
+        self.assertEqual(chart.type, "hist")
+        self.assertEqual(chart.view.num_rows, 3)
+        self.assertEqual(
+            [(p.key, p.value) for p in chart.metadata_props], [("x", "a"), ("bins", "4")]
+        )
+        loaded = onnx.TypeProto()
+        loaded.ParseFromString(model.graph.output[0].type.SerializeToString())
+        self.assertEqual(loaded.WhichOneof("value"), "chart_type")
+
+        with self.assertRaisesRegex(ValueError, "unknown column 'z'"):
+            ReferenceEvaluator(make_chart_model("z")).run(None, {"V": view})
 
 
 if __name__ == "__main__":

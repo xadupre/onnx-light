@@ -246,6 +246,8 @@ bool BitSizeOfType(Walk &walk, const TypeProto &type, uint64_t &bits, std::strin
     return Fail(reason, "an opaque field has no fixed inline size");
   case TypeProto::kViewType:
     return Fail(reason, "a view field has no fixed inline size");
+  case TypeProto::kChartType:
+    return Fail(reason, "a chart field has no fixed inline size");
   default:
     return Fail(reason, "an unset type has no fixed inline size");
   }
@@ -410,6 +412,14 @@ void ValidateTypeProto(Walk &walk, const TypeProto &type) {
       Invalid("View types cannot be persistent.");
     }
     ValidateViewType(walk, type.ref_view_type());
+    break;
+  case TypeProto::kChartType:
+    if (walk.persistent) {
+      Invalid("Chart types cannot be persistent.");
+    }
+    if (type.ref_chart_type().has_view()) {
+      ValidateViewType(walk, type.ref_chart_type().ref_view());
+    }
     break;
   default:
     Invalid("A TypeProto has no value set.");
@@ -1613,6 +1623,7 @@ void VerifyValueInfo(const ValueInfoProto &value_info, bool is_main_graph) {
     // domain/name are both optional per spec; nothing further to check.
     break;
   case TypeProto::kViewType:
+  case TypeProto::kChartType:
     // The schema is checked by StructTypeCatalogue::ValidateType.
     break;
   case TypeProto::kStructType: {

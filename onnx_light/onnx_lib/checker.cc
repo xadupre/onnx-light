@@ -156,12 +156,18 @@ static void check_type_ir_version(const TypeProto &type, std::string_view name,
         break;
       }
       case TypeProto::kViewType:
+      case TypeProto::kChartType: {
         if (depth >= kMaxStructTypeDepth)
           fail_check("Struct type nesting depth exceeds the checker limit.");
-        for (const auto &block : current->view_type().blocks())
+        if (current->has_chart_type() && !current->chart_type().has_view())
+          break;
+        const ViewTypeProto &view =
+            current->has_view_type() ? current->view_type() : current->chart_type().view();
+        for (const auto &block : view.blocks())
           if (block.has_type())
             pending.emplace_back(&block.type(), depth + 1);
         break;
+      }
       default:
         break;
       }
@@ -217,6 +223,7 @@ void check_value_info(const ValueInfoProto &value_info, const CheckerContext &ct
 
   case TypeProto::kStructType:
   case TypeProto::kViewType:
+  case TypeProto::kChartType:
     check_structured([&]() { ctx.get_struct_type_catalogue().ValidateType(value_info.type()); });
     break;
 
@@ -1905,8 +1912,15 @@ void check_utf8_type(const TypeProto &type, size_t depth) {
       return;
     case TypeProto::kStructType:
       return check_utf8_struct(current->struct_type(), depth);
-    case TypeProto::kViewType: {
-      const auto &view = current->view_type();
+    case TypeProto::kViewType:
+    case TypeProto::kChartType: {
+      if (current->has_chart_type()) {
+        check_utf8(current->chart_type().type().sv(), "ChartTypeProto", "type");
+        if (!current->chart_type().has_view())
+          return;
+      }
+      const ViewTypeProto &view =
+          current->has_view_type() ? current->view_type() : current->chart_type().view();
       if (view.has_num_rows()) {
         check_utf8(view.num_rows().dim_param().sv(), "ViewTypeProto", "num_rows");
         check_utf8(view.num_rows().denotation().sv(), "ViewTypeProto", "num_rows");

@@ -112,6 +112,7 @@ void AddProtoTypes(nb::module_ &m) {
       .PYFIELD_OPTIONAL_PROTO(TypeProto, optional_type)
       .PYFIELD_OPTIONAL_PROTO(TypeProto, struct_type)
       .PYFIELD_OPTIONAL_PROTO(TypeProto, view_type)
+      .PYFIELD_OPTIONAL_PROTO(TypeProto, chart_type)
       .def(
           "WhichOneof",
           [](const TypeProto &self, const std::string &oneof_name) -> nb::object {
@@ -133,6 +134,8 @@ void AddProtoTypes(nb::module_ &m) {
               return nb::str("struct_type");
             if (self.has_view_type())
               return nb::str("view_type");
+            if (self.has_chart_type())
+              return nb::str("chart_type");
             return nb::none();
           },
           nb::arg("oneof_name"),
@@ -157,6 +160,8 @@ void AddProtoTypes(nb::module_ &m) {
               return self.has_struct_type();
             if (field_name == "view_type")
               return self.has_view_type();
+            if (field_name == "chart_type")
+              return self.has_chart_type();
             if (field_name == "denotation")
               return self.has_denotation();
             throw nb::attribute_error(
@@ -390,6 +395,10 @@ void AddProtoTypes(nb::module_ &m) {
       .PYFIELD(ViewTypeProto, blocks)
       .PYFIELD_REPEATED_STR(ViewTypeProto, column_order);
   PYADD_PROTO_SERIALIZATION(ViewTypeProto);
+  PYDEFINE_PROTO(m, ChartTypeProto)
+      .PYFIELD_STR(ChartTypeProto, type)
+      .PYFIELD_OPTIONAL_PROTO(ChartTypeProto, view);
+  PYADD_PROTO_SERIALIZATION(ChartTypeProto);
 
   PYDEFINE_PROTO(m, ExtendedInitializerProto)
       .PYFIELD_OPTIONAL_PROTO(ExtendedInitializerProto, encoded_value)
@@ -442,6 +451,7 @@ void AddProtoTypes(nb::module_ &m) {
   bind_structured_presence(nb_ViewProto);
   bind_structured_presence(nb_ChartProto);
   bind_structured_presence(nb_ViewTypeProto);
+  bind_structured_presence(nb_ChartTypeProto);
   bind_structured_presence(nb_ExtendedInitializerProto);
 }
 

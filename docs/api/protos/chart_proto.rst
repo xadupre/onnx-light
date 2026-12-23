@@ -10,5 +10,17 @@ set of values is open. A chart is stored in a graph through the
 The view of a chart follows the rules of any view, but its name is optional.
 :func:`onnx_light.onnx_proto.verify.verify_chart` validates a chart.
 
+Charts at runtime
+=================
+
+The operator ``FrameGraph`` of the ``frame.onnx`` domain returns a chart drawing
+its input view. ``TypeProto.chart_type`` (a ``ChartTypeProto``) declares the
+type of a chart value: its ``type``, empty if unknown, and the
+``ViewTypeProto`` of its view, unset if unknown. Like views, charts cannot be
+persistent. The reference evaluator returns chart outputs as ``ChartProto``.
+
+.. autoclass:: onnx_light.onnx.ChartTypeProto
+    :members:
+
 .. autoclass:: onnx_light.onnx.ChartProto
     :members:

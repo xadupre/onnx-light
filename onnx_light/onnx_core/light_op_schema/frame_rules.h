@@ -10,6 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "onnx_light_helpers.h"
@@ -200,6 +201,79 @@ template <typename Blocks> void CheckUniqueColumnNames(const Blocks &blocks, con
     for (const auto &name : block.column_names())
       EXT_ENFORCE_INVALID(names.insert(std::string(name)).second, "frame.onnx:", op,
                           ": duplicated column name '", std::string(name), "'.");
+}
+
+/// Attributes of FrameGraph: the kind of chart and its options in attribute order.
+struct ChartOptions {
+  std::string type;
+  std::vector<std::pair<std::string, std::string>> metadata;
+};
+
+/**
+ * Reads and validates the attributes of FrameGraph: ``type`` is required and not empty,
+ * ``metadata_keys`` and ``metadata_values`` have the same length and the keys are unique and not
+ * empty. Charts of type ``hist`` need the option ``x`` and charts of type ``xy`` need ``x`` and
+ * ``y``. Option ``bins``, when present, is a positive integer.
+ */
+inline ChartOptions ReadChartOptions(const NodeProto &node) {
+  ChartOptions options;
+  bool has_type = false;
+  std::vector<std::string> keys, values;
+  for (const auto &attribute : node.attribute()) {
+    if (attribute.name() == "type") {
+      EXT_ENFORCE_INVALID(attribute.type() == AttributeProto::STRING,
+                          "frame.onnx:FrameGraph: attribute 'type' must be a STRING.");
+      options.type = std::string(attribute.s());
+      has_type = true;
+    } else if (attribute.name() == "metadata_keys" || attribute.name() == "metadata_values") {
+      EXT_ENFORCE_INVALID(attribute.type() == AttributeProto::STRINGS,
+                          "frame.onnx:FrameGraph: ", "attribute '", attribute.name(),
+                          "' must be STRINGS.");
+      auto &target = attribute.name() == "metadata_keys" ? keys : values;
+      for (const auto &item : attribute.strings())
+        target.emplace_back(item);
+    }
+  }
+  EXT_ENFORCE_INVALID(has_type && !options.type.empty(),
+                      "frame.onnx:FrameGraph: attribute 'type' is required and cannot be empty.");
+  EXT_ENFORCE_INVALID(keys.size() == values.size(), "frame.onnx:FrameGraph: ", keys.size(),
+                      " metadata_keys but ", values.size(), " metadata_values.");
+  std::unordered_map<std::string, std::string> by_key;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    EXT_ENFORCE_INVALID(!keys[i].empty(), "frame.onnx:FrameGraph: empty metadata key.");
+    EXT_ENFORCE_INVALID(by_key.emplace(keys[i], values[i]).second,
+                        "frame.onnx:FrameGraph: duplicated metadata key '", keys[i], "'.");
+    options.metadata.emplace_back(keys[i], values[i]);
+  }
+  const auto require = [&](const char *key) {
+    EXT_ENFORCE_INVALID(by_key.count(key) != 0, "frame.onnx:FrameGraph: a chart of type '",
+                        options.type, "' needs the metadata key '", key, "'.");
+  };
+  if (options.type == "hist" || options.type == "xy")
+    require("x");
+  if (options.type == "xy")
+    require("y");
+  if (const auto bins = by_key.find("bins"); bins != by_key.end()) {
+    const std::string &text = bins->second;
+    const bool digits =
+        !text.empty() && text.size() <= 18 &&
+        std::all_of(text.begin(), text.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+    EXT_ENFORCE_INVALID(digits && std::stoll(text) > 0,
+                        "frame.onnx:FrameGraph: metadata 'bins' must be a positive integer, got '",
+                        text, "'.");
+  }
+  return options;
+}
+
+/// Checks that the options ``x`` and ``y`` of a chart name columns of its view.
+template <typename Blocks, typename Order>
+void CheckChartColumns(const ChartOptions &options, const Blocks &blocks, const Order &order) {
+  const auto names = LogicalColumnNames(blocks, order);
+  const std::unordered_set<std::string> known(names.begin(), names.end());
+  for (const auto &[key, value] : options.metadata)
+    if (key == "x" || key == "y")
+      EXT_ENFORCE_INVALID(known.count(value) != 0, "frame.onnx:FrameGraph: metadata '", key,
+                          "' names unknown column '", value, "'.");
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::schema::frame

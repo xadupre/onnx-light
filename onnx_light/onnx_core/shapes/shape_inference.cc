@@ -1557,10 +1557,7 @@ void ShapesContext::ComputeShapeGraphNodes(const GraphProto &graph,
                           "'.");
       std::string difference;
       const TypeProto &inferred = GetType(vi.name());
-      const bool compatible =
-          vi.type().has_view_type() && inferred.has_view_type()
-              ? CompatibleViewType(vi.type().view_type(), inferred.view_type(), &difference)
-              : SameDeclaredType(inferred, vi.type(), &difference);
+      const bool compatible = CompatibleDeclaredType(vi.type(), inferred, &difference);
       EXT_ENFORCE_INVALID(compatible,
                           "ComputeShapeGraph: incompatible structured output type for '", vi.name(),
                           "': ", difference);

@@ -134,19 +134,6 @@ Tensor StackScanOutput(const Tensors &per_iter, int64_t trip_count, int64_t axis
 //   * ``scan_output_axes`` supplies the output-axis positions for stacking each scan output.
 //   * ``scan_output_directions`` supplies the per-output append/prepend directions.
 //   * ``allocator`` specifies the optional allocator used for stacked scan outputs.
-// Returns ``state`` backed by the execution allocator when ``rt`` is available so a
-// final state returned directly as a graph output is owned by the session.
-Tensor AdoptFinalState(Tensor &&state, RuntimeContext *rt, int slot) {
-  if (rt == nullptr || state.is_device_resident() ||
-      static_cast<DataType>(state.data_type) == DataType::STRING ||
-      rt->OwnsExecutionAllocation(state))
-    return std::move(state);
-  Tensor out = rt->MakeOutputTensor(slot, state.data_type, state.shape, state.size_bytes());
-  if (state.size_bytes() > 0)
-    std::memcpy(out.mutable_bytes(), state.bytes(), state.size_bytes());
-  return out;
-}
-
 Tensors AssembleScanOutputs(int64_t trip_count, const Tensors &initial_state, Tensors &&final_state,
                             const std::vector<Tensors> &scan_values_per_iter,
                             const ParamInts &scan_output_axes,
@@ -170,9 +157,7 @@ Tensors AssembleScanOutputs(int64_t trip_count, const Tensors &initial_state, Te
   Tensors out;
   out.reserve(initial_state.size() + k);
   for (std::size_t i = 0; i < initial_state.size(); ++i) {
-    out.push_back(trip_count == 0
-                      ? initial_state[i].ToOwned()
-                      : AdoptFinalState(std::move(final_state[i]), rt, static_cast<int>(i)));
+    out.push_back(trip_count == 0 ? initial_state[i].ToOwned() : std::move(final_state[i]));
   }
   for (std::size_t ki = 0; ki < k; ++ki) {
     const int64_t axis = scan_output_axes.empty() ? 0 : scan_output_axes[ki];

@@ -1564,10 +1564,15 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
       continue;
     }
     const bool retained_output = rt.retains_output(slot);
+    // A retained output keeps persistent storage in place unless it comes from
+    // the execution arena, owned by the context or supplied by the caller (for
+    // instance the final state of a control-flow body).
     const auto needs_migration = [&](const Tensor &tensor) {
       return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&
              tensor.borrowed_owner().use_count() == 0 &&
-             (!retained_output || rt.OwnsExecutionAllocation(tensor));
+             (!retained_output || rt.OwnsExecutionAllocation(tensor) ||
+              (session_allocator_ != nullptr && tensor.has_allocation() &&
+               tensor.allocation_owner() == session_allocator_));
     };
     if (auto *value = rt.Find<RuntimeValue>(slot)) {
       const auto migrate = [&](auto &&self, RuntimeValue &item, size_t depth) -> void {

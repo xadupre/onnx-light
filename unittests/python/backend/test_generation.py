@@ -140,6 +140,29 @@ class TestGeneration(ExtTestCase):
         del model, context, evaluator
         numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(8)), expected)
 
+    def test_generation_state_append_prompt(self):
+        model = transition_model()
+        context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(23)))
+        feeds = {"input_ids": numpy.array([[0]], dtype=numpy.int64)}
+        options = runtime.GenerationOptions()
+        state = runtime.GenerationState(model, context, feeds, options)
+        with self.assertRaises(ValueError):
+            state.append_prompt(numpy.array([[1]], dtype=numpy.int64))
+        numpy.testing.assert_array_equal(
+            numpy.from_dlpack(state.generate(2)), numpy.array([[0, 1, 2]])
+        )
+        for bad in [numpy.zeros((2, 1), numpy.int64), numpy.zeros((1, 0), numpy.int64)]:
+            with self.assertRaises(ValueError):
+                state.append_prompt(bad)
+        state.append_prompt(numpy.array([[1, 2]], dtype=numpy.int64))
+        full = {"input_ids": numpy.array([[0, 1, 2, 1, 2]], dtype=numpy.int64)}
+        expected = numpy.from_dlpack(runtime.generate(model, context, full, options))
+        self.assertEqual(expected.shape, (1, 5))
+        result = numpy.from_dlpack(state.generate(2))
+        numpy.testing.assert_array_equal(result, [[0, 1, 2, 1, 2, 0, 1]])
+        state.reset()
+        numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(2)), [[0, 1, 2]])
+
     def test_loaded_pipeline_generation(self):
         import os
         import tempfile

@@ -3071,6 +3071,114 @@ TEST(GenerationState, EosFinishedRowsRemainFinishedAcrossCalls) {
   EXPECT_EQ(Tokens(state.Generate(10)), expected);
 }
 
+TEST(GenerationState, AppendPromptContinuesWithoutReplayingTheCachedPrefix) {
+  onnx_kernels::RegisterKernelFunctions();
+  for (bool persistent : {false, true}) {
+    for (int64_t first_budget : {int64_t{1}, int64_t{2}, int64_t{3}}) {
+      SCOPED_TRACE(persistent);
+      SCOPED_TRACE(first_budget);
+      auto model = PreparationModel(persistent);
+      RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))}};
+      if (persistent)
+        feeds.emplace("past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {})));
+      GenerationOptions options;
+      options.max_new_tokens = 3;
+      RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
+      GenerationState state(model, context, feeds, options);
+      const auto first = Tokens(state.Generate(first_budget));
+      EXPECT_EQ(first.size(), 2u + first_budget);
+      const auto suffix = Tensor::FromInt64({1, 2}, {3, 0});
+      state.AppendPrompt(suffix);
+      EXPECT_EQ(Tokens(state.Generate(0)).size(), first.size() + 2);
+      const auto before = context.events().size();
+      const auto second = Tokens(state.Generate(3));
+      std::vector<int64_t> history = first;
+      history.insert(history.end(), {3, 0});
+      RuntimeValueMap full_feeds{
+          {"input_ids",
+           RuntimeValue(Tensor::FromInt64({1, static_cast<int64_t>(history.size())}, history))}};
+      if (persistent)
+        full_feeds.emplace("past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {})));
+      RuntimeContext full;
+      EXPECT_EQ(second, Tokens(Generate(model, full, full_feeds, options)));
+      std::vector<int64_t> widths;
+      for (size_t index = before; index < context.events().size(); ++index) {
+        const auto &event = context.events()[index];
+        if (event.kind == RuntimeEventKind::kIntermediate && event.value_count == 3 &&
+            event.name == "current_shape")
+          widths.push_back(static_cast<int64_t>(event.values[1]));
+      }
+      const int64_t evaluated = persistent ? 1 + 2 : static_cast<int64_t>(first.size()) + 2;
+      EXPECT_EQ(widths,
+                (persistent ? std::vector<int64_t>{evaluated, 1, 1}
+                            : std::vector<int64_t>{evaluated, evaluated + 1, evaluated + 2}));
+      state.Reset();
+      EXPECT_EQ(Tokens(state.Generate(3)), Tokens(Generate(model, full, feeds, options)));
+    }
+  }
+}
+
+TEST(GenerationState, AppendPromptContinuesAfterEosAndObserverStops) {
+  onnx_kernels::RegisterKernelFunctions();
+  auto model = PreparationModel(true);
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
+  GenerationOptions options;
+  options.eos_token_ids = {2};
+  options.max_new_tokens = 5;
+  RuntimeContext context;
+  GenerationState state(model, context, feeds, options);
+  EXPECT_EQ(Tokens(state.Generate(5)), (std::vector<int64_t>{1, 2}));
+  EXPECT_EQ(Tokens(state.Generate(1)), (std::vector<int64_t>{1, 2}));
+  state.AppendPrompt(Tensor::FromInt64({1, 1}, {0}));
+  EXPECT_EQ(Tokens(state.Generate(1, [](const GenerationStep &) { return false; })),
+            (std::vector<int64_t>{1, 2, 0, 1}));
+  state.AppendPrompt(Tensor::FromInt64({1, 1}, {1}));
+  EXPECT_EQ(Tokens(state.Generate(5)), (std::vector<int64_t>{1, 2, 0, 1, 1, 2}));
+  RuntimeValueMap full_feeds{
+      {"input_ids", RuntimeValue(Tensor::FromInt64({1, 5}, {1, 2, 0, 1, 1}))},
+      {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
+  RuntimeContext full;
+  EXPECT_EQ(Tokens(Generate(model, full, full_feeds, options)),
+            (std::vector<int64_t>{1, 2, 0, 1, 1, 2}));
+}
+
+TEST(GenerationState, AppendPromptRejectsInvalidInputWithoutMutation) {
+  onnx_kernels::RegisterKernelFunctions();
+  auto model = PreparationModel(true);
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 1}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {}))}};
+  GenerationOptions options;
+  options.max_new_tokens = 4;
+  RuntimeContext context, full;
+  const auto expected = Tokens(Generate(model, full, feeds, options));
+  GenerationState state(model, context, feeds, options);
+  EXPECT_THROW(state.AppendPrompt(Tensor::FromInt64({2, 1}, {0, 0})), std::invalid_argument);
+  EXPECT_EQ(Tokens(state.Generate(1)).size(), 4u);
+  for (const auto &bad : {Tensor::FromInt64({1, 1}, {0}), Tensor::FromInt64({2, 0}, {}),
+                          Tensor::FromInt64({2, 1}, {0, -1}), Tensor::FromFloat({2, 1}, {0, 0}),
+                          Tensor::FromInt64({2}, {0, 0})})
+    EXPECT_THROW(state.AppendPrompt(bad), std::invalid_argument);
+  EXPECT_EQ(Tokens(state.Generate(3)), expected);
+  state.Reset();
+  EXPECT_THROW(state.AppendPrompt(Tensor::FromInt64({2, 1}, {0, 0})), std::invalid_argument);
+  EXPECT_EQ(Tokens(state.Generate(4)), expected);
+}
+
+TEST(GenerationState, AppendPromptRejectsRowsPaddedAfterEos) {
+  onnx_kernels::RegisterKernelFunctions();
+  auto model = PreparationModel(true);
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 1}, {1, 0}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {}))}};
+  GenerationOptions options;
+  options.eos_token_ids = {2};
+  options.pad_token_id = 0;
+  RuntimeContext context;
+  GenerationState state(model, context, feeds, options);
+  state.Generate(5);
+  EXPECT_THROW(state.AppendPrompt(Tensor::FromInt64({2, 1}, {0, 0})), std::invalid_argument);
+}
+
 TEST(GenerationState, SplitPipelineTransfersPendingPrefillStateOnlyOnce) {
   onnx_kernels::RegisterKernelFunctions();
   PipelineProto pipeline;

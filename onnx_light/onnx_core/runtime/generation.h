@@ -248,16 +248,16 @@ ONNX_LIGHT_CORE_API Tensor Generate(const ModelProto &prefill, const ModelProto 
  * Other execution sharing its context or preparation store must also be serialized.
  *
  * The request is permanently bound to its models, context and settings. There is no
- * continuation overload accepting replacement feeds or another model/context. Appending
- * conversation-turn prompt suffixes is not supported: construct a new state for a new
- * prompt. Reset restarts the original prompt, empty-prefix caches and RNG seed.
+ * continuation overload accepting replacement feeds or another model/context. A new
+ * conversation turn is started with AppendPrompt; Reset restarts the original prompt,
+ * empty-prefix caches and RNG seed.
  * Initial caches must represent an empty prefix, just as for stateless Generate.
  *
- * EOS-finished rows remain finished across calls. An observer returning false or throwing
- * leaves the just-emitted token committed and resumable. An execution, sampling or internal
- * bookkeeping failure invalidates continuation until Reset, even though each runtime run
- * still publishes persistent values only on success. Reset discards all such state.
- * Successful resets retain prepared sessions and immutable weights; the original caches
+ * EOS-finished rows remain finished across Generate calls until AppendPrompt starts a new turn. An
+ * observer returning false or throwing leaves the just-emitted token committed and resumable. An
+ * execution, sampling or internal bookkeeping failure invalidates continuation until Reset, even
+ * though each runtime run still publishes persistent values only on success. Reset discards all
+ * such state. Successful resets retain prepared sessions and immutable weights; the original caches
  * are restored before the next request.
  * Separate states never share their mutable caches. Without persistent bindings, a single
  * model still evaluates the full prefix; retaining state does not invent a cache contract.
@@ -302,6 +302,27 @@ public:
    */
   Tensor Generate(int64_t max_new_tokens, GenerationStepCallback on_step = {},
                   size_t max_logit_bytes = 0);
+  /**
+   * Starts a new turn by appending tokenized suffix tokens to the conversation.
+   *
+   * The suffix is an INT64 [batch, sequence] tensor of nonnegative IDs holding only the new
+   * tokens, including chat-template separators; tokenization and templating stay with the
+   * caller. The next Generate call evaluates only tokens absent from the caches: the pending
+   * token sampled by the previous reply (including EOS, or the token kept after a token
+   * budget or observer stop), then the suffix. The cached prefix is neither copied nor
+   * replayed. Token history, masks and positions stay aligned: suffix positions continue
+   * after the pending token. Turn-local stop state (finished rows) is cleared, and the RNG
+   * continues from its current state. Several suffixes may be appended before Generate.
+   *
+   * Requires a prior Generate call that emitted a token (otherwise Reset restarts the
+   * prompt), a request that did not fail, a suffix batch equal to the request batch, and
+   * no row that stopped before the last emitted token (such rows carry padding). A request
+   * with a separate decode model additionally requires persistent bindings, and the models
+   * must accept the suffix width in their decode (or full-prefix) inputs. Violations throw
+   * std::invalid_argument before any mutation, leaving the state resumable. A later
+   * execution failure invalidates the state until Reset, as for Generate.
+   */
+  void AppendPrompt(const Tensor &suffix);
   /** Restarts the original request, retaining successful, allocator-compatible preparations. */
   void Reset();
 

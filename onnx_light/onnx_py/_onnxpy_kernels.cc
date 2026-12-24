@@ -2699,8 +2699,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
   nb::class_<core::runtime::GenerationState>(
       rt_mod, "GenerationState",
       "Retains an exclusive generation request. Models, context and allocator owners must "
-      "remain unchanged. Resume accepts only a token budget, never replacement prompt feeds. "
-      "Execution failures require reset; EOS remains finished until reset.")
+      "remain unchanged. Resume accepts only a token budget, never replacement prompt feeds; "
+      "append_prompt starts a new turn. Execution failures require reset.")
       .def(
           "__init__",
           [](core::runtime::GenerationState *self, const ModelProto &model, RuntimeContext &context,
@@ -2741,6 +2741,19 @@ void AddOnnxPyRuntime(nb::module_ &m) {
           nb::arg("max_new_tokens"),
           "Appends up to this many tokens and returns the complete sequence. Zero performs no "
           "model invocation. RNG and pending tokens continue from the preceding call.")
+      .def(
+          "append_prompt",
+          [](core::runtime::GenerationState &self, nb::handle suffix) {
+            std::vector<nb::object> owners;
+            const Tensor tokens = TensorFromNumpy(suffix, owners);
+            nb::gil_scoped_release release;
+            self.AppendPrompt(tokens);
+          },
+          nb::arg("suffix"),
+          "Starts a new turn with an INT64 [batch, sequence] array of new prompt tokens. The next "
+          "generate call evaluates only the pending token and this suffix, reusing the caches. "
+          "Finished rows are cleared and the RNG continues. Invalid input raises before any "
+          "change.")
       .def("reset", &core::runtime::GenerationState::Reset,
            "Restarts the original prompt and seed, retaining encoder feeds and prepared sessions.");
 

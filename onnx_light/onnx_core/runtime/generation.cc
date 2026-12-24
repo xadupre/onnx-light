@@ -185,15 +185,22 @@ std::vector<int64_t> IntValues(const Tensor &tensor) {
   return {tensor.AsInt64(), tensor.AsInt64() + tensor.shape.product()};
 }
 
-void AppendColumn(std::vector<int64_t> &matrix, const std::vector<int64_t> &column) {
-  const size_t width = matrix.size() / column.size();
+void AppendColumns(std::vector<int64_t> &matrix, const std::vector<int64_t> &block,
+                   size_t block_width) {
+  const size_t rows = block.size() / block_width;
+  const size_t width = matrix.size() / rows;
   std::vector<int64_t> next;
-  next.reserve(matrix.size() + column.size());
-  for (size_t row = 0; row < column.size(); ++row) {
+  next.reserve(matrix.size() + block.size());
+  for (size_t row = 0; row < rows; ++row) {
     next.insert(next.end(), matrix.begin() + row * width, matrix.begin() + (row + 1) * width);
-    next.push_back(column[row]);
+    next.insert(next.end(), block.begin() + row * block_width,
+                block.begin() + (row + 1) * block_width);
   }
   matrix.swap(next);
+}
+
+void AppendColumn(std::vector<int64_t> &matrix, const std::vector<int64_t> &column) {
+  AppendColumns(matrix, column, 1);
 }
 
 template <typename ReadLogit>
@@ -857,6 +864,11 @@ struct GenerationExecution {
   bool failed = false;
   RawBufferAllocator *execution_allocator = nullptr;
   RawBufferAllocator *io_allocator = nullptr;
+  /// Number of unevaluated trailing tokens; above one after GenerationState::AppendPrompt.
+  int64_t pending_width = 1;
+  /// Positions of those tokens, [rows, pending_width] with rows = batch * max(axes, 1);
+  /// empty while pending_width is one.
+  std::vector<int64_t> pending_positions{};
 };
 
 bool CanReuseGenerationSessions(const GenerationExecution &state) {
@@ -866,6 +878,30 @@ bool CanReuseGenerationSessions(const GenerationExecution &state) {
 }
 
 Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &options);
+
+void ValidateResumeShapes(const GenerationExecution &state, const GenerationOptions &options,
+                          int64_t length, int64_t pending_width, int64_t max_length) {
+  const bool decode = state.persistent || state.split;
+  for (const auto *stage :
+       {state.split ? state.pipeline.decode : state.pipeline.prefill, state.pipeline.embedding}) {
+    if (stage == nullptr)
+      continue;
+    for (const auto &name :
+         {options.input_ids_name, options.attention_mask_name, options.position_ids_name}) {
+      if (!HasInput(*stage, name))
+        continue;
+      const bool mask_input = name == options.attention_mask_name;
+      const bool position = name == options.position_ids_name;
+      const int sequence_axis = position && state.multi_axis ? 2 : 1;
+      const int64_t width = mask_input || !decode ? length : pending_width;
+      const Shape shape = position && state.multi_axis ? Shape{state.axes, state.batch, width}
+                                                       : Shape{state.batch, width};
+      const bool grows = mask_input || !decode;
+      ValidateGenerationTensor(GenerationValue(stage->graph().input(), name), TensorProto::INT64,
+                               shape, grows ? sequence_axis : -1, grows ? max_length - 1 : -1);
+    }
+  }
+}
 
 } // namespace
 
@@ -1703,7 +1739,7 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
          multi_axis, batch, axes, length, eos_token_ids, largest_eos_token_id, pad_token_id, tokens,
          mask, positions, current, embedding_current, decode_current, embedding_session, session,
          decode_session, random, finished, next, next_positions, next_mask, step, failed,
-         execution_allocator, io_allocator] = state;
+         execution_allocator, io_allocator, pending_width, pending_positions] = state;
   EXT_ENFORCE_INVALID(!failed, "GenerationState: failed execution requires Reset.");
   EXT_ENFORCE_INVALID(options.max_new_tokens >= 0, "Generate: max_new_tokens must be nonnegative.");
   EXT_ENFORCE_INVALID(options.max_logit_bytes == 0 || options.on_step,
@@ -1720,35 +1756,17 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
                            static_cast<uint64_t>(axes) <= std::numeric_limits<size_t>::max() /
                                                               sizeof(int64_t) / batch / max_length),
                       "Generate: requested position size overflows.");
-  for (const auto position : next_positions)
-    EXT_ENFORCE_INVALID(position <= std::numeric_limits<int64_t>::max() - options.max_new_tokens,
-                        "Generate: overflowing position ID.");
+  for (const auto *coordinates : {&next_positions, &pending_positions})
+    for (const auto position : *coordinates)
+      EXT_ENFORCE_INVALID(position <= std::numeric_limits<int64_t>::max() - options.max_new_tokens,
+                          "Generate: overflowing position ID.");
   if (step > 0) {
     EXT_ENFORCE_INVALID(execution_allocator == context.execution_allocator() &&
                             io_allocator == context.io_allocator(),
                         "GenerationState: incompatible context allocators.");
     if (options.max_new_tokens > 0 &&
         !std::all_of(finished.begin(), finished.end(), [](bool value) { return value; })) {
-      const bool decode = persistent || split;
-      for (const auto *stage : {split ? pipeline.decode : pipeline.prefill, pipeline.embedding}) {
-        if (stage == nullptr)
-          continue;
-        for (const auto &name :
-             {options.input_ids_name, options.attention_mask_name, options.position_ids_name}) {
-          if (!HasInput(*stage, name))
-            continue;
-          const bool mask_input = name == options.attention_mask_name;
-          const bool position = name == options.position_ids_name;
-          const int sequence_axis = position && multi_axis ? 2 : 1;
-          const int64_t width = mask_input || !decode ? length : 1;
-          const Shape shape =
-              position && multi_axis ? Shape{axes, batch, width} : Shape{batch, width};
-          const bool grows = mask_input || !decode;
-          ValidateGenerationTensor(GenerationValue(stage->graph().input(), name),
-                                   TensorProto::INT64, shape, grows ? sequence_axis : -1,
-                                   grows ? max_length - 1 : -1);
-        }
-      }
+      ValidateResumeShapes(state, options, length, pending_width, max_length);
     }
   }
   const ModelProto &model = *pipeline.prefill;
@@ -1774,7 +1792,14 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
     }
     const auto started_at = options.on_step ? std::chrono::steady_clock::now()
                                             : std::chrono::steady_clock::time_point{};
-    if (step > 0) {
+    if (step > 0 && pending_width > 1) {
+      AppendColumns(mask, std::vector<int64_t>(static_cast<size_t>(batch * pending_width), 1),
+                    static_cast<size_t>(pending_width));
+      AppendColumns(positions, pending_positions, static_cast<size_t>(pending_width));
+      if (multi_axis)
+        for (size_t row = 0; row < next_positions.size(); ++row)
+          next_positions[row] = pending_positions[(row + 1) * pending_width - 1];
+    } else if (step > 0) {
       AppendColumn(mask, next_mask);
       AppendColumn(positions, next_positions);
     }
@@ -1790,24 +1815,35 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
             name, RuntimeValue(Tensor(prefill.data_type, std::move(empty_shape), {})));
       }
     }
-    const Shape shape{batch, decode ? 1 : length};
+    const int64_t width = decode ? pending_width : length;
+    const Shape shape{batch, width};
     const auto put_control = [&](const std::string &name, RuntimeValue value) {
       if (HasInput(active_model, name))
         active_current.insert_or_assign(name, value.BorrowView());
       if (embedded && HasInput(*pipeline.embedding, name))
         embedding_current.insert_or_assign(name, value.BorrowView());
     };
-    const Shape position_shape = multi_axis ? Shape{axes, batch, decode ? 1 : length} : shape;
+    const Shape position_shape = multi_axis ? Shape{axes, batch, width} : shape;
+    std::vector<int64_t> chunk_tokens;
+    if (decode && pending_width > 1)
+      for (int64_t row = 0; row < batch; ++row)
+        chunk_tokens.insert(chunk_tokens.end(), tokens.begin() + (row + 1) * length - pending_width,
+                            tokens.begin() + (row + 1) * length);
     if (has_mask)
       put_control(options.attention_mask_name,
                   RuntimeValue(Tensor::From<int64_t>({batch, length}, mask).RetainStorage()));
     if (has_positions)
       put_control(
           options.position_ids_name,
-          RuntimeValue(Tensor::From<int64_t>(position_shape, decode ? next_positions : positions)
+          RuntimeValue(Tensor::From<int64_t>(position_shape, !decode             ? positions
+                                                             : pending_width > 1 ? pending_positions
+                                                                                 : next_positions)
                            .RetainStorage()));
     put_control(options.input_ids_name,
-                RuntimeValue(Tensor::From<int64_t>(shape, decode ? next : tokens).RetainStorage()));
+                RuntimeValue(Tensor::From<int64_t>(shape, !decode             ? tokens
+                                                          : pending_width > 1 ? chunk_tokens
+                                                                              : next)
+                                 .RetainStorage()));
     if (embedded) {
       RunGraph(*pipeline.embedding, context, embedding_current, *embedding_session);
       for (const ValueInfoProto &output : pipeline.embedding->graph().output())
@@ -1898,6 +1934,8 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
     AppendColumn(tokens, next);
     ++length;
     ++step;
+    pending_width = 1;
+    pending_positions.clear();
     execution_allocator = context.execution_allocator();
     io_allocator = context.io_allocator();
     failed = false;
@@ -1926,6 +1964,74 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
     }
   }
   return Tensor::From<int64_t>({batch, length}, tokens);
+}
+
+void AppendPromptToExecution(GenerationExecution &state, const GenerationOptions &options,
+                             const Tensor &suffix) {
+  EXT_ENFORCE_INVALID(!state.failed, "GenerationState: failed execution requires Reset.");
+  EXT_ENFORCE_INVALID(state.step > 0,
+                      "GenerationState: AppendPrompt requires a generated reply; Reset restarts "
+                      "the original prompt.");
+  EXT_ENFORCE_INVALID(state.execution_allocator == state.context.execution_allocator() &&
+                          state.io_allocator == state.context.io_allocator(),
+                      "GenerationState: incompatible context allocators.");
+  EXT_ENFORCE_INVALID(!state.split || state.persistent,
+                      "GenerationState: AppendPrompt requires cached decoding when the decode "
+                      "model is separate.");
+  EXT_ENFORCE_INVALID(std::all_of(state.next_mask.begin(), state.next_mask.end(),
+                                  [](int64_t value) { return value == 1; }),
+                      "GenerationState: AppendPrompt does not support rows that finished before "
+                      "the last emitted token.");
+  EXT_ENFORCE_INVALID(suffix.data_type == DataType::INT64 && suffix.shape.size() == 2 &&
+                          suffix.shape[0] == state.batch && suffix.shape[1] > 0,
+                      "GenerationState: AppendPrompt expects a nonempty INT64 [batch, sequence] "
+                      "tensor with the request's batch size.");
+  ValidateStorage(suffix);
+  const int64_t added = suffix.shape[1];
+  const std::vector<int64_t> values = IntValues(suffix);
+  EXT_ENFORCE_INVALID(std::all_of(values.begin(), values.end(), [](auto id) { return id >= 0; }),
+                      "GenerationState: token IDs must be nonnegative.");
+  EXT_ENFORCE_INVALID(added < std::numeric_limits<int64_t>::max() - state.length - 1,
+                      "GenerationState: requested sequence length overflows.");
+  const int64_t length = state.length + added;
+  const int64_t width = state.pending_width + added;
+  EXT_ENFORCE_INVALID(length + 1 <= std::numeric_limits<int64_t>::max() / state.batch &&
+                          static_cast<uint64_t>(length + 1) <=
+                              std::numeric_limits<size_t>::max() / sizeof(int64_t) / state.batch,
+                      "GenerationState: requested output size overflows.");
+  const int64_t rows = state.batch * std::max<int64_t>(state.axes, 1);
+  EXT_ENFORCE_INVALID(
+      !state.multi_axis ||
+          (state.axes <= std::numeric_limits<int64_t>::max() / state.batch / (length + 1) &&
+           static_cast<uint64_t>(state.axes) <= std::numeric_limits<size_t>::max() /
+                                                    sizeof(int64_t) / state.batch /
+                                                    static_cast<uint64_t>(length + 1)),
+      "GenerationState: requested position size overflows.");
+  const std::vector<int64_t> &base =
+      state.pending_width > 1 ? state.pending_positions : state.next_positions;
+  std::vector<int64_t> positions =
+      state.pending_width > 1 ? state.pending_positions : state.next_positions;
+  for (int64_t row = 0; row < rows; ++row) {
+    const int64_t last = base[(row + 1) * state.pending_width - 1];
+    EXT_ENFORCE_INVALID(last <= std::numeric_limits<int64_t>::max() - added - 1,
+                        "GenerationState: invalid or overflowing position ID.");
+  }
+  std::vector<int64_t> block;
+  block.reserve(static_cast<size_t>(rows * added));
+  for (int64_t row = 0; row < rows; ++row) {
+    const int64_t last = base[(row + 1) * state.pending_width - 1];
+    for (int64_t column = 0; column < added; ++column)
+      block.push_back(last + 1 + column);
+  }
+  AppendColumns(positions, block, static_cast<size_t>(added));
+  ValidateResumeShapes(state, options, length, width, length + 1);
+  std::vector<int64_t> tokens = state.tokens;
+  AppendColumns(tokens, values, static_cast<size_t>(added));
+  state.tokens = std::move(tokens);
+  state.pending_positions = std::move(positions);
+  state.length = length;
+  state.pending_width = width;
+  std::fill(state.finished.begin(), state.finished.end(), false);
 }
 
 } // namespace
@@ -2031,6 +2137,15 @@ Tensor GenerationState::Generate(int64_t max_new_tokens, GenerationStepCallback 
   if (impl_->execution)
     impl_->reusable.reset();
   return result;
+}
+
+void GenerationState::AppendPrompt(const Tensor &suffix) {
+  EXT_ENFORCE_INVALID(!impl_->busy.test_and_set(), "GenerationState: exclusive use required.");
+  const ScopeExit idle([this]() noexcept { impl_->busy.clear(); });
+  EXT_ENFORCE_INVALID(impl_->execution != nullptr,
+                      "GenerationState: AppendPrompt requires a generated reply; Reset restarts "
+                      "the original prompt.");
+  AppendPromptToExecution(*impl_->execution, impl_->options, suffix);
 }
 
 void GenerationState::Reset() {

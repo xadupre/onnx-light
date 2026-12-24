@@ -116,8 +116,7 @@ TEST(QuantizedValueKernels, CalibratesAffineBlocksAndReusesKernel) {
     kernel.Run(context);
     plan.runs[0].blocks[0].scale = multiplier;
     plan.runs[0].blocks[1].scale = 2 * multiplier;
-    auto reference = QuantizeTensor(context.Get("X"), plan).Encoded();
-    reference.set_name("Q");
+    const auto reference = QuantizeTensor(context.Get("X"), plan).Encoded();
     EXPECT_EQ(context.GetValue("Q").Encoded().SerializeAsString(), reference.SerializeAsString());
   }
 }

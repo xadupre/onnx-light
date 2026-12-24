@@ -169,6 +169,7 @@ TEST(BackendTestCase, LazyCaseCanUnloadAndRematerialize) {
     built.model.set_ir_version(9);
     DataSet data_set;
     data_set.inputs.push_back(Tensor::FromFloat({1}, {1.0f}));
+    data_set.input_names.push_back("x");
     built.data_sets.push_back(std::move(data_set));
     return built;
   };
@@ -228,6 +229,7 @@ TEST(BackendTestCase, RematerializedCaseKeepsBorrowedDataAlive) {
       DataSet data_set;
       data_set.outputs.push_back(
           Tensor::Borrow(value.data_type, value.shape, value.bytes(), value.size_bytes()));
+      data_set.output_names.push_back("y");
       inner.data_sets.push_back(std::move(data_set));
       return inner;
     };

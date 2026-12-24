@@ -1,0 +1,1627 @@
+// Copyright (c) ONNX Project Contributors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#include "onnx_core/builder/model_diagnostic.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <unordered_map>
+#include <unordered_set>
+
+#include "onnx_core/builder/graph_graph.h"
+#include "onnx_core/builder/pattern_registry.h"
+#include "onnx_core/compute/inplace_reuse.h"
+#include "onnx_core/compute/inplace_reuse_types.h"
+
+namespace ONNX_LIGHT_NAMESPACE::core::builder {
+
+using Severity = ModelDiagnostic::Severity;
+
+const char *SeverityName(Severity severity) {
+  switch (severity) {
+  case Severity::kInfo:
+    return "info";
+  case Severity::kWarning:
+    return "warning";
+  case Severity::kError:
+    return "error";
+  }
+  return "info";
+}
+
+namespace {
+
+// Lifetime extension below this number of nodes is not worth reporting.
+constexpr std::size_t kLifetimeExtensionThreshold = 8;
+
+template <typename T> std::string Text(const T &value) { return std::string(value.sv()); }
+
+bool IsDefaultDomain(const std::string &domain) { return domain.empty() || domain == "ai.onnx"; }
+
+std::string NodeLabel(const NodeProto &node, std::size_t index) {
+  if (!node.name().empty())
+    return Text(node.name());
+  return Text(node.op_type()) + "#" + std::to_string(index);
+}
+
+// One graph, function or nested subgraph with the facts the checks share.
+struct Scope {
+  std::vector<std::string> path;
+  const utils::RepeatedProtoField<NodeProto> *nodes = nullptr;
+  const utils::RepeatedProtoField<TensorProto> *initializers = nullptr;
+  const utils::RepeatedProtoField<ValueInfoProto> *value_info = nullptr;
+  const utils::RepeatedProtoField<ValueInfoProto> *inputs = nullptr;
+  const utils::RepeatedProtoField<ValueInfoProto> *outputs = nullptr;
+  std::vector<std::string> function_inputs;
+  std::vector<std::string> function_outputs;
+  bool is_function = false;
+  // Names read by the nested subgraphs of every node, per node position.
+  std::vector<std::vector<std::string>> captured;
+};
+
+void CollectGraphReads(const GraphProto &graph, std::vector<std::string> &names);
+
+void CollectNodeCaptures(const NodeProto &node, std::vector<std::string> &names) {
+  for (const auto &attribute : node.attribute()) {
+    if (attribute.has_g())
+      CollectGraphReads(attribute.g(), names);
+    for (const auto &graph : attribute.graphs())
+      CollectGraphReads(graph, names);
+  }
+}
+
+void CollectGraphReads(const GraphProto &graph, std::vector<std::string> &names) {
+  for (const auto &node : graph.node()) {
+    for (const auto &input : node.input())
+      if (!input.empty())
+        names.push_back(Text(input));
+    CollectNodeCaptures(node, names);
+  }
+  for (const auto &output : graph.output())
+    names.push_back(Text(output.name()));
+}
+
+// Alias groups of the view operators of one scope, in node order.
+struct ViewGroups {
+  // Positions of the nodes reading a name (sorted); a kept output is also read at nodes.size().
+  std::unordered_map<std::string, std::vector<std::size_t>> readers;
+  std::unordered_map<std::string, std::size_t> producer;
+  // Member of an alias group (root excluded) -> root owning the buffer.
+  std::unordered_map<std::string, std::string> root_of;
+  // Root -> views sharing its buffer.
+  std::unordered_map<std::string, std::vector<std::string>> views;
+  // View nodes whose output is kept and therefore needs its own buffer.
+  std::vector<std::size_t> forced;
+  std::unordered_set<std::string> kept;
+  std::unordered_set<std::string> external;
+};
+
+// Facts about the whole model computed once and shared by every check.
+struct DiagnosticContext {
+  const ModelProto &model;
+  const ModelDiagnosticOptions &options;
+  GraphBuilder::SchemaLookupFn schema_lookup;
+  std::deque<Scope> scopes;
+  ModelSummary summary;
+  std::vector<SkippedCheck> skipped;
+  std::vector<std::shared_ptr<const ViewGroups>> views;
+
+  struct PatternAnalysis {
+    bool done = false;
+    bool ok = false;
+    std::string failure;
+    OptimizationReport report;
+  } pattern_analysis;
+
+  DiagnosticContext(const ModelProto &m, const ModelDiagnosticOptions &o,
+                    GraphBuilder::SchemaLookupFn lookup)
+      : model(m), options(o), schema_lookup(std::move(lookup)) {}
+
+  void AddGraphScope(const GraphProto &graph, std::vector<std::string> path) {
+    scopes.emplace_back();
+    Scope &scope = scopes.back();
+    scope.path = std::move(path);
+    scope.nodes = &graph.node();
+    scope.initializers = &graph.initializer();
+    scope.value_info = &graph.value_info();
+    scope.inputs = &graph.input();
+    scope.outputs = &graph.output();
+    summary.nodes += static_cast<int64_t>(graph.node().size());
+    summary.initializers += static_cast<int64_t>(graph.initializer().size());
+    for (const auto &node : graph.node()) {
+      std::vector<std::string> names;
+      CollectNodeCaptures(node, names);
+      scope.captured.push_back(std::move(names));
+    }
+    // `scope` stays valid: std::deque never relocates its elements.
+    const std::vector<std::string> base = scope.path;
+    std::size_t index = 0;
+    for (const auto &node : graph.node()) {
+      for (const auto &attribute : node.attribute()) {
+        if (attribute.has_g()) {
+          ++summary.subgraphs;
+          auto path_copy = base;
+          path_copy.push_back(NodeLabel(node, index) + "." + Text(attribute.name()));
+          AddGraphScope(attribute.g(), std::move(path_copy));
+        }
+        std::size_t g = 0;
+        for (const auto &graph_item : attribute.graphs()) {
+          ++summary.subgraphs;
+          auto path_copy = base;
+          path_copy.push_back(NodeLabel(node, index) + "." + Text(attribute.name()) + "[" +
+                              std::to_string(g++) + "]");
+          AddGraphScope(graph_item, std::move(path_copy));
+        }
+      }
+      ++index;
+    }
+  }
+
+  void AddFunctionScope(const FunctionProto &function) {
+    scopes.emplace_back();
+    Scope &scope = scopes.back();
+    scope.path = {"function:" + (function.domain().empty() ? std::string() : Text(function.domain()) + "::") +
+                  Text(function.name())};
+    scope.nodes = &function.node();
+    scope.value_info = &function.value_info();
+    scope.is_function = true;
+    for (const auto &input : function.input())
+      scope.function_inputs.push_back(Text(input));
+    for (const auto &output : function.output())
+      scope.function_outputs.push_back(Text(output));
+    summary.nodes += static_cast<int64_t>(function.node().size());
+    for (const auto &node : function.node()) {
+      std::vector<std::string> names;
+      CollectNodeCaptures(node, names);
+      scope.captured.push_back(std::move(names));
+    }
+  }
+
+  void Build() {
+    summary.path = options.model_path;
+    for (const auto &opset : model.opset_import())
+      summary.opsets[opset.domain().empty() ? std::string() : Text(opset.domain())] =
+          static_cast<int64_t>(opset.version());
+    summary.functions = static_cast<int64_t>(model.functions().size());
+    if (model.has_graph())
+      AddGraphScope(model.graph(), {model.graph().name().empty() ? "main" : Text(model.graph().name())});
+    for (const auto &function : model.functions())
+      AddFunctionScope(function);
+    if (model.has_graph())
+      for (const auto &initializer : model.graph().initializer())
+        summary.initializer_bytes += TensorBytes(initializer);
+  }
+
+  static int64_t TensorBytes(const TensorProto &tensor) {
+    int64_t total = static_cast<int64_t>(tensor.raw_data().size());
+    total += static_cast<int64_t>(tensor.float_data().size() * sizeof(float));
+    total += static_cast<int64_t>(tensor.int32_data().size() * sizeof(int32_t));
+    total += static_cast<int64_t>(tensor.int64_data().size() * sizeof(int64_t));
+    total += static_cast<int64_t>(tensor.double_data().size() * sizeof(double));
+    total += static_cast<int64_t>(tensor.uint64_data().size() * sizeof(uint64_t));
+    for (const auto &s : tensor.string_data())
+      total += static_cast<int64_t>(s.size());
+    return total;
+  }
+
+  void Skip(const std::string &check, const std::string &reason) {
+    for (const auto &entry : skipped)
+      if (entry.check == check && entry.reason == reason)
+        return;
+    skipped.push_back({check, reason});
+  }
+};
+
+ModelDiagnostic MakeDiagnostic(const std::string &check, Severity severity, const Scope &scope,
+                               std::string message) {
+  ModelDiagnostic d;
+  d.check = check;
+  d.severity = severity;
+  d.graph_path = scope.path;
+  d.message = std::move(message);
+  return d;
+}
+
+void SetNode(ModelDiagnostic &d, const NodeProto &node, std::size_t index) {
+  d.node = NodeLabel(node, index);
+  d.op_type = Text(node.op_type());
+}
+
+// Returns the number of bytes of a value with fully static shape, or 0.
+int64_t StaticBytes(const ValueInfoProto &value) {
+  if (!value.has_type() || !value.type().has_tensor_type())
+    return 0;
+  const auto &tensor = value.type().tensor_type();
+  if (!tensor.has_shape())
+    return 0;
+  const uint32_t bits = FixedBitWidth(static_cast<TensorProto::DataType>(tensor.elem_type()));
+  if (bits == 0)
+    return 0;
+  int64_t count = 1;
+  for (const auto &dim : tensor.shape().dim()) {
+    if (!dim.has_dim_value() || dim.dim_value() < 0)
+      return 0;
+    count *= dim.dim_value();
+  }
+  return (count * static_cast<int64_t>(bits) + 7) / 8;
+}
+
+std::unordered_map<std::string, int64_t> StaticByteSizes(const Scope &scope) {
+  std::unordered_map<std::string, int64_t> sizes;
+  for (const auto *values : {scope.value_info, scope.inputs, scope.outputs}) {
+    if (values == nullptr)
+      continue;
+    for (const auto &value : *values) {
+      const int64_t bytes = StaticBytes(value);
+      if (bytes > 0)
+        sizes[Text(value.name())] = bytes;
+    }
+  }
+  return sizes;
+}
+
+std::unordered_set<std::string> OutputNames(const Scope &scope) {
+  std::unordered_set<std::string> names;
+  if (scope.outputs != nullptr)
+    for (const auto &output : *scope.outputs)
+      names.insert(Text(output.name()));
+  for (const auto &name : scope.function_outputs)
+    names.insert(name);
+  return names;
+}
+
+std::unordered_set<std::string> ExternalNames(const Scope &scope) {
+  std::unordered_set<std::string> names;
+  if (scope.inputs != nullptr)
+    for (const auto &input : *scope.inputs)
+      names.insert(Text(input.name()));
+  for (const auto &name : scope.function_inputs)
+    names.insert(name);
+  if (scope.initializers != nullptr)
+    for (const auto &initializer : *scope.initializers)
+      names.insert(Text(initializer.name()));
+  return names;
+}
+
+using Diagnostics = std::vector<ModelDiagnostic>;
+
+std::shared_ptr<const ViewGroups> AnalyseViews(const Scope &scope) {
+  auto groups = std::make_shared<ViewGroups>();
+  const auto &nodes = *scope.nodes;
+  groups->kept = OutputNames(scope);
+  groups->external = ExternalNames(scope);
+  const auto add_reader = [&](const std::string &name, std::size_t position) {
+    auto &list = groups->readers[name];
+    if (list.empty() || list.back() != position)
+      list.push_back(position);
+  };
+  std::size_t index = 0;
+  for (const auto &node : nodes) {
+    for (const auto &input : node.input())
+      if (!input.empty())
+        add_reader(Text(input), index);
+    for (const auto &name : scope.captured[index])
+      add_reader(name, index);
+    for (const auto &output : node.output())
+      if (!output.empty())
+        groups->producer[Text(output)] = index;
+    if (compute::IsInPlaceViewNode(node) && !node.input().empty() && !node.output().empty() &&
+        !node.input(0).empty() && !node.output(0).empty()) {
+      const std::string input = Text(node.input(0));
+      const std::string output = Text(node.output(0));
+      if (groups->kept.count(output) > 0) {
+        groups->forced.push_back(index);
+      } else {
+        const auto known = groups->root_of.find(input);
+        const std::string root = known == groups->root_of.end() ? input : known->second;
+        groups->root_of[output] = root;
+        groups->views[root].push_back(output);
+      }
+    }
+    ++index;
+  }
+  for (const auto &name : groups->kept)
+    add_reader(name, nodes.size());
+  return groups;
+}
+
+const ViewGroups &ViewsOf(DiagnosticContext &ctx, std::size_t scope_index) {
+  if (ctx.views.size() != ctx.scopes.size())
+    ctx.views.resize(ctx.scopes.size());
+  if (!ctx.views[scope_index])
+    ctx.views[scope_index] = AnalyseViews(ctx.scopes[scope_index]);
+  return *ctx.views[scope_index];
+}
+
+std::size_t LastReader(const ViewGroups &groups, const std::string &name) {
+  const auto found = groups.readers.find(name);
+  return found == groups.readers.end() || found->second.empty() ? 0 : found->second.back();
+}
+
+std::vector<std::string> Split(const std::string &value, char separator) {
+  std::vector<std::string> parts;
+  std::string current;
+  for (const char c : value) {
+    if (c == separator) {
+      if (!current.empty())
+        parts.push_back(std::move(current));
+      current.clear();
+    } else {
+      current += c;
+    }
+  }
+  if (!current.empty())
+    parts.push_back(std::move(current));
+  return parts;
+}
+
+std::string NodeMetadata(const NodeProto &node, const char *key) {
+  for (std::size_t i = 0; i < node.metadata_props().size(); ++i)
+    if (node.metadata_props()[i].key() == key)
+      return std::string(node.metadata_props()[i].value());
+  return {};
+}
+
+struct ReuseEntry {
+  long long output_index;
+  long long input_index;
+};
+
+std::vector<ReuseEntry> ParseReuse(const NodeProto &node) {
+  std::vector<ReuseEntry> entries;
+  for (const auto &triplet : Split(NodeMetadata(node, compute::kInPlaceReuseMetadataKey), ';')) {
+    const std::size_t first = triplet.find(':');
+    const std::size_t second = first == std::string::npos ? first : triplet.find(':', first + 1);
+    if (second == std::string::npos)
+      continue;
+    entries.push_back({std::strtoll(triplet.substr(0, first).c_str(), nullptr, 10),
+                       std::strtoll(triplet.substr(first + 1, second - first - 1).c_str(), nullptr,
+                                    10)});
+  }
+  return entries;
+}
+
+// ── view.* ───────────────────────────────────────────────────────────────
+
+Diagnostics CheckViewForcedCopy(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (std::size_t s = 0; s < ctx.scopes.size(); ++s) {
+    const Scope &scope = ctx.scopes[s];
+    const ViewGroups &groups = ViewsOf(ctx, s);
+    const auto sizes = StaticByteSizes(scope);
+    for (const std::size_t index : groups.forced) {
+      const NodeProto &node = (*scope.nodes)[index];
+      const std::string input = Text(node.input(0));
+      const std::string output = Text(node.output(0));
+      const auto producer = groups.producer.find(input);
+      const bool single_reader = groups.readers.count(input) > 0 && groups.readers.at(input).size() == 1;
+      const bool avoidable = producer != groups.producer.end() && single_reader &&
+                             groups.kept.count(input) == 0 && groups.external.count(input) == 0;
+      ModelDiagnostic d = MakeDiagnostic("view.forced_copy", Severity::kWarning, scope,
+                                         "view output is kept (declared, retained or function "
+                                         "output) and needs its own buffer");
+      SetNode(d, node, index);
+      d.values = {output};
+      if (avoidable) {
+        d.suggestion = "no reordering helps; a rewrite that lets the producer of '" + input +
+                       "' write '" + output + "' directly would avoid the copy";
+        d.gain_copies = 1;
+        const auto size = sizes.find(output);
+        if (size != sizes.end())
+          d.gain_bytes = size->second;
+      } else {
+        d.suggestion = "neither another order nor a rewrite avoids it: '" + input +
+                       "' is still needed by another reader or is not produced by a node";
+      }
+      found.push_back(std::move(d));
+    }
+  }
+  return found;
+}
+
+Diagnostics CheckViewInplaceConflict(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (std::size_t s = 0; s < ctx.scopes.size(); ++s) {
+    const Scope &scope = ctx.scopes[s];
+    const ViewGroups &groups = ViewsOf(ctx, s);
+    std::size_t index = 0;
+    for (const auto &node : *scope.nodes) {
+      for (const ReuseEntry &entry : ParseReuse(node)) {
+        if (entry.input_index < 0 ||
+            static_cast<std::size_t>(entry.input_index) >= node.input().size())
+          continue;
+        const std::string value = Text(node.input(static_cast<std::size_t>(entry.input_index)));
+        const auto known = groups.root_of.find(value);
+        const std::string root = known == groups.root_of.end() ? value : known->second;
+        const auto views = groups.views.find(root);
+        if (views == groups.views.end())
+          continue;
+        std::vector<std::string> members = views->second;
+        members.push_back(root);
+        std::vector<std::string> blocking;
+        for (const auto &member : members)
+          if (member != value && LastReader(groups, member) > index)
+            blocking.push_back(member);
+        if (blocking.empty())
+          continue;
+        ModelDiagnostic d = MakeDiagnostic(
+            "view.inplace_conflict", Severity::kWarning, scope,
+            "in-place reuse of '" + value + "' is predicted but '" + blocking.front() +
+                "' shares its buffer and is read later; the plan drops the reuse");
+        SetNode(d, node, index);
+        d.values = blocking;
+        d.values.insert(d.values.begin(), value);
+        d.suggestion = "move the readers of '" + blocking.front() + "' before '" + d.node +
+                       "' to allow both";
+        d.gain_copies = 1;
+        found.push_back(std::move(d));
+      }
+      ++index;
+    }
+  }
+  return found;
+}
+
+Diagnostics CheckViewLifetimeExtension(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (std::size_t s = 0; s < ctx.scopes.size(); ++s) {
+    const Scope &scope = ctx.scopes[s];
+    const ViewGroups &groups = ViewsOf(ctx, s);
+    const auto sizes = StaticByteSizes(scope);
+    std::vector<std::string> roots;
+    for (const auto &entry : groups.views)
+      roots.push_back(entry.first);
+    std::sort(roots.begin(), roots.end());
+    for (const auto &root : roots) {
+      if (groups.kept.count(root) > 0 || groups.external.count(root) > 0)
+        continue;
+      const std::size_t root_last = LastReader(groups, root);
+      std::size_t group_last = root_last;
+      std::string last_view = root;
+      for (const auto &view : groups.views.at(root)) {
+        const std::size_t last = LastReader(groups, view);
+        if (last > group_last) {
+          group_last = last;
+          last_view = view;
+        }
+      }
+      if (group_last <= root_last + kLifetimeExtensionThreshold)
+        continue;
+      ModelDiagnostic d = MakeDiagnostic(
+          "view.lifetime_extension", Severity::kInfo, scope,
+          "the buffer of '" + root + "' stays alive " + std::to_string(group_last - root_last) +
+              " nodes after its last direct use because of the view '" + last_view + "'");
+      d.values = {root, last_view};
+      const auto size = sizes.find(root);
+      if (size != sizes.end()) {
+        d.gain_bytes = size->second;
+        d.message += " (" + std::to_string(size->second) + " bytes held)";
+      }
+      d.suggestion = "move the readers of '" + last_view + "' closer to its producer";
+      found.push_back(std::move(d));
+    }
+  }
+  return found;
+}
+
+Diagnostics CheckViewShapeReaderExtension(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (std::size_t s = 0; s < ctx.scopes.size(); ++s) {
+    const Scope &scope = ctx.scopes[s];
+    const ViewGroups &groups = ViewsOf(ctx, s);
+    const auto is_shape_reader = [&](std::size_t position) {
+      if (position >= scope.nodes->size())
+        return false;
+      const NodeProto &node = (*scope.nodes)[position];
+      return IsDefaultDomain(Text(node.domain())) &&
+             (node.op_type() == "Shape" || node.op_type() == "Size");
+    };
+    std::vector<std::string> roots;
+    for (const auto &entry : groups.views)
+      roots.push_back(entry.first);
+    std::sort(roots.begin(), roots.end());
+    for (const auto &root : roots) {
+      std::vector<std::string> members = groups.views.at(root);
+      members.push_back(root);
+      std::size_t other_last = 0;
+      for (const auto &member : members) {
+        const auto readers = groups.readers.find(member);
+        if (readers == groups.readers.end())
+          continue;
+        for (const std::size_t position : readers->second)
+          if (!is_shape_reader(position))
+            other_last = std::max(other_last, position);
+      }
+      for (const auto &member : groups.views.at(root)) {
+        const auto readers = groups.readers.find(member);
+        if (readers == groups.readers.end())
+          continue;
+        for (const std::size_t position : readers->second) {
+          if (!is_shape_reader(position) || position <= other_last)
+            continue;
+          const NodeProto &node = (*scope.nodes)[position];
+          ModelDiagnostic d = MakeDiagnostic(
+              "view.shape_reader_extension", Severity::kInfo, scope,
+              "'" + Text(node.op_type()) + "' reads the view '" + member +
+                  "' after every other reader of its alias group and extends the buffer of '" +
+                  root + "'");
+          SetNode(d, node, position);
+          d.values = {member, root};
+          d.suggestion = "move '" + d.node + "' right after the producer of '" + member + "'";
+          d.gain_copies = 0;
+          found.push_back(std::move(d));
+        }
+      }
+    }
+  }
+  return found;
+}
+
+// ── duplicate.* ──────────────────────────────────────────────────────────
+
+std::string_view RawView(const utils::ByteSpan &bytes) {
+  return std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+}
+
+template <typename T> std::size_t HashPacked(const utils::RepeatedField<T> &values) {
+  return std::hash<std::string_view>()(
+      std::string_view(reinterpret_cast<const char *>(values.data()), values.size() * sizeof(T)));
+}
+
+template <typename T>
+bool SamePacked(const utils::RepeatedField<T> &lhs, const utils::RepeatedField<T> &rhs) {
+  return lhs.size() == rhs.size() &&
+         (lhs.size() == 0 || std::memcmp(lhs.data(), rhs.data(), lhs.size() * sizeof(T)) == 0);
+}
+
+bool IsExternal(const TensorProto &tensor) {
+  return tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL;
+}
+
+// Returns false when the payload is stored outside of the model and was not loaded.
+bool HasInlineContent(const TensorProto &tensor) {
+  if (!IsExternal(tensor))
+    return true;
+  return !tensor.raw_data().empty() || !tensor.float_data().empty() ||
+         !tensor.int32_data().empty() || !tensor.int64_data().empty() ||
+         !tensor.double_data().empty() || !tensor.uint64_data().empty();
+}
+
+std::size_t HashTensor(const TensorProto &tensor) {
+  std::size_t h = std::hash<int64_t>()(static_cast<int64_t>(tensor.data_type()));
+  for (const int64_t dim : tensor.dims().values())
+    h = h * 1000003u + std::hash<int64_t>()(dim);
+  h = h * 1000003u + std::hash<std::string_view>()(RawView(tensor.raw_data()));
+  h = h * 1000003u + HashPacked(tensor.float_data());
+  h = h * 1000003u + HashPacked(tensor.int32_data());
+  h = h * 1000003u + HashPacked(tensor.int64_data());
+  h = h * 1000003u + HashPacked(tensor.double_data());
+  h = h * 1000003u + HashPacked(tensor.uint64_data());
+  return h;
+}
+
+bool SameTensor(const TensorProto &lhs, const TensorProto &rhs) {
+  return lhs.data_type() == rhs.data_type() && lhs.dims().values() == rhs.dims().values() &&
+         RawView(lhs.raw_data()) == RawView(rhs.raw_data()) &&
+         SamePacked(lhs.float_data(), rhs.float_data()) &&
+         SamePacked(lhs.int32_data(), rhs.int32_data()) &&
+         SamePacked(lhs.int64_data(), rhs.int64_data()) &&
+         SamePacked(lhs.double_data(), rhs.double_data()) &&
+         SamePacked(lhs.uint64_data(), rhs.uint64_data()) &&
+         lhs.string_data().values() == rhs.string_data().values();
+}
+
+struct TensorSource {
+  const TensorProto *tensor;
+  const Scope *scope;
+  bool initializer;
+  std::string name;
+  const NodeProto *node;
+  std::size_t node_index;
+};
+
+// Emits the diagnostics about tensors with identical content: initializers
+// against initializers and Constant nodes against initializers or Constants.
+Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers) {
+  Diagnostics found;
+  std::vector<TensorSource> sources;
+  std::size_t unavailable = 0;
+  for (const Scope &scope : ctx.scopes) {
+    if (scope.initializers != nullptr)
+      for (const auto &initializer : *scope.initializers)
+        sources.push_back({&initializer, &scope, true, Text(initializer.name()), nullptr, 0});
+  }
+  for (const Scope &scope : ctx.scopes) {
+    std::size_t index = 0;
+    for (const auto &node : *scope.nodes) {
+      if (node.op_type() == "Constant" && IsDefaultDomain(Text(node.domain()))) {
+        for (const auto &attribute : node.attribute())
+          if (attribute.name() == "value" && attribute.has_t())
+            sources.push_back({&attribute.t(), &scope, false,
+                               node.output().empty() ? std::string() : Text(node.output(0)),
+                               &node, index});
+      }
+      ++index;
+    }
+  }
+  std::unordered_map<std::size_t, std::vector<std::size_t>> buckets;
+  for (std::size_t i = 0; i < sources.size(); ++i) {
+    const TensorProto &tensor = *sources[i].tensor;
+    if (!HasInlineContent(tensor)) {
+      ++unavailable;
+      continue;
+    }
+    auto &bucket = buckets[HashTensor(tensor)];
+    std::size_t representative = sources.size();
+    for (const std::size_t candidate : bucket)
+      if (SameTensor(*sources[candidate].tensor, tensor)) {
+        representative = candidate;
+        break;
+      }
+    if (representative == sources.size()) {
+      bucket.push_back(i);
+      continue;
+    }
+    const TensorSource &first = sources[representative];
+    const TensorSource &dup = sources[i];
+    const bool both_initializers = first.initializer && dup.initializer;
+    if (both_initializers != want_initializers)
+      continue;
+    const int64_t bytes = DiagnosticContext::TensorBytes(tensor);
+    if (both_initializers) {
+      ModelDiagnostic d = MakeDiagnostic(
+          "duplicate.initializer", Severity::kWarning, *dup.scope,
+          "initializer '" + dup.name + "' has the same content as '" + first.name + "' (" +
+              std::to_string(bytes) + " bytes wasted)");
+      d.values = {dup.name, first.name};
+      d.suggestion = "deduplicate initializers (RemoveDuplicateInitializers)";
+      d.gain_bytes = bytes;
+      found.push_back(std::move(d));
+    } else {
+      const std::string &kind_a = dup.initializer ? "initializer" : "Constant";
+      const std::string &kind_b = first.initializer ? "initializer" : "Constant";
+      ModelDiagnostic d = MakeDiagnostic("duplicate.constant", Severity::kInfo, *dup.scope,
+                                         kind_a + " '" + dup.name + "' has the same value as " +
+                                             kind_b + " '" + first.name + "'");
+      if (dup.node != nullptr)
+        SetNode(d, *dup.node, dup.node_index);
+      d.values = {dup.name, first.name};
+      d.suggestion = "share one initializer (ConstantToInitializerPattern, RemoveDuplicateInitializers)";
+      d.gain_bytes = bytes;
+      found.push_back(std::move(d));
+    }
+  }
+  if (want_initializers && unavailable > 0)
+    ctx.Skip("duplicate.initializer", "external data not loaded for " + std::to_string(unavailable) +
+                                          " tensor(s)");
+  return found;
+}
+
+Diagnostics CheckDuplicateInitializer(DiagnosticContext &ctx) {
+  return CheckTensorDuplicates(ctx, true);
+}
+
+Diagnostics CheckDuplicateConstant(DiagnosticContext &ctx) {
+  return CheckTensorDuplicates(ctx, false);
+}
+
+bool IsNondeterministic(const NodeProto &node) {
+  const std::string op = Text(node.op_type());
+  return op == "RandomNormal" || op == "RandomUniform" || op == "RandomNormalLike" ||
+         op == "RandomUniformLike" || op == "Multinomial" || op == "Bernoulli" || op == "Dropout";
+}
+
+bool SameAttributes(const NodeProto &left, const NodeProto &right) {
+  if (left.attribute().size() != right.attribute().size())
+    return false;
+  std::vector<bool> matched(right.attribute().size(), false);
+  for (const auto &attribute : left.attribute()) {
+    std::size_t index = 0;
+    for (; index < right.attribute().size(); ++index)
+      if (!matched[index] && attribute.Equals(right.attribute(index))) {
+        matched[index] = true;
+        break;
+      }
+    if (index == right.attribute().size())
+      return false;
+  }
+  return true;
+}
+
+Diagnostics CheckDuplicateNode(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (const Scope &scope : ctx.scopes) {
+    std::unordered_map<std::string, std::vector<std::size_t>> buckets;
+    // Output of a duplicate -> the matching output of the surviving node.
+    std::unordered_map<std::string, std::string> survivor;
+    std::size_t index = 0;
+    for (const auto &node : *scope.nodes) {
+      const std::size_t position = index++;
+      if (node.output().empty() || IsNondeterministic(node))
+        continue;
+      std::string key = Text(node.op_type()) + "|" + (IsDefaultDomain(Text(node.domain())) ? "" : Text(node.domain())) +
+                        "|" + std::to_string(node.output().size());
+      for (const auto &input : node.input()) {
+        const std::string name = Text(input);
+        const auto renamed = survivor.find(name);
+        key += "|" + (renamed == survivor.end() ? name : renamed->second);
+      }
+      auto &bucket = buckets[key];
+      const NodeProto *match = nullptr;
+      std::size_t match_position = 0;
+      for (const std::size_t candidate : bucket)
+        if (SameAttributes((*scope.nodes)[candidate], node)) {
+          match = &(*scope.nodes)[candidate];
+          match_position = candidate;
+          break;
+        }
+      if (match == nullptr) {
+        bucket.push_back(position);
+        continue;
+      }
+      for (std::size_t o = 0; o < node.output().size(); ++o)
+        if (!node.output(o).empty() && !match->output(o).empty())
+          survivor[Text(node.output(o))] = Text(match->output(o));
+      ModelDiagnostic d = MakeDiagnostic(
+          "duplicate.node", Severity::kWarning, scope,
+          "node computes the same value as '" + NodeLabel(*match, match_position) + "'");
+      SetNode(d, node, position);
+      for (const auto &output : node.output())
+        d.values.push_back(Text(output));
+      d.suggestion = "remove duplicated nodes (RemoveDuplicateNodes)";
+      found.push_back(std::move(d));
+    }
+  }
+  return found;
+}
+
+Diagnostics CheckDuplicateFunction(DiagnosticContext &ctx) {
+  Diagnostics found;
+  std::unordered_map<std::string, std::string> seen;
+  for (const auto &function : ctx.model.functions()) {
+    FunctionProto copy = utils::CopyWithSharedTensorStorage(function);
+    copy.clear_name();
+    std::string bytes;
+    copy.SerializeToString(bytes);
+    const std::string name = Text(function.name());
+    const auto inserted = seen.emplace(std::move(bytes), name);
+    if (inserted.second)
+      continue;
+    Scope scope;
+    scope.path = {"function:" + name};
+    ModelDiagnostic d = MakeDiagnostic(
+        "duplicate.function", Severity::kWarning, scope,
+        "function '" + name + "' is structurally identical to '" + inserted.first->second + "'");
+    d.values = {name, inserted.first->second};
+    d.suggestion = "keep one function and update the call sites";
+    found.push_back(std::move(d));
+  }
+  return found;
+}
+
+Diagnostics CheckDuplicateMetadata(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (const Scope &scope : ctx.scopes) {
+    if (scope.value_info != nullptr) {
+      std::unordered_map<std::string, const ValueInfoProto *> declared;
+      if (scope.inputs != nullptr)
+        for (const auto &value : *scope.inputs)
+          declared.emplace(Text(value.name()), &value);
+      if (scope.outputs != nullptr)
+        for (const auto &value : *scope.outputs)
+          declared.emplace(Text(value.name()), &value);
+      for (const auto &value : *scope.value_info) {
+        const std::string name = Text(value.name());
+        const auto previous = declared.find(name);
+        if (previous == declared.end()) {
+          declared.emplace(name, &value);
+          continue;
+        }
+        const bool same = previous->second->has_type() == value.has_type() &&
+                          (!value.has_type() || previous->second->type().Equals(value.type()));
+        ModelDiagnostic d = MakeDiagnostic(
+            "duplicate.metadata", same ? Severity::kInfo : Severity::kError, scope,
+            same ? "'" + name + "' is declared several times with the same type"
+                 : "'" + name + "' is declared several times with conflicting types");
+        d.values = {name};
+        d.suggestion = "keep a single declaration";
+        found.push_back(std::move(d));
+      }
+    }
+    // Stale analysis metadata must match the current node inputs and outputs.
+    std::unordered_set<std::string> defined = ExternalNames(scope);
+    for (const auto &node : *scope.nodes)
+      for (const auto &output : node.output())
+        defined.insert(Text(output));
+    std::size_t index = 0;
+    for (const auto &node : *scope.nodes) {
+      for (const ReuseEntry &entry : ParseReuse(node)) {
+        if (entry.input_index >= 0 && entry.output_index >= 0 &&
+            static_cast<std::size_t>(entry.input_index) < node.input().size() &&
+            static_cast<std::size_t>(entry.output_index) < node.output().size())
+          continue;
+        ModelDiagnostic d = MakeDiagnostic(
+            "duplicate.metadata", Severity::kWarning, scope,
+            "stale '" + std::string(compute::kInPlaceReuseMetadataKey) +
+                "': it refers to an input or output the node does not have");
+        SetNode(d, node, index);
+        d.suggestion = "recompute the analysis metadata (fillshape --inplace-info)";
+        found.push_back(std::move(d));
+      }
+      for (const auto &name : Split(NodeMetadata(node, compute::kReleaseAfterMetadataKey), ';')) {
+        if (defined.count(name) > 0)
+          continue;
+        ModelDiagnostic d = MakeDiagnostic(
+            "duplicate.metadata", Severity::kWarning, scope,
+            "stale '" + std::string(compute::kReleaseAfterMetadataKey) + "': '" + name +
+                "' is not a value of this graph");
+        SetNode(d, node, index);
+        d.values = {name};
+        d.suggestion = "recompute the analysis metadata (fillshape --release-info)";
+        found.push_back(std::move(d));
+      }
+      ++index;
+    }
+  }
+  return found;
+}
+
+Diagnostics CheckDuplicateSubgraph(DiagnosticContext &ctx) {
+  Diagnostics found;
+  ctx.Skip("duplicate.subgraph", "repeated layers are not factored by this check; evaluate "
+                                 "RepeatedLayerPattern through --patterns");
+  std::unordered_map<std::string, std::string> seen;
+  for (const Scope &scope : ctx.scopes) {
+    std::size_t index = 0;
+    for (const auto &node : *scope.nodes) {
+      const std::size_t position = index++;
+      std::vector<const GraphProto *> bodies;
+      for (const auto &attribute : node.attribute()) {
+        if (attribute.has_g())
+          bodies.push_back(&attribute.g());
+      }
+      if (bodies.empty())
+        continue;
+      std::vector<std::string> keys;
+      for (const GraphProto *body : bodies) {
+        GraphProto copy = utils::CopyWithSharedTensorStorage(*body);
+        copy.clear_name();
+        std::string bytes;
+        copy.SerializeToString(bytes);
+        keys.push_back(std::move(bytes));
+      }
+      if (Text(node.op_type()) == "If" && keys.size() == 2 && keys[0] == keys[1]) {
+        ModelDiagnostic d = MakeDiagnostic("duplicate.subgraph", Severity::kWarning, scope,
+                                           "the then and else branches are identical");
+        SetNode(d, node, position);
+        d.suggestion = "replace the If by its branch (IfIdenticalBranchesPattern)";
+        found.push_back(std::move(d));
+        continue;
+      }
+      for (std::size_t b = 0; b < keys.size(); ++b) {
+        if (keys[b].empty())
+          continue;
+        const std::string label = NodeLabel(node, position);
+        const auto inserted = seen.emplace(keys[b], label);
+        if (inserted.second || inserted.first->second == label)
+          continue;
+        ModelDiagnostic d = MakeDiagnostic(
+            "duplicate.subgraph", Severity::kInfo, scope,
+            "subgraph is identical to the one of '" + inserted.first->second + "'");
+        SetNode(d, node, position);
+        d.suggestion = "factor the repeated subgraph into a local function";
+        found.push_back(std::move(d));
+      }
+    }
+  }
+  return found;
+}
+
+// ── dead code ────────────────────────────────────────────────────────────
+
+struct Liveness {
+  std::vector<bool> live_node;
+  std::unordered_set<std::string> live_values;
+};
+
+Liveness ComputeLiveness(const Scope &scope) {
+  Liveness result;
+  const auto &nodes = *scope.nodes;
+  result.live_node.assign(nodes.size(), false);
+  result.live_values = OutputNames(scope);
+  for (std::size_t i = nodes.size(); i-- > 0;) {
+    const NodeProto &node = nodes[i];
+    bool live = false;
+    for (const auto &output : node.output())
+      if (!output.empty() && result.live_values.count(Text(output)) > 0)
+        live = true;
+    if (!live)
+      continue;
+    result.live_node[i] = true;
+    for (const auto &input : node.input())
+      if (!input.empty())
+        result.live_values.insert(Text(input));
+    for (const auto &name : scope.captured[i])
+      result.live_values.insert(name);
+  }
+  return result;
+}
+
+Diagnostics CheckDeadNode(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (const Scope &scope : ctx.scopes) {
+    const Liveness liveness = ComputeLiveness(scope);
+    std::size_t index = 0;
+    for (const auto &node : *scope.nodes) {
+      const std::size_t position = index++;
+      if (liveness.live_node[position])
+        continue;
+      ModelDiagnostic d = MakeDiagnostic("dead.node", Severity::kWarning, scope,
+                                         "no output of the node reaches a graph output");
+      SetNode(d, node, position);
+      for (const auto &output : node.output())
+        d.values.push_back(Text(output));
+      d.suggestion = "remove unused nodes (RemoveUnusedNodes)";
+      found.push_back(std::move(d));
+    }
+  }
+  return found;
+}
+
+Diagnostics CheckDeadInitializer(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (const Scope &scope : ctx.scopes) {
+    if (scope.initializers == nullptr)
+      continue;
+    const Liveness liveness = ComputeLiveness(scope);
+    for (const auto &initializer : *scope.initializers) {
+      const std::string name = Text(initializer.name());
+      if (liveness.live_values.count(name) > 0)
+        continue;
+      ModelDiagnostic d = MakeDiagnostic("dead.initializer", Severity::kWarning, scope,
+                                         "initializer '" + name + "' is never read");
+      d.values = {name};
+      d.gain_bytes = DiagnosticContext::TensorBytes(initializer);
+      d.suggestion = "remove the initializer";
+      found.push_back(std::move(d));
+    }
+  }
+  return found;
+}
+
+Diagnostics CheckUnusedOutput(DiagnosticContext &ctx) {
+  Diagnostics found;
+  for (std::size_t s = 0; s < ctx.scopes.size(); ++s) {
+    const Scope &scope = ctx.scopes[s];
+    const Liveness liveness = ComputeLiveness(scope);
+    std::size_t index = 0;
+    for (const auto &node : *scope.nodes) {
+      const std::size_t position = index++;
+      if (!liveness.live_node[position])
+        continue;
+      for (const auto &output : node.output()) {
+        if (output.empty() || liveness.live_values.count(Text(output)) > 0)
+          continue;
+        ModelDiagnostic d = MakeDiagnostic("unused.output", Severity::kInfo, scope,
+                                           "output '" + Text(output) + "' is never read");
+        SetNode(d, node, position);
+        d.values = {Text(output)};
+        d.suggestion = "leave the output name empty when the operator allows it";
+        found.push_back(std::move(d));
+      }
+    }
+  }
+  return found;
+}
+
+// ── pattern.* ────────────────────────────────────────────────────────────
+
+DiagnosticContext::PatternAnalysis &AnalysePatterns(DiagnosticContext &ctx) {
+  auto &analysis = ctx.pattern_analysis;
+  if (analysis.done)
+    return analysis;
+  analysis.done = true;
+  ModelOptimizationOptions options;
+  std::vector<std::shared_ptr<PatternOptimization>> patterns;
+  if (ctx.options.patterns.empty()) {
+    for (auto &pattern : CreateRegisteredPatterns(ctx.options.device))
+      patterns.push_back(std::move(pattern));
+  } else {
+    for (const auto &name : ctx.options.patterns) {
+      const auto registered = RegisteredPatternNames();
+      if (std::find(registered.begin(), registered.end(), name) == registered.end()) {
+        analysis.failure = "unknown pattern '" + name + "'";
+        return analysis;
+      }
+      patterns.push_back(CreateRegisteredPattern(name));
+    }
+  }
+  options.patterns = std::move(patterns);
+  options.remove_unused = false;
+  options.move_shape_and_size_nodes = false;
+  // The optimizer works on an independent copy; the diagnosed model is untouched.
+  try {
+    OptimizeModel(ctx.model, options, ctx.schema_lookup, &analysis.report);
+    analysis.ok = true;
+  } catch (const BuilderError &error) {
+    analysis.failure = error.what();
+  }
+  return analysis;
+}
+
+Diagnostics CheckPatternApplicable(DiagnosticContext &ctx) {
+  Diagnostics found;
+  const auto &analysis = AnalysePatterns(ctx);
+  if (!analysis.ok) {
+    ctx.Skip("pattern.applicable", "pattern analysis failed: " + analysis.failure);
+    return found;
+  }
+  Scope root;
+  root.path = ctx.scopes.empty() ? std::vector<std::string>{"main"} : ctx.scopes.front().path;
+  for (const auto &stats : analysis.report.patterns) {
+    if (stats.matches == 0)
+      continue;
+    ModelDiagnostic d = MakeDiagnostic(
+        "pattern.applicable", Severity::kWarning, root,
+        "pattern '" + stats.pattern_name + "' matches " + std::to_string(stats.matches) +
+            " time(s) but the model is not rewritten");
+    d.suggestion = "apply pattern " + stats.pattern_name;
+    d.matches = static_cast<int64_t>(stats.matches);
+    found.push_back(std::move(d));
+  }
+  return found;
+}
+
+std::string BaseName(const std::string &path) {
+  const std::size_t slash = path.find_last_of("/\\");
+  return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+Diagnostics CheckPatternNearMiss(DiagnosticContext &ctx) {
+  Diagnostics found;
+  const auto &analysis = AnalysePatterns(ctx);
+  if (!analysis.ok) {
+    ctx.Skip("pattern.near_miss", "pattern analysis failed: " + analysis.failure);
+    return found;
+  }
+  Scope root;
+  root.path = ctx.scopes.empty() ? std::vector<std::string>{"main"} : ctx.scopes.front().path;
+  for (const auto &stats : analysis.report.patterns) {
+    if (stats.matches > 0)
+      continue;
+    std::vector<const PatternNoMatchStatistics *> misses;
+    for (const auto &miss : stats.no_matches)
+      misses.push_back(&miss);
+    std::stable_sort(misses.begin(), misses.end(), [](const auto *a, const auto *b) {
+      return a->occurrences > b->occurrences;
+    });
+    if (misses.size() > 3)
+      misses.resize(3);
+    for (const auto *miss : misses) {
+      ModelDiagnostic d = MakeDiagnostic(
+          "pattern.near_miss", Severity::kInfo, root,
+          "pattern '" + stats.pattern_name + "' fails on one condition: " + miss->reason + " (" +
+              BaseName(miss->source_file) + ":" + std::to_string(miss->source_line) + ", " +
+              std::to_string(miss->occurrences) + " occurrence(s))");
+      d.suggestion = "extend pattern " + stats.pattern_name + " if this case should match";
+      found.push_back(std::move(d));
+    }
+  }
+  return found;
+}
+
+// ── registry ─────────────────────────────────────────────────────────────
+
+struct CheckEntry {
+  const char *name;
+  Diagnostics (*run)(DiagnosticContext &);
+  // Reason why the check cannot be evaluated; used when `run` is null.
+  const char *unavailable;
+};
+
+const std::vector<CheckEntry> &CheckTable() {
+  static const std::vector<CheckEntry> table = {
+      {"view.forced_copy", CheckViewForcedCopy, nullptr},
+      {"view.inplace_conflict", CheckViewInplaceConflict, nullptr},
+      {"view.lifetime_extension", CheckViewLifetimeExtension, nullptr},
+      {"view.shape_reader_extension", CheckViewShapeReaderExtension, nullptr},
+      {"duplicate.initializer", CheckDuplicateInitializer, nullptr},
+      {"duplicate.node", CheckDuplicateNode, nullptr},
+      {"duplicate.constant", CheckDuplicateConstant, nullptr},
+      {"duplicate.function", CheckDuplicateFunction, nullptr},
+      {"duplicate.metadata", CheckDuplicateMetadata, nullptr},
+      {"duplicate.subgraph", CheckDuplicateSubgraph, nullptr},
+      {"pattern.applicable", CheckPatternApplicable, nullptr},
+      {"pattern.cheaper", nullptr,
+       "no per-node cost model (FLOPs, bytes) is registered; kernels without an estimator report "
+       "unknown"},
+      {"pattern.near_miss", CheckPatternNearMiss, nullptr},
+      {"pattern.order", nullptr,
+       "requires the per-node cost model to compare conflicting patterns"},
+      {"dead.node", CheckDeadNode, nullptr},
+      {"dead.initializer", CheckDeadInitializer, nullptr},
+      {"unused.output", CheckUnusedOutput, nullptr},
+      {"kernel.missing", nullptr, "kernel availability per device is not evaluated"},
+      {"shape.unknown", nullptr, "unknown-shape analysis is not evaluated"},
+      {"cast.cancel", nullptr, "Cast chains are evaluated through the CastCast patterns"},
+      {"fp16.fp32_initializer", nullptr, "mixed-precision initializer analysis is not evaluated"},
+  };
+  return table;
+}
+
+bool GlobMatch(const char *pattern, const char *text) {
+  if (*pattern == '\0')
+    return *text == '\0';
+  if (*pattern == '*')
+    return GlobMatch(pattern + 1, text) || (*text != '\0' && GlobMatch(pattern, text + 1));
+  return *text != '\0' && *pattern == *text && GlobMatch(pattern + 1, text + 1);
+}
+
+bool MatchesAny(const std::set<std::string> &globs, const std::string &name) {
+  return std::any_of(globs.begin(), globs.end(),
+                     [&](const std::string &glob) { return GlobMatch(glob.c_str(), name.c_str()); });
+}
+
+bool IsSelected(const ModelDiagnosticOptions &options, const std::string &name) {
+  return (options.checks.empty() || MatchesAny(options.checks, name)) &&
+         !MatchesAny(options.skip_checks, name);
+}
+
+} // namespace
+
+std::vector<std::string> RegisteredDiagnosticChecks() {
+  std::vector<std::string> names;
+  for (const auto &entry : CheckTable())
+    names.push_back(entry.name);
+  return names;
+}
+
+ModelDiagnosticReport DiagnoseModel(const ModelProto &model, const ModelDiagnosticOptions &options,
+                                    GraphBuilder::SchemaLookupFn schema_lookup) {
+  DiagnosticContext ctx(model, options, std::move(schema_lookup));
+  ctx.Build();
+  ModelDiagnosticReport report;
+  report.options = options;
+  for (const auto &entry : CheckTable()) {
+    if (!IsSelected(options, entry.name))
+      continue;
+    if (entry.run == nullptr) {
+      ctx.Skip(entry.name, entry.unavailable);
+      continue;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    Diagnostics found = entry.run(ctx);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    report.check_time_ns[entry.name] =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+    for (auto &d : found)
+      report.diagnostics.push_back(std::move(d));
+  }
+  report.model = ctx.summary;
+  report.skipped = ctx.skipped;
+  return report;
+}
+
+// ── report ───────────────────────────────────────────────────────────────
+
+namespace {
+
+std::string JsonString(const std::string &value) {
+  std::string out = "\"";
+  for (const unsigned char c : value) {
+    switch (c) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    default:
+      if (c < 0x20) {
+        char buffer[8];
+        std::snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+        out += buffer;
+      } else {
+        out += static_cast<char>(c);
+      }
+    }
+  }
+  return out + "\"";
+}
+
+std::string JsonStrings(const std::vector<std::string> &values) {
+  std::string out = "[";
+  for (std::size_t i = 0; i < values.size(); ++i)
+    out += (i ? ", " : "") + JsonString(values[i]);
+  return out + "]";
+}
+
+std::string HtmlEscape(const std::string &value) {
+  std::string out;
+  for (const char c : value) {
+    switch (c) {
+    case '&':
+      out += "&amp;";
+      break;
+    case '<':
+      out += "&lt;";
+      break;
+    case '>':
+      out += "&gt;";
+      break;
+    case '"':
+      out += "&quot;";
+      break;
+    default:
+      out += c;
+    }
+  }
+  return out;
+}
+
+std::string Join(const std::vector<std::string> &values, const char *separator) {
+  std::string out;
+  for (std::size_t i = 0; i < values.size(); ++i)
+    out += (i ? separator : "") + values[i];
+  return out;
+}
+
+std::string DeviceLabel(symbolic::Device device) {
+  return device == symbolic::Device::kCPU ? "cpu" : symbolic::DeviceName(device);
+}
+
+std::string Location(const ModelDiagnostic &d) {
+  std::string out = Join(d.graph_path, "/");
+  if (!d.node.empty())
+    out += ": " + d.node + (d.op_type.empty() ? "" : " (" + d.op_type + ")");
+  return out;
+}
+
+std::string Gain(const ModelDiagnostic &d) {
+  std::string out;
+  if (d.gain_bytes > 0)
+    out += std::to_string(d.gain_bytes) + " bytes";
+  if (d.gain_copies > 0)
+    out += (out.empty() ? "" : ", ") + std::to_string(d.gain_copies) + " copy avoided";
+  return out;
+}
+
+std::string ActionLabel(const DiagnosticAction &action) {
+  std::string out = action.suggestion;
+  std::vector<std::string> details;
+  if (action.matches > 0)
+    details.push_back(std::to_string(action.matches) + " matches");
+  else if (action.count > 1)
+    details.push_back(std::to_string(action.count) + " occurrences");
+  if (action.gain_bytes > 0)
+    details.push_back("-" + std::to_string(action.gain_bytes) + " bytes");
+  if (action.gain_copies > 0)
+    details.push_back("-" + std::to_string(action.gain_copies) + " copy");
+  if (!details.empty())
+    out += " (" + Join(details, ", ") + ")";
+  return out;
+}
+
+struct Totals {
+  int64_t bytes = 0;
+  int64_t copies = 0;
+};
+
+Totals GainTotals(const std::vector<ModelDiagnostic> &diagnostics) {
+  Totals totals;
+  for (const auto &d : diagnostics) {
+    totals.bytes += d.gain_bytes;
+    totals.copies += d.gain_copies;
+  }
+  return totals;
+}
+
+// Groups the diagnostics by check, keeping the order of the check table.
+std::vector<std::pair<std::string, std::vector<const ModelDiagnostic *>>>
+GroupByCheck(const std::vector<ModelDiagnostic> &diagnostics) {
+  std::vector<std::pair<std::string, std::vector<const ModelDiagnostic *>>> groups;
+  for (const auto &entry : CheckTable()) {
+    std::vector<const ModelDiagnostic *> items;
+    for (const auto &d : diagnostics)
+      if (d.check == entry.name)
+        items.push_back(&d);
+    if (!items.empty())
+      groups.emplace_back(entry.name, std::move(items));
+  }
+  return groups;
+}
+
+std::string RenderText(const ModelDiagnosticReport &report, std::size_t max_items, bool markdown) {
+  std::ostringstream out;
+  const std::string h1 = markdown ? "# " : "";
+  const std::string h2 = markdown ? "## " : "";
+  const std::string h3 = markdown ? "### " : "";
+  const std::string bullet = markdown ? "- " : "  ";
+  const auto &m = report.model;
+  out << h1 << "Model diagnostic" << (m.path.empty() ? "" : ": " + m.path) << "\n\n";
+  out << h2 << "Header\n";
+  out << bullet << "nodes: " << m.nodes << ", initializers: " << m.initializers
+      << ", functions: " << m.functions << ", subgraphs: " << m.subgraphs << "\n";
+  out << bullet << "initializer bytes: " << m.initializer_bytes << "\n";
+  out << bullet << "device: " << DeviceLabel(report.options.device) << "\n";
+  if (!report.options.dims.empty()) {
+    out << bullet << "dims:";
+    for (const auto &dim : report.options.dims)
+      out << " " << dim.first << "=" << dim.second;
+    out << "\n";
+  }
+  for (const auto &timing : report.check_time_ns)
+    out << bullet << "time " << timing.first << ": " << timing.second / 1000 << " us\n";
+  out << "\n" << h2 << "Summary\n";
+  for (const auto &count : report.CountBySeverity())
+    out << bullet << count.first << ": " << count.second << "\n";
+  for (const auto &count : report.CountByCheck())
+    out << bullet << count.first << ": " << count.second << "\n";
+  const Totals totals = GainTotals(report.diagnostics);
+  out << bullet << "estimated gains: " << totals.bytes << " bytes, " << totals.copies
+      << " copies avoided\n";
+  out << "\n" << h2 << "Ranking\n";
+  const auto actions = report.Actions();
+  if (actions.empty())
+    out << bullet << "none\n";
+  std::size_t rank = 0;
+  for (const auto &action : actions) {
+    if (max_items > 0 && rank >= max_items)
+      break;
+    out << (markdown ? std::to_string(++rank) + ". " : "  " + std::to_string(++rank) + ". ")
+        << ActionLabel(action) << "\n";
+  }
+  out << "\n" << h2 << "Details\n";
+  for (const auto &group : GroupByCheck(report.diagnostics)) {
+    out << "\n" << h3 << group.first << " (" << group.second.size() << ")\n";
+    std::size_t shown = 0;
+    for (const ModelDiagnostic *d : group.second) {
+      if (max_items > 0 && shown++ >= max_items) {
+        out << bullet << "... " << group.second.size() - max_items << " more\n";
+        break;
+      }
+      out << bullet << "[" << SeverityName(d->severity) << "] " << Location(*d) << ": "
+          << d->message << "\n";
+      if (!d->values.empty())
+        out << bullet << "  values: " << Join(d->values, ", ") << "\n";
+      if (!d->suggestion.empty())
+        out << bullet << "  suggestion: " << d->suggestion << "\n";
+      if (!Gain(*d).empty())
+        out << bullet << "  gain: " << Gain(*d) << "\n";
+    }
+  }
+  out << "\n" << h2 << "Skipped\n";
+  if (report.skipped.empty())
+    out << bullet << "none\n";
+  for (const auto &skipped : report.skipped)
+    out << bullet << skipped.check << ": " << skipped.reason << "\n";
+  return out.str();
+}
+
+} // namespace
+
+std::map<std::string, int64_t> ModelDiagnosticReport::CountBySeverity() const {
+  std::map<std::string, int64_t> counts = {{"error", 0}, {"warning", 0}, {"info", 0}};
+  for (const auto &d : diagnostics)
+    ++counts[SeverityName(d.severity)];
+  return counts;
+}
+
+std::map<std::string, int64_t> ModelDiagnosticReport::CountByCheck() const {
+  std::map<std::string, int64_t> counts;
+  for (const auto &d : diagnostics)
+    ++counts[d.check];
+  return counts;
+}
+
+bool ModelDiagnosticReport::Reaches(ModelDiagnostic::Severity severity) const {
+  return std::any_of(diagnostics.begin(), diagnostics.end(),
+                     [&](const ModelDiagnostic &d) { return d.severity >= severity; });
+}
+
+void ModelDiagnosticReport::FilterMinSeverity(ModelDiagnostic::Severity severity) {
+  diagnostics.erase(std::remove_if(diagnostics.begin(), diagnostics.end(),
+                                   [&](const ModelDiagnostic &d) { return d.severity < severity; }),
+                    diagnostics.end());
+}
+
+std::vector<DiagnosticAction> ModelDiagnosticReport::Actions() const {
+  std::vector<DiagnosticAction> actions;
+  std::map<std::pair<std::string, std::string>, std::size_t> index;
+  for (const auto &d : diagnostics) {
+    if (d.suggestion.empty())
+      continue;
+    const auto key = std::make_pair(d.check, d.suggestion);
+    auto found = index.find(key);
+    if (found == index.end()) {
+      found = index.emplace(key, actions.size()).first;
+      DiagnosticAction action;
+      action.check = d.check;
+      action.suggestion = d.suggestion;
+      actions.push_back(std::move(action));
+    }
+    DiagnosticAction &action = actions[found->second];
+    ++action.count;
+    action.matches += d.matches;
+    action.gain_bytes += d.gain_bytes;
+    action.gain_copies += d.gain_copies;
+  }
+  std::stable_sort(actions.begin(), actions.end(),
+                   [](const DiagnosticAction &a, const DiagnosticAction &b) {
+                     if (a.gain_bytes != b.gain_bytes)
+                       return a.gain_bytes > b.gain_bytes;
+                     if (a.gain_copies != b.gain_copies)
+                       return a.gain_copies > b.gain_copies;
+                     if (a.matches != b.matches)
+                       return a.matches > b.matches;
+                     return a.count > b.count;
+                   });
+  return actions;
+}
+
+std::string ModelDiagnosticReport::ToText(std::size_t max_items) const {
+  return RenderText(*this, max_items, false);
+}
+
+std::string ModelDiagnosticReport::ToMarkdown(std::size_t max_items) const {
+  return RenderText(*this, max_items, true);
+}
+
+std::string ModelDiagnosticReport::ToJson() const {
+  std::ostringstream out;
+  out << "{\n  \"schema_version\": " << kModelDiagnosticSchemaVersion << ",\n";
+  out << "  \"model\": {\"path\": " << JsonString(model.path) << ", \"nodes\": " << model.nodes
+      << ", \"initializers\": " << model.initializers << ", \"functions\": " << model.functions
+      << ", \"subgraphs\": " << model.subgraphs
+      << ", \"initializer_bytes\": " << model.initializer_bytes << ", \"opsets\": {";
+  bool first = true;
+  for (const auto &opset : model.opsets) {
+    out << (first ? "" : ", ") << JsonString(opset.first) << ": " << opset.second;
+    first = false;
+  }
+  out << "}},\n";
+  out << "  \"options\": {\"device\": " << JsonString(DeviceLabel(options.device))
+      << ", \"patterns\": " << JsonStrings(options.patterns) << ", \"checks\": "
+      << JsonStrings(std::vector<std::string>(options.checks.begin(), options.checks.end()))
+      << ", \"dims\": {";
+  first = true;
+  for (const auto &dim : options.dims) {
+    out << (first ? "" : ", ") << JsonString(dim.first) << ": " << dim.second;
+    first = false;
+  }
+  out << "}},\n";
+  out << "  \"check_time_ns\": {";
+  first = true;
+  for (const auto &timing : check_time_ns) {
+    out << (first ? "" : ", ") << JsonString(timing.first) << ": " << timing.second;
+    first = false;
+  }
+  out << "},\n";
+  const Totals totals = GainTotals(diagnostics);
+  out << "  \"summary\": {\"by_severity\": {";
+  first = true;
+  for (const auto &count : CountBySeverity()) {
+    out << (first ? "" : ", ") << JsonString(count.first) << ": " << count.second;
+    first = false;
+  }
+  out << "}, \"by_check\": {";
+  first = true;
+  for (const auto &count : CountByCheck()) {
+    out << (first ? "" : ", ") << JsonString(count.first) << ": " << count.second;
+    first = false;
+  }
+  out << "}, \"gains\": {\"bytes\": " << totals.bytes << ", \"copies_avoided\": " << totals.copies
+      << ", \"flops_ratio\": null, \"peak_memory\": {\"before\": null, \"after\": null}}},\n";
+  out << "  \"actions\": [";
+  first = true;
+  for (const auto &action : Actions()) {
+    out << (first ? "\n    " : ",\n    ") << "{\"check\": " << JsonString(action.check)
+        << ", \"suggestion\": " << JsonString(action.suggestion)
+        << ", \"count\": " << action.count << ", \"matches\": " << action.matches
+        << ", \"gain\": {\"bytes\": " << action.gain_bytes
+        << ", \"copies_avoided\": " << action.gain_copies << "}}";
+    first = false;
+  }
+  out << (first ? "" : "\n  ") << "],\n";
+  out << "  \"diagnostics\": [";
+  first = true;
+  for (const auto &d : diagnostics) {
+    out << (first ? "\n    " : ",\n    ") << "{\"check\": " << JsonString(d.check)
+        << ", \"severity\": " << JsonString(SeverityName(d.severity))
+        << ", \"graph_path\": " << JsonStrings(d.graph_path)
+        << ", \"node\": " << JsonString(d.node) << ", \"op_type\": " << JsonString(d.op_type)
+        << ", \"values\": " << JsonStrings(d.values) << ", \"message\": " << JsonString(d.message)
+        << ", \"suggestion\": " << JsonString(d.suggestion) << ", \"matches\": " << d.matches
+        << ", \"gain\": {\"bytes\": " << d.gain_bytes << ", \"copies_avoided\": " << d.gain_copies
+        << "}}";
+    first = false;
+  }
+  out << (first ? "" : "\n  ") << "],\n";
+  out << "  \"skipped\": [";
+  first = true;
+  for (const auto &entry : skipped) {
+    out << (first ? "" : ", ") << "{\"check\": " << JsonString(entry.check)
+        << ", \"reason\": " << JsonString(entry.reason) << "}";
+    first = false;
+  }
+  out << "]\n}\n";
+  return out.str();
+}
+
+std::string ModelDiagnosticReport::ToHtml(std::size_t max_items) const {
+  std::ostringstream out;
+  out << "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Model diagnostic</title>\n"
+         "<style>body{font-family:sans-serif;margin:2em}table{border-collapse:collapse}"
+         "th,td{border:1px solid #ccc;padding:4px 8px;text-align:left}th{cursor:pointer;"
+         "background:#eee}.error{color:#b00}.warning{color:#a60}</style>\n"
+         "<script>function sortTable(t,c){var r=Array.from(t.tBodies[0].rows);var a=t.dataset.asc"
+         "!=c;r.sort(function(x,y){var u=x.cells[c].textContent,v=y.cells[c].textContent;var n="
+         "parseFloat(u)-parseFloat(v);return(isNaN(n)?u.localeCompare(v):n)*(a?1:-1)});t.dataset"
+         ".asc=a?c:'';r.forEach(function(e){t.tBodies[0].appendChild(e)})}</script>\n"
+         "</head><body>\n";
+  out << "<h1>Model diagnostic" << (model.path.empty() ? "" : ": " + HtmlEscape(model.path))
+      << "</h1>\n";
+  out << "<h2>Header</h2><ul><li>nodes: " << model.nodes << ", initializers: "
+      << model.initializers << ", functions: " << model.functions
+      << ", subgraphs: " << model.subgraphs << "</li><li>device: "
+      << HtmlEscape(DeviceLabel(options.device)) << "</li></ul>\n";
+  out << "<h2>Summary</h2><ul>";
+  for (const auto &count : CountBySeverity())
+    out << "<li>" << count.first << ": " << count.second << "</li>";
+  const Totals totals = GainTotals(diagnostics);
+  out << "<li>estimated gains: " << totals.bytes << " bytes, " << totals.copies
+      << " copies avoided</li></ul>\n";
+  out << "<h2>Ranking</h2><ol>";
+  std::size_t rank = 0;
+  for (const auto &action : Actions()) {
+    if (max_items > 0 && rank++ >= max_items)
+      break;
+    out << "<li>" << HtmlEscape(ActionLabel(action)) << "</li>";
+  }
+  out << "</ol>\n<h2>Details</h2>\n";
+  for (const auto &group : GroupByCheck(diagnostics)) {
+    out << "<h3>" << group.first << " (" << group.second.size()
+        << ")</h3>\n<table onclick=\"\"><thead><tr>";
+    const char *columns[] = {"severity", "location", "values", "message", "suggestion", "gain"};
+    for (int c = 0; c < 6; ++c)
+      out << "<th onclick=\"sortTable(this.closest('table')," << c << ")\">" << columns[c]
+          << "</th>";
+    out << "</tr></thead><tbody>\n";
+    std::size_t shown = 0;
+    for (const ModelDiagnostic *d : group.second) {
+      if (max_items > 0 && shown++ >= max_items)
+        break;
+      out << "<tr><td class=\"" << SeverityName(d->severity) << "\">" << SeverityName(d->severity)
+          << "</td><td>" << HtmlEscape(Location(*d)) << "</td><td>"
+          << HtmlEscape(Join(d->values, ", ")) << "</td><td>" << HtmlEscape(d->message)
+          << "</td><td>" << HtmlEscape(d->suggestion) << "</td><td>" << HtmlEscape(Gain(*d))
+          << "</td></tr>\n";
+    }
+    out << "</tbody></table>\n";
+  }
+  out << "<h2>Skipped</h2><ul>";
+  for (const auto &entry : skipped)
+    out << "<li>" << HtmlEscape(entry.check) << ": " << HtmlEscape(entry.reason) << "</li>";
+  out << "</ul>\n</body></html>\n";
+  return out.str();
+}
+
+} // namespace ONNX_LIGHT_NAMESPACE::core::builder

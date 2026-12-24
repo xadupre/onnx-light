@@ -56,9 +56,9 @@ TEST(SubgraphSession, PassThroughBindingPreservesExternalDeviceStorage) {
   core::runtime::SubgraphSession session(graph);
   rt.Set("value", Tensor::FromFloat({1}, {9}));
 
-  std::vector<std::pair<std::string, Tensor>> bindings;
-  bindings.emplace_back("value", Tensor::FromDeviceStorage(DataType::FLOAT, {1}, storage));
-  const auto outputs = session.Run(std::move(bindings), rt);
+  core::runtime::Tensors inputs;
+  inputs.push_back(Tensor::FromDeviceStorage(DataType::FLOAT, {1}, storage));
+  const auto outputs = session.Run(std::move(inputs), rt);
 
   ASSERT_EQ(outputs.size(), 1u);
   EXPECT_EQ(outputs.front().device_storage(), storage);

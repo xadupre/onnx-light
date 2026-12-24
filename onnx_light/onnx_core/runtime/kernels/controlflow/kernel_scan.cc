@@ -273,20 +273,18 @@ Tensors Scan::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
     state.push_back(tensor.BorrowView());
   std::vector<Tensors> scan_values(k);
   for (int64_t iter = 0; iter < trip_count; ++iter) {
-    std::vector<std::pair<std::string, Tensor>> bindings;
-    bindings.reserve(n + m);
-    for (std::size_t i = 0; i < n; ++i) {
-      Tensor t = state[i].BorrowView();
-      bindings.emplace_back(body.input(static_cast<int>(i)).name(), std::move(t));
-    }
+    Tensors inputs;
+    inputs.reserve(n + m);
+    for (std::size_t i = 0; i < n; ++i)
+      inputs.push_back(state[i].BorrowView());
     for (std::size_t i = 0; i < m; ++i) {
       const int64_t index = (scan_input_directions[i] == 0) ? iter : (trip_count - 1 - iter);
       Tensor slice =
           SliceTensorAlongAxis(scan_inputs[i], resolved_scan_input_axes[i], index, "Scan");
-      bindings.emplace_back(body.input(static_cast<int>(n + i)).name(), std::move(slice));
+      inputs.push_back(std::move(slice));
     }
 
-    Tensors body_outputs = session.Run(std::move(bindings), rt, "body");
+    Tensors body_outputs = session.Run(std::move(inputs), rt, "body");
     EXT_ENFORCE_INVALID(body_outputs.size() == n + k,
                         "kernel::Scan: body produced an unexpected number of outputs.");
     for (std::size_t i = 0; i < n; ++i)
@@ -304,12 +302,10 @@ Tensors Scan::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
   // tensor for each scan output, then stack with trip_count == 0 so only the
   // element type and shape survive (the data stays empty).
   if (trip_count == 0 && k > 0) {
-    std::vector<std::pair<std::string, Tensor>> bindings;
-    bindings.reserve(n + m);
-    for (std::size_t i = 0; i < n; ++i) {
-      Tensor t = state[i].BorrowView();
-      bindings.emplace_back(body.input(static_cast<int>(i)).name(), std::move(t));
-    }
+    Tensors inputs;
+    inputs.reserve(n + m);
+    for (std::size_t i = 0; i < n; ++i)
+      inputs.push_back(state[i].BorrowView());
     for (std::size_t i = 0; i < m; ++i) {
       Shape slice_shape;
       slice_shape.reserve(scan_inputs[i].shape.size() - 1);
@@ -328,10 +324,10 @@ Tensors Scan::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
         // slice must be zero-filled so the body sees deterministic input.
         std::memset(slice.mutable_bytes(), 0, n_bytes);
       }
-      bindings.emplace_back(body.input(static_cast<int>(n + i)).name(), std::move(slice));
+      inputs.push_back(std::move(slice));
     }
 
-    Tensors body_outputs = session.Run(std::move(bindings), rt, "body");
+    Tensors body_outputs = session.Run(std::move(inputs), rt, "body");
     EXT_ENFORCE_INVALID(body_outputs.size() == n + k,
                         "kernel::Scan: body produced an unexpected number of outputs.");
     for (std::size_t i = 0; i < k; ++i) {

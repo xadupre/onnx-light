@@ -1012,9 +1012,9 @@ TEST(SubgraphSession, OwnsOutputsThatAliasTemporaryBindings) {
         graph.add_output()->set_name("cond");
       core::runtime::SubgraphSession session(graph);
 
-      std::vector<std::pair<std::string, Tensor>> bindings;
-      bindings.emplace_back("cond", Tensor::FromBool({}, {1}, use_allocator ? &alloc : nullptr));
-      Tensors outputs = session.Run(std::move(bindings), rt, "body");
+      Tensors inputs;
+      inputs.push_back(Tensor::FromBool({}, {1}, use_allocator ? &alloc : nullptr));
+      Tensors outputs = session.Run(std::move(inputs), rt, "body");
       ASSERT_EQ(outputs.size(), duplicate_output ? 2u : 1u);
       for (const Tensor &output : outputs) {
         // Checks ownership before reading: the old borrowed output already dangles here.
@@ -1061,16 +1061,41 @@ TEST(SubgraphSession, ReusesInheritedKernelInitializationAcrossMultipleRuns) {
   core::runtime::SubgraphSession session(graph);
 
   core::runtime::Tensors outputs =
-      session.Run({{"x", Tensor::FromFloat({2}, {1.0f, 2.0f})}}, rt, "body");
+      session.Run(Tensors{Tensor::FromFloat({2}, {1.0f, 2.0f})}, rt, "body");
   ASSERT_EQ(outputs.size(), 1U);
   EXPECT_EQ(session.required_inputs(), (std::vector<std::string>{"x"}));
   EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(invoke_count, 1);
 
-  outputs = session.Run({{"x", Tensor::FromFloat({2}, {3.0f, 4.0f})}}, rt, "body");
+  outputs = session.Run(Tensors{Tensor::FromFloat({2}, {3.0f, 4.0f})}, rt, "body");
   ASSERT_EQ(outputs.size(), 1U);
   EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(invoke_count, 2);
+}
+
+TEST(SubgraphSession, BindsInputsByFormalPosition) {
+  GraphProto graph;
+  graph.set_name("swap");
+  graph.add_input()->set_name("a");
+  graph.add_input()->set_name("b");
+  graph.add_output()->set_name("b");
+  graph.add_output()->set_name("a");
+
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.Set("a", Tensor::FromFloat({1}, {-1.0f}));
+  core::runtime::SubgraphSession session(graph);
+
+  const Tensors outputs = session.Run(
+      Tensors{Tensor::FromFloat({1}, {1.0f}), Tensor::FromFloat({1}, {2.0f})}, rt, "body");
+  ASSERT_EQ(outputs.size(), 2U);
+  EXPECT_EQ(outputs[0].As<float>()[0], 2.0f);
+  EXPECT_EQ(outputs[1].As<float>()[0], 1.0f);
+  EXPECT_EQ(rt.Get("a").As<float>()[0], -1.0f);
+
+  EXPECT_THROW(session.Run(Tensors{Tensor::FromFloat({1}, {1.0f}), Tensor::FromFloat({1}, {2.0f}),
+                                   Tensor::FromFloat({1}, {3.0f})},
+                           rt, "body"),
+               std::invalid_argument);
 }
 
 TEST(RuntimeSession, RejectsUnsupportedOpDuringKernelInitialization) {

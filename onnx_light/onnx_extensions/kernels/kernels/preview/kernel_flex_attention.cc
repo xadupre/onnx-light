@@ -483,12 +483,11 @@ void FlexAttention::Run(RuntimeContext &rt) {
     const GraphProto &score_mod_graph = score_mod_attr->ref_g();
     EXT_ENFORCE_INVALID(!(score_mod_graph.input().empty()),
                         "RunNode: 'score_mod' subgraph must declare at least one input.");
-    const std::string in_name = score_mod_graph.input()[0].name();
     score_mod_session = std::make_unique<SubgraphSession>(
         score_mod_graph, ctx_.opset_imports, rt.value_store_owner(),
         std::unordered_set<std::string>{}, ctx_.model_functions);
-    score_mod_fn = [in_name, &rt, &session = *score_mod_session](Tensor &scores) {
-      auto outputs = session.Run({{in_name, scores}}, rt, "score_mod");
+    score_mod_fn = [&rt, &session = *score_mod_session](Tensor &scores) {
+      auto outputs = session.Run(Tensors{scores.BorrowView()}, rt, "score_mod");
       if (!outputs.empty()) {
         scores = std::move(outputs[0]);
       }
@@ -499,12 +498,11 @@ void FlexAttention::Run(RuntimeContext &rt) {
     const GraphProto &prob_mod_graph = prob_mod_attr->ref_g();
     EXT_ENFORCE_INVALID(!(prob_mod_graph.input().empty()),
                         "RunNode: 'prob_mod' subgraph must declare at least one input.");
-    const std::string in_name = prob_mod_graph.input()[0].name();
     prob_mod_session = std::make_unique<SubgraphSession>(
         prob_mod_graph, ctx_.opset_imports, rt.value_store_owner(),
         std::unordered_set<std::string>{}, ctx_.model_functions);
-    prob_mod_fn = [in_name, &rt, &session = *prob_mod_session](Tensor &probs) {
-      auto outputs = session.Run({{in_name, probs}}, rt, "prob_mod");
+    prob_mod_fn = [&rt, &session = *prob_mod_session](Tensor &probs) {
+      auto outputs = session.Run(Tensors{probs.BorrowView()}, rt, "prob_mod");
       if (!outputs.empty()) {
         probs = std::move(outputs[0]);
       }

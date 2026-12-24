@@ -211,6 +211,18 @@ TEST(ReshapeReshapePattern, KeepsSecondTargetAndRejectsSharedIntermediate) {
   EXPECT_EQ(pattern.Match(rejected_graph, rejected.Nodes()[0]).pattern, nullptr);
 }
 
+TEST(ReshapeReshapePattern, RejectsSeveralUnresolvableZerosInSecondTarget) {
+  core::builder::GraphBuilder builder("zeros", SchemaLookup(), {{"", 28}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3, 2, 2, 4}));
+  AddShape(builder, "first", {0, 0, 4, 4});
+  AddShape(builder, "second", {0, 0, 16});
+  builder.MakeNode("Reshape", {"x", "first"}, {"middle"});
+  builder.MakeNode("Reshape", {"middle", "second"}, {"out"});
+  core::builder::GraphGraph graph(builder);
+  onnx_patterns::ReshapeReshapePattern pattern;
+  EXPECT_EQ(pattern.Match(graph, builder.Nodes()[0]).pattern, nullptr);
+}
+
 TEST(ReshapeReshapeBinaryPattern, MovesEqualReshapesAfterBinaryAndRejectsDifferentTargets) {
   core::builder::GraphBuilder builder("positive", SchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3}));

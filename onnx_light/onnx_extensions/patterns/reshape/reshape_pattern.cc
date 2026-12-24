@@ -602,6 +602,14 @@ core::builder::MatchResult ReshapeReshapePattern::Match(core::builder::GraphGrap
        Rank(graph, candidate.output()[0].value()) != Rank(graph, next->output()[0].value()))) {
     return NoMatch(candidate, "the second target cannot be safely applied to the original input");
   }
+  if (second_constant && std::count(second_shape.begin(), second_shape.end(), 0) > 1 &&
+      !(Rank(graph, candidate.input()[0].value()) != Rank(graph, next->output()[0].value()) &&
+        Rank(graph, candidate.output()[0].value()) == Rank(graph, next->output()[0].value())) &&
+      !(first_constant && first_shape.size() >= second_shape.size() &&
+        std::all_of(first_shape.begin(), first_shape.end(),
+                    [](int64_t value) { return value > 0; }))) {
+    return NoMatch(candidate, "the second target has several zeros that cannot be resolved");
+  }
   return core::builder::MatchResult{this, {&candidate, next}, next};
 }
 

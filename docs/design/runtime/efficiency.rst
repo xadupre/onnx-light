@@ -76,7 +76,7 @@ Overview
     * - Single session thread executor
       - implemented
       - ``onnx_threads``, ``CpuExecutor``
-      - ``ThreadPool`` (Eigen-based) with OpenMP option
+      - intra-op thread pool; optional inter-op pool
       - :ref:`l-design-runtime-thread-pools`, :ref:`l-design-threading`
     * - Processor-aware kernel tuning
       - implemented

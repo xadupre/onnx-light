@@ -152,6 +152,7 @@ std::function<BuiltCase(bool)> MakeLazyBuild(std::shared_ptr<LazyCaseState> stat
         ds.expected_outputs_generated = io.expected_outputs_generated;
         if (!io.expected_outputs_generated) {
           ds.outputs.clear();
+          ds.output_names.clear();
         }
       }
       return built;

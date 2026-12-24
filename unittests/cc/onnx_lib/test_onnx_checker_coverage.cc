@@ -354,7 +354,9 @@ TEST(CHECKER_COVERAGE, SharedParameterInitializersMatchTheirCatalogue) {
   const auto shared = core::runtime::QuantizeTensorShared(
       source, original.graph().node(0).attribute(0).tp().struct_type(), "common", parameters);
   original.mutable_graph()->clear_node();
-  *original.mutable_graph()->add_extended_initializer()->mutable_encoded_value() = shared.Encoded();
+  auto *initializer = original.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
+  *initializer = shared.Encoded();
+  initializer->set_name("Q");
   ASSERT_NO_THROW(checker::check_model(original));
   for (const auto &failure : {"dtype", "shape", "compact_type", "payload", "reserved"}) {
     SCOPED_TRACE(failure);

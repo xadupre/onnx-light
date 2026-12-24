@@ -124,6 +124,7 @@ void TestCase::set_expected_outputs_generated(bool value) {
     for (DataSet &data_set : *data_sets_) {
       data_set.expected_outputs_generated = false;
       data_set.outputs.clear();
+      data_set.output_names.clear();
     }
   }
 }
@@ -134,19 +135,28 @@ void TestCase::set_rebuild(std::function<BuiltCase(bool)> rebuild) {
 
 namespace {
 
-// Fills the missing ``input_names`` / ``output_names`` of ``data_set`` from the
-// graph of ``model``: tensor inputs follow the non-map graph inputs and outputs
-// follow the graph outputs, both in declaration order.
+// Fills the missing ``map_names`` / ``input_names`` / ``output_names`` of
+// ``data_set`` from the graph of ``model``: maps follow the map-typed graph
+// inputs, tensor inputs follow the remaining graph inputs and outputs follow the
+// graph outputs, all in declaration order.
 void FillDataSetNames(const ModelProto &model, DataSet &data_set) {
   if (!model.has_graph())
     return;
   const GraphProto &graph = model.graph();
+  if (data_set.map_names.empty() && !data_set.maps.empty()) {
+    for (const ValueInfoProto &input : graph.input()) {
+      if (data_set.map_names.size() == data_set.maps.size())
+        break;
+      if (input.type().has_map_type())
+        data_set.map_names.push_back(input.name());
+    }
+  }
   if (data_set.input_names.empty() && !data_set.inputs.empty()) {
     std::unordered_set<std::string> map_names(data_set.map_names.begin(), data_set.map_names.end());
     for (const ValueInfoProto &input : graph.input()) {
       if (data_set.input_names.size() == data_set.inputs.size())
         break;
-      if (map_names.count(input.name()) == 0)
+      if (!input.type().has_map_type() && map_names.count(input.name()) == 0)
         data_set.input_names.push_back(input.name());
     }
   }
@@ -174,6 +184,7 @@ void TestCase::Materialize() {
     for (DataSet &data_set : built.data_sets) {
       data_set.expected_outputs_generated = false;
       data_set.outputs.clear();
+      data_set.output_names.clear();
     }
   }
   for (DataSet &data_set : built.data_sets)

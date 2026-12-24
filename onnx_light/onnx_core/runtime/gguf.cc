@@ -362,9 +362,7 @@ EncodedValueProto ImportGptqModelGgufWeights(const GptqModelGgufWeights &weights
   const std::string_view data(reinterpret_cast<const char *>(weights.qweight.bytes()),
                               weights.qweight.size_bytes());
   ValidateBlocks(data, validated);
-  auto value = MakeValue(data, validated);
-  value.set_name("qweight");
-  return value;
+  return MakeValue(data, validated);
 }
 
 void ValidateGptqModelGgufMetadata(const Shape &packed_shape, size_t packed_bytes,

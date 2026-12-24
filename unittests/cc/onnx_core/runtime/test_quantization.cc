@@ -1545,7 +1545,9 @@ TEST(Quantization, SharedInitializerRetainsParametersAndRespectsExistingValues) 
     auto model = SharedModel(plan, full.Encoded());
     auto parameters = QuantizationParameterCatalogue::Build(model);
     auto shared = QuantizeTensorShared(source, full.Encoded().struct_type(), "weights", parameters);
-    *model.mutable_graph()->add_extended_initializer()->mutable_encoded_value() = shared.Encoded();
+    auto *initializer = model.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
+    *initializer = shared.Encoded();
+    initializer->set_name("X");
     RuntimeSession session(model);
     RuntimeContext context;
     session.Run(context);
@@ -1581,6 +1583,7 @@ TEST(Quantization, SharedInitializerSeedingRejectsInvalidCompactValues) {
         QuantizeTensorShared(source, full.Encoded().struct_type(), "weights", parameters);
     auto *encoded = model.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
     *encoded = shared.Encoded();
+    encoded->set_name("X");
     const std::string kind = failure;
     if (kind == "reference")
       encoded->set_parameter_ref("missing");

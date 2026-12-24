@@ -147,8 +147,10 @@ decides in its allocation planner.
 Value storage and allocation
 ----------------------------
 
-Allocation is routed by output role (intermediate, graph output, device), so
-graph outputs are produced directly in the caller-visible buffer with no
+Slot-aware ``MakeOutputTensor`` routes output allocations to the appropriate
+arena for each role (intermediate, graph output, device), avoiding promotion
+copies. A host output allocated with the wrong allocator may still be copied
+into the expected arena.
 promotion copy. ``AllocationHandle`` ties a buffer to its arena slot,
 ``IOLease`` gives zero-copy NumPy outputs, the execution arena capacity is
 sized from the plan, and ``ArenaRetention`` (``unbounded``, ``fixed``,

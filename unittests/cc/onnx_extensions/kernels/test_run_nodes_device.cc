@@ -311,6 +311,58 @@ TEST(RuntimeSession, DeviceKernelsReusePlannedDeviceBuffersInPlace) {
   }
 }
 
+// Each donor below breaks exactly one condition of the device in-place reuse; the
+// owned donor checks that the same setup is otherwise accepted.
+TEST(RuntimeContext, DeviceInPlaceReuseDeclinesUnsafeDonors) {
+  using core::symbolic::Device;
+  const std::vector<float> values{-1.5f, 0.0f, 2.0f};
+  const size_t n_bytes = values.size() * sizeof(float);
+  enum class Donor { kOwned, kShared, kView, kOtherArena, kLarger };
+  for (const Donor kind :
+       {Donor::kOwned, Donor::kShared, Donor::kView, Donor::kOtherArena, Donor::kLarger}) {
+    SCOPED_TRACE(static_cast<int>(kind));
+    auto arena = std::make_shared<HostDeviceArena>();
+    HostDeviceArena other;
+    RuntimeContext rt(
+        KernelContext(DefaultOpset(26)),
+        core::runtime::RuntimeContextOptions{.device = Device::kGPU8191, .device_arena = arena});
+    const size_t donor_bytes = kind == Donor::kLarger ? n_bytes + sizeof(float) : n_bytes;
+    Tensor donor = Tensor::FromDeviceStorage(
+        "a", DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
+        (kind == Donor::kOtherArena ? other : *arena).Allocate(donor_bytes));
+    std::memcpy(donor.device_data(), values.data(), n_bytes);
+    const core::runtime::DeviceStorage *storage = donor.device_storage().get();
+    // Only the shared donor keeps a reference to its storage outside the value slot.
+    std::shared_ptr<core::runtime::DeviceStorage> alias;
+    if (kind == Donor::kShared)
+      alias = donor.device_storage();
+    if (kind == Donor::kView)
+      donor = Tensor(std::move(donor)).BorrowView();
+    const uint32_t slot = core::runtime::BindValueSlot(rt, "a");
+    rt.PutView(slot, std::move(donor));
+    const std::vector<uint32_t> inputs{slot};
+    const std::vector<uint32_t> outputs{core::runtime::BindValueSlot(rt, "b")};
+    const std::vector<int32_t> inplace{0};
+    rt.SetCurrentNodeValueSlots(&inputs, &outputs);
+    rt.SetCurrentInPlaceInputs(&inplace);
+    Tensor out = rt.MakeOutputTensor(0, DataType::FLOAT, {3}, n_bytes);
+    rt.SetCurrentInPlaceInputs(nullptr);
+    rt.SetCurrentNodeValueSlots(nullptr, nullptr);
+    const Tensor &kept = rt.GetTensor(slot);
+    ASSERT_EQ(kept.device_storage().get(), storage);
+    if (kind == Donor::kOwned) {
+      EXPECT_EQ(out.device_storage().get(), storage);
+      EXPECT_TRUE(kept.is_device_view());
+      continue;
+    }
+    EXPECT_NE(out.device_storage().get(), storage);
+    EXPECT_EQ(kept.is_device_view(), kind == Donor::kView);
+    std::memset(out.device_data(), 0, n_bytes);
+    const auto *data = static_cast<const float *>(storage->data());
+    EXPECT_EQ(std::vector<float>(data, data + values.size()), values);
+  }
+}
+
 TEST(RuntimeSession, RunsDriveTheDeviceArenaRetentionPolicy) {
   using core::symbolic::Device;
   class HostBlock : public core::runtime::DeviceBlock {

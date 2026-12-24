@@ -25,6 +25,10 @@ MatchResult: TypeAlias = _C.MatchResult
 OptimizationReport: TypeAlias = _C.OptimizationReport
 ModelOptimizationOptions: TypeAlias = _patterns.ModelOptimizationOptions
 optimize_model = _patterns.optimize_model
+diagnose = _patterns.diagnose
+registered_diagnostic_checks = _patterns.registered_diagnostic_checks
+ModelDiagnostic: TypeAlias = _patterns.ModelDiagnostic
+ModelDiagnosticReport: TypeAlias = _patterns.ModelDiagnosticReport
 
 CastPattern: TypeAlias = _patterns.CastPattern
 CastCastPattern: TypeAlias = _patterns.CastCastPattern
@@ -569,6 +573,8 @@ __all__ = [
     "MatMulScaleFusionPattern",
     "MatchResult",
     "MaxReluPattern",
+    "ModelDiagnostic",
+    "ModelDiagnosticReport",
     "ModelOptimizationOptions",
     "MoveNodeProto",
     "MulMulMatMulPattern",
@@ -652,11 +658,13 @@ __all__ = [
     "apply_rewritings",
     "apply_rewritings_to_model",
     "clear_registered_patterns",
+    "diagnose",
     "diff_models",
     "extend_pattern_set",
     "optimize_model",
     "register_pattern",
     "register_pattern_set",
+    "registered_diagnostic_checks",
     "registered_pattern_names",
     "registered_patterns",
     "render_rst_standard_patterns_table",

@@ -5,6 +5,7 @@
 #include <nanobind/nanobind.h>
 
 #include "onnx_core/builder/graph_graph.h"
+#include "onnx_core/builder/model_diagnostic.h"
 #include "onnx_core/builder/pattern_registry.h"
 #include "onnx_extensions/patterns/algebra/common_pattern.h"
 #include "onnx_extensions/patterns/algebra/mul_pattern.h"
@@ -108,6 +109,16 @@ core::builder::GraphGraph::OptimizationCallback ParseModelCallback(nb::object ca
   };
 }
 
+core::builder::ModelDiagnostic::Severity ParseDiagnosticSeverity(const std::string &name) {
+  if (name == "info")
+    return core::builder::ModelDiagnostic::Severity::kInfo;
+  if (name == "warning")
+    return core::builder::ModelDiagnostic::Severity::kWarning;
+  if (name == "error")
+    return core::builder::ModelDiagnostic::Severity::kError;
+  throw nb::value_error("severity must be 'info', 'warning' or 'error'");
+}
+
 } // namespace
 
 NB_MODULE(_onnxpypatterns, m) {
@@ -176,6 +187,94 @@ NB_MODULE(_onnxpypatterns, m) {
       },
       nb::arg("model"), nb::arg("options") = ModelOptimizationOptions{},
       "Returns an optimized model, sharing eligible tensor storage with the source.");
+
+  using core::builder::ModelDiagnostic;
+  using core::builder::ModelDiagnosticReport;
+
+  nb::enum_<ModelDiagnostic::Severity>(m, "DiagnosticSeverity", "Severity of a diagnostic.")
+      .value("INFO", ModelDiagnostic::Severity::kInfo)
+      .value("WARNING", ModelDiagnostic::Severity::kWarning)
+      .value("ERROR", ModelDiagnostic::Severity::kError);
+
+  nb::class_<ModelDiagnostic>(m, "ModelDiagnostic", "One situation reported by a diagnostic check.")
+      .def_ro("check", &ModelDiagnostic::check)
+      .def_prop_ro("severity",
+                   [](const ModelDiagnostic &self) {
+                     return std::string(core::builder::SeverityName(self.severity));
+                   })
+      .def_ro("graph_path", &ModelDiagnostic::graph_path)
+      .def_ro("node", &ModelDiagnostic::node)
+      .def_ro("op_type", &ModelDiagnostic::op_type)
+      .def_ro("values", &ModelDiagnostic::values)
+      .def_ro("message", &ModelDiagnostic::message)
+      .def_ro("suggestion", &ModelDiagnostic::suggestion)
+      .def_ro("gain_bytes", &ModelDiagnostic::gain_bytes)
+      .def_ro("gain_copies", &ModelDiagnostic::gain_copies)
+      .def_ro("matches", &ModelDiagnostic::matches);
+
+  nb::class_<core::builder::SkippedCheck>(m, "SkippedCheck",
+                                          "A check that could not be evaluated.")
+      .def_ro("check", &core::builder::SkippedCheck::check)
+      .def_ro("reason", &core::builder::SkippedCheck::reason);
+
+  nb::class_<ModelDiagnosticReport>(m, "ModelDiagnosticReport",
+                                    "Structured report of :func:`diagnose`.")
+      .def_prop_ro("diagnostics",
+                   [](const ModelDiagnosticReport &self) { return self.diagnostics; })
+      .def_prop_ro("skipped", [](const ModelDiagnosticReport &self) { return self.skipped; })
+      .def_prop_ro("check_time_ns",
+                   [](const ModelDiagnosticReport &self) { return self.check_time_ns; })
+      .def(
+          "filter_min_severity",
+          [](ModelDiagnosticReport &self, const std::string &severity) {
+            self.FilterMinSeverity(ParseDiagnosticSeverity(severity));
+          },
+          nb::arg("severity"), "Keeps only diagnostics at or above ``severity``.")
+      .def(
+          "reaches",
+          [](const ModelDiagnosticReport &self, const std::string &severity) {
+            return self.Reaches(ParseDiagnosticSeverity(severity));
+          },
+          nb::arg("severity"), "Returns True when a diagnostic reaches ``severity``.")
+      .def("to_json", &ModelDiagnosticReport::ToJson)
+      .def("to_text", &ModelDiagnosticReport::ToText, nb::arg("max_items") = 50)
+      .def("to_markdown", &ModelDiagnosticReport::ToMarkdown, nb::arg("max_items") = 50)
+      .def("to_html", &ModelDiagnosticReport::ToHtml, nb::arg("max_items") = 50);
+
+  m.def("registered_diagnostic_checks", &core::builder::RegisteredDiagnosticChecks,
+        "Returns the names of the registered diagnostic checks.");
+
+  m.def(
+      "diagnose",
+      [](const ModelProto &model, const std::string &device,
+         std::optional<std::vector<std::string>> patterns,
+         std::optional<std::vector<std::string>> checks,
+         std::optional<std::vector<std::string>> skip_checks,
+         std::optional<std::map<std::string, int64_t>> dims, const std::string &model_path) {
+        core::builder::ModelDiagnosticOptions options;
+        if (device == "cpu")
+          options.device = core::symbolic::Device::kCPU;
+        else if (device == "cuda")
+          options.device = core::symbolic::Device::kGPU0;
+        else
+          throw nb::value_error("device must be 'cpu' or 'cuda'");
+        if (patterns)
+          options.patterns = *patterns;
+        if (checks)
+          options.checks.insert(checks->begin(), checks->end());
+        if (skip_checks)
+          options.skip_checks.insert(skip_checks->begin(), skip_checks->end());
+        if (dims)
+          options.dims = *dims;
+        options.model_path = model_path;
+        return core::builder::DiagnoseModel(model, options, [](const std::string &op_type) {
+          return onnx_op::GetAllOnnxOpSchemasWithHistory(op_type, false);
+        });
+      },
+      nb::arg("model"), nb::arg("device") = "cpu", nb::arg("patterns").none() = nb::none(),
+      nb::arg("checks").none() = nb::none(), nb::arg("skip_checks").none() = nb::none(),
+      nb::arg("dims").none() = nb::none(), nb::arg("model_path") = "",
+      "Diagnoses a model without modifying it and returns a ModelDiagnosticReport.");
 
   nb::class_<onnx_patterns::FunctionPattern, core::builder::PatternOptimization>(
       m, "FunctionPattern",

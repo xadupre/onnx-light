@@ -169,8 +169,9 @@ struct DiagnosticContext {
   void AddFunctionScope(const FunctionProto &function) {
     scopes.emplace_back();
     Scope &scope = scopes.back();
-    scope.path = {"function:" + (function.domain().empty() ? std::string() : Text(function.domain()) + "::") +
-                  Text(function.name())};
+    scope.path = {
+        "function:" + (function.domain().empty() ? std::string() : Text(function.domain()) + "::") +
+        Text(function.name())};
     scope.nodes = &function.node();
     scope.value_info = &function.value_info();
     scope.is_function = true;
@@ -193,7 +194,8 @@ struct DiagnosticContext {
           static_cast<int64_t>(opset.version());
     summary.functions = static_cast<int64_t>(model.functions().size());
     if (model.has_graph())
-      AddGraphScope(model.graph(), {model.graph().name().empty() ? "main" : Text(model.graph().name())});
+      AddGraphScope(model.graph(),
+                    {model.graph().name().empty() ? "main" : Text(model.graph().name())});
     for (const auto &function : model.functions())
       AddFunctionScope(function);
     if (model.has_graph())
@@ -383,9 +385,9 @@ std::vector<ReuseEntry> ParseReuse(const NodeProto &node) {
     const std::size_t second = first == std::string::npos ? first : triplet.find(':', first + 1);
     if (second == std::string::npos)
       continue;
-    entries.push_back({std::strtoll(triplet.substr(0, first).c_str(), nullptr, 10),
-                       std::strtoll(triplet.substr(first + 1, second - first - 1).c_str(), nullptr,
-                                    10)});
+    entries.push_back(
+        {std::strtoll(triplet.substr(0, first).c_str(), nullptr, 10),
+         std::strtoll(triplet.substr(first + 1, second - first - 1).c_str(), nullptr, 10)});
   }
   return entries;
 }
@@ -403,7 +405,8 @@ Diagnostics CheckViewForcedCopy(DiagnosticContext &ctx) {
       const std::string input = Text(node.input(0));
       const std::string output = Text(node.output(0));
       const auto producer = groups.producer.find(input);
-      const bool single_reader = groups.readers.count(input) > 0 && groups.readers.at(input).size() == 1;
+      const bool single_reader =
+          groups.readers.count(input) > 0 && groups.readers.at(input).size() == 1;
       const bool avoidable = producer != groups.producer.end() && single_reader &&
                              groups.kept.count(input) == 0 && groups.external.count(input) == 0;
       ModelDiagnostic d = MakeDiagnostic("view.forced_copy", Severity::kWarning, scope,
@@ -460,8 +463,8 @@ Diagnostics CheckViewInplaceConflict(DiagnosticContext &ctx) {
         SetNode(d, node, index);
         d.values = blocking;
         d.values.insert(d.values.begin(), value);
-        d.suggestion = "move the readers of '" + blocking.front() + "' before '" + d.node +
-                       "' to allow both";
+        d.suggestion =
+            "move the readers of '" + blocking.front() + "' before '" + d.node + "' to allow both";
         d.gain_copies = 1;
         found.push_back(std::move(d));
       }
@@ -647,8 +650,8 @@ Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers
         for (const auto &attribute : node.attribute())
           if (attribute.name() == "value" && attribute.has_t())
             sources.push_back({&attribute.t(), &scope, false,
-                               node.output().empty() ? std::string() : Text(node.output(0)),
-                               &node, index});
+                               node.output().empty() ? std::string() : Text(node.output(0)), &node,
+                               index});
       }
       ++index;
     }
@@ -678,10 +681,10 @@ Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers
       continue;
     const int64_t bytes = DiagnosticContext::TensorBytes(tensor);
     if (both_initializers) {
-      ModelDiagnostic d = MakeDiagnostic(
-          "duplicate.initializer", Severity::kWarning, *dup.scope,
-          "initializer '" + dup.name + "' has the same content as '" + first.name + "' (" +
-              std::to_string(bytes) + " bytes wasted)");
+      ModelDiagnostic d =
+          MakeDiagnostic("duplicate.initializer", Severity::kWarning, *dup.scope,
+                         "initializer '" + dup.name + "' has the same content as '" + first.name +
+                             "' (" + std::to_string(bytes) + " bytes wasted)");
       d.values = {dup.name, first.name};
       d.suggestion = "deduplicate initializers (RemoveDuplicateInitializers)";
       d.gain_bytes = bytes;
@@ -695,14 +698,15 @@ Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers
       if (dup.node != nullptr)
         SetNode(d, *dup.node, dup.node_index);
       d.values = {dup.name, first.name};
-      d.suggestion = "share one initializer (ConstantToInitializerPattern, RemoveDuplicateInitializers)";
+      d.suggestion =
+          "share one initializer (ConstantToInitializerPattern, RemoveDuplicateInitializers)";
       d.gain_bytes = bytes;
       found.push_back(std::move(d));
     }
   }
   if (want_initializers && unavailable > 0)
-    ctx.Skip("duplicate.initializer", "external data not loaded for " + std::to_string(unavailable) +
-                                          " tensor(s)");
+    ctx.Skip("duplicate.initializer",
+             "external data not loaded for " + std::to_string(unavailable) + " tensor(s)");
   return found;
 }
 
@@ -748,8 +752,9 @@ Diagnostics CheckDuplicateNode(DiagnosticContext &ctx) {
       const std::size_t position = index++;
       if (node.output().empty() || IsNondeterministic(node))
         continue;
-      std::string key = Text(node.op_type()) + "|" + (IsDefaultDomain(Text(node.domain())) ? "" : Text(node.domain())) +
-                        "|" + std::to_string(node.output().size());
+      std::string key = Text(node.op_type()) + "|" +
+                        (IsDefaultDomain(Text(node.domain())) ? "" : Text(node.domain())) + "|" +
+                        std::to_string(node.output().size());
       for (const auto &input : node.input()) {
         const std::string name = Text(input);
         const auto renamed = survivor.find(name);
@@ -771,9 +776,9 @@ Diagnostics CheckDuplicateNode(DiagnosticContext &ctx) {
       for (std::size_t o = 0; o < node.output().size(); ++o)
         if (!node.output(o).empty() && !match->output(o).empty())
           survivor[Text(node.output(o))] = Text(match->output(o));
-      ModelDiagnostic d = MakeDiagnostic(
-          "duplicate.node", Severity::kWarning, scope,
-          "node computes the same value as '" + NodeLabel(*match, match_position) + "'");
+      ModelDiagnostic d = MakeDiagnostic("duplicate.node", Severity::kWarning, scope,
+                                         "node computes the same value as '" +
+                                             NodeLabel(*match, match_position) + "'");
       SetNode(d, node, position);
       for (const auto &output : node.output())
         d.values.push_back(Text(output));
@@ -798,9 +803,9 @@ Diagnostics CheckDuplicateFunction(DiagnosticContext &ctx) {
       continue;
     Scope scope;
     scope.path = {"function:" + name};
-    ModelDiagnostic d = MakeDiagnostic(
-        "duplicate.function", Severity::kWarning, scope,
-        "function '" + name + "' is structurally identical to '" + inserted.first->second + "'");
+    ModelDiagnostic d = MakeDiagnostic("duplicate.function", Severity::kWarning, scope,
+                                       "function '" + name + "' is structurally identical to '" +
+                                           inserted.first->second + "'");
     d.values = {name, inserted.first->second};
     d.suggestion = "keep one function and update the call sites";
     found.push_back(std::move(d));
@@ -849,10 +854,10 @@ Diagnostics CheckDuplicateMetadata(DiagnosticContext &ctx) {
             static_cast<std::size_t>(entry.input_index) < node.input().size() &&
             static_cast<std::size_t>(entry.output_index) < node.output().size())
           continue;
-        ModelDiagnostic d = MakeDiagnostic(
-            "duplicate.metadata", Severity::kWarning, scope,
-            "stale '" + std::string(compute::kInPlaceReuseMetadataKey) +
-                "': it refers to an input or output the node does not have");
+        ModelDiagnostic d =
+            MakeDiagnostic("duplicate.metadata", Severity::kWarning, scope,
+                           "stale '" + std::string(compute::kInPlaceReuseMetadataKey) +
+                               "': it refers to an input or output the node does not have");
         SetNode(d, node, index);
         d.suggestion = "recompute the analysis metadata (fillshape --inplace-info)";
         found.push_back(std::move(d));
@@ -860,10 +865,10 @@ Diagnostics CheckDuplicateMetadata(DiagnosticContext &ctx) {
       for (const auto &name : Split(NodeMetadata(node, compute::kReleaseAfterMetadataKey), ';')) {
         if (defined.count(name) > 0)
           continue;
-        ModelDiagnostic d = MakeDiagnostic(
-            "duplicate.metadata", Severity::kWarning, scope,
-            "stale '" + std::string(compute::kReleaseAfterMetadataKey) + "': '" + name +
-                "' is not a value of this graph");
+        ModelDiagnostic d =
+            MakeDiagnostic("duplicate.metadata", Severity::kWarning, scope,
+                           "stale '" + std::string(compute::kReleaseAfterMetadataKey) + "': '" +
+                               name + "' is not a value of this graph");
         SetNode(d, node, index);
         d.values = {name};
         d.suggestion = "recompute the analysis metadata (fillshape --release-info)";
@@ -914,9 +919,9 @@ Diagnostics CheckDuplicateSubgraph(DiagnosticContext &ctx) {
         const auto inserted = seen.emplace(keys[b], label);
         if (inserted.second || inserted.first->second == label)
           continue;
-        ModelDiagnostic d = MakeDiagnostic(
-            "duplicate.subgraph", Severity::kInfo, scope,
-            "subgraph is identical to the one of '" + inserted.first->second + "'");
+        ModelDiagnostic d =
+            MakeDiagnostic("duplicate.subgraph", Severity::kInfo, scope,
+                           "subgraph is identical to the one of '" + inserted.first->second + "'");
         SetNode(d, node, position);
         d.suggestion = "factor the repeated subgraph into a local function";
         found.push_back(std::move(d));
@@ -1070,10 +1075,10 @@ Diagnostics CheckPatternApplicable(DiagnosticContext &ctx) {
   for (const auto &stats : analysis.report.patterns) {
     if (stats.matches == 0)
       continue;
-    ModelDiagnostic d = MakeDiagnostic(
-        "pattern.applicable", Severity::kWarning, root,
-        "pattern '" + stats.pattern_name + "' matches " + std::to_string(stats.matches) +
-            " time(s) but the model is not rewritten");
+    ModelDiagnostic d = MakeDiagnostic("pattern.applicable", Severity::kWarning, root,
+                                       "pattern '" + stats.pattern_name + "' matches " +
+                                           std::to_string(stats.matches) +
+                                           " time(s) but the model is not rewritten");
     d.suggestion = "apply pattern " + stats.pattern_name;
     d.matches = static_cast<int64_t>(stats.matches);
     found.push_back(std::move(d));
@@ -1101,9 +1106,8 @@ Diagnostics CheckPatternNearMiss(DiagnosticContext &ctx) {
     std::vector<const PatternNoMatchStatistics *> misses;
     for (const auto &miss : stats.no_matches)
       misses.push_back(&miss);
-    std::stable_sort(misses.begin(), misses.end(), [](const auto *a, const auto *b) {
-      return a->occurrences > b->occurrences;
-    });
+    std::stable_sort(misses.begin(), misses.end(),
+                     [](const auto *a, const auto *b) { return a->occurrences > b->occurrences; });
     if (misses.size() > 3)
       misses.resize(3);
     for (const auto *miss : misses) {
@@ -1167,8 +1171,9 @@ bool GlobMatch(const char *pattern, const char *text) {
 }
 
 bool MatchesAny(const std::set<std::string> &globs, const std::string &name) {
-  return std::any_of(globs.begin(), globs.end(),
-                     [&](const std::string &glob) { return GlobMatch(glob.c_str(), name.c_str()); });
+  return std::any_of(globs.begin(), globs.end(), [&](const std::string &glob) {
+    return GlobMatch(glob.c_str(), name.c_str());
+  });
 }
 
 bool IsSelected(const ModelDiagnosticOptions &options, const std::string &name) {
@@ -1534,9 +1539,8 @@ std::string ModelDiagnosticReport::ToJson() const {
   first = true;
   for (const auto &action : Actions()) {
     out << (first ? "\n    " : ",\n    ") << "{\"check\": " << JsonString(action.check)
-        << ", \"suggestion\": " << JsonString(action.suggestion)
-        << ", \"count\": " << action.count << ", \"matches\": " << action.matches
-        << ", \"gain\": {\"bytes\": " << action.gain_bytes
+        << ", \"suggestion\": " << JsonString(action.suggestion) << ", \"count\": " << action.count
+        << ", \"matches\": " << action.matches << ", \"gain\": {\"bytes\": " << action.gain_bytes
         << ", \"copies_avoided\": " << action.gain_copies << "}}";
     first = false;
   }
@@ -1546,9 +1550,9 @@ std::string ModelDiagnosticReport::ToJson() const {
   for (const auto &d : diagnostics) {
     out << (first ? "\n    " : ",\n    ") << "{\"check\": " << JsonString(d.check)
         << ", \"severity\": " << JsonString(SeverityName(d.severity))
-        << ", \"graph_path\": " << JsonStrings(d.graph_path)
-        << ", \"node\": " << JsonString(d.node) << ", \"op_type\": " << JsonString(d.op_type)
-        << ", \"values\": " << JsonStrings(d.values) << ", \"message\": " << JsonString(d.message)
+        << ", \"graph_path\": " << JsonStrings(d.graph_path) << ", \"node\": " << JsonString(d.node)
+        << ", \"op_type\": " << JsonString(d.op_type) << ", \"values\": " << JsonStrings(d.values)
+        << ", \"message\": " << JsonString(d.message)
         << ", \"suggestion\": " << JsonString(d.suggestion) << ", \"matches\": " << d.matches
         << ", \"gain\": {\"bytes\": " << d.gain_bytes << ", \"copies_avoided\": " << d.gain_copies
         << "}}";
@@ -1579,10 +1583,9 @@ std::string ModelDiagnosticReport::ToHtml(std::size_t max_items) const {
          "</head><body>\n";
   out << "<h1>Model diagnostic" << (model.path.empty() ? "" : ": " + HtmlEscape(model.path))
       << "</h1>\n";
-  out << "<h2>Header</h2><ul><li>nodes: " << model.nodes << ", initializers: "
-      << model.initializers << ", functions: " << model.functions
-      << ", subgraphs: " << model.subgraphs << "</li><li>device: "
-      << HtmlEscape(DeviceLabel(options.device)) << "</li></ul>\n";
+  out << "<h2>Header</h2><ul><li>nodes: " << model.nodes << ", initializers: " << model.initializers
+      << ", functions: " << model.functions << ", subgraphs: " << model.subgraphs
+      << "</li><li>device: " << HtmlEscape(DeviceLabel(options.device)) << "</li></ul>\n";
   out << "<h2>Summary</h2><ul>";
   for (const auto &count : CountBySeverity())
     out << "<li>" << count.first << ": " << count.second << "</li>";

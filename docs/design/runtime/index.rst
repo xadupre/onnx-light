@@ -96,5 +96,6 @@ available until the last shared owner of the store is released.
     :maxdepth: 1
 
     arenas
+    efficiency
     test_coverage
     runtime_coverage

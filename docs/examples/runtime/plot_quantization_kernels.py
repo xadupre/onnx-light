@@ -202,9 +202,11 @@ print("Explicit:  ", explicit)
 # parameters. A Dequantize-only graph can therefore reconstruct it without
 # the original input or plan. It belongs in the ``encoded_value`` alternative
 # of ``extended_initializer``, not in the ordinary tensor ``initializer`` collection.
+# Runtime values carry no name, so the message is named after the graph input it feeds.
 
 restored = onnx.EncodedValueProto()
 restored.ParseFromString(encoded.SerializeToString())
+restored.name = "Q"
 initializer_graph = oh.make_graph(
     [decode],
     "decode_encoded_initializer",

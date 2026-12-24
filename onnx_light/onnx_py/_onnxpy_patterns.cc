@@ -212,8 +212,7 @@ NB_MODULE(_onnxpypatterns, m) {
       .def_ro("gain_copies", &ModelDiagnostic::gain_copies)
       .def_ro("matches", &ModelDiagnostic::matches);
 
-  nb::class_<core::builder::SkippedCheck>(m, "SkippedCheck",
-                                          "A check that could not be evaluated.")
+  nb::class_<core::builder::SkippedCheck>(m, "SkippedCheck", "A check that could not be evaluated.")
       .def_ro("check", &core::builder::SkippedCheck::check)
       .def_ro("reason", &core::builder::SkippedCheck::reason);
 

@@ -230,7 +230,10 @@ and `CUDA technical details
 Generation
 ----------
 
-Generation feeds the key/value (KV) cache back into the next decode step.
+Models with graph-declared persistent bindings feed the key/value (KV) cache
+back into the next decode step. Without persistent bindings, single-model
+``Generate`` recomputes the full prefix. See the
+:doc:`GenerationState and pipeline API </api/cpp/onnx_core/runtime/generation>`.
 In the CPU example, eligible caches append into spare contiguous capacity
 without copying the existing tokens; the fallback concatenates the old and
 new values. See :ref:`l-cpp-contiguous-kv-decode-example`. ORT GenAI's

@@ -442,6 +442,10 @@ jobs:
         # (TypeProto.view_type) brings it to 966 (Linux CI run 51328318981). ChartTypeProto
         # (TypeProto.chart_type) brings a local build to 971, CI counts 2 more. The installed
         # and text sizes and shared dependencies still meet the existing budgets.
+        # Model diagnostics add four public tensor-availability helpers (TensorProto,
+        # NodeProto, GraphProto and FunctionProto). Linux CI run 51630795994 measures
+        # 977 defined dynamic symbols, 1814120 installed bytes and 1310444 text bytes.
+        # Account for those four exports; retain the size and dependency limits.
         run: |
           proto_dir="$(python -c 'import importlib.util, pathlib; print(pathlib.Path(importlib.util.find_spec("onnx_light.onnx_py._onnxpyprotoop").origin).parent)')"
           python .github/scripts/report_proto_binary_size.py \
@@ -450,7 +454,7 @@ jobs:
             --max-installed-size 2215080 \
             --max-text-size 1704236 \
             --size-budget-margin-percent 5 \
-            --max-dynamic-symbols 973 \
+            --max-dynamic-symbols 977 \
             --allowed-dependency liblib_onnx_threads.so \
             --allowed-dependency libcrypto.so.3 \
             --allowed-dependency libstdc++.so.6 \

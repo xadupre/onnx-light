@@ -135,10 +135,12 @@ A kernel declares which input may be overwritten by which output with
 ``KernelBase::MayRunInPlace(input_index, output_index)``. When the plan marks a
 reuse, ``RuntimeSession`` checks the kernel agrees and
 ``RuntimeContext::MakeOutputTensor(slot, ...)`` transfers the donor buffer to
-the output instead of allocating. The transfer is only done when all guards
-hold: the donor is released right after the node, both buffers have the same
-size, the buffer comes from the execution arena, no lease references it, and
-the run is a sequential host run with ``release_intermediates`` enabled. ORT
+the output instead of allocating. The runtime applies ``equal`` reuse actions
+only in sequential runs with ``release_intermediates`` enabled. The donor
+must be released right after the node, not be retained, and have the same
+nonzero byte size as the output. Host reuse requires an owned, unleased
+execution-allocator buffer. Device reuse requires an exclusively owned,
+non-view allocation from the context's ``DeviceArena``. ORT
 expresses the same idea with ``MayInplace`` in the kernel definition and
 decides in its allocation planner.
 

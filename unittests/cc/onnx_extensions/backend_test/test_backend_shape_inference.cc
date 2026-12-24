@@ -705,15 +705,15 @@ TEST(BackendTestCaseShapeInference, AllCollectedCasesInferOutputShapes) {
       SCOPED_TRACE("data_set[" + std::to_string(ds_idx) + "]");
 
       std::unordered_map<std::string, const DataTensor *> ds_inputs_by_name;
-      for (const DataTensor &t : ds.inputs) {
-        if (!t.name.empty()) {
-          ds_inputs_by_name.emplace(t.name, &t);
+      for (size_t i = 0; i < ds.inputs.size() && i < ds.input_names.size(); ++i) {
+        if (!ds.input_names[i].empty()) {
+          ds_inputs_by_name.emplace(ds.input_names[i], &ds.inputs[i]);
         }
       }
       std::unordered_map<std::string, const DataTensor *> ds_outputs_by_name;
-      for (const DataTensor &t : ds.outputs) {
-        if (!t.name.empty()) {
-          ds_outputs_by_name.emplace(t.name, &t);
+      for (size_t i = 0; i < ds.outputs.size() && i < ds.output_names.size(); ++i) {
+        if (!ds.output_names[i].empty()) {
+          ds_outputs_by_name.emplace(ds.output_names[i], &ds.outputs[i]);
         }
       }
 

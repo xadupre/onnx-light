@@ -26,7 +26,7 @@ Tensor MakeUpstreamTheta2D() {
       0.83578837f, -0.55442286f, 2.5f,  //
       0.78762794f, 0.8397114f,   1.1f,  //
   };
-  return Tensor::FromFloat("", {2, 2, 3}, values);
+  return Tensor::FromFloat({2, 2, 3}, values);
 }
 
 // Returns the deterministic batch of two 3-D affine matrices produced by
@@ -41,7 +41,7 @@ Tensor MakeUpstreamTheta3D() {
       0.17578839f,  0.060288567f, -0.9240381f,  1.1f,  //
       -1.1f,        -0.45f,       0.45f,        2.2f,  //
   };
-  return Tensor::FromFloat("", {2, 3, 4}, values);
+  return Tensor::FromFloat({2, 3, 4}, values);
 }
 
 } // namespace
@@ -85,8 +85,8 @@ void RegisterAffineGridCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext ag_kernel_ctx{opset};
              const onnx_kernels::kernel::AffineGrid ag_kernel{ag_kernel_ctx};
 
-             Tensor theta = Tensor::FromFloat("", {1, 2, 3}, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f});
-             Tensor size = Tensor::FromInt64("", {4}, {1, 1, 1448, 1448});
+             Tensor theta = Tensor::FromFloat({1, 2, 3}, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f});
+             Tensor size = Tensor::FromInt64({4}, {1, 1, 1448, 1448});
              onnx_kernels::kernel::AffineGrid::Attributes attrs;
              attrs.align_corners = 0;
              Tensor grid = ag_kernel(theta, size, attrs);
@@ -113,8 +113,7 @@ void RegisterAffineGridCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext ag_kernel_ctx{opset};
              const onnx_kernels::kernel::AffineGrid ag_kernel{ag_kernel_ctx};
 
-             Tensor size =
-                 Tensor::FromInt64("", {static_cast<int64_t>(size_dims.size())}, size_dims);
+             Tensor size = Tensor::FromInt64({static_cast<int64_t>(size_dims.size())}, size_dims);
 
              onnx_kernels::kernel::AffineGrid::Attributes attrs;
              attrs.align_corners = align_corners;

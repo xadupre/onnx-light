@@ -19,7 +19,7 @@ uint8_t Expected(size_t n, size_t k) {
   return static_cast<uint8_t>((n * 7 + k * 3 + k / 16 + k / 64) % 16);
 }
 
-Tensor Words(const char *name, int32_t type, Shape shape, const std::vector<uint32_t> &words) {
+Tensor Words(int32_t type, Shape shape, const std::vector<uint32_t> &words) {
   const size_t width = type == TensorProto::INT16 ? 2 : 4;
   std::vector<uint8_t> bytes(words.size() * width);
   for (size_t i = 0; i < words.size(); ++i) {
@@ -30,7 +30,7 @@ Tensor Words(const char *name, int32_t type, Shape shape, const std::vector<uint
       std::memcpy(bytes.data() + i * width, &word, width);
     }
   }
-  return Tensor(name, type, shape, std::move(bytes));
+  return Tensor(type, shape, std::move(bytes));
 }
 
 AwqWeights Fixture(const std::string &variant, int64_t group_size = 64) {
@@ -53,15 +53,14 @@ AwqWeights Fixture(const std::string &variant, int64_t group_size = 64) {
     for (size_t g = 0; g < groups; ++g)
       for (size_t j = 0; j < 8; ++j)
         zeros[g] |= uint32_t((order[j] + g) % 16) << (4 * j);
-    result.tensors.emplace("qweight", Words("qweight", TensorProto::INT32, {128, 1}, words));
-    result.tensors.emplace(
-        "qzeros", Words("qzeros", TensorProto::INT32, {static_cast<int64_t>(groups), 1}, zeros));
+    result.tensors.emplace("qweight", Words(TensorProto::INT32, {128, 1}, words));
+    result.tensors.emplace("qzeros",
+                           Words(TensorProto::INT32, {static_cast<int64_t>(groups), 1}, zeros));
     std::vector<float> scales(groups * 8);
     for (size_t g = 0; g < groups; ++g)
       for (size_t n = 0; n < 8; ++n)
         scales[g * 8 + n] = static_cast<float>(g + 1) * 0.25f;
-    result.tensors.emplace("scales",
-                           MakeFloat16Tensor("scales", {static_cast<int64_t>(groups), 8}, scales));
+    result.tensors.emplace("scales", MakeFloat16Tensor({static_cast<int64_t>(groups), 8}, scales));
   } else if (variant == "gemv") {
     std::vector<uint32_t> words(8 * 16), zeros(8 * padded / 8, 0xfedcba98u);
     for (size_t n = 0; n < 8; ++n) {
@@ -72,15 +71,14 @@ AwqWeights Fixture(const std::string &variant, int64_t group_size = 64) {
         word = (word & ~(15u << (4 * (g % 8)))) | (uint32_t((n + g) % 16) << (4 * (g % 8)));
       }
     }
-    result.tensors.emplace("qweight", Words("qweight", TensorProto::INT32, {8, 16}, words));
-    result.tensors.emplace("qzeros", Words("qzeros", TensorProto::INT32,
-                                           {8, static_cast<int64_t>(padded / 8)}, zeros));
+    result.tensors.emplace("qweight", Words(TensorProto::INT32, {8, 16}, words));
+    result.tensors.emplace("qzeros",
+                           Words(TensorProto::INT32, {8, static_cast<int64_t>(padded / 8)}, zeros));
     std::vector<float> scales(8 * padded, -3);
     for (size_t n = 0; n < 8; ++n)
       for (size_t g = 0; g < groups; ++g)
         scales[n * padded + g] = static_cast<float>(g + 1) * 0.25f;
-    result.tensors.emplace("scales",
-                           MakeFloat16Tensor("scales", {8, static_cast<int64_t>(padded)}, scales));
+    result.tensors.emplace("scales", MakeFloat16Tensor({8, static_cast<int64_t>(padded)}, scales));
   } else {
     // Source forward reshape/permute chain, not the decoder's index inverse.
     std::vector<uint8_t> permuted(8 * 128);
@@ -105,7 +103,7 @@ AwqWeights Fixture(const std::string &variant, int64_t group_size = 64) {
             words[nb * 128 + kb * 64 + j] |=
                 uint32_t(permuted[(nb * 4 + flat / 64) * 128 + kb * 64 + flat % 64]) << (4 * lane);
           }
-    result.tensors.emplace("qweight", Words("qweight", TensorProto::INT16, {2, 128}, words));
+    result.tensors.emplace("qweight", Words(TensorProto::INT16, {2, 128}, words));
     std::vector<float> scales(padded * 8, -3), zeros(padded * 8, 7);
     for (size_t g = 0; g < groups; ++g)
       for (size_t n = 0; n < 8; ++n) {
@@ -113,10 +111,8 @@ AwqWeights Fixture(const std::string &variant, int64_t group_size = 64) {
         zeros[g * 8 + n] = -static_cast<float>((n + g) % 16) * scales[g * 8 + n];
       }
     const char *zero_name = variant == "llm-awq" ? "scaled_zeros" : "qzeros";
-    result.tensors.emplace(zero_name,
-                           MakeFloat16Tensor(zero_name, {static_cast<int64_t>(padded), 8}, zeros));
-    result.tensors.emplace("scales",
-                           MakeFloat16Tensor("scales", {static_cast<int64_t>(padded), 8}, scales));
+    result.tensors.emplace(zero_name, MakeFloat16Tensor({static_cast<int64_t>(padded), 8}, zeros));
+    result.tensors.emplace("scales", MakeFloat16Tensor({static_cast<int64_t>(padded), 8}, scales));
   }
   return result;
 }
@@ -206,8 +202,7 @@ TEST(AwqWeights, RejectsInvalidMetadataPayloadAndSchema) {
   checkpoint.tensors.at("qweight").data_type = TensorProto::UINT32;
   EXPECT_ANY_THROW(ImportAwqWeights(checkpoint));
   checkpoint = Fixture("gemm");
-  checkpoint.tensors.at("qzeros") =
-      Tensor("qzeros", TensorProto::INT32, {2, 1}, std::vector<uint8_t>{0});
+  checkpoint.tensors.at("qzeros") = Tensor(TensorProto::INT32, {2, 1}, std::vector<uint8_t>{0});
   EXPECT_ANY_THROW(ImportAwqWeights(checkpoint));
   checkpoint = Fixture("gemm");
   const uint16_t infinity = 0x7c00;
@@ -351,27 +346,25 @@ TEST(AwqWeights, PreservesGroup256AndEquivalentFullWidthSentinel) {
       checkpoint.out_features = 8;
       checkpoint.group_size = grouping;
       if (variant == "gemm") {
-        checkpoint.tensors.emplace("qweight", Words("qweight", TensorProto::INT32, {256, 1},
+        checkpoint.tensors.emplace("qweight", Words(TensorProto::INT32, {256, 1},
                                                     std::vector<uint32_t>(256, 0xffffffffu)));
-        checkpoint.tensors.emplace("qzeros",
-                                   Words("qzeros", TensorProto::INT32, {1, 1}, {0x22222222u}));
-        checkpoint.tensors.emplace(
-            "scales", MakeFloat16Tensor("scales", {1, 8}, std::vector<float>(8, 1.25f)));
+        checkpoint.tensors.emplace("qzeros", Words(TensorProto::INT32, {1, 1}, {0x22222222u}));
+        checkpoint.tensors.emplace("scales",
+                                   MakeFloat16Tensor({1, 8}, std::vector<float>(8, 1.25f)));
       } else if (variant == "gemv") {
-        checkpoint.tensors.emplace("qweight", Words("qweight", TensorProto::INT32, {8, 32},
-                                                    std::vector<uint32_t>(256, 0xffffffffu)));
-        checkpoint.tensors.emplace("qzeros", Words("qzeros", TensorProto::INT32, {8, 1},
-                                                   std::vector<uint32_t>(8, 0x22222222u)));
         checkpoint.tensors.emplace(
-            "scales", MakeFloat16Tensor("scales", {8, 8}, std::vector<float>(64, 1.25f)));
+            "qweight", Words(TensorProto::INT32, {8, 32}, std::vector<uint32_t>(256, 0xffffffffu)));
+        checkpoint.tensors.emplace(
+            "qzeros", Words(TensorProto::INT32, {8, 1}, std::vector<uint32_t>(8, 0x22222222u)));
+        checkpoint.tensors.emplace("scales",
+                                   MakeFloat16Tensor({8, 8}, std::vector<float>(64, 1.25f)));
       } else {
-        checkpoint.tensors.emplace("qweight", Words("qweight", TensorProto::INT16, {2, 256},
-                                                    std::vector<uint32_t>(512, 0xffffu)));
-        const char *name = variant == "llm-awq" ? "scaled_zeros" : "qzeros";
-        checkpoint.tensors.emplace(name,
-                                   MakeFloat16Tensor(name, {8, 8}, std::vector<float>(64, -2.5f)));
         checkpoint.tensors.emplace(
-            "scales", MakeFloat16Tensor("scales", {8, 8}, std::vector<float>(64, 1.25f)));
+            "qweight", Words(TensorProto::INT16, {2, 256}, std::vector<uint32_t>(512, 0xffffu)));
+        const char *name = variant == "llm-awq" ? "scaled_zeros" : "qzeros";
+        checkpoint.tensors.emplace(name, MakeFloat16Tensor({8, 8}, std::vector<float>(64, -2.5f)));
+        checkpoint.tensors.emplace("scales",
+                                   MakeFloat16Tensor({8, 8}, std::vector<float>(64, 1.25f)));
       }
       const auto encoded = ImportAwqWeights(checkpoint);
       EXPECT_EQ(ExportAwqWeights(encoded).group_size, grouping);

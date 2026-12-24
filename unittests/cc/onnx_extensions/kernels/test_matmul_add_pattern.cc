@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -32,8 +33,8 @@ core::symbolic::SymShape MatMulAddShape(const std::vector<int64_t> &dimensions) 
   return shape;
 }
 
-core::runtime::Tensor MatMulAddInput(const std::string &name,
-                                     const std::vector<int64_t> &dimensions) {
+std::pair<std::string, core::runtime::Tensor>
+MatMulAddInput(const std::string &name, const std::vector<int64_t> &dimensions) {
   std::size_t count = 1;
   for (int64_t dimension : dimensions) {
     count *= static_cast<std::size_t>(dimension);
@@ -42,14 +43,13 @@ core::runtime::Tensor MatMulAddInput(const std::string &name,
   for (std::size_t index = 0; index < count; ++index) {
     values[index] = static_cast<float>(static_cast<int>(index % 13) - 6) / 8;
   }
-  return core::runtime::Tensor::FromFloat(name, dimensions, values);
+  return {name, core::runtime::Tensor::FromFloat(dimensions, values)};
 }
 
 void ExpectMatMulAddOutputs(const core::runtime::Tensors &actual,
                             const core::runtime::Tensors &expected) {
   ASSERT_EQ(actual.size(), expected.size());
   for (std::size_t output = 0; output < actual.size(); ++output) {
-    EXPECT_EQ(actual[output].name, expected[output].name);
     EXPECT_EQ(actual[output].shape, expected[output].shape);
     EXPECT_EQ(actual[output].data_type, expected[output].data_type);
     ASSERT_EQ(actual[output].element_count(), expected[output].element_count());
@@ -95,9 +95,9 @@ TEST(MatMulAddPattern, NumericallyPreservesOptInHigherRanksAndBiasOrders) {
                                  : std::vector<std::string>{"mm", "bias"},
                          {"out"});
         builder.MakeOutput("out");
-        const core::runtime::Tensors inputs = {MatMulAddInput("x", dimensions),
-                                               MatMulAddInput("w", {4, 5}),
-                                               MatMulAddInput("bias", bias_shape)};
+        const core::runtime::NamedTensors inputs = {MatMulAddInput("x", dimensions),
+                                                    MatMulAddInput("w", {4, 5}),
+                                                    MatMulAddInput("bias", bias_shape)};
         const auto expected = core::runtime::RunModel(builder.ToModel(), inputs);
         ASSERT_TRUE(OptimizeMatMulAdd(builder, true));
         ASSERT_EQ(builder.Nodes().size(), full_bias ? 4u : 3u);
@@ -145,7 +145,7 @@ TEST(MatMulAddPattern, NumericallyPreservesDynamicBatchesAndWidthsFromOpset15) {
         for (int64_t n : {2, 5}) {
           SCOPED_TRACE(b);
           SCOPED_TRACE(n);
-          const core::runtime::Tensors inputs = {
+          const core::runtime::NamedTensors inputs = {
               MatMulAddInput("x", {b, 3, 4}), MatMulAddInput("w", {4, n}),
               MatMulAddInput("bias",
                              full_bias ? std::vector<int64_t>{b, 3, n} : std::vector<int64_t>{n})};
@@ -179,7 +179,7 @@ TEST(MatMulAddPattern, NumericallyPreservesAttentionAndLeavesBatchedScoresUnfuse
     builder.MakeNode("Softmax", {"masked"}, {"out"});
     builder.MakeOutput("out");
     const auto original = builder.ToModel();
-    const core::runtime::Tensors inputs = {
+    const core::runtime::NamedTensors inputs = {
         MatMulAddInput("x", {2, 3, 4}), MatMulAddInput("w", {4, 4}), MatMulAddInput("bias", {4}),
         MatMulAddInput("keys", {2, 2, 2, 3}), MatMulAddInput("mask", {1, 1, 3, 3})};
     EXPECT_EQ(OptimizeMatMulAdd(builder, opt_in), opt_in);

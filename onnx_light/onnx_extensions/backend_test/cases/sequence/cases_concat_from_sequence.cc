@@ -45,7 +45,6 @@ void RegisterConcatFromSequenceCase(const std::string &name,
     const onnx_kernels::kernel::ConcatFromSequence kernel_1{ctx_1};
 
     Tensor expected = kernel_1({a, b, c}, axis, new_axis);
-    expected.name = "concat_result";
 
     TestCase tc(name, name);
     tc.rtol = 1e-3;
@@ -87,30 +86,15 @@ void RegisterConcatFromSequenceCase(const std::string &name,
     }
 
     // Graph inputs ``a``, ``b``, ``c`` (tensor-typed).
-    for (const Tensor *t : {&a, &b, &c}) {
-      Tensor named = *t;
-      if (named.name.empty()) {
-        named.name = (t == &a) ? "a" : (t == &b ? "b" : "c");
-      }
-      FillValueInfo(named, *graph->add_input());
-    }
+    FillValueInfo("a", a, *graph->add_input());
+    FillValueInfo("b", b, *graph->add_input());
+    FillValueInfo("c", c, *graph->add_input());
 
     // Graph output ``concat_result`` (tensor-typed).
-    FillValueInfo(expected, *graph->add_output());
+    FillValueInfo("concat_result", expected, *graph->add_output());
 
     DataSet ds;
-    ds.inputs.reserve(3);
-    {
-      Tensor ta = a;
-      ta.name = "a";
-      ds.inputs.emplace_back(std::move(ta));
-      Tensor tb = b;
-      tb.name = "b";
-      ds.inputs.emplace_back(std::move(tb));
-      Tensor tc_in = c;
-      tc_in.name = "c";
-      ds.inputs.emplace_back(std::move(tc_in));
-    }
+    ds.inputs = {a, b, c};
     ds.outputs.emplace_back(expected);
     tc.data_sets().emplace_back(std::move(ds));
 
@@ -151,9 +135,9 @@ void RegisterConcatFromSequenceCases(std::vector<TestCase> &registry, TestMode m
   const OpsetId opset = DefaultOpset(11);
 
   const std::vector<int64_t> elem_shape = {2, 3};
-  const Tensor a = Tensor::FromFloat("", elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
-  const Tensor b = Tensor::FromFloat("", elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-  const Tensor c = Tensor::FromFloat("", elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
+  const Tensor a = Tensor::FromFloat(elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+  const Tensor b = Tensor::FromFloat(elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+  const Tensor c = Tensor::FromFloat(elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
 
   RegisterConcatFromSequenceCase("test_cc_concat_from_sequence_axis_0", elem_shape, a, b, c,
                                  /*axis=*/0, /*new_axis=*/0, opset, registry);

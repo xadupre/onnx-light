@@ -23,7 +23,7 @@ Tensor MakeFeatureMap() {
   for (size_t i = 0; i < values.size(); ++i) {
     values[i] = static_cast<float>(i) / 36.0f;
   }
-  return Tensor::FromFloat("", {1, 2, 6, 6}, values);
+  return Tensor::FromFloat({1, 2, 6, 6}, values);
 }
 
 } // namespace
@@ -75,7 +75,7 @@ void RegisterMaxRoiPoolCases(std::vector<TestCase> &registry, TestMode mode) {
                rois_values.insert(rois_values.end(),
                                   {0.0f, start, start, start + 63.0f, start + 63.0f});
              }
-             Tensor rois = Tensor::FromFloat("", rois_shape, rois_values);
+             Tensor rois = Tensor::FromFloat(rois_shape, rois_values);
              onnx_kernels::kernel::MaxRoiPool::Attributes attrs;
              attrs.pooled_shape = {2, 2};
              attrs.spatial_scale = 1.0f;
@@ -105,7 +105,7 @@ void RegisterMaxRoiPoolCases(std::vector<TestCase> &registry, TestMode mode) {
           0.0f, 0.0f, 0.0f, 5.0f, 5.0f, // full 6x6 extent
           0.0f, 1.0f, 1.0f, 4.0f, 4.0f, // interior 4x4 extent
       };
-      Tensor rois = Tensor::FromFloat("", rois_shape, rois_values);
+      Tensor rois = Tensor::FromFloat(rois_shape, rois_values);
 
       onnx_kernels::kernel::MaxRoiPool::Attributes attrs;
       attrs.pooled_shape = {2, 2};
@@ -135,7 +135,7 @@ void RegisterMaxRoiPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const std::vector<int64_t> rois_shape = {1, 5};
       // Scaled by 0.5 the corners (0, 0)..(10, 10) cover the whole 6x6 map.
       const std::vector<float> rois_values = {0.0f, 0.0f, 0.0f, 10.0f, 10.0f};
-      Tensor rois = Tensor::FromFloat("", rois_shape, rois_values);
+      Tensor rois = Tensor::FromFloat(rois_shape, rois_values);
 
       onnx_kernels::kernel::MaxRoiPool::Attributes attrs;
       attrs.pooled_shape = {3, 3};

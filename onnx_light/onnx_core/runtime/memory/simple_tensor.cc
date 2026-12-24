@@ -14,8 +14,8 @@
 namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 
 Tensor::Tensor(const Tensor &other)
-    : name(other.name), slot(other.slot), data_type(other.data_type), shape(other.shape),
-      data(other.data), string_data(other.string_data), borrow_ptr_(other.borrow_ptr_),
+    : slot(other.slot), data_type(other.data_type), shape(other.shape), data(other.data),
+      string_data(other.string_data), borrow_ptr_(other.borrow_ptr_),
       borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
       borrow_owner_(other.borrow_owner_), initializer_view_(other.initializer_view_) {
   if (other.device_storage_) {
@@ -57,7 +57,6 @@ Tensor &Tensor::operator=(const Tensor &other) {
     return *this;
   }
   allocation_.Reset();
-  name = other.name;
   slot = other.slot;
   data_type = other.data_type;
   shape = other.shape;
@@ -83,7 +82,6 @@ Tensor &Tensor::operator=(Tensor &&other) noexcept {
   if (this == &other) {
     return *this;
   }
-  name = std::move(other.name);
   slot = other.slot;
   data_type = other.data_type;
   shape = std::move(other.shape);
@@ -177,58 +175,58 @@ size_t PackedByteSize(int32_t dtype, int64_t element_count) {
   }
 }
 
-Tensor Tensor::FromFloat(const std::string &name, const Shape &shape,
-                         const std::vector<float> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<float>(name, shape, values, allocator);
+Tensor Tensor::FromFloat(const Shape &shape, const std::vector<float> &values,
+                         RawBufferAllocator *allocator) {
+  return Tensor::From<float>(shape, values, allocator);
 }
 
-Tensor Tensor::FromDouble(const std::string &name, const Shape &shape,
-                          const std::vector<double> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<double>(name, shape, values, allocator);
+Tensor Tensor::FromDouble(const Shape &shape, const std::vector<double> &values,
+                          RawBufferAllocator *allocator) {
+  return Tensor::From<double>(shape, values, allocator);
 }
 
-Tensor Tensor::FromInt32(const std::string &name, const Shape &shape,
-                         const std::vector<int32_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<int32_t>(name, shape, values, allocator);
+Tensor Tensor::FromInt32(const Shape &shape, const std::vector<int32_t> &values,
+                         RawBufferAllocator *allocator) {
+  return Tensor::From<int32_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromInt64(const std::string &name, const Shape &shape,
-                         const std::vector<int64_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<int64_t>(name, shape, values, allocator);
+Tensor Tensor::FromInt64(const Shape &shape, const std::vector<int64_t> &values,
+                         RawBufferAllocator *allocator) {
+  return Tensor::From<int64_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromInt8(const std::string &name, const Shape &shape,
-                        const std::vector<int8_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<int8_t>(name, shape, values, allocator);
+Tensor Tensor::FromInt8(const Shape &shape, const std::vector<int8_t> &values,
+                        RawBufferAllocator *allocator) {
+  return Tensor::From<int8_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromUint8(const std::string &name, const Shape &shape,
-                         const std::vector<uint8_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<uint8_t>(name, shape, values, allocator);
+Tensor Tensor::FromUint8(const Shape &shape, const std::vector<uint8_t> &values,
+                         RawBufferAllocator *allocator) {
+  return Tensor::From<uint8_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromInt16(const std::string &name, const Shape &shape,
-                         const std::vector<int16_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<int16_t>(name, shape, values, allocator);
+Tensor Tensor::FromInt16(const Shape &shape, const std::vector<int16_t> &values,
+                         RawBufferAllocator *allocator) {
+  return Tensor::From<int16_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromUint16(const std::string &name, const Shape &shape,
-                          const std::vector<uint16_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<uint16_t>(name, shape, values, allocator);
+Tensor Tensor::FromUint16(const Shape &shape, const std::vector<uint16_t> &values,
+                          RawBufferAllocator *allocator) {
+  return Tensor::From<uint16_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromUint32(const std::string &name, const Shape &shape,
-                          const std::vector<uint32_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<uint32_t>(name, shape, values, allocator);
+Tensor Tensor::FromUint32(const Shape &shape, const std::vector<uint32_t> &values,
+                          RawBufferAllocator *allocator) {
+  return Tensor::From<uint32_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromUint64(const std::string &name, const Shape &shape,
-                          const std::vector<uint64_t> &values, RawBufferAllocator *allocator) {
-  return Tensor::From<uint64_t>(name, shape, values, allocator);
+Tensor Tensor::FromUint64(const Shape &shape, const std::vector<uint64_t> &values,
+                          RawBufferAllocator *allocator) {
+  return Tensor::From<uint64_t>(shape, values, allocator);
 }
 
-Tensor Tensor::FromBool(const std::string &name, const Shape &shape,
-                        const std::vector<uint8_t> &values, RawBufferAllocator *allocator) {
+Tensor Tensor::FromBool(const Shape &shape, const std::vector<uint8_t> &values,
+                        RawBufferAllocator *allocator) {
   int64_t expected = 1;
   for (int64_t d : shape) {
     EXT_ENFORCE_INVALID(d >= 0, "Tensor shape dimensions must be non-negative.");
@@ -238,7 +236,6 @@ Tensor Tensor::FromBool(const std::string &name, const Shape &shape,
                       "Tensor values size does not match the product of shape.");
   Tensor t =
       MakeOutputTensor(static_cast<int32_t>(DataType::BOOL), shape, values.size(), allocator);
-  t.name = name;
   uint8_t *out = t.mutable_bytes();
   for (size_t i = 0; i < values.size(); ++i) {
     out[i] = values[i] ? uint8_t{1} : uint8_t{0};
@@ -246,8 +243,7 @@ Tensor Tensor::FromBool(const std::string &name, const Shape &shape,
   return t;
 }
 
-Tensor Tensor::FromStrings(const std::string &name, const Shape &shape,
-                           const std::vector<std::string> &values) {
+Tensor Tensor::FromStrings(const Shape &shape, const std::vector<std::string> &values) {
   int64_t expected = 1;
   for (int64_t d : shape) {
     EXT_ENFORCE_INVALID(d >= 0, "Tensor shape dimensions must be non-negative.");
@@ -255,7 +251,7 @@ Tensor Tensor::FromStrings(const std::string &name, const Shape &shape,
   }
   EXT_ENFORCE_INVALID(static_cast<int64_t>(values.size()) == expected,
                       "Tensor values size does not match the product of shape.");
-  return Tensor::MakeString(name, shape, values);
+  return Tensor::MakeString(shape, values);
 }
 
 const float *Tensor::AsFloat() const { return As<float>(); }
@@ -310,8 +306,8 @@ std::vector<std::string> &Tensor::AsStrings() {
   return string_data;
 }
 
-void FillValueInfo(const Tensor &tensor, ValueInfoProto &vi) {
-  vi.set_name(tensor.name);
+void FillValueInfo(const std::string &name, const Tensor &tensor, ValueInfoProto &vi) {
+  vi.set_name(name);
   TypeProto *tp = vi.add_type();
   TypeProto::Tensor *tt = tp->add_tensor_type();
   tt->set_elem_type(tensor.data_type);
@@ -321,10 +317,9 @@ void FillValueInfo(const Tensor &tensor, ValueInfoProto &vi) {
   }
 }
 
-Tensor Tensor::Borrow(std::string name, int32_t dtype, Shape shape, const uint8_t *ptr, size_t sz,
+Tensor Tensor::Borrow(int32_t dtype, Shape shape, const uint8_t *ptr, size_t sz,
                       std::shared_ptr<void> owner) {
   Tensor t;
-  t.name = std::move(name);
   t.data_type = dtype;
   t.shape = std::move(shape);
   t.borrow_ptr_ = ptr;
@@ -333,10 +328,8 @@ Tensor Tensor::Borrow(std::string name, int32_t dtype, Shape shape, const uint8_
   return t;
 }
 
-Tensor Tensor::BorrowStrings(std::string name, Shape shape,
-                             const std::vector<std::string> &strings) {
+Tensor Tensor::BorrowStrings(Shape shape, const std::vector<std::string> &strings) {
   Tensor t;
-  t.name = std::move(name);
   t.data_type = static_cast<int32_t>(DataType::STRING);
   t.shape = std::move(shape);
   t.borrow_string_data_ = &strings;
@@ -351,15 +344,15 @@ Tensor Tensor::BorrowInitializer(const TensorProto &proto) {
     shape.push_back(static_cast<int64_t>(dimension));
   if (proto.is_raw_data()) {
     const auto &raw = proto.raw_data();
-    auto tensor = Borrow(proto.name(), proto.data_type(), std::move(shape), raw.data(), raw.size(),
+    auto tensor = Borrow(proto.data_type(), std::move(shape), raw.data(), raw.size(),
                          proto.HasDeferredWeight() ? raw.acquire_export_guard() : raw.owner());
     tensor.initializer_view_ = !raw.is_borrowed();
     return tensor;
   }
   const auto borrow = [&](const auto &values) {
-    auto tensor = Borrow(
-        proto.name(), proto.data_type(), shape, reinterpret_cast<const uint8_t *>(values.data()),
-        values.size() * sizeof(typename std::decay_t<decltype(values)>::value_type));
+    auto tensor =
+        Borrow(proto.data_type(), shape, reinterpret_cast<const uint8_t *>(values.data()),
+               values.size() * sizeof(typename std::decay_t<decltype(values)>::value_type));
     tensor.initializer_view_ = true;
     return tensor;
   };
@@ -403,16 +396,15 @@ Tensor Tensor::RetainStorage() && {
 }
 
 Tensor Tensor::BorrowView() const {
-  // Views do not copy the name: runtime values are identified by their slot.
   Tensor view;
   if (device_storage_) {
-    view = FromDeviceStorage(std::string(), data_type, shape, device_storage_);
+    view = FromDeviceStorage(data_type, shape, device_storage_);
     view.device_view_ = true;
   } else if (static_cast<DataType>(data_type) == DataType::STRING) {
-    view = Tensor::BorrowStrings(std::string(), shape, AsStrings());
+    view = Tensor::BorrowStrings(shape, AsStrings());
   } else {
     std::shared_ptr<void> owner = allocation_.lease_ ? allocation_.lease_ : borrow_owner_;
-    view = Tensor::Borrow(std::string(), data_type, shape, bytes(), size_bytes(), std::move(owner));
+    view = Tensor::Borrow(data_type, shape, bytes(), size_bytes(), std::move(owner));
     view.initializer_view_ = initializer_view_;
   }
   view.slot = slot;
@@ -434,17 +426,16 @@ Tensor Tensor::ToOwned() const {
     return Tensor(view);
   }
   if (static_cast<DataType>(data_type) == DataType::STRING) {
-    return Tensor::MakeString(name, shape, AsStrings());
+    return Tensor::MakeString(shape, AsStrings());
   }
   Tensor owned = MakeOutputTensor(data_type, shape, size_bytes(), nullptr);
-  owned.name = name;
   if (size_bytes() > 0) {
     std::memcpy(owned.mutable_bytes(), bytes(), size_bytes());
   }
   return owned;
 }
 
-Tensor Tensor::FromDeviceStorage(std::string name, int32_t dtype, Shape shape,
+Tensor Tensor::FromDeviceStorage(int32_t dtype, Shape shape,
                                  std::shared_ptr<DeviceStorage> storage) {
   EXT_ENFORCE_INVALID(storage != nullptr && symbolic::IsGPU(storage->device()),
                       "Tensor::FromDeviceStorage: storage must name a GPU device.");
@@ -455,7 +446,6 @@ Tensor Tensor::FromDeviceStorage(std::string name, int32_t dtype, Shape shape,
   EXT_ENFORCE_INVALID(storage->size_bytes() == bytes && (bytes == 0 || storage->data() != nullptr),
                       "Tensor::FromDeviceStorage: invalid storage size or null pointer.");
   Tensor tensor;
-  tensor.name = std::move(name);
   tensor.data_type = dtype;
   tensor.shape = shape;
   tensor.device_storage_ = std::move(storage);
@@ -463,9 +453,6 @@ Tensor Tensor::FromDeviceStorage(std::string name, int32_t dtype, Shape shape,
 }
 
 Tensor TensorFromProto(const TensorProto &tp, RawBufferAllocator *allocator) {
-  // Tensor name (borrowed from the proto; the Tensor makes its own copy).
-  const std::string &name = tp.name();
-
   // Tensor shape.
   Shape shape;
   shape.reserve(tp.dims().size());
@@ -485,7 +472,7 @@ Tensor TensorFromProto(const TensorProto &tp, RawBufferAllocator *allocator) {
     for (size_t i = 0; i < tp.string_data().size(); ++i) {
       strings.emplace_back(tp.string_data()[i]);
     }
-    return Tensor::MakeString(name, std::move(shape), std::move(strings));
+    return Tensor::MakeString(std::move(shape), std::move(strings));
   }
 
   const size_t expected_bytes = PackedByteSize(dtype, element_count);
@@ -497,7 +484,7 @@ Tensor TensorFromProto(const TensorProto &tp, RawBufferAllocator *allocator) {
     const auto &rd = tp.ref_raw_data();
     EXT_ENFORCE_INVALID(rd.size() == expected_bytes,
                         "TensorFromProto: raw_data size does not match the shape and data_type.");
-    return Tensor::Borrow(name, dtype, shape, rd.data(), rd.size(), rd.owner());
+    return Tensor::Borrow(dtype, shape, rd.data(), rd.size(), rd.owner());
   }
 
   // Typed-field path: convert each field's values into a raw byte buffer.
@@ -510,7 +497,6 @@ Tensor TensorFromProto(const TensorProto &tp, RawBufferAllocator *allocator) {
                         "TensorFromProto: typed payload size does not match the shape and "
                         "data_type.");
     t = MakeOutputTensor(dtype, shape, expected_bytes, allocator);
-    t.name = name;
     return t.mutable_bytes();
   };
 

@@ -70,7 +70,7 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
                  pos[static_cast<size_t>(b * seq + s)] = s;
                }
              }
-             Tensor position_ids = Tensor::FromInt64("", {batch, seq}, pos);
+             Tensor position_ids = Tensor::FromInt64({batch, seq}, pos);
              onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
              Tensor Y = kernel(X, cos_cache, sin_cache, position_ids, attrs);
              return IoData{{std::move(X), std::move(cos_cache), std::move(sin_cache),
@@ -83,29 +83,28 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
   // 4D X = (batch=1, num_heads=2, seq=3, head_size=4); position_ids drive
   // selection from a (max_pos_plus_1=5, head_size/2=2) cos/sin cache.
   // Used by the "default" and "interleaved" variants.
-  Tensor X4 = Tensor::FromFloat("", {1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                                   0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                                   1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
-  Tensor cos2 = Tensor::FromFloat("", {5, 2},
-                                  {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
+  Tensor X4 = Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                               0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                               1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
+  Tensor cos2 =
+      Tensor::FromFloat({5, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
   Tensor sin2 =
-      Tensor::FromFloat("", {5, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
-  Tensor position_ids = Tensor::FromInt64("", {1, 3}, {0, 2, 4});
+      Tensor::FromFloat({5, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
+  Tensor position_ids = Tensor::FromInt64({1, 3}, {0, 2, 4});
 
   // Case 1: default attributes (interleaved=0, full rotation).
   {
     onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
     NodeProto node = MakeRotaryNode({"X", "cos_cache", "sin_cache", "position_ids"}, {"Y"});
     Expect(registry, std::move(node), "test_cc_rotary_embedding", {opset}, [attrs]() -> IoData {
-      Tensor X4 =
-          Tensor::FromFloat("", {1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                               0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                               1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
+      Tensor X4 = Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                                   0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                                   1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
       Tensor cos2 = Tensor::FromFloat(
-          "", {5, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
-      Tensor sin2 = Tensor::FromFloat("", {5, 2},
-                                      {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
-      Tensor position_ids = Tensor::FromInt64("", {1, 3}, {0, 2, 4});
+          {5, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
+      Tensor sin2 =
+          Tensor::FromFloat({5, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
+      Tensor position_ids = Tensor::FromInt64({1, 3}, {0, 2, 4});
 
       const OpsetId opset = DefaultOpset(23);
 
@@ -124,80 +123,79 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
     attrs.interleaved = true;
     NodeProto node = MakeRotaryNode({"X", "cos_cache", "sin_cache", "position_ids"}, {"Y"});
     AddAttribute<int64_t>(node, "interleaved", 1);
-    Expect(
-        registry, std::move(node), "test_cc_rotary_embedding_interleaved", {opset},
-        [attrs]() -> IoData {
-          Tensor X4 =
-              Tensor::FromFloat("", {1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                                   0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                                   1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
-          Tensor cos2 = Tensor::FromFloat(
-              "", {5, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
-          Tensor sin2 = Tensor::FromFloat(
-              "", {5, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
-          Tensor position_ids = Tensor::FromInt64("", {1, 3}, {0, 2, 4});
-
-          const OpsetId opset = DefaultOpset(23);
-
-          const KernelContext kernel_ctx{opset};
-          const onnx_kernels::kernel::RotaryEmbedding kernel{kernel_ctx};
-
-          Tensor Y = kernel(X4, cos2, sin2, position_ids, attrs);
-          return IoData{{std::move(X4), std::move(cos2), std::move(sin2), std::move(position_ids)},
-                        {std::move(Y)}};
-        });
-  }
-
-  // Case 3: rank-3 X = (batch, seq, hidden_size = num_heads * head_size)
-  // with num_heads attribute set. hidden_size=8 = num_heads(2) * head_size(4).
-  {
-    Tensor X3 = Tensor::FromFloat("", {1, 3, 8}, {0.0f, 0.1f, 0.2f, 0.3f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                                  0.4f, 0.5f, 0.6f, 0.7f, 1.6f, 1.7f, 1.8f, 1.9f,
-                                                  0.8f, 0.9f, 1.0f, 1.1f, 2.0f, 2.1f, 2.2f, 2.3f});
-    onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
-    attrs.num_heads = 2;
-    NodeProto node = MakeRotaryNode({"X", "cos_cache", "sin_cache", "position_ids"}, {"Y"});
-    AddAttribute<int64_t>(node, "num_heads", 2);
-    Expect(registry, std::move(node), "test_cc_rotary_embedding_3d_input", {opset},
+    Expect(registry, std::move(node), "test_cc_rotary_embedding_interleaved", {opset},
            [attrs]() -> IoData {
+             Tensor X4 =
+                 Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                                  0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                                  1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
              Tensor cos2 = Tensor::FromFloat(
-                 "", {5, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
+                 {5, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
              Tensor sin2 = Tensor::FromFloat(
-                 "", {5, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
-             Tensor position_ids = Tensor::FromInt64("", {1, 3}, {0, 2, 4});
-             Tensor X3 =
-                 Tensor::FromFloat("", {1, 3, 8}, {0.0f, 0.1f, 0.2f, 0.3f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                                   0.4f, 0.5f, 0.6f, 0.7f, 1.6f, 1.7f, 1.8f, 1.9f,
-                                                   0.8f, 0.9f, 1.0f, 1.1f, 2.0f, 2.1f, 2.2f, 2.3f});
+                 {5, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
+             Tensor position_ids = Tensor::FromInt64({1, 3}, {0, 2, 4});
 
              const OpsetId opset = DefaultOpset(23);
 
              const KernelContext kernel_ctx{opset};
              const onnx_kernels::kernel::RotaryEmbedding kernel{kernel_ctx};
 
-             Tensor Y = kernel(X3, cos2, sin2, position_ids, attrs);
+             Tensor Y = kernel(X4, cos2, sin2, position_ids, attrs);
              return IoData{
-                 {std::move(X3), std::move(cos2), std::move(sin2), std::move(position_ids)},
+                 {std::move(X4), std::move(cos2), std::move(sin2), std::move(position_ids)},
                  {std::move(Y)}};
            });
   }
 
+  // Case 3: rank-3 X = (batch, seq, hidden_size = num_heads * head_size)
+  // with num_heads attribute set. hidden_size=8 = num_heads(2) * head_size(4).
+  {
+    Tensor X3 = Tensor::FromFloat({1, 3, 8}, {0.0f, 0.1f, 0.2f, 0.3f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                              0.4f, 0.5f, 0.6f, 0.7f, 1.6f, 1.7f, 1.8f, 1.9f,
+                                              0.8f, 0.9f, 1.0f, 1.1f, 2.0f, 2.1f, 2.2f, 2.3f});
+    onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
+    attrs.num_heads = 2;
+    NodeProto node = MakeRotaryNode({"X", "cos_cache", "sin_cache", "position_ids"}, {"Y"});
+    AddAttribute<int64_t>(node, "num_heads", 2);
+    Expect(
+        registry, std::move(node), "test_cc_rotary_embedding_3d_input", {opset},
+        [attrs]() -> IoData {
+          Tensor cos2 = Tensor::FromFloat(
+              {5, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f, -0.5f, -0.4f, -1.0f, -0.8f});
+          Tensor sin2 = Tensor::FromFloat(
+              {5, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f, 0.9f, 0.8f, 0.5f, 0.4f});
+          Tensor position_ids = Tensor::FromInt64({1, 3}, {0, 2, 4});
+          Tensor X3 = Tensor::FromFloat(
+              {1, 3, 8}, {0.0f, 0.1f, 0.2f, 0.3f, 1.2f, 1.3f, 1.4f, 1.5f, 0.4f, 0.5f, 0.6f, 0.7f,
+                          1.6f, 1.7f, 1.8f, 1.9f, 0.8f, 0.9f, 1.0f, 1.1f, 2.0f, 2.1f, 2.2f, 2.3f});
+
+          const OpsetId opset = DefaultOpset(23);
+
+          const KernelContext kernel_ctx{opset};
+          const onnx_kernels::kernel::RotaryEmbedding kernel{kernel_ctx};
+
+          Tensor Y = kernel(X3, cos2, sin2, position_ids, attrs);
+          return IoData{{std::move(X3), std::move(cos2), std::move(sin2), std::move(position_ids)},
+                        {std::move(Y)}};
+        });
+  }
+
   // Case 4: no position_ids — cos/sin caches are rank-3
   // (batch, seq, head_size/2) and indexed positionally.
-  Tensor cos3 = Tensor::FromFloat("", {1, 3, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f});
-  Tensor sin3 = Tensor::FromFloat("", {1, 3, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f});
+  Tensor cos3 = Tensor::FromFloat({1, 3, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f});
+  Tensor sin3 = Tensor::FromFloat({1, 3, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f});
   {
     onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
     Tensor empty;
     NodeProto node = MakeRotaryNode({"X", "cos_cache", "sin_cache"}, {"Y"});
     Expect(registry, std::move(node), "test_cc_rotary_embedding_no_position_ids", {opset},
            [attrs]() -> IoData {
-             Tensor X4 = Tensor::FromFloat("", {1, 2, 3, 4},
-                                           {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                            0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                            1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
-             Tensor cos3 = Tensor::FromFloat("", {1, 3, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f});
-             Tensor sin3 = Tensor::FromFloat("", {1, 3, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f});
+             Tensor X4 =
+                 Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                                  0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                                  1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
+             Tensor cos3 = Tensor::FromFloat({1, 3, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f});
+             Tensor sin3 = Tensor::FromFloat({1, 3, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f});
              Tensor empty;
 
              const OpsetId opset = DefaultOpset(23);
@@ -219,12 +217,12 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "interleaved", 1);
     Expect(registry, std::move(node), "test_cc_rotary_embedding_no_position_ids_interleaved",
            {opset}, [attrs]() -> IoData {
-             Tensor X4 = Tensor::FromFloat("", {1, 2, 3, 4},
-                                           {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                            0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                            1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
-             Tensor cos3 = Tensor::FromFloat("", {1, 3, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f});
-             Tensor sin3 = Tensor::FromFloat("", {1, 3, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f});
+             Tensor X4 =
+                 Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                                  0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                                  1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
+             Tensor cos3 = Tensor::FromFloat({1, 3, 2}, {1.0f, 1.0f, 0.5f, 0.6f, 0.0f, 0.2f});
+             Tensor sin3 = Tensor::FromFloat({1, 3, 2}, {0.0f, 0.1f, 0.3f, 0.4f, 0.7f, 0.6f});
              Tensor empty;
 
              const OpsetId opset = DefaultOpset(23);
@@ -242,21 +240,21 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
   // (max_pos+1, 1) shapes, and the trailing 2 channels of each head are
   // passed through unchanged.
   {
-    Tensor cos_partial = Tensor::FromFloat("", {5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
-    Tensor sin_partial = Tensor::FromFloat("", {5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
+    Tensor cos_partial = Tensor::FromFloat({5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
+    Tensor sin_partial = Tensor::FromFloat({5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
     onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
     attrs.rotary_embedding_dim = 2;
     NodeProto node = MakeRotaryNode({"X", "cos_cache", "sin_cache", "position_ids"}, {"Y"});
     AddAttribute<int64_t>(node, "rotary_embedding_dim", 2);
     Expect(registry, std::move(node), "test_cc_rotary_embedding_with_rotary_dim", {opset},
            [attrs]() -> IoData {
-             Tensor X4 = Tensor::FromFloat("", {1, 2, 3, 4},
-                                           {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                            0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                            1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
-             Tensor position_ids = Tensor::FromInt64("", {1, 3}, {0, 2, 4});
-             Tensor cos_partial = Tensor::FromFloat("", {5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
-             Tensor sin_partial = Tensor::FromFloat("", {5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
+             Tensor X4 =
+                 Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                                  0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                                  1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
+             Tensor position_ids = Tensor::FromInt64({1, 3}, {0, 2, 4});
+             Tensor cos_partial = Tensor::FromFloat({5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
+             Tensor sin_partial = Tensor::FromFloat({5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
 
              const OpsetId opset = DefaultOpset(23);
 
@@ -272,8 +270,8 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
 
   // Case 7: partial rotation + interleaved=1.
   {
-    Tensor cos_partial = Tensor::FromFloat("", {5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
-    Tensor sin_partial = Tensor::FromFloat("", {5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
+    Tensor cos_partial = Tensor::FromFloat({5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
+    Tensor sin_partial = Tensor::FromFloat({5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
     onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
     attrs.interleaved = true;
     attrs.rotary_embedding_dim = 2;
@@ -282,13 +280,13 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "rotary_embedding_dim", 2);
     Expect(registry, std::move(node), "test_cc_rotary_embedding_with_interleaved_rotary_dim",
            {opset}, [attrs]() -> IoData {
-             Tensor X4 = Tensor::FromFloat("", {1, 2, 3, 4},
-                                           {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                            0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                            1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
-             Tensor position_ids = Tensor::FromInt64("", {1, 3}, {0, 2, 4});
-             Tensor cos_partial = Tensor::FromFloat("", {5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
-             Tensor sin_partial = Tensor::FromFloat("", {5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
+             Tensor X4 =
+                 Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                                  0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                                  1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
+             Tensor position_ids = Tensor::FromInt64({1, 3}, {0, 2, 4});
+             Tensor cos_partial = Tensor::FromFloat({5, 1}, {1.0f, 0.5f, 0.0f, -0.5f, -1.0f});
+             Tensor sin_partial = Tensor::FromFloat({5, 1}, {0.0f, 0.3f, 0.7f, 0.9f, 0.5f});
 
              const OpsetId opset = DefaultOpset(23);
 
@@ -305,8 +303,8 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
   // Case 8: no position_ids + partial rotation. cos/sin caches are rank-3
   // (batch, seq, rotary_embedding_dim/2).
   {
-    Tensor cos_p3 = Tensor::FromFloat("", {1, 3, 1}, {1.0f, 0.5f, 0.0f});
-    Tensor sin_p3 = Tensor::FromFloat("", {1, 3, 1}, {0.0f, 0.3f, 0.7f});
+    Tensor cos_p3 = Tensor::FromFloat({1, 3, 1}, {1.0f, 0.5f, 0.0f});
+    Tensor sin_p3 = Tensor::FromFloat({1, 3, 1}, {0.0f, 0.3f, 0.7f});
     onnx_kernels::kernel::RotaryEmbedding::Attributes attrs;
     attrs.rotary_embedding_dim = 2;
     Tensor empty;
@@ -314,12 +312,12 @@ void RegisterRotaryEmbeddingCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "rotary_embedding_dim", 2);
     Expect(registry, std::move(node), "test_cc_rotary_embedding_no_position_ids_rotary_dim",
            {opset}, [attrs]() -> IoData {
-             Tensor X4 = Tensor::FromFloat("", {1, 2, 3, 4},
-                                           {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
-                                            0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
-                                            1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
-             Tensor cos_p3 = Tensor::FromFloat("", {1, 3, 1}, {1.0f, 0.5f, 0.0f});
-             Tensor sin_p3 = Tensor::FromFloat("", {1, 3, 1}, {0.0f, 0.3f, 0.7f});
+             Tensor X4 =
+                 Tensor::FromFloat({1, 2, 3, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                                                  0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.4f, 1.5f,
+                                                  1.6f, 1.7f, 1.8f, 1.9f, 2.0f, 2.1f, 2.2f, 2.3f});
+             Tensor cos_p3 = Tensor::FromFloat({1, 3, 1}, {1.0f, 0.5f, 0.0f});
+             Tensor sin_p3 = Tensor::FromFloat({1, 3, 1}, {0.0f, 0.3f, 0.7f});
              Tensor empty;
 
              const OpsetId opset = DefaultOpset(23);

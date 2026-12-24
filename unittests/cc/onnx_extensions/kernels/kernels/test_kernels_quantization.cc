@@ -39,14 +39,14 @@ TEST(KernelClass, QLinearConvParallelPathMatchesReference) {
   QLinearConv kernel{ctx};
   kernel.Configure(
       {kernel.TuningKey(DataType::UINT8), {{"parallel.minimum_elements", int64_t{1}}}});
-  const Tensor x = Tensor::FromUint8("", {2, 1, 1, 2}, {1, 2, 3, 4});
-  const Tensor x_scale = Tensor::FromFloat("", {}, {1.0f});
-  const Tensor x_zero_point = Tensor::FromUint8("", {}, {0});
-  const Tensor w = Tensor::FromUint8("", {2, 1, 1, 1}, {1, 2});
-  const Tensor w_scale = Tensor::FromFloat("", {}, {1.0f});
-  const Tensor w_zero_point = Tensor::FromUint8("", {}, {0});
-  const Tensor y_scale = Tensor::FromFloat("", {}, {1.0f});
-  const Tensor y_zero_point = Tensor::FromUint8("", {}, {0});
+  const Tensor x = Tensor::FromUint8({2, 1, 1, 2}, {1, 2, 3, 4});
+  const Tensor x_scale = Tensor::FromFloat({}, {1.0f});
+  const Tensor x_zero_point = Tensor::FromUint8({}, {0});
+  const Tensor w = Tensor::FromUint8({2, 1, 1, 1}, {1, 2});
+  const Tensor w_scale = Tensor::FromFloat({}, {1.0f});
+  const Tensor w_zero_point = Tensor::FromUint8({}, {0});
+  const Tensor y_scale = Tensor::FromFloat({}, {1.0f});
+  const Tensor y_zero_point = Tensor::FromUint8({}, {0});
   QLinearConv::Attributes attrs;
   attrs.kernel_shape = {1, 1};
 
@@ -101,8 +101,8 @@ private:
 TEST(KernelClass, QuantizeLinearDefaultUint8) {
   const KernelContext ctx{DefaultOpset(13)};
   QuantizeLinear q{ctx};
-  Tensor x = Tensor::FromFloat("", {6}, {0.0f, 2.0f, 3.0f, 1000.0f, -254.0f, -1000.0f});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromFloat({6}, {0.0f, 2.0f, 3.0f, 1000.0f, -254.0f, -1000.0f});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   Tensor y = q(x, scale);
   ASSERT_EQ(y.element_count(), 6);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::UINT8));
@@ -118,10 +118,10 @@ TEST(KernelClass, QuantizeLinearDefaultUint8) {
 TEST(KernelClass, QuantizeLinearInt8WithZeroPoint) {
   const KernelContext ctx{DefaultOpset(13)};
   QuantizeLinear q{ctx};
-  Tensor x = Tensor::FromFloat("", {4}, {0.0f, 2.0f, -2.0f, 300.0f});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromFloat({4}, {0.0f, 2.0f, -2.0f, 300.0f});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   // y_zero_point is INT8 = -10.
-  const Tensor zp("", static_cast<int32_t>(core::runtime::DataType::INT8), {},
+  const Tensor zp(static_cast<int32_t>(core::runtime::DataType::INT8), {},
                   std::vector<uint8_t>(1, static_cast<uint8_t>(static_cast<int8_t>(-10))));
   Tensor y = q(x, scale, zp);
   ASSERT_EQ(y.element_count(), 4);
@@ -137,14 +137,14 @@ TEST(KernelClass, QuantizeAndDequantizeLinearFloat6) {
   const KernelContext ctx{DefaultOpset(28)};
   QuantizeLinear quantize{ctx};
   DequantizeLinear dequantize{ctx};
-  Tensor x = Tensor::FromFloat("", {5}, {-1.0f, -0.5f, 0.0f, 1.0f, 2.0f});
-  Tensor scale = Tensor::FromFloat("", {}, {1.0f});
+  Tensor x = Tensor::FromFloat({5}, {-1.0f, -0.5f, 0.0f, 1.0f, 2.0f});
+  Tensor scale = Tensor::FromFloat({}, {1.0f});
 
   for (const auto &[dtype, expected] :
        std::vector<std::pair<core::runtime::DataType, std::vector<uint8_t>>>{
            {core::runtime::DataType::FLOAT6E2M3, {40, 9, 32, 16}},
            {core::runtime::DataType::FLOAT6E3M2, {44, 10, 48, 16}}}) {
-    const Tensor zero_point("", static_cast<int32_t>(dtype), {1}, {0});
+    const Tensor zero_point(static_cast<int32_t>(dtype), {1}, {0});
     Tensor quantized = quantize(x, scale, zero_point);
     EXPECT_EQ(quantized.data, expected);
     Tensor restored = dequantize(quantized, scale, zero_point);
@@ -156,12 +156,12 @@ TEST(KernelClass, QuantizeAndDequantizeLinearFloat6) {
 TEST(KernelClass, QuantizeLinearUint16WithZeroPoint) {
   const KernelContext ctx{DefaultOpset(13)};
   QuantizeLinear q{ctx};
-  Tensor x = Tensor::FromFloat("", {4}, {0.0f, 2.0f, 3.0f, 200000.0f});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromFloat({4}, {0.0f, 2.0f, 3.0f, 200000.0f});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   const uint16_t zp_value = 32767;
   std::vector<uint8_t> zp_bytes(sizeof(uint16_t));
   std::memcpy(zp_bytes.data(), &zp_value, sizeof(uint16_t));
-  const Tensor zp("", static_cast<int32_t>(core::runtime::DataType::UINT16), {}, zp_bytes);
+  const Tensor zp(static_cast<int32_t>(core::runtime::DataType::UINT16), {}, zp_bytes);
   Tensor y = q(x, scale, zp);
   ASSERT_EQ(y.element_count(), 4);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::UINT16));
@@ -175,12 +175,12 @@ TEST(KernelClass, QuantizeLinearUint16WithZeroPoint) {
 TEST(KernelClass, QuantizeLinearInt16WithZeroPoint) {
   const KernelContext ctx{DefaultOpset(13)};
   QuantizeLinear q{ctx};
-  Tensor x = Tensor::FromFloat("", {4}, {0.0f, 2.0f, 3.0f, -100000.0f});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromFloat({4}, {0.0f, 2.0f, 3.0f, -100000.0f});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   const int16_t zp_value = -1024;
   std::vector<uint8_t> zp_bytes(sizeof(int16_t));
   std::memcpy(zp_bytes.data(), &zp_value, sizeof(int16_t));
-  const Tensor zp("", static_cast<int32_t>(core::runtime::DataType::INT16), {}, zp_bytes);
+  const Tensor zp(static_cast<int32_t>(core::runtime::DataType::INT16), {}, zp_bytes);
   Tensor y = q(x, scale, zp);
   ASSERT_EQ(y.element_count(), 4);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::INT16));
@@ -197,9 +197,9 @@ TEST(KernelClass, QuantizeLinearPerAxisUint16ZeroPointUsesAllocator) {
   TrackingRawBufferAllocator alloc(4);
   RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &alloc});
 
-  Tensor x = Tensor::FromFloat("", {2, 2}, {0.0f, 2.0f, 4.0f, 6.0f});
-  Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor zp = Tensor::FromUint16("", {2}, {100, 200});
+  Tensor x = Tensor::FromFloat({2, 2}, {0.0f, 2.0f, 4.0f, 6.0f});
+  Tensor scale = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor zp = Tensor::FromUint16({2}, {100, 200});
 
   {
     Tensor y = q(x, scale, zp, 1, &rt);
@@ -224,8 +224,8 @@ TEST(KernelClass, QuantizeLinearPerAxisUint16ImplicitZeroPointUsesAllocator) {
   TrackingRawBufferAllocator alloc(4);
   RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &alloc});
 
-  Tensor x = Tensor::FromFloat("", {2, 2}, {0.0f, 2.0f, 4.0f, 6.0f});
-  Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+  Tensor x = Tensor::FromFloat({2, 2}, {0.0f, 2.0f, 4.0f, 6.0f});
+  Tensor scale = Tensor::FromFloat({2}, {1.0f, 2.0f});
 
   {
     Tensor y = q(x, scale, 1, static_cast<int32_t>(core::runtime::DataType::UINT16), &rt);
@@ -247,24 +247,24 @@ TEST(KernelClass, QuantizeLinearPerAxisUint16ImplicitZeroPointUsesAllocator) {
 TEST(KernelClass, QuantizeLinearRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(13)};
   QuantizeLinear q{ctx};
-  Tensor x = Tensor::FromFloat("", {3}, {0.0f, 1.0f, 2.0f});
-  Tensor scale = Tensor::FromFloat("", {}, {1.0f});
+  Tensor x = Tensor::FromFloat({3}, {0.0f, 1.0f, 2.0f});
+  Tensor scale = Tensor::FromFloat({}, {1.0f});
   // Non-scalar y_scale (per-axis quantization is not supported).
-  Tensor bad_scale = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+  Tensor bad_scale = Tensor::FromFloat({2}, {1.0f, 2.0f});
   EXPECT_THROW(q(x, bad_scale), std::invalid_argument);
   // x with non-FLOAT element type.
-  Tensor bad_x = Tensor::FromInt32("", {3}, {0, 1, 2});
+  Tensor bad_x = Tensor::FromInt32({3}, {0, 1, 2});
   EXPECT_THROW(q(bad_x, scale), std::invalid_argument);
   // Unsupported zero-point element type (INT32).
-  const Tensor zp_int32 = Tensor::FromInt32("", {}, {0});
+  const Tensor zp_int32 = Tensor::FromInt32({}, {0});
   EXPECT_THROW(q(x, scale, zp_int32), std::invalid_argument);
 }
 
 TEST(KernelClass, DequantizeLinearDefaultUint8) {
   const KernelContext ctx{DefaultOpset(13)};
   DequantizeLinear d{ctx};
-  Tensor x = Tensor::FromUint8("", {4}, {0, 3, 128, 255});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromUint8({4}, {0, 3, 128, 255});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   Tensor y = d(x, scale);
   ASSERT_EQ(y.element_count(), 4);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
@@ -278,9 +278,9 @@ TEST(KernelClass, DequantizeLinearDefaultUint8) {
 TEST(KernelClass, DequantizeLinearInt8WithZeroPoint) {
   const KernelContext ctx{DefaultOpset(13)};
   DequantizeLinear d{ctx};
-  Tensor x = Tensor::FromInt8("", {4}, {-10, -9, 0, 127});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
-  const Tensor zp("", static_cast<int32_t>(core::runtime::DataType::INT8), {},
+  Tensor x = Tensor::FromInt8({4}, {-10, -9, 0, 127});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
+  const Tensor zp(static_cast<int32_t>(core::runtime::DataType::INT8), {},
                   std::vector<uint8_t>(1, static_cast<uint8_t>(static_cast<int8_t>(-10))));
   Tensor y = d(x, scale, zp);
   ASSERT_EQ(y.element_count(), 4);
@@ -295,29 +295,29 @@ TEST(KernelClass, DequantizeLinearInt8WithZeroPoint) {
 TEST(KernelClass, DequantizeLinearRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(13)};
   DequantizeLinear d{ctx};
-  Tensor x = Tensor::FromUint8("", {3}, {0, 1, 2});
-  Tensor scale = Tensor::FromFloat("", {}, {1.0f});
+  Tensor x = Tensor::FromUint8({3}, {0, 1, 2});
+  Tensor scale = Tensor::FromFloat({}, {1.0f});
   // Non-scalar x_scale.
-  Tensor bad_scale = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+  Tensor bad_scale = Tensor::FromFloat({2}, {1.0f, 2.0f});
   EXPECT_THROW(d(x, bad_scale), std::invalid_argument);
   // Mismatched x_zero_point dtype (INT8 vs UINT8 x).
-  const Tensor zp_int8("", static_cast<int32_t>(core::runtime::DataType::INT8), {},
+  const Tensor zp_int8(static_cast<int32_t>(core::runtime::DataType::INT8), {},
                        std::vector<uint8_t>(1, 0));
   EXPECT_THROW(d(x, scale, zp_int8), std::invalid_argument);
   // Unsupported x element type (FLOAT).
-  Tensor bad_x = Tensor::FromFloat("", {3}, {0.0f, 1.0f, 2.0f});
+  Tensor bad_x = Tensor::FromFloat({3}, {0.0f, 1.0f, 2.0f});
   EXPECT_THROW(d(bad_x, scale), std::invalid_argument);
 }
 
 TEST(KernelClass, DequantizeLinearUint16WithZeroPoint) {
   const KernelContext ctx{DefaultOpset(13)};
   DequantizeLinear d{ctx};
-  Tensor x = Tensor::FromUint16("", {4}, {30000, 31000, 32768, 33000});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromUint16({4}, {30000, 31000, 32768, 33000});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   const uint16_t zp_value = 32767;
   std::vector<uint8_t> zp_bytes(sizeof(uint16_t));
   std::memcpy(zp_bytes.data(), &zp_value, sizeof(uint16_t));
-  const Tensor zp("", static_cast<int32_t>(core::runtime::DataType::UINT16), {}, zp_bytes);
+  const Tensor zp(static_cast<int32_t>(core::runtime::DataType::UINT16), {}, zp_bytes);
   Tensor y = d(x, scale, zp);
   ASSERT_EQ(y.element_count(), 4);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
@@ -331,12 +331,12 @@ TEST(KernelClass, DequantizeLinearUint16WithZeroPoint) {
 TEST(KernelClass, DequantizeLinearInt16WithZeroPoint) {
   const KernelContext ctx{DefaultOpset(13)};
   DequantizeLinear d{ctx};
-  Tensor x = Tensor::FromInt16("", {4}, {-300, -30, -1025, 1270});
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromInt16({4}, {-300, -30, -1025, 1270});
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   const int16_t zp_value = -1024;
   std::vector<uint8_t> zp_bytes(sizeof(int16_t));
   std::memcpy(zp_bytes.data(), &zp_value, sizeof(int16_t));
-  const Tensor zp("", static_cast<int32_t>(core::runtime::DataType::INT16), {}, zp_bytes);
+  const Tensor zp(static_cast<int32_t>(core::runtime::DataType::INT16), {}, zp_bytes);
   Tensor y = d(x, scale, zp);
   ASSERT_EQ(y.element_count(), 4);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
@@ -355,8 +355,8 @@ TEST(KernelClass, DequantizeLinearFloat8E4M3FNNoZeroPoint) {
   for (size_t i = 0; i < fvals.size(); ++i) {
     bytes[i] = onnx_kernels::FloatToFloat8E4M3FNBits(fvals[i]);
   }
-  const Tensor x("", static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {5}, bytes);
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  const Tensor x(static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {5}, bytes);
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   Tensor y = d(x, scale);
   ASSERT_EQ(y.element_count(), 5);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
@@ -375,8 +375,8 @@ TEST(KernelClass, DequantizeLinearFloat8E5M2NoZeroPoint) {
   for (size_t i = 0; i < fvals.size(); ++i) {
     bytes[i] = onnx_kernels::FloatToFloat8E5M2Bits(fvals[i]);
   }
-  const Tensor x("", static_cast<int32_t>(core::runtime::DataType::FLOAT8E5M2), {5}, bytes);
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
+  const Tensor x(static_cast<int32_t>(core::runtime::DataType::FLOAT8E5M2), {5}, bytes);
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
   Tensor y = d(x, scale);
   ASSERT_EQ(y.element_count(), 5);
   EXPECT_FLOAT_EQ(y.AsFloat()[0], 0.0f);
@@ -394,9 +394,9 @@ TEST(KernelClass, DequantizeLinearFloat8E4M3FNWithZeroPoint) {
   for (size_t i = 0; i < fvals.size(); ++i) {
     bytes[i] = onnx_kernels::FloatToFloat8E4M3FNBits(fvals[i]);
   }
-  const Tensor x("", static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {5}, bytes);
-  Tensor scale = Tensor::FromFloat("", {}, {2.0f});
-  const Tensor zp("", static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {1},
+  const Tensor x(static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {5}, bytes);
+  Tensor scale = Tensor::FromFloat({}, {2.0f});
+  const Tensor zp(static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {1},
                   std::vector<uint8_t>{onnx_kernels::FloatToFloat8E4M3FNBits(0.0f)});
   Tensor y = d(x, scale, zp);
   ASSERT_EQ(y.element_count(), 5);
@@ -417,9 +417,9 @@ TEST(KernelClass, DequantizeLinearFloat8E4M3FNFloat16Scale) {
   for (size_t i = 0; i < fvals.size(); ++i) {
     bytes[i] = onnx_kernels::FloatToFloat8E4M3FNBits(fvals[i]);
   }
-  const Tensor x("", static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {5}, bytes);
+  const Tensor x(static_cast<int32_t>(core::runtime::DataType::FLOAT8E4M3FN), {5}, bytes);
   // Bit pattern 0x4000 = 2.0 in IEEE-754 binary16.
-  Tensor scale("", static_cast<int32_t>(core::runtime::DataType::FLOAT16), {},
+  Tensor scale(static_cast<int32_t>(core::runtime::DataType::FLOAT16), {},
                std::vector<uint8_t>{0x00, 0x40});
   Tensor y = d(x, scale);
   ASSERT_EQ(y.element_count(), 5);
@@ -438,7 +438,7 @@ TEST(KernelClass, DynamicQuantizeLinearStraddleZero) {
   // expected scale 0.0196078438 and zero point 153.
   const KernelContext ctx{DefaultOpset(11)};
   DynamicQuantizeLinear d{ctx};
-  Tensor x = Tensor::FromFloat("", {6}, {0.0f, 2.0f, -3.0f, -2.5f, 1.34f, 0.5f});
+  Tensor x = Tensor::FromFloat({6}, {0.0f, 2.0f, -3.0f, -2.5f, 1.34f, 0.5f});
   auto [y, y_scale, y_zero_point] = d(x);
 
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::UINT8));
@@ -458,7 +458,7 @@ TEST(KernelClass, DynamicQuantizeLinearAllNegative) {
   // point 255.
   const KernelContext ctx{DefaultOpset(11)};
   DynamicQuantizeLinear d{ctx};
-  Tensor x = Tensor::FromFloat("", {6}, {-1.0f, -2.1f, -1.3f, -2.5f, -3.34f, -4.0f});
+  Tensor x = Tensor::FromFloat({6}, {-1.0f, -2.1f, -1.3f, -2.5f, -3.34f, -4.0f});
   auto [y, y_scale, y_zero_point] = d(x);
 
   EXPECT_NEAR(y_scale.AsFloat()[0], 0.0156862754f, 1e-7f);
@@ -472,7 +472,7 @@ TEST(KernelClass, DynamicQuantizeLinearAllPositive) {
   const KernelContext ctx{DefaultOpset(11)};
   DynamicQuantizeLinear d{ctx};
   Tensor x = Tensor::FromFloat(
-      "", {3, 4}, {1.0f, 2.1f, 1.3f, 2.5f, 3.34f, 4.0f, 1.5f, 2.6f, 3.9f, 4.0f, 3.0f, 2.345f});
+      {3, 4}, {1.0f, 2.1f, 1.3f, 2.5f, 3.34f, 4.0f, 1.5f, 2.6f, 3.9f, 4.0f, 3.0f, 2.345f});
   auto [y, y_scale, y_zero_point] = d(x);
 
   EXPECT_NEAR(y_scale.AsFloat()[0], 0.0156862754f, 1e-7f);
@@ -488,7 +488,7 @@ TEST(KernelClass, DynamicQuantizeLinearRejectsNonFiniteInput) {
   for (float value :
        {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
         -std::numeric_limits<float>::infinity()}) {
-    Tensor x = Tensor::FromFloat("x", {2}, {0.0f, value});
+    Tensor x = Tensor::FromFloat({2}, {0.0f, value});
     EXPECT_THROW(d(x), std::invalid_argument);
   }
 }

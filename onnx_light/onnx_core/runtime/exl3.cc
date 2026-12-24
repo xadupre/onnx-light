@@ -285,8 +285,7 @@ Exl3Weights ExportExl3Weights(const EncodedValueProto &value, size_t max_bytes,
     const std::string name(field.name().value());
     std::vector<uint8_t> raw(bytes);
     CopyWords(raw.data(), data, bytes, tensor.elem_type() == TensorProto::INT32 ? 4 : 2);
-    result.tensors.emplace(name,
-                           Tensor(name, tensor.elem_type(), std::move(shape), std::move(raw)));
+    result.tensors.emplace(name, Tensor(tensor.elem_type(), std::move(shape), std::move(raw)));
     offset += bytes;
   }
   return result;
@@ -295,8 +294,7 @@ Exl3Weights ExportExl3Weights(const EncodedValueProto &value, size_t max_bytes,
 Tensor UnpackExl3States(const EncodedValueProto &value, size_t max_bytes,
                         const StructTypeCatalogue &catalogue) {
   const Geometry g = Validate(value, max_bytes, catalogue);
-  Tensor result("", TensorProto::INT16, {g.k / 16, g.n / 16, 256},
-                std::vector<uint8_t>(g.count * 2));
+  Tensor result(TensorProto::INT16, {g.k / 16, g.n / 16, 256}, std::vector<uint8_t>(g.count * 2));
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   for (size_t tile = 0; tile < g.count / 256; ++tile)
     for (size_t position = 0; position < 256; ++position) {
@@ -316,8 +314,7 @@ Tensor ReconstructExl3Weights(const EncodedValueProto &value, size_t max_bytes,
   auto round = [&](float number) {
     return Rounded(half ? Float16BitsToFloat(FloatToFloat16Bits(number)) : number);
   };
-  Tensor result(std::string(value.name().value()), TensorProto::FLOAT, {g.k, g.n},
-                std::vector<uint8_t>(g.count * sizeof(float)));
+  Tensor result(TensorProto::FLOAT, {g.k, g.n}, std::vector<uint8_t>(g.count * sizeof(float)));
   auto *output = reinterpret_cast<float *>(result.mutable_bytes());
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   const size_t columns = static_cast<size_t>(g.n), words = 16 * g.bits;
@@ -355,7 +352,7 @@ Tensor ReconstructExl3Weights(const EncodedValueProto &value, size_t max_bytes,
           round(output[row * columns + col] * Float16BitsToFloat(Word(svh + col * 2)));
   }
   if (half)
-    return FloatToFloat16Tensor(result.name, result);
+    return FloatToFloat16Tensor(result);
   return result;
 }
 

@@ -46,7 +46,7 @@ Sequence SequenceInsert::operator()(const Sequence &input_sequence, const Tensor
 
   Tensors out_values = CopySequencePreservingDeviceStorage(input_sequence).values;
   out_values.insert(out_values.begin() + idx, CopyTensorPreservingDeviceStorage(tensor));
-  return Sequence(input_sequence.name, elem_type, std::move(out_values));
+  return Sequence(elem_type, std::move(out_values));
 }
 
 void SequenceInsert::Run(RuntimeContext &rt) {

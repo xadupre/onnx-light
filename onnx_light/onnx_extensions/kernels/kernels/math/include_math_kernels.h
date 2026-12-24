@@ -1165,10 +1165,6 @@ public:
   /// value name (runtime tensors do not carry their names), and a digest of its bytes.
   PreparedGemmB PrepareConstantB(const std::string &source, const Tensor &b, int64_t transB,
                                  ValueStore &store) const;
-  /// Same as above, keyed by ``b.name``.
-  PreparedGemmB PrepareConstantB(const Tensor &b, int64_t transB, ValueStore &store) const {
-    return PrepareConstantB(b.name, b, transB, store);
-  }
   Tensor operator()(const Tensor &a, const Tensor &b, const Tensor *c, float alpha, float beta,
                     int64_t transA, int64_t transB, RuntimeContext *rt = nullptr) const;
   Tensor operator()(const Tensor &a, const PreparedGemmB &b, const Tensor *c, float alpha,

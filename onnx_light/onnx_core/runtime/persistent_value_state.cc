@@ -55,8 +55,7 @@ void RetainIOBackedStorage(RuntimeValue &value, size_t depth = 0) {
   }
 }
 
-Sequence ToTensorSequence(const std::string &name, const RuntimeValue &value,
-                          const TypeProto::Sequence &type) {
+Sequence ToTensorSequence(const RuntimeValue &value, const TypeProto::Sequence &type) {
   EXT_ENFORCE_INVALID(value.kind == RuntimeValue::Kind::kSequence,
                       "PersistentValueState: expected a sequence value.");
   Tensors tensors;
@@ -66,7 +65,7 @@ Sequence ToTensorSequence(const std::string &name, const RuntimeValue &value,
                         "PersistentValueState: standard sequences require tensor elements.");
     tensors.push_back(element.tensor.BorrowView());
   }
-  return Sequence(name, type.elem_type().tensor_type().elem_type(), std::move(tensors));
+  return Sequence(type.elem_type().tensor_type().elem_type(), std::move(tensors));
 }
 
 RuntimeValue FromTensorSequence(Sequence sequence) {
@@ -433,8 +432,7 @@ RuntimeValueMap RuntimeSession::Run(RuntimeContext &context, const RuntimeValueM
             : feed->second.BorrowView();
     Validate(value, input.type(), state.catalogue_, symbols, state.sequence_validation_);
     if (IsTensorSequence(input.type()) && IsDenseTensorSequence(value))
-      context.PutSequence(slot,
-                          ToTensorSequence(input.name(), value, input.type().sequence_type()));
+      context.PutSequence(slot, ToTensorSequence(value, input.type().sequence_type()));
     else
       context.PutValue(slot, std::move(value), RuntimeEventKind::kInput);
   }

@@ -26,9 +26,8 @@ constexpr int64_t kDefaultIrVersion = 13;
 //   2. ``SequenceAt`` that selects the element at ``position``.
 //
 // The expected output tensor is computed with the reference kernels.
-void RegisterSequenceAtCase(const std::string &name, const std::vector<Tensor> &inputs,
-                            int64_t position, const OpsetId &opset,
-                            std::vector<TestCase> &registry) {
+void RegisterSequenceAtCase(const std::string &name, const NamedTensors &inputs, int64_t position,
+                            const OpsetId &opset, std::vector<TestCase> &registry) {
   TestCase lazy_case(name, name);
   lazy_case.rtol = 1e-3;
   lazy_case.atol = 1e-7;
@@ -39,10 +38,13 @@ void RegisterSequenceAtCase(const std::string &name, const std::vector<Tensor> &
     const onnx_kernels::kernel::SequenceAt kernel_2{ctx_2};
 
     // Compute expected output with the reference kernel.
-    const Sequence seq = kernel_1.AsSequence(inputs);
-    Tensor position_tensor = Tensor::FromInt64("position", {}, {position});
+    Tensors input_values;
+    for (const auto &[input_name, t] : inputs) {
+      input_values.push_back(t);
+    }
+    const Sequence seq = kernel_1.AsSequence(input_values);
+    Tensor position_tensor = Tensor::FromInt64({}, {position});
     Tensor expected = kernel_2(seq, position_tensor);
-    expected.name = "output_tensor";
 
     TestCase tc(name, name);
     tc.rtol = 1e-3;
@@ -62,8 +64,8 @@ void RegisterSequenceAtCase(const std::string &name, const std::vector<Tensor> &
     // Node 1: SequenceConstruct <inputs…> → input_seq.
     NodeProto *seq_node = graph->add_node();
     seq_node->set_op_type("SequenceConstruct");
-    for (std::size_t i = 0; i < inputs.size(); ++i) {
-      seq_node->add_input(inputs[i].name);
+    for (const auto &[input_name, t] : inputs) {
+      seq_node->add_input(input_name);
     }
     seq_node->add_output("input_seq");
 
@@ -75,20 +77,22 @@ void RegisterSequenceAtCase(const std::string &name, const std::vector<Tensor> &
     at_node->add_output("output_tensor");
 
     // Graph inputs: the individual tensors and the position scalar.
-    for (const Tensor &t : inputs) {
-      FillValueInfo(t, *graph->add_input());
+    for (const auto &[input_name, t] : inputs) {
+      FillValueInfo(input_name, t, *graph->add_input());
     }
-    FillValueInfo(position_tensor, *graph->add_input());
+    FillValueInfo("position", position_tensor, *graph->add_input());
 
     // Graph output: the selected tensor.
-    FillValueInfo(expected, *graph->add_output());
+    FillValueInfo("output_tensor", expected, *graph->add_output());
 
     // DataSet: feed the original tensors and the position.
     DataSet ds;
-    for (const Tensor &t : inputs) {
+    for (const auto &[input_name, t] : inputs) {
       ds.inputs.push_back(t);
+      ds.input_names.push_back(input_name);
     }
     ds.inputs.push_back(position_tensor);
+    ds.input_names.push_back("position");
     ds.outputs.push_back(expected);
     tc.data_sets().emplace_back(std::move(ds));
 
@@ -114,11 +118,11 @@ void RegisterSequenceAtCases(std::vector<TestCase> &registry, TestMode mode) {
 
   if (mode == TestMode::BENCHMARK) {
     const std::vector<int64_t> big_shape = {512, 512};
-    std::vector<Tensor> inputs;
+    NamedTensors inputs;
     inputs.reserve(8);
     for (int i = 0; i < 8; ++i) {
-      inputs.push_back(
-          Tensor::FromFloat("t" + std::to_string(i), big_shape, Randn<float>(big_shape, 2001 + i)));
+      inputs.emplace_back("t" + std::to_string(i),
+                          Tensor::FromFloat(big_shape, Randn<float>(big_shape, 2001 + i)));
     }
     RegisterSequenceAtCase("test_cc_sequence_at_benchmark", inputs, /*position=*/3, opset,
                            registry);
@@ -126,18 +130,21 @@ void RegisterSequenceAtCases(std::vector<TestCase> &registry, TestMode mode) {
   }
 
   const std::vector<int64_t> elem_shape = {2, 3};
-  Tensor a = Tensor::FromFloat("a", elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
-  Tensor b = Tensor::FromFloat("b", elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-  Tensor c = Tensor::FromFloat("c", elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
+  Tensor a = Tensor::FromFloat(elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+  Tensor b = Tensor::FromFloat(elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+  Tensor c = Tensor::FromFloat(elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
 
   // Case 1: position 0 → selects a.
-  RegisterSequenceAtCase("test_cc_sequence_at_pos0", {a, b, c}, /*position=*/0, opset, registry);
+  RegisterSequenceAtCase("test_cc_sequence_at_pos0", {{"a", a}, {"b", b}, {"c", c}}, /*position=*/0,
+                         opset, registry);
 
   // Case 2: position 2 → selects c.
-  RegisterSequenceAtCase("test_cc_sequence_at_pos2", {a, b, c}, /*position=*/2, opset, registry);
+  RegisterSequenceAtCase("test_cc_sequence_at_pos2", {{"a", a}, {"b", b}, {"c", c}}, /*position=*/2,
+                         opset, registry);
 
   // Case 3: position -2 → index 1 for n=3, selects b.
-  RegisterSequenceAtCase("test_cc_sequence_at_neg", {a, b, c}, /*position=*/-2, opset, registry);
+  RegisterSequenceAtCase("test_cc_sequence_at_neg", {{"a", a}, {"b", b}, {"c", c}}, /*position=*/-2,
+                         opset, registry);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_backend_test

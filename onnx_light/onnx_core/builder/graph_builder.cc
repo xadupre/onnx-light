@@ -4802,7 +4802,7 @@ GraphBuilder::ConstantFoldImpl(const ConstantFoldingOptions &options,
         identity_storage =
             std::make_shared<TensorProto>(utils::CopyWithSharedTensorStorage(*source));
         const auto &raw = identity_storage->ref_raw_data();
-        tensor = core::runtime::Tensor::Borrow(input, tensor.data_type, tensor.shape, raw.data(),
+        tensor = core::runtime::Tensor::Borrow(tensor.data_type, tensor.shape, raw.data(),
                                                raw.size(), identity_storage);
       }
       rt.Put(input, std::move(tensor));

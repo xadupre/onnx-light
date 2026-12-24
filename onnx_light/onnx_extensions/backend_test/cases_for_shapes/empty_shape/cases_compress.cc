@@ -41,14 +41,14 @@ void RegisterCompressEmptyShapeCases(std::vector<TestCase> &registry, TestMode /
   // test_cc_compress_empty_shape_no_axis_all_false — flatten mode, condition
   // selects nothing; output is a 1-D empty tensor with shape {0}.
   {
-    Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-    Tensor condition = Tensor::FromBool("condition", {6}, {0, 0, 0, 0, 0, 0});
+    Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+    Tensor condition = Tensor::FromBool({6}, {0, 0, 0, 0, 0, 0});
     Expect(
         registry, MakeCompressNode(std::nullopt), "test_cc_compress_empty_shape_no_axis_all_false",
         {opset},
         []() -> IoData {
-          Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-          Tensor condition = Tensor::FromBool("condition", {6}, {0, 0, 0, 0, 0, 0});
+          Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+          Tensor condition = Tensor::FromBool({6}, {0, 0, 0, 0, 0, 0});
 
           const OpsetId opset = DefaultOpset(11);
 
@@ -64,13 +64,13 @@ void RegisterCompressEmptyShapeCases(std::vector<TestCase> &registry, TestMode /
   // test_cc_compress_empty_shape_axis0_all_false — axis mode, condition
   // selects no row; output has shape {0, 2}.
   {
-    Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-    Tensor condition = Tensor::FromBool("condition", {3}, {0, 0, 0});
+    Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+    Tensor condition = Tensor::FromBool({3}, {0, 0, 0});
     Expect(
         registry, MakeCompressNode(0), "test_cc_compress_empty_shape_axis0_all_false", {opset},
         []() -> IoData {
-          Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-          Tensor condition = Tensor::FromBool("condition", {3}, {0, 0, 0});
+          Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+          Tensor condition = Tensor::FromBool({3}, {0, 0, 0});
 
           const OpsetId opset = DefaultOpset(11);
 
@@ -87,13 +87,13 @@ void RegisterCompressEmptyShapeCases(std::vector<TestCase> &registry, TestMode /
   // zero-sized axis; result must also be a zero-element tensor with shape
   // {0, 2}.
   {
-    Tensor input = Tensor::FromFloat("input", {0, 2}, {});
-    Tensor condition = Tensor::FromBool("condition", {0}, {});
+    Tensor input = Tensor::FromFloat({0, 2}, {});
+    Tensor condition = Tensor::FromBool({0}, {});
     Expect(
         registry, MakeCompressNode(0), "test_cc_compress_empty_shape_input_zero_dim", {opset},
         []() -> IoData {
-          Tensor input = Tensor::FromFloat("input", {0, 2}, {});
-          Tensor condition = Tensor::FromBool("condition", {0}, {});
+          Tensor input = Tensor::FromFloat({0, 2}, {});
+          Tensor condition = Tensor::FromBool({0}, {});
 
           const OpsetId opset = DefaultOpset(11);
 

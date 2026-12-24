@@ -244,7 +244,7 @@ void CollectFrameTestCases(std::vector<TestCase> &registry, const std::string &o
       type->set_elem_type(TensorProto::INT64);
       type->mutable_shape()->add_dim()->set_dim_value(3);
       DataSet data;
-      data.outputs.push_back(Tensor::FromInt64("S", {3}, frame_case.expected));
+      data.outputs.push_back(Tensor::FromInt64({3}, frame_case.expected));
       result.data_sets.push_back(std::move(data));
       return result;
     };

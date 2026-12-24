@@ -37,7 +37,7 @@ void RegisterCodecCases(std::vector<TestCase> &registry, bool quantize, TestMode
       auto *graph = model.mutable_graph();
       graph->set_name(name);
       auto plan = MakeQuantizationPlan(format, 3);
-      Tensor input = Tensor::FromFloat("X", {3}, {-1, 0, 1});
+      Tensor input = Tensor::FromFloat({3}, {-1, 0, 1});
       DataSet data;
       if (quantize) {
         TensorInfo(*graph->add_input(), "X", TensorProto::FLOAT);
@@ -66,7 +66,7 @@ void RegisterCodecCases(std::vector<TestCase> &registry, bool quantize, TestMode
       node->add_output("Y");
       AddAttribute<int64_t>(*node, "dtype", TensorProto::DOUBLE);
       TensorInfo(*graph->add_output(), "Y", TensorProto::DOUBLE);
-      data.outputs.push_back(Tensor::FromDouble("Y", {3}, {-1, 0, 1}));
+      data.outputs.push_back(Tensor::FromDouble({3}, {-1, 0, 1}));
       result.data_sets.push_back(std::move(data));
       return result;
     };
@@ -104,10 +104,8 @@ void RegisterBitsAndBytesCases(std::vector<TestCase> &registry, TestMode mode) {
             bytes[i] = static_cast<uint8_t>(codes[i % 6]);
             expected[i] = codes[i % 6] * (i < 11 ? 1.f : i < 22 ? 2.f : 0.5f);
           }
-          weights.tensors.emplace("weight",
-                                  Tensor("weight", TensorProto::INT8, {3, 11}, std::move(bytes)));
-          weights.tensors.emplace("weight_scb",
-                                  Tensor::FromFloat("weight_scb", {3}, {127, 254, 63.5f}));
+          weights.tensors.emplace("weight", Tensor(TensorProto::INT8, {3, 11}, std::move(bytes)));
+          weights.tensors.emplace("weight_scb", Tensor::FromFloat({3}, {127, 254, 63.5f}));
         } else {
           // Pinned bitsandbytes 0.50.2 get_4bit_type tables, not decoder-produced references.
           const std::vector<float> table =
@@ -135,31 +133,25 @@ void RegisterBitsAndBytesCases(std::vector<TestCase> &registry, TestMode mode) {
           for (size_t i = 0; i < bytes.size(); ++i)
             bytes[i] = static_cast<uint8_t>(((2 * i % 16) << 4) | ((2 * i + 1) % 16));
           bytes.back() = 0x0d;
-          weights.tensors.emplace("weight",
-                                  Tensor("weight", TensorProto::UINT8, {17, 1}, std::move(bytes)));
-          weights.tensors.emplace("weight_quant_map",
-                                  Tensor::FromFloat("weight_quant_map", {16}, table));
+          weights.tensors.emplace("weight", Tensor(TensorProto::UINT8, {17, 1}, std::move(bytes)));
+          weights.tensors.emplace("weight_quant_map", Tensor::FromFloat({16}, table));
           std::string json = "{\"quant_type\":\"" + format +
                              "\",\"blocksize\":32,\"dtype\":\"float32\",\"shape\":[3,11]";
           if (nested) {
-            weights.tensors.emplace("weight_absmax", Tensor("weight_absmax", TensorProto::UINT8,
-                                                            {2}, std::vector<uint8_t>{0, 255}));
-            weights.tensors.emplace("weight_nested_absmax",
-                                    Tensor::FromFloat("weight_nested_absmax", {1}, {0.5f}));
+            weights.tensors.emplace("weight_absmax",
+                                    Tensor(TensorProto::UINT8, {2}, std::vector<uint8_t>{0, 255}));
+            weights.tensors.emplace("weight_nested_absmax", Tensor::FromFloat({1}, {0.5f}));
             std::vector<float> nested_table(256, 0.f);
             nested_table.front() = -1.f;
             nested_table.back() = 1.f;
-            weights.tensors.emplace(
-                "weight_nested_quant_map",
-                Tensor::FromFloat("weight_nested_quant_map", {256}, nested_table));
+            weights.tensors.emplace("weight_nested_quant_map",
+                                    Tensor::FromFloat({256}, nested_table));
             json += ",\"nested_blocksize\":256,\"nested_dtype\":\"float32\",\"nested_offset\":2.0";
           } else
-            weights.tensors.emplace("weight_absmax",
-                                    Tensor::FromFloat("weight_absmax", {2}, {2.f, 0.5f}));
+            weights.tensors.emplace("weight_absmax", Tensor::FromFloat({2}, {2.f, 0.5f}));
           json += "}";
           weights.tensors.emplace("weight_quant_state",
-                                  Tensor("weight_quant_state", TensorProto::UINT8,
-                                         {static_cast<int64_t>(json.size())},
+                                  Tensor(TensorProto::UINT8, {static_cast<int64_t>(json.size())},
                                          std::vector<uint8_t>(json.begin(), json.end())));
           for (size_t i = 0; i < expected.size(); ++i)
             expected[i] = table[i % 16] * (i < 32 ? (nested ? 1.5f : 2.f) : (nested ? 2.5f : 0.5f));
@@ -180,7 +172,7 @@ void RegisterBitsAndBytesCases(std::vector<TestCase> &registry, TestMode mode) {
         type->mutable_shape()->add_dim()->set_dim_value(3);
         type->mutable_shape()->add_dim()->set_dim_value(11);
         DataSet data;
-        data.outputs.push_back(Tensor::FromFloat("Y", {3, 11}, expected));
+        data.outputs.push_back(Tensor::FromFloat({3, 11}, expected));
         result.data_sets.push_back(std::move(data));
         return result;
       };

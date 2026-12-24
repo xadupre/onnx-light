@@ -101,7 +101,7 @@ Tensor TreeEnsembleRegressor::operator()(const Tensor &x, int64_t n_targets,
   }
 
   if (rt == nullptr) {
-    return Tensor::FromFloat("", {sample_count, n_targets}, output_flat, ctx_.allocator);
+    return Tensor::FromFloat({sample_count, n_targets}, output_flat, ctx_.allocator);
   }
   Tensor out = rt->MakeOutputTensor(0, DataType::FLOAT, {sample_count, n_targets},
                                     static_cast<size_t>(sample_count * n_targets) * sizeof(float));

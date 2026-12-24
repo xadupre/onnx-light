@@ -41,7 +41,7 @@ TEST(ExecutionPlanner, WarmsArenaAndChecksHardBoundsIndependentlyOfHints) {
   });
   for (const int64_t n : {8, 2048, 3000}) {
     const std::vector<float> data(n, 2.0f);
-    rt.Put("x", Tensor::FromFloat("x", {n}, data));
+    rt.Put("x", Tensor::FromFloat({n}, data));
     const size_t overflows = rt.dim_hint_overflows();
     session.Run(rt);
     EXPECT_EQ(rt.dim_preallocated_bytes(), 2048u * sizeof(float));
@@ -53,7 +53,7 @@ TEST(ExecutionPlanner, WarmsArenaAndChecksHardBoundsIndependentlyOfHints) {
     EXPECT_GE(static_cast<IOArena *>(rt.io_allocator())->RetainedSize(), 2048u * sizeof(float));
   }
   for (const int64_t n : {0, 4097}) {
-    rt.Put("x", Tensor::FromFloat("x", {n}, std::vector<float>(n)));
+    rt.Put("x", Tensor::FromFloat({n}, std::vector<float>(n)));
     EXPECT_THROW(session.Run(rt), std::invalid_argument);
     EXPECT_FALSE(rt.Has("y"));
   }
@@ -139,7 +139,7 @@ TEST(ExecutionPlanner, SkipsWarmingAboveOwnedArenaRetentionCaps) {
   rt.RegisterCustomKernel("test.planner", "Copy", [](const NodeProto &node, RuntimeContext &ctx) {
     ctx.Put(node.output(0), ctx.Get(node.input(0)));
   });
-  rt.Put("x", Tensor::FromFloat("x", {1}, {1}));
+  rt.Put("x", Tensor::FromFloat({1}, {1}));
   session.Run(rt);
   auto *execution = static_cast<ExecutionArena *>(rt.execution_allocator());
   auto *io = static_cast<IOArena *>(rt.io_allocator());
@@ -202,8 +202,8 @@ TEST(ExecutionPlanner, IsSessionLocalAndLeavesNestedBodiesInDefaultOrder) {
     executed.push_back(node.output(0));
     ctx.Set(node.output(0), ctx.Get(node.input(0)), RuntimeEventKind::kIntermediate);
   });
-  rt.Set("cond", Tensor::FromBool("cond", {}, {true}));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("cond", Tensor::FromBool({}, {true}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   const ExecutionPlan &cached = rt.GetExecutionPlan(model);
   RuntimeSession default_session(model);
   RuntimeSessionOptions options;
@@ -278,7 +278,7 @@ TEST(ExecutionPlanner, SelectsOrderForADirectFunctionSession) {
     graph_indices.push_back(ctx.current_node_index());
     ctx.Set(node.output(0), ctx.Get(node.input(0)));
   });
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   RuntimeSession session(function,
                          {.execution_planner = [](auto) { return std::vector<size_t>{1, 0}; }});
   session.Run(rt);

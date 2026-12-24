@@ -28,7 +28,7 @@ namespace {
 
 Tensor MakeModTensor(DataType dtype, const Shape &shape, const std::vector<double> &values) {
   if (dtype == DataType::DOUBLE) {
-    return Tensor::FromDouble("", shape, values);
+    return Tensor::FromDouble(shape, values);
   }
   std::vector<float> floats;
   floats.reserve(values.size());
@@ -36,12 +36,12 @@ Tensor MakeModTensor(DataType dtype, const Shape &shape, const std::vector<doubl
     floats.push_back(static_cast<float>(value));
   }
   if (dtype == DataType::FLOAT16) {
-    return core::runtime::MakeFloat16Tensor("", shape, floats);
+    return core::runtime::MakeFloat16Tensor(shape, floats);
   }
   if (dtype == DataType::BFLOAT16) {
-    return core::runtime::MakeBfloat16Tensor("", shape, floats);
+    return core::runtime::MakeBfloat16Tensor(shape, floats);
   }
-  return Tensor::FromFloat("", shape, floats);
+  return Tensor::FromFloat(shape, floats);
 }
 
 double ModValue(const Tensor &tensor, size_t index) {
@@ -143,7 +143,7 @@ TEST(KernelClass, SpaceToDepthModesPreserveSpatialOrdering) {
     const int64_t n = 2, c = 3, h = blocksize * 2, w = blocksize * 3;
     std::vector<int64_t> values(static_cast<size_t>(n * c * h * w));
     std::iota(values.begin(), values.end(), int64_t{0});
-    const Tensor input = Tensor::FromInt64("", {n, c, h, w}, values);
+    const Tensor input = Tensor::FromInt64({n, c, h, w}, values);
     for (const std::string mode : {"DCR", "CRD"}) {
       SCOPED_TRACE(mode);
       SCOPED_TRACE(blocksize);
@@ -151,7 +151,7 @@ TEST(KernelClass, SpaceToDepthModesPreserveSpatialOrdering) {
       attrs.blocksize = blocksize;
       attrs.mode = mode;
       const Shape output_shape{n, c * blocksize * blocksize, 2, 3};
-      Tensor output = Tensor::FromInt64("", output_shape, std::vector<int64_t>(values.size(), -1));
+      Tensor output = Tensor::FromInt64(output_shape, std::vector<int64_t>(values.size(), -1));
       const Tensor allocated = kernel(input, attrs);
       kernel(input, attrs, output);
       ASSERT_EQ(allocated.shape, output_shape);
@@ -196,8 +196,8 @@ TEST(KernelClass, SpaceToDepthModesPreserveSpatialOrdering) {
 TEST(KernelClass, SpaceToDepthRejectsInvalidMode) {
   const KernelContext ctx{DefaultOpset(28)};
   const onnx_kernels::kernel::SpaceToDepth kernel{ctx};
-  const Tensor input = Tensor::FromFloat("", {1, 1, 2, 2}, {1, 2, 3, 4});
-  Tensor output = Tensor::FromFloat("", {1, 4, 1, 1}, {0, 0, 0, 0});
+  const Tensor input = Tensor::FromFloat({1, 1, 2, 2}, {1, 2, 3, 4});
+  Tensor output = Tensor::FromFloat({1, 4, 1, 1}, {0, 0, 0, 0});
   onnx_kernels::kernel::SpaceToDepth::Attributes attrs;
   attrs.blocksize = 2;
   attrs.mode = "invalid";

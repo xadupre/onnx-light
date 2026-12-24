@@ -29,7 +29,7 @@ Tensor RandFloatUnitOffset(const std::vector<int64_t> &shape, uint64_t seed) {
   for (size_t i = 0; i < values.size(); ++i) {
     floats[i] = static_cast<float>(values[i] + 1.0);
   }
-  return Tensor::FromFloat("", shape, floats);
+  return Tensor::FromFloat(shape, floats);
 }
 
 // Builds a ``RandnInt<TInt>``-distributed divisor and guarantees it is
@@ -86,8 +86,8 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext div_kernel_ctx{opset};
       const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
-      Tensor y = Tensor::FromFloat("", {2, 3}, {2.0f, 4.0f, 5.0f, 8.0f, 10.0f, 12.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
+      Tensor y = Tensor::FromFloat({2, 3}, {2.0f, 4.0f, 5.0f, 8.0f, 10.0f, 12.0f});
       Tensor z = div_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -107,8 +107,8 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext div_kernel_ctx{opset};
       const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor y = Tensor::FromFloat("", {}, {2.0f});
+      Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor y = Tensor::FromFloat({}, {2.0f});
       Tensor z = div_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -139,8 +139,8 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext div_kernel_ctx{opset};
          const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
-         auto inputs_0 = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-         auto inputs_1 = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+         auto inputs_0 = Tensor::FromFloat({2}, {3.0f, 4.0f});
+         auto inputs_1 = Tensor::FromFloat({2}, {1.0f, 2.0f});
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -165,7 +165,7 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
 
          auto inputs_0 = RandnTensor(DataType::INT8, {3, 4, 5}, /*seed=*/61);
          auto inputs_1 =
-             Tensor::FromInt8("", {3, 4, 5}, RandnIntNonZero<int8_t>({3, 4, 5}, /*seed=*/62));
+             Tensor::FromInt8({3, 4, 5}, RandnIntNonZero<int8_t>({3, 4, 5}, /*seed=*/62));
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -178,7 +178,7 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
 
          auto inputs_0 = RandnTensor(DataType::INT16, {3, 4, 5}, /*seed=*/63);
          auto inputs_1 =
-             Tensor::FromInt16("", {3, 4, 5}, RandnIntNonZero<int16_t>({3, 4, 5}, /*seed=*/64));
+             Tensor::FromInt16({3, 4, 5}, RandnIntNonZero<int16_t>({3, 4, 5}, /*seed=*/64));
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -191,8 +191,8 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext div_kernel_ctx{opset};
          const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
-         auto inputs_0 = Tensor::FromInt32("", {4}, {-3, 3, -3, 3});
-         auto inputs_1 = Tensor::FromInt32("", {4}, {2, 2, -2, -2});
+         auto inputs_0 = Tensor::FromInt32({4}, {-3, 3, -3, 3});
+         auto inputs_1 = Tensor::FromInt32({4}, {2, 2, -2, -2});
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -205,7 +205,7 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
 
          auto inputs_0 = RandnTensor(DataType::INT64, {3, 4, 5}, /*seed=*/163);
          auto inputs_1 =
-             Tensor::FromInt64("", {3, 4, 5}, RandnIntNonZero<int64_t>({3, 4, 5}, /*seed=*/164));
+             Tensor::FromInt64({3, 4, 5}, RandnIntNonZero<int64_t>({3, 4, 5}, /*seed=*/164));
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -217,9 +217,9 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/65));
+             Tensor::FromUint8({3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/65));
          auto inputs_1 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUintNonZero<uint8_t>(24, {3, 4, 5}, /*seed=*/66));
+             Tensor::FromUint8({3, 4, 5}, RandUintNonZero<uint8_t>(24, {3, 4, 5}, /*seed=*/66));
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -231,9 +231,9 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/67));
-         auto inputs_1 = Tensor::FromUint16("", {3, 4, 5},
-                                            RandUintNonZero<uint16_t>(24, {3, 4, 5}, /*seed=*/68));
+             Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/67));
+         auto inputs_1 =
+             Tensor::FromUint16({3, 4, 5}, RandUintNonZero<uint16_t>(24, {3, 4, 5}, /*seed=*/68));
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -245,9 +245,9 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint32("", {3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/69));
-         auto inputs_1 = Tensor::FromUint32("", {3, 4, 5},
-                                            RandUintNonZero<uint32_t>(24, {3, 4, 5}, /*seed=*/70));
+             Tensor::FromUint32({3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/69));
+         auto inputs_1 =
+             Tensor::FromUint32({3, 4, 5}, RandUintNonZero<uint32_t>(24, {3, 4, 5}, /*seed=*/70));
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -259,9 +259,9 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint64("", {3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/71));
-         auto inputs_1 = Tensor::FromUint64("", {3, 4, 5},
-                                            RandUintNonZero<uint64_t>(24, {3, 4, 5}, /*seed=*/72));
+             Tensor::FromUint64({3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/71));
+         auto inputs_1 =
+             Tensor::FromUint64({3, 4, 5}, RandUintNonZero<uint64_t>(24, {3, 4, 5}, /*seed=*/72));
          Tensor z = div_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -297,8 +297,8 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext div_kernel_ctx{opset};
       const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor y = MakeFloat16Tensor("", {2, 3}, {2.0f, 4.0f, 5.0f, 10.0f, 2.0f, 3.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor y = MakeFloat16Tensor({2, 3}, {2.0f, 4.0f, 5.0f, 10.0f, 2.0f, 3.0f});
       Tensor z = div_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -326,8 +326,8 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
         dx[i] = FloatToBfloat16Bits(vx[i]);
         dy[i] = FloatToBfloat16Bits(vy[i]);
       }
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(rx));
-      Tensor y("", static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(ry));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(rx));
+      Tensor y(static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(ry));
       Tensor z = div_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -346,8 +346,8 @@ void RegisterDivCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext div_kernel_ctx{opset};
       const onnx_kernels::kernel::Div div_kernel{div_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {10.0, 20.0, 30.0, 40.0, 50.0, 60.0});
-      Tensor y = Tensor::FromDouble("", {2, 3}, {2.0, 4.0, 5.0, 8.0, 10.0, 12.0});
+      Tensor x = Tensor::FromDouble({2, 3}, {10.0, 20.0, 30.0, 40.0, 50.0, 60.0});
+      Tensor y = Tensor::FromDouble({2, 3}, {2.0, 4.0, 5.0, 8.0, 10.0, 12.0});
       Tensor z = div_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });

@@ -45,11 +45,9 @@ void RegisterFloorDivOffsetShapeInferenceCase(std::vector<TestCase> &registry) {
     AppendValueInfo(*graph->add_input(), "X", DataType::FLOAT, {"batch", "channel", "seq"});
     AppendValueInfo(*graph->add_output(), "Y", DataType::FLOAT, {"batch", "channel", "seq//5+2"});
 
-    Tensor x = Tensor::FromFloat("X", {2, 1, 4},
-                                 {1.0f, 0.0f, 2.0f, 0.0f, //
-                                  0.0f, 3.0f, 0.0f, 4.0f});
+    Tensor x = Tensor::FromFloat({2, 1, 4}, {1.0f, 0.0f, 2.0f, 0.0f, //
+                                             0.0f, 3.0f, 0.0f, 4.0f});
     Tensor y = maxpool_kernel(x, /*kernel_shape=*/{7}, /*strides=*/{5}, /*pads=*/{6, 6});
-    y.name = "Y";
     AppendDataSet(tc, {std::move(x)}, {std::move(y)});
     return tc.take_materialized();
   };

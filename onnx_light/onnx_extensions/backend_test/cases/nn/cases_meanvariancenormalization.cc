@@ -50,8 +50,7 @@ void RegisterMeanVarianceNormalizationCases(std::vector<TestCase> &registry, Tes
         values[i] = static_cast<double>(i);
         expected[i] = (static_cast<double>(i % 12) - 5.5) / (std::sqrt(143.0 / 12) + 1);
       }
-      return {{Tensor::FromDouble("X", {2, 3, 4}, values)},
-              {Tensor::FromDouble("Y", {2, 3, 4}, expected)}};
+      return {{Tensor::FromDouble({2, 3, 4}, values)}, {Tensor::FromDouble({2, 3, 4}, expected)}};
     });
   }
   {
@@ -62,7 +61,7 @@ void RegisterMeanVarianceNormalizationCases(std::vector<TestCase> &registry, Tes
     AddAttribute<std::vector<int64_t>>(node, "axes", {0});
     Expect(registry, std::move(node), "test_cc_mvn_zero_variance", {DefaultOpset(29)},
            []() -> IoData {
-             return {{Tensor::FromFloat("X", {2}, {1, 1})}, {Tensor::FromFloat("Y", {2}, {0, 0})}};
+             return {{Tensor::FromFloat({2}, {1, 1})}, {Tensor::FromFloat({2}, {0, 0})}};
            });
   }
 
@@ -80,7 +79,7 @@ void RegisterMeanVarianceNormalizationCases(std::vector<TestCase> &registry, Tes
       const KernelContext mvn_kernel_ctx{opset};
       const onnx_kernels::kernel::MeanVarianceNormalization mvn_kernel{mvn_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 3, 3, 1, 2},
+      Tensor x = Tensor::FromFloat({3, 3, 3, 1, 2},
                                    {-1.0f, 0.0f,  0.5f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,
                                     7.0f,  8.0f,  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f,
                                     16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f,
@@ -109,7 +108,7 @@ void RegisterMeanVarianceNormalizationCases(std::vector<TestCase> &registry, Tes
       const KernelContext mvn_kernel_ctx{opset};
       const onnx_kernels::kernel::MeanVarianceNormalization mvn_kernel{mvn_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 3, 3, 1, 2},
+      Tensor x = Tensor::FromFloat({3, 3, 3, 1, 2},
                                    {-2.0f, -1.0f, 0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,
                                     7.0f,  8.0f,  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f,
                                     16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f,
@@ -138,7 +137,7 @@ void RegisterMeanVarianceNormalizationCases(std::vector<TestCase> &registry, Tes
       const KernelContext mvn_kernel_ctx{opset};
       const onnx_kernels::kernel::MeanVarianceNormalization mvn_kernel{mvn_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 3, 3, 1, 2},
+      Tensor x = Tensor::FromFloat({3, 3, 3, 1, 2},
                                    {-3.0f, -2.0f, -1.0f, 0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,
                                     6.0f,  7.0f,  8.0f,  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f,
                                     15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f,

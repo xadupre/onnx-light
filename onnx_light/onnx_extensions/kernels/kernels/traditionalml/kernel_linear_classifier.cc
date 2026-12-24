@@ -117,7 +117,7 @@ LinearClassifier::operator()(const Tensor &x, const ParamFloats &coefficients,
   }
   Tensor y = rt ? rt->MakeOutputTensor(0, DataType::INT64, {sample_count},
                                        static_cast<size_t>(sample_count) * sizeof(int64_t))
-                : Tensor::FromInt64("", {sample_count}, labels, ctx_.allocator);
+                : Tensor::FromInt64({sample_count}, labels, ctx_.allocator);
   if (rt != nullptr) {
     std::copy(labels.begin(), labels.end(), y.AsInt64());
   }
@@ -164,7 +164,7 @@ LinearClassifier::operator()(const Tensor &x, const ParamFloats &coefficients,
     labels[static_cast<size_t>(n)] = class_labels[static_cast<size_t>(idx)];
   }
   Tensor y = rt ? rt->MakeOutputTensor(0, DataType::STRING, {sample_count}, 0)
-                : Tensor::FromStrings("", {sample_count}, labels);
+                : Tensor::FromStrings({sample_count}, labels);
   if (rt != nullptr) {
     y.string_data = std::move(labels);
   }

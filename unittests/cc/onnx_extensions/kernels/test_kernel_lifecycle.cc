@@ -151,8 +151,7 @@ public:
     for (size_t i = 0; i < workspace_.size(); ++i) {
       workspace_[i] = input.AsFloat()[i] * scale_;
     }
-    rt.Set(node_->output(0),
-           Tensor::FromFloat(node_->output(0), input.shape, workspace_, rt.allocator()));
+    rt.Set(node_->output(0), Tensor::FromFloat(input.shape, workspace_, rt.allocator()));
   }
 
 private:
@@ -202,7 +201,7 @@ GraphProto MakeGraph(const std::string &domain, bool two_nodes = false) {
 }
 
 Tensor MakeInput(int64_t rows, float value = 4, int64_t columns = 20) {
-  return Tensor::FromFloat("x", {rows, columns},
+  return Tensor::FromFloat({rows, columns},
                            std::vector<float>(static_cast<size_t>(rows * columns), value));
 }
 
@@ -400,7 +399,7 @@ TEST(KernelLifecycle, RuntimeSessionPreparesImmutableGemmWeightOnce) {
   const ModelProto model = MakeGemmModel(false);
   RuntimeSession session(model);
   RuntimeContext rt(core::runtime::KernelContext(core::backend_test::DefaultOpset(13)));
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
 
   session.Run(rt);
   EXPECT_EQ(session.prepared_bytes(), 6 * sizeof(float));
@@ -408,7 +407,7 @@ TEST(KernelLifecycle, RuntimeSessionPreparesImmutableGemmWeightOnce) {
             (std::vector<float>{22, 28}));
 
   rt.Remove("Y");
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {2, 1, 0}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {2, 1, 0}));
   session.Run(rt);
   EXPECT_EQ(session.prepared_bytes(), 6 * sizeof(float));
   EXPECT_EQ(std::vector<float>(rt.Get("Y").AsFloat(), rt.Get("Y").AsFloat() + 2),
@@ -435,7 +434,7 @@ TEST(KernelLifecycle, GemmDeclarationDoesNotReadOrSeedUnloadedPayload) {
   EXPECT_FALSE(rt.HasValue("B"));
   EXPECT_EQ(session.pending_preparations().size(), 1u);
 
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
   session.ExecutePreparations(rt);
   EXPECT_TRUE(session.pending_preparations().empty());
   EXPECT_EQ(session.prepared_bytes(), 6 * sizeof(float));
@@ -470,8 +469,8 @@ TEST(KernelLifecycle, ExplicitGemmPreparationMatchesLazyExecutionWithoutFakeFeed
   EXPECT_EQ(explicit_session.prepared_bytes(), 6 * sizeof(float));
   explicit_session.Prepare(explicit_rt);
   EXPECT_EQ(explicit_session.prepared_bytes(), 6 * sizeof(float));
-  explicit_rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
-  lazy_rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  explicit_rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
+  lazy_rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
   explicit_session.Run(explicit_rt);
   lazy_session.Run(lazy_rt);
   EXPECT_EQ(std::memcmp(explicit_rt.Get("Y").bytes(), lazy_rt.Get("Y").bytes(),
@@ -484,7 +483,7 @@ TEST(KernelLifecycle, GemmPreparationDefersWhenPeakMemoryCannotBeAdmitted) {
   RuntimeSession session(model);
   RuntimeContext rt;
   session.DeclarePreparations(rt);
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
   const std::string sources[] = {"B"};
   session.ExecutePreparations(rt, 12 * sizeof(float) - 1, sources);
   EXPECT_EQ(session.prepared_bytes(), 0u);
@@ -503,12 +502,12 @@ TEST(KernelLifecycle, GemmPreparationFailureIsStickyAndDoesNotPublishOutput) {
   RuntimeSession session(model);
   RuntimeContext rt;
   session.DeclarePreparations(rt);
-  rt.Put("B", Tensor("B", DataType::FLOAT, {3, 2}, std::vector<uint8_t>(1)));
+  rt.Put("B", Tensor(DataType::FLOAT, {3, 2}, std::vector<uint8_t>(1)));
   EXPECT_THROW(session.ExecutePreparations(rt), std::invalid_argument);
   EXPECT_EQ(session.prepared_bytes(), 0u);
   EXPECT_EQ(session.value_store_owner()->slot_count(), 0u);
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 2, 3, 4, 5, 6}));
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
   EXPECT_THROW(session.ExecutePreparations(rt), std::invalid_argument);
   EXPECT_THROW(session.Prepare(rt), std::invalid_argument);
   EXPECT_THROW(session.Run(rt), std::invalid_argument);
@@ -554,7 +553,7 @@ TEST(KernelLifecycle, DeclarativeWorkHonorsDependenciesAndStickyExecutionFailure
     EXPECT_TRUE(record->executed.empty());
     session.ExecutePreparations(rt);
     EXPECT_TRUE(record->executed.empty());
-    rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 2, 3, 4, 5, 6}));
+    rt.Put("B", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
     if (fail) {
       EXPECT_THROW(session.ExecutePreparations(rt), std::invalid_argument);
       EXPECT_THROW(session.ExecutePreparations(rt), std::invalid_argument);
@@ -575,13 +574,13 @@ TEST(KernelLifecycle, PreexistingGemmWeightIsNotImplicitlyImmutable) {
   const ModelProto model = MakeGemmModel(false);
   RuntimeSession session(model);
   RuntimeContext rt;
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
   session.Prepare(rt);
   EXPECT_TRUE(session.pending_preparations().empty());
   EXPECT_EQ(session.prepared_bytes(), 0u);
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
   session.Run(rt);
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {0, 0, 0, 0, 0, 0}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {0, 0, 0, 0, 0, 0}));
   session.Run(rt);
   EXPECT_EQ(rt.Get("Y").AsFloat()[0], 0);
   EXPECT_EQ(rt.Get("Y").AsFloat()[1], 0);
@@ -645,7 +644,7 @@ TEST(KernelLifecycle, ConsumedPreparationSourcesRespectOwnershipAndOtherReaders)
     if (consumed) {
       EXPECT_EQ(record->executed, (std::vector<int>{1, 2}));
       EXPECT_FALSE(rt.HasValue("B"));
-      rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+      rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
       session.Run(rt);
       session.Run(rt);
       EXPECT_FALSE(rt.HasValue("B"));
@@ -679,7 +678,7 @@ TEST(KernelLifecycle, ConsumedSourcesStillRejectDeclaredShapeMismatch) {
                                     });
       session.Prepare(rt);
       EXPECT_EQ(model.graph().initializer(0).raw_data().empty(), consume);
-      rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+      rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
       for (size_t run = 0; run < 2; ++run) {
         if (check_shapes) {
           EXPECT_THROW(session.Run(rt), std::invalid_argument);
@@ -720,7 +719,7 @@ TEST(KernelLifecycle, ConsumedSourcesBindSymbolicDimensionsOnEveryRun) {
                                   });
     session.Prepare(rt);
     for (int64_t columns : {3, 4, 3}) {
-      rt.Put("A", Tensor::FromFloat("A", {1, columns}, std::vector<float>(columns, 1)));
+      rt.Put("A", Tensor::FromFloat({1, columns}, std::vector<float>(columns, 1)));
       if (columns == 4)
         EXPECT_THROW(session.Run(rt), std::invalid_argument);
       else
@@ -784,7 +783,7 @@ TEST(KernelLifecycle, PreparationWaitsForRuntimeTuningBeforeExecuting) {
   EXPECT_EQ(record->configured, -1);
   ASSERT_EQ(session.pending_preparations().size(), 2u);
   EXPECT_TRUE(session.pending_preparations()[0].awaits_runtime_tuning);
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
   session.Run(rt);
   EXPECT_EQ(record->configured, 10);
   EXPECT_EQ(record->executed, (std::vector<int>{1, 2}));
@@ -810,11 +809,11 @@ TEST(KernelLifecycle, PreparationWaitsForIntermediateBeforeItsConsumerOnly) {
                             return std::make_unique<DeclarativeKernel>(record);
                           }));
   RuntimeSession session(model);
-  rt.Put("ready_B", Tensor::FromFloat("ready_B", {3, 2}, {99, 99, 99, 99, 99, 99}));
+  rt.Put("ready_B", Tensor::FromFloat({3, 2}, {99, 99, 99, 99, 99, 99}));
   session.Prepare(rt);
   EXPECT_TRUE(record->executed.empty());
   EXPECT_EQ(session.pending_preparations().size(), 2u);
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
   session.Run(rt);
   EXPECT_EQ(record->executed, (std::vector<int>{1, 2}));
   EXPECT_EQ(record->runs, 1);
@@ -837,7 +836,7 @@ TEST(KernelLifecycle, MissingPreparationSourceRejectsBeforeConsumerRuns) {
                           }));
   RuntimeSession session(model);
   session.Prepare(rt);
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
   EXPECT_THROW(session.Run(rt), std::invalid_argument);
   EXPECT_EQ(record->runs, 0);
   EXPECT_TRUE(record->executed.empty());
@@ -860,10 +859,10 @@ TEST(KernelLifecycle, ExplicitPreparationDoesNotFreezeDefaultedGraphInput) {
   RuntimeContext rt;
   session.Prepare(rt);
   EXPECT_EQ(session.prepared_bytes(), 0u);
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
   session.Run(rt);
   EXPECT_FLOAT_EQ(rt.Get("Y").AsFloat()[0], 22);
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {2, 2, 2, 2, 2, 2}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {2, 2, 2, 2, 2, 2}));
   session.Run(rt);
   EXPECT_FLOAT_EQ(rt.Get("Y").AsFloat()[0], 12);
   EXPECT_FLOAT_EQ(rt.Get("Y").AsFloat()[1], 12);
@@ -888,27 +887,27 @@ TEST(KernelLifecycle, ExplicitGemmPreparationsReuseSharedValueStore) {
 TEST(KernelLifecycle, DirectGemmPreparationRejectsMalformedStorageBeforeHashing) {
   onnx_kernels::kernel::Gemm gemm(KernelContext{});
   core::runtime::ValueStore store;
-  EXPECT_THROW(gemm.PrepareConstantB(Tensor("B", DataType::FLOAT, {-1, 2}, {}), 0, store),
+  EXPECT_THROW(gemm.PrepareConstantB("B", Tensor(DataType::FLOAT, {-1, 2}, {}), 0, store),
                std::invalid_argument);
-  EXPECT_THROW(gemm.PrepareConstantB(Tensor("B", DataType::FLOAT, {3, 2}, {0}), 0, store),
+  EXPECT_THROW(gemm.PrepareConstantB("B", Tensor(DataType::FLOAT, {3, 2}, {0}), 0, store),
                std::invalid_argument);
   EXPECT_THROW(
       gemm.PrepareConstantB(
-          Tensor("B", DataType::FLOAT, {std::numeric_limits<int64_t>::max(), 2}, {}), 0, store),
+          "B", Tensor(DataType::FLOAT, {std::numeric_limits<int64_t>::max(), 2}, {}), 0, store),
       std::invalid_argument);
   EXPECT_EQ(store.slot_count(), 0u);
-  EXPECT_TRUE(gemm.PrepareConstantB(Tensor("empty", DataType::FLOAT,
-                                           {0, std::numeric_limits<int64_t>::max()}, {}),
-                                    0, store)
-                  .IsReady());
+  EXPECT_TRUE(
+      gemm.PrepareConstantB(
+              "B", Tensor(DataType::FLOAT, {0, std::numeric_limits<int64_t>::max()}, {}), 0, store)
+          .IsReady());
 }
 
 TEST(KernelLifecycle, RuntimeSessionDoesNotPrepareOverridableGemmWeight) {
   const ModelProto model = MakeGemmModel(true);
   RuntimeSession session(model);
   RuntimeContext rt(core::runtime::KernelContext(core::backend_test::DefaultOpset(13)));
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 0, 0, 1, 1, 1}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {1, 0, 0, 1, 1, 1}));
 
   session.Run(rt);
   EXPECT_EQ(session.prepared_bytes(), 0u);
@@ -916,7 +915,7 @@ TEST(KernelLifecycle, RuntimeSessionDoesNotPrepareOverridableGemmWeight) {
             (std::vector<float>{4, 5}));
 
   rt.Remove("Y");
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {2, 0, 0, 2, 0, 0}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {2, 0, 0, 2, 0, 0}));
   session.Run(rt);
   EXPECT_EQ(session.prepared_bytes(), 0u);
   EXPECT_EQ(std::vector<float>(rt.Get("Y").AsFloat(), rt.Get("Y").AsFloat() + 2),
@@ -964,9 +963,9 @@ TEST(KernelLifecycle, NestedFunctionPreparesBoundImmutableGemmWeight) {
     core::runtime::RegisterModelFunctions(model, rt);
     session.Prepare(rt);
     EXPECT_EQ(session.prepared_bytes(), 0u);
-    rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+    rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
     if (overridable)
-      rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 2, 3, 4, 5, 6}));
+      rt.Put("B", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
     session.Run(rt);
     EXPECT_EQ(rt.value_store_owner(), session.value_store_owner());
     EXPECT_EQ(rt.value_store().slot_count(), overridable ? 0u : 1u);
@@ -975,7 +974,7 @@ TEST(KernelLifecycle, NestedFunctionPreparesBoundImmutableGemmWeight) {
               (std::vector<float>{22, 28}));
 
     rt.Remove("Y");
-    rt.Put("A", Tensor::FromFloat("A", {1, 3}, {2, 1, 0}));
+    rt.Put("A", Tensor::FromFloat({1, 3}, {2, 1, 0}));
     session.Run(rt);
     EXPECT_EQ(rt.value_store().slot_count(), overridable ? 0u : 1u);
     EXPECT_EQ(std::vector<float>(rt.Get("Y").AsFloat(), rt.Get("Y").AsFloat() + 2),
@@ -1009,10 +1008,10 @@ TEST(KernelLifecycle, NestedGraphPreparesCapturedImmutableGemmWeight) {
     RuntimeContext rt(core::runtime::KernelContext(core::backend_test::DefaultOpset(13)));
     session.Prepare(rt);
     EXPECT_EQ(session.prepared_bytes(), 0u);
-    rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
-    rt.Put("cond", Tensor::FromBool("cond", {}, {true}));
+    rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
+    rt.Put("cond", Tensor::FromBool({}, {true}));
     if (overridable)
-      rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 2, 3, 4, 5, 6}));
+      rt.Put("B", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
     session.Run(rt);
     EXPECT_EQ(rt.value_store_owner(), session.value_store_owner());
     EXPECT_EQ(rt.value_store().slot_count(), overridable ? 0u : 1u);
@@ -1020,7 +1019,7 @@ TEST(KernelLifecycle, NestedGraphPreparesCapturedImmutableGemmWeight) {
     EXPECT_EQ(std::vector<float>(rt.Get("Y").AsFloat(), rt.Get("Y").AsFloat() + 2),
               (std::vector<float>{22, 28}));
     rt.Remove("Y");
-    rt.Put("cond", Tensor::FromBool("cond", {}, {false}));
+    rt.Put("cond", Tensor::FromBool({}, {false}));
     session.Run(rt);
     EXPECT_EQ(rt.value_store().slot_count(), overridable ? 0u : 1u);
   }
@@ -1031,7 +1030,7 @@ TEST(KernelLifecycle, RuntimeSessionSizesPreparedStorageForAllGemmWeights) {
   const ModelProto model = MakeManyGemmModel(weight_count);
   RuntimeSession session(model);
   RuntimeContext rt(core::runtime::KernelContext(core::backend_test::DefaultOpset(13)));
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
 
   session.Run(rt);
 
@@ -1047,8 +1046,8 @@ TEST(KernelLifecycle, RuntimeSessionDoesNotFreezePreexistingInitializerValue) {
   const ModelProto model = MakeGemmModel(false);
   RuntimeSession session(model);
   RuntimeContext rt(core::runtime::KernelContext(core::backend_test::DefaultOpset(13)));
-  rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
-  rt.Put("B", Tensor::FromFloat("B", {3, 2}, {1, 0, 0, 1, 1, 1}));
+  rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
+  rt.Put("B", Tensor::FromFloat({3, 2}, {1, 0, 0, 1, 1, 1}));
 
   session.Run(rt);
 
@@ -1093,13 +1092,13 @@ TEST_P(KernelLifecycle, NestedIfInheritsFactoriesAndReusesEachSelectedBranch) {
   {
     RuntimeContext rt(core::runtime::KernelContext(core::backend_test::DefaultOpset(18)));
     ASSERT_TRUE(Register(rt, Domain(), MakeFactory(state)));
-    rt.Set("outer", Tensor::FromBool("outer", {}, {true}));
+    rt.Set("outer", Tensor::FromBool({}, {true}));
     RuntimeSession session(rt.GetExecutionPlan(graph));
     int index = 0;
     for (int64_t rows : {1, 100, 10}) {
       Feed(rt, rows);
       const bool take_then = index != 1;
-      rt.Put("inner", Tensor::FromBool("inner", {}, {static_cast<uint8_t>(take_then)}));
+      rt.Put("inner", Tensor::FromBool({}, {static_cast<uint8_t>(take_then)}));
       session.Run(rt);
       ExpectOutput(rt.Get("y"), rows, take_then ? 8 : 12);
       EXPECT_EQ(state->factory_calls, index == 0 ? 1 : 2);
@@ -1199,7 +1198,7 @@ TEST_P(KernelLifecycle, ContextualCallbackReceivesModelOpset) {
     observed_imports = kernel_context.opset_imports;
     const Tensor &input = rt.Get(node.input(0));
     rt.Set(node.output(0),
-           Tensor::FromFloat(node.output(0), input.shape,
+           Tensor::FromFloat(input.shape,
                              std::vector<float>(static_cast<size_t>(input.element_count()), 7)));
   };
 
@@ -1239,7 +1238,7 @@ TEST_P(KernelLifecycle, CallbackKeepsOriginalNodeAndIndependentMutableCapture) {
     ++calls;
     const auto &input = rt.Get(node.input(0));
     rt.Set(node.output(0),
-           Tensor::FromFloat(node.output(0), input.shape,
+           Tensor::FromFloat(input.shape,
                              std::vector<float>(static_cast<size_t>(input.element_count()),
                                                 static_cast<float>(calls)),
                              rt.allocator()));

@@ -73,7 +73,7 @@ Tensor RunLogSoftmaxFunction(const Tensor &input, int64_t axis) {
 
 Tensor MakeInput(int32_t dtype, const Shape &shape, const std::vector<double> &values) {
   if (dtype == DataType::DOUBLE) {
-    return Tensor::FromDouble("x", shape, values);
+    return Tensor::FromDouble(shape, values);
   }
   std::vector<float> floats;
   floats.reserve(values.size());
@@ -81,12 +81,12 @@ Tensor MakeInput(int32_t dtype, const Shape &shape, const std::vector<double> &v
     floats.push_back(static_cast<float>(value));
   }
   if (dtype == DataType::FLOAT16) {
-    return MakeFloat16Tensor("x", shape, floats);
+    return MakeFloat16Tensor(shape, floats);
   }
   if (dtype == DataType::BFLOAT16) {
-    return MakeBfloat16Tensor("x", shape, floats);
+    return MakeBfloat16Tensor(shape, floats);
   }
-  return Tensor::FromFloat("x", shape, floats);
+  return Tensor::FromFloat(shape, floats);
 }
 
 void ExpectClose(const Tensor &actual, const Tensor &expected) {

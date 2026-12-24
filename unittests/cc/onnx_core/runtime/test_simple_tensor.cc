@@ -68,7 +68,7 @@ TEST_F(DeferredInitializerLifetime, PrepareRetainsStorageAcrossUnloadAndReload) 
     const std::vector<float> values{3, 4};
     weight->set_raw_data(values.data(), values.size() * sizeof(float));
     graph.add_node("Read", {"W"}, {"Y"}, "test.deferred");
-    FillValueInfo(Tensor::FromFloat("Y", {1}, {0}), *graph.add_output());
+    FillValueInfo("Y", Tensor::FromFloat({1}, {0}), *graph.add_output());
     const auto path = (directory / "model.onnx").string();
     if (external) {
       utils::TwoFilesWriteStream output(path, (directory / "weights.bin").string());
@@ -90,7 +90,7 @@ TEST_F(DeferredInitializerLifetime, PrepareRetainsStorageAcrossUnloadAndReload) 
     context.RegisterCustomKernel(
         "test.deferred", "Read", [](const NodeProto &node, core::runtime::RuntimeContext &rt) {
           const auto weight = rt.Get(node.input(0)).AsFloat();
-          rt.Put(node.output(0), Tensor::FromFloat(node.output(0), {1}, {weight[0] + weight[1]}));
+          rt.Put(node.output(0), Tensor::FromFloat({1}, {weight[0] + weight[1]}));
         });
     core::runtime::RuntimeSession session(model);
     EXPECT_THROW(session.Prepare(context), std::invalid_argument);
@@ -169,8 +169,8 @@ TEST(SimpleTensorShape, BinaryBroadcastKeepsStridesInlineThroughMaximumRank) {
     b.assign(rank, 1);
     a[0] = 2;
     b[rank - 1] = 3;
-    const auto x = Tensor::FromFloat("X", a, {2, 3});
-    const auto y = Tensor::FromFloat("Y", b, {5, 7, 11});
+    const auto x = Tensor::FromFloat(a, {2, 3});
+    const auto y = Tensor::FromFloat(b, {5, 7, 11});
     const auto info =
         core::runtime::detail::CheckBinaryBroadcast("Mul", "FLOAT", DataType::FLOAT, x, y);
     const auto begin = reinterpret_cast<std::uintptr_t>(&info);
@@ -190,7 +190,7 @@ TEST(SimpleTensorShape, BinaryBroadcastKeepsStridesInlineThroughMaximumRank) {
 }
 
 TEST(SimpleTensorSharing, InlineStorageSurvivesSourceWithoutPayloadCopy) {
-  Tensor value = Tensor::FromFloat("value", {2}, {3, 4});
+  Tensor value = Tensor::FromFloat({2}, {3, 4});
   const uint8_t *payload = value.bytes();
   Tensor shared = std::move(value).RetainStorage();
   EXPECT_EQ(value.size_bytes(), 0u);
@@ -204,7 +204,7 @@ TEST(SimpleTensorSharing, InlineStorageSurvivesSourceWithoutPayloadCopy) {
 
 TEST(SimpleTensorSharing, RejectsOwnedBorrowedAndEmptyStrings) {
   for (const auto &strings : {std::vector<std::string>{"value"}, std::vector<std::string>{}}) {
-    Tensor value = Tensor::MakeString("strings", {static_cast<int64_t>(strings.size())}, strings);
+    Tensor value = Tensor::MakeString({static_cast<int64_t>(strings.size())}, strings);
     Tensor borrowed = value.BorrowView();
     EXPECT_THROW(std::move(value).RetainStorage(), std::invalid_argument);
     EXPECT_THROW(std::move(borrowed).RetainStorage(), std::invalid_argument);
@@ -214,7 +214,7 @@ TEST(SimpleTensorSharing, RejectsOwnedBorrowedAndEmptyStrings) {
 }
 
 TEST(SimpleTensorSharing, EmptyNumericStorageRetainsPointers) {
-  Tensor empty = Tensor::FromFloat("empty", {0}, {});
+  Tensor empty = Tensor::FromFloat({0}, {});
   Tensor empty_shared = std::move(empty).RetainStorage();
   EXPECT_EQ(empty_shared.size_bytes(), 0u);
   EXPECT_EQ(empty_shared.bytes(), empty.bytes());
@@ -225,7 +225,7 @@ TEST(SimpleTensorSharing, BorrowedOwnersRemainAliveAndOwnerlessBorrowsReject) {
   auto data = std::make_shared<std::vector<float>>(1, 3.0f);
   std::weak_ptr<std::vector<float>> weak = data;
   const auto *bytes = reinterpret_cast<const uint8_t *>(data->data());
-  Tensor borrowed = Tensor::Borrow("value", DataType::FLOAT, {1}, bytes, sizeof(float), data);
+  Tensor borrowed = Tensor::Borrow(DataType::FLOAT, {1}, bytes, sizeof(float), data);
   Tensor retained = std::move(borrowed).RetainStorage();
   borrowed = Tensor();
   data.reset();
@@ -234,7 +234,7 @@ TEST(SimpleTensorSharing, BorrowedOwnersRemainAliveAndOwnerlessBorrowsReject) {
   retained = Tensor();
   EXPECT_TRUE(weak.expired());
   float ownerless = 0;
-  Tensor unsafe = Tensor::Borrow("", DataType::FLOAT, {1},
+  Tensor unsafe = Tensor::Borrow(DataType::FLOAT, {1},
                                  reinterpret_cast<const uint8_t *>(&ownerless), sizeof(float));
   EXPECT_THROW(std::move(unsafe).RetainStorage(), std::invalid_argument);
 }
@@ -292,7 +292,7 @@ TEST(SimpleTensorSharing, InitializerViewsDoNotCertifyOwnerlessExternalStorage) 
 TEST(SimpleTensorSharing, IOLeaseSurvivesArenaAndRejectsUnleasedExecutionStorage) {
   auto arena = core::runtime::IOArena::Create(2);
   std::weak_ptr<core::runtime::IOArena> weak = arena;
-  Tensor value = Tensor::FromFloat("", {1}, {3}, arena.get());
+  Tensor value = Tensor::FromFloat({1}, {3}, arena.get());
   const uint8_t *bytes = value.bytes();
   Tensor retained = std::move(value).RetainStorage();
   EXPECT_EQ(retained.bytes(), bytes);
@@ -304,7 +304,7 @@ TEST(SimpleTensorSharing, IOLeaseSurvivesArenaAndRejectsUnleasedExecutionStorage
   retained = Tensor();
   EXPECT_TRUE(weak.expired());
   SimpleRawBufferAllocator execution(2);
-  Tensor unsafe = Tensor::FromFloat("", {1}, {4}, &execution);
+  Tensor unsafe = Tensor::FromFloat({1}, {4}, &execution);
   EXPECT_THROW(std::move(unsafe).RetainStorage(), std::invalid_argument);
   EXPECT_TRUE(unsafe.has_allocation());
 }
@@ -312,9 +312,8 @@ TEST(SimpleTensorSharing, IOLeaseSurvivesArenaAndRejectsUnleasedExecutionStorage
 TEST(SimpleTensorSharing, ReplacingBorrowWithAllocationReplacesItsLifetimeOwner) {
   auto data = std::make_shared<std::vector<float>>(1, 3.0f);
   std::weak_ptr<std::vector<float>> old_owner = data;
-  Tensor value =
-      Tensor::Borrow("", DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(data->data()),
-                     sizeof(float), data);
+  Tensor value = Tensor::Borrow(
+      DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(data->data()), sizeof(float), data);
   data.reset();
   auto arena = core::runtime::IOArena::Create(2);
   value.SetAllocation(arena.get(), arena->Allocate(sizeof(float)));
@@ -384,8 +383,7 @@ TEST(SimpleTensorPackedByteSize, NegativeCountThrows) {
 // ---------------------------------------------------------------------------
 
 TEST(SimpleTensorFactories, FromFloat) {
-  Tensor t = Tensor::FromFloat("x", {2}, {1.5f, -2.5f});
-  EXPECT_EQ(t.name, "x");
+  Tensor t = Tensor::FromFloat({2}, {1.5f, -2.5f});
   EXPECT_EQ(t.data_type, static_cast<int32_t>(DataType::FLOAT));
   ASSERT_EQ(t.element_count(), 2);
   EXPECT_FLOAT_EQ(t.AsFloat()[0], 1.5f);
@@ -393,48 +391,48 @@ TEST(SimpleTensorFactories, FromFloat) {
 }
 
 TEST(SimpleTensorFactories, FromDouble) {
-  Tensor t = Tensor::FromDouble("d", {1}, {3.25});
+  Tensor t = Tensor::FromDouble({1}, {3.25});
   EXPECT_EQ(t.data_type, static_cast<int32_t>(DataType::DOUBLE));
   EXPECT_DOUBLE_EQ(t.AsDouble()[0], 3.25);
 }
 
 TEST(SimpleTensorFactories, FromInt32AndInt64) {
-  Tensor i32 = Tensor::FromInt32("i32", {2}, {7, -3});
+  Tensor i32 = Tensor::FromInt32({2}, {7, -3});
   EXPECT_EQ(i32.AsInt32()[0], 7);
   EXPECT_EQ(i32.AsInt32()[1], -3);
-  Tensor i64 = Tensor::FromInt64("i64", {2}, {100, -200});
+  Tensor i64 = Tensor::FromInt64({2}, {100, -200});
   EXPECT_EQ(i64.AsInt64()[0], 100);
   EXPECT_EQ(i64.AsInt64()[1], -200);
 }
 
 TEST(SimpleTensorFactories, FromInt8AndUint8) {
-  Tensor i8 = Tensor::FromInt8("i8", {2}, {-1, 2});
+  Tensor i8 = Tensor::FromInt8({2}, {-1, 2});
   EXPECT_EQ(i8.AsInt8()[0], -1);
   EXPECT_EQ(i8.AsInt8()[1], 2);
-  Tensor u8 = Tensor::FromUint8("u8", {2}, {200, 5});
+  Tensor u8 = Tensor::FromUint8({2}, {200, 5});
   EXPECT_EQ(u8.AsUint8()[0], 200);
   EXPECT_EQ(u8.AsUint8()[1], 5);
 }
 
 TEST(SimpleTensorFactories, FromInt16AndUint16) {
-  Tensor i16 = Tensor::FromInt16("i16", {2}, {-30000, 30000});
+  Tensor i16 = Tensor::FromInt16({2}, {-30000, 30000});
   EXPECT_EQ(i16.AsInt16()[0], -30000);
   EXPECT_EQ(i16.AsInt16()[1], 30000);
-  Tensor u16 = Tensor::FromUint16("u16", {2}, {60000, 1});
+  Tensor u16 = Tensor::FromUint16({2}, {60000, 1});
   EXPECT_EQ(u16.AsUint16()[0], 60000);
   EXPECT_EQ(u16.AsUint16()[1], 1);
 }
 
 TEST(SimpleTensorFactories, FromUint32AndUint64) {
-  Tensor u32 = Tensor::FromUint32("u32", {2}, {4000000000u, 1u});
+  Tensor u32 = Tensor::FromUint32({2}, {4000000000u, 1u});
   EXPECT_EQ(u32.AsUint32()[0], 4000000000u);
   EXPECT_EQ(u32.AsUint32()[1], 1u);
-  Tensor u64 = Tensor::FromUint64("u64", {1}, {18000000000000000000ull});
+  Tensor u64 = Tensor::FromUint64({1}, {18000000000000000000ull});
   EXPECT_EQ(u64.AsUint64()[0], 18000000000000000000ull);
 }
 
 TEST(SimpleTensorFactories, FromBool) {
-  Tensor b = Tensor::FromBool("b", {3}, {1, 0, 5});
+  Tensor b = Tensor::FromBool({3}, {1, 0, 5});
   EXPECT_EQ(b.data_type, static_cast<int32_t>(DataType::BOOL));
   const uint8_t *v = b.AsBool();
   EXPECT_EQ(v[0], 1);
@@ -444,14 +442,14 @@ TEST(SimpleTensorFactories, FromBool) {
 
 TEST(SimpleTensorFactories, FromBoolWithAllocator) {
   SimpleRawBufferAllocator alloc(2);
-  Tensor b = Tensor::FromBool("b", {2}, {0, 7}, &alloc);
+  Tensor b = Tensor::FromBool({2}, {0, 7}, &alloc);
   EXPECT_TRUE(b.has_allocation());
   EXPECT_EQ(b.AsBool()[0], 0);
   EXPECT_EQ(b.AsBool()[1], 1);
 }
 
 TEST(SimpleTensorFactories, FromStrings) {
-  Tensor s = Tensor::FromStrings("s", {2}, {"foo", "bar"});
+  Tensor s = Tensor::FromStrings({2}, {"foo", "bar"});
   EXPECT_EQ(s.data_type, static_cast<int32_t>(DataType::STRING));
   ASSERT_EQ(s.AsStrings().size(), 2u);
   EXPECT_EQ(s.AsStrings()[0], "foo");
@@ -459,14 +457,14 @@ TEST(SimpleTensorFactories, FromStrings) {
 }
 
 TEST(SimpleTensorFactories, ShapeMismatchThrows) {
-  EXPECT_THROW(Tensor::FromFloat("x", {3}, {1.0f, 2.0f}), std::invalid_argument);
-  EXPECT_THROW(Tensor::FromBool("b", {3}, {1, 0}), std::invalid_argument);
-  EXPECT_THROW(Tensor::FromStrings("s", {3}, {"a", "b"}), std::invalid_argument);
+  EXPECT_THROW(Tensor::FromFloat({3}, {1.0f, 2.0f}), std::invalid_argument);
+  EXPECT_THROW(Tensor::FromBool({3}, {1, 0}), std::invalid_argument);
+  EXPECT_THROW(Tensor::FromStrings({3}, {"a", "b"}), std::invalid_argument);
 }
 
 TEST(SimpleTensorFactories, WithAllocator) {
   SimpleRawBufferAllocator alloc(2);
-  Tensor t = Tensor::FromFloat("x", {2}, {1.0f, 2.0f}, &alloc);
+  Tensor t = Tensor::FromFloat({2}, {1.0f, 2.0f}, &alloc);
   EXPECT_TRUE(t.has_allocation());
   EXPECT_FLOAT_EQ(t.AsFloat()[0], 1.0f);
   EXPECT_FLOAT_EQ(t.AsFloat()[1], 2.0f);
@@ -477,7 +475,7 @@ TEST(SimpleTensorFactories, WithAllocator) {
 // ---------------------------------------------------------------------------
 
 TEST(SimpleTensorMeta, ElementCountAndSize) {
-  Tensor t = Tensor::FromInt64("x", {2, 3}, {1, 2, 3, 4, 5, 6});
+  Tensor t = Tensor::FromInt64({2, 3}, {1, 2, 3, 4, 5, 6});
   EXPECT_EQ(t.element_count(), 6);
   EXPECT_EQ(t.element_size(), sizeof(int64_t));
 }
@@ -487,28 +485,28 @@ TEST(SimpleTensorMeta, ElementCountAndSize) {
 // ---------------------------------------------------------------------------
 
 TEST(SimpleTensorAccessors, WrongTypeThrows) {
-  Tensor t = Tensor::FromFloat("x", {1}, {1.0f});
+  Tensor t = Tensor::FromFloat({1}, {1.0f});
   EXPECT_THROW(t.AsInt64(), std::invalid_argument);
   const Tensor &ct = t;
   EXPECT_THROW(ct.AsInt64(), std::invalid_argument);
 }
 
 TEST(SimpleTensorAccessors, AsBoolWrongTypeThrows) {
-  Tensor t = Tensor::FromFloat("x", {1}, {1.0f});
+  Tensor t = Tensor::FromFloat({1}, {1.0f});
   EXPECT_THROW(t.AsBool(), std::invalid_argument);
   const Tensor &ct = t;
   EXPECT_THROW(ct.AsBool(), std::invalid_argument);
 }
 
 TEST(SimpleTensorAccessors, AsStringsWrongTypeThrows) {
-  Tensor t = Tensor::FromFloat("x", {1}, {1.0f});
+  Tensor t = Tensor::FromFloat({1}, {1.0f});
   EXPECT_THROW(t.AsStrings(), std::invalid_argument);
   const Tensor &ct = t;
   EXPECT_THROW(ct.AsStrings(), std::invalid_argument);
 }
 
 TEST(SimpleTensorAccessors, MutableAsFloatWrites) {
-  Tensor t = Tensor::FromFloat("x", {2}, {1.0f, 2.0f});
+  Tensor t = Tensor::FromFloat({2}, {1.0f, 2.0f});
   t.AsFloat()[0] = 9.0f;
   EXPECT_FLOAT_EQ(t.AsFloat()[0], 9.0f);
 }
@@ -518,7 +516,7 @@ TEST(SimpleTensorAccessors, MutableAsFloatWrites) {
 // ---------------------------------------------------------------------------
 
 TEST(SimpleTensorCopyMove, InlineCopyIsIndependent) {
-  Tensor a = Tensor::FromFloat("a", {2}, {1.0f, 2.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
   Tensor b = a; // copy ctor
   b.AsFloat()[0] = 42.0f;
   EXPECT_FLOAT_EQ(a.AsFloat()[0], 1.0f);
@@ -526,8 +524,8 @@ TEST(SimpleTensorCopyMove, InlineCopyIsIndependent) {
 }
 
 TEST(SimpleTensorCopyMove, CopyAssign) {
-  Tensor a = Tensor::FromInt32("a", {2}, {1, 2});
-  Tensor b = Tensor::FromInt32("b", {1}, {9});
+  Tensor a = Tensor::FromInt32({2}, {1, 2});
+  Tensor b = Tensor::FromInt32({1}, {9});
   b = a; // copy assignment
   ASSERT_EQ(b.element_count(), 2);
   EXPECT_EQ(b.AsInt32()[0], 1);
@@ -535,7 +533,7 @@ TEST(SimpleTensorCopyMove, CopyAssign) {
 }
 
 TEST(SimpleTensorCopyMove, SelfCopyAssign) {
-  Tensor a = Tensor::FromInt32("a", {2}, {1, 2});
+  Tensor a = Tensor::FromInt32({2}, {1, 2});
   const Tensor &ref = a;
   a = ref; // self assignment
   EXPECT_EQ(a.AsInt32()[0], 1);
@@ -544,7 +542,7 @@ TEST(SimpleTensorCopyMove, SelfCopyAssign) {
 
 TEST(SimpleTensorCopyMove, AllocatorBackedCopyIsDeep) {
   SimpleRawBufferAllocator alloc(4);
-  Tensor a = Tensor::FromFloat("a", {2}, {1.0f, 2.0f}, &alloc);
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f}, &alloc);
   Tensor b = a; // deep copy from same allocator
   ASSERT_TRUE(b.has_allocation());
   EXPECT_NE(a.allocation(), b.allocation());
@@ -555,8 +553,8 @@ TEST(SimpleTensorCopyMove, AllocatorBackedCopyIsDeep) {
 
 TEST(SimpleTensorCopyMove, AllocatorBackedCopyAssignIsDeep) {
   SimpleRawBufferAllocator alloc(4);
-  Tensor a = Tensor::FromFloat("a", {2}, {1.0f, 2.0f}, &alloc);
-  Tensor b = Tensor::FromFloat("b", {1}, {5.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f}, &alloc);
+  Tensor b = Tensor::FromFloat({1}, {5.0f});
   b = a;
   ASSERT_TRUE(b.has_allocation());
   EXPECT_NE(a.allocation(), b.allocation());
@@ -565,7 +563,7 @@ TEST(SimpleTensorCopyMove, AllocatorBackedCopyAssignIsDeep) {
 
 TEST(SimpleTensorCopyMove, MoveCtorTransfersAllocation) {
   SimpleRawBufferAllocator alloc(2);
-  Tensor a = Tensor::FromFloat("a", {2}, {1.0f, 2.0f}, &alloc);
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f}, &alloc);
   Tensor b = std::move(a);
   EXPECT_TRUE(b.has_allocation());
   EXPECT_FALSE(a.has_allocation());
@@ -574,8 +572,8 @@ TEST(SimpleTensorCopyMove, MoveCtorTransfersAllocation) {
 
 TEST(SimpleTensorCopyMove, MoveAssignTransfersAllocation) {
   SimpleRawBufferAllocator alloc(2);
-  Tensor a = Tensor::FromFloat("a", {2}, {1.0f, 2.0f}, &alloc);
-  Tensor b = Tensor::FromFloat("b", {1}, {5.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f}, &alloc);
+  Tensor b = Tensor::FromFloat({1}, {5.0f});
   b = std::move(a);
   EXPECT_TRUE(b.has_allocation());
   EXPECT_FALSE(a.has_allocation());
@@ -583,7 +581,7 @@ TEST(SimpleTensorCopyMove, MoveAssignTransfersAllocation) {
 }
 
 TEST(SimpleTensorCopyMove, SelfMoveAssign) {
-  Tensor a = Tensor::FromInt32("a", {1}, {5});
+  Tensor a = Tensor::FromInt32({1}, {5});
   Tensor &ref = a;
   a = std::move(ref); // self move assignment is a no-op
   EXPECT_EQ(a.AsInt32()[0], 5);
@@ -592,7 +590,7 @@ TEST(SimpleTensorCopyMove, SelfMoveAssign) {
 TEST(SimpleTensorCopyMove, RawByteBufferMoveKeepsStorage) {
   RawByteBuffer bytes(2 * sizeof(float));
   uint8_t *original = bytes.data();
-  Tensor tensor = Tensor::FromRawBytes("moved", DataType::FLOAT, {2}, std::move(bytes));
+  Tensor tensor = Tensor::FromRawBytes(DataType::FLOAT, {2}, std::move(bytes));
   EXPECT_EQ(tensor.data.data(), original);
 }
 
@@ -628,7 +626,7 @@ TEST(AllocationHandle, TensorReleaseOutlivesTensorAndReturnsOnLastOwner) {
   SimpleRawBufferAllocator allocator(2);
   AllocationHandle external;
   {
-    Tensor tensor = Tensor::FromFloat("x", {2}, {1.0f, 2.0f}, &allocator);
+    Tensor tensor = Tensor::FromFloat({2}, {1.0f, 2.0f}, &allocator);
     external = tensor.ReleaseAllocation();
     EXPECT_FALSE(tensor.has_allocation());
     EXPECT_TRUE(external);
@@ -648,7 +646,7 @@ TEST(AllocationHandle, TensorReleaseOutlivesTensorAndReturnsOnLastOwner) {
 
 TEST(SimpleTensorBorrow, BorrowBytes) {
   const float vals[] = {1.0f, 2.0f, 3.0f};
-  Tensor t = Tensor::Borrow("b", static_cast<int32_t>(DataType::FLOAT), {3},
+  Tensor t = Tensor::Borrow(static_cast<int32_t>(DataType::FLOAT), {3},
                             reinterpret_cast<const uint8_t *>(vals), sizeof(vals));
   EXPECT_TRUE(t.is_borrowed());
   EXPECT_EQ(t.size_bytes(), sizeof(vals));
@@ -678,7 +676,7 @@ TEST(SimpleTensorBorrow, RetainsBorrowedOwnerAcrossProtoRelease) {
 
 TEST(SimpleTensorBorrow, BorrowViewReusesPayloadAndOwner) {
   auto storage = std::make_shared<std::vector<float>>(std::initializer_list<float>{2.0f, 3.0f});
-  Tensor source = Tensor::Borrow("source", static_cast<int32_t>(DataType::FLOAT), {2},
+  Tensor source = Tensor::Borrow(static_cast<int32_t>(DataType::FLOAT), {2},
                                  reinterpret_cast<const uint8_t *>(storage->data()),
                                  2 * sizeof(float), storage);
 
@@ -686,14 +684,13 @@ TEST(SimpleTensorBorrow, BorrowViewReusesPayloadAndOwner) {
 
   EXPECT_EQ(view.bytes(), source.bytes());
   EXPECT_EQ(view.borrowed_owner(), source.borrowed_owner());
-  EXPECT_TRUE(view.name.empty());
   EXPECT_EQ(view.slot, source.slot);
   EXPECT_EQ(view.shape, source.shape);
 }
 
 TEST(SimpleTensorBorrow, ToOwnedDetachesBytes) {
   const float vals[] = {4.0f, 5.0f};
-  Tensor borrowed = Tensor::Borrow("b", static_cast<int32_t>(DataType::FLOAT), {2},
+  Tensor borrowed = Tensor::Borrow(static_cast<int32_t>(DataType::FLOAT), {2},
                                    reinterpret_cast<const uint8_t *>(vals), sizeof(vals));
   Tensor owned = borrowed.ToOwned();
   EXPECT_FALSE(owned.is_borrowed());
@@ -703,7 +700,7 @@ TEST(SimpleTensorBorrow, ToOwnedDetachesBytes) {
 
 TEST(SimpleTensorBorrow, BorrowStringsAndToOwned) {
   std::vector<std::string> strings{"a", "b"};
-  Tensor borrowed = Tensor::BorrowStrings("s", {2}, strings);
+  Tensor borrowed = Tensor::BorrowStrings({2}, strings);
   EXPECT_TRUE(borrowed.is_borrowed());
   const Tensor &cborrowed = borrowed;
   ASSERT_EQ(cborrowed.AsStrings().size(), 2u);
@@ -715,7 +712,7 @@ TEST(SimpleTensorBorrow, BorrowStringsAndToOwned) {
 
 TEST(SimpleTensorBorrow, BorrowedStringsMutableAsStringsThrows) {
   std::vector<std::string> strings{"a"};
-  Tensor borrowed = Tensor::BorrowStrings("s", {1}, strings);
+  Tensor borrowed = Tensor::BorrowStrings({1}, strings);
   EXPECT_THROW(borrowed.AsStrings(), std::invalid_argument);
 }
 
@@ -749,9 +746,9 @@ TEST(SimpleTensorMakeOutput, WithAllocator) {
 // ---------------------------------------------------------------------------
 
 TEST(SimpleTensorFillValueInfo, PopulatesTypeAndShape) {
-  Tensor t = Tensor::FromInt64("t", {2, 3}, {1, 2, 3, 4, 5, 6});
+  Tensor t = Tensor::FromInt64({2, 3}, {1, 2, 3, 4, 5, 6});
   ValueInfoProto vi;
-  FillValueInfo(t, vi);
+  FillValueInfo("t", t, vi);
   EXPECT_EQ(vi.name(), "t");
   ASSERT_TRUE(vi.type().has_tensor_type());
   EXPECT_EQ(vi.type().tensor_type().elem_type(), static_cast<int32_t>(DataType::INT64));
@@ -1184,11 +1181,10 @@ enum class DeviceValueStore { kStruct, kRetainedSequence, kSequence, kMapKeys, k
 
 Tensor MakeTestTensor(core::symbolic::Device device, int32_t dtype = DataType::FLOAT) {
   if (device == core::symbolic::Device::kCPU)
-    return dtype == DataType::INT64 ? Tensor::FromInt64("", {1}, {1})
-                                    : Tensor::FromFloat("", {1}, {1});
+    return dtype == DataType::INT64 ? Tensor::FromInt64({1}, {1}) : Tensor::FromFloat({1}, {1});
   // Runtime tensors come from an arena, so retained containers can deep-copy them.
   auto arena = std::make_shared<TestDeviceArena>(device);
-  return Tensor::FromDeviceStorage("", dtype, {1}, arena->Allocate(ElementSize(dtype)));
+  return Tensor::FromDeviceStorage(dtype, {1}, arena->Allocate(ElementSize(dtype)));
 }
 
 // Publishes a container whose leaves live on ``home`` except one on ``device``.
@@ -1214,7 +1210,7 @@ void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore s
     break;
   }
   case DeviceValueStore::kSequence: {
-    Sequence sequence("out", DataType::FLOAT, {});
+    Sequence sequence(DataType::FLOAT, {});
     sequence.values.push_back(MakeTestTensor(gpu));
     sequence.values.push_back(MakeTestTensor(device));
     if (use_mutable_store)
@@ -1225,8 +1221,7 @@ void PublishTestContainer(core::runtime::RuntimeContext &ctx, DeviceValueStore s
   }
   case DeviceValueStore::kMapKeys:
   case DeviceValueStore::kMapValues: {
-    Map map("out",
-            MakeTestTensor(store == DeviceValueStore::kMapKeys ? device : gpu, DataType::INT64),
+    Map map(MakeTestTensor(store == DeviceValueStore::kMapKeys ? device : gpu, DataType::INT64),
             MakeTestTensor(store == DeviceValueStore::kMapValues ? device : gpu));
     if (use_mutable_store)
       ctx.RestoreSlot(BindValueSlot(ctx, "out"), std::move(map));
@@ -1301,7 +1296,7 @@ TEST(RuntimeExecutor, ForwardsDeviceFencesWithoutWaitingOnTheHost) {
 TEST(SimpleTensorDevice, OwnsCopiesAndRetainsViewsWithoutHostAccess) {
   auto arena = std::make_shared<TestDeviceArena>();
   std::shared_ptr<core::runtime::DeviceStorage> storage = arena->Allocate(8);
-  Tensor tensor = Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, storage);
+  Tensor tensor = Tensor::FromDeviceStorage(DataType::FLOAT, {2}, storage);
   EXPECT_EQ(tensor.device(), core::symbolic::Device::kGPU0);
   EXPECT_EQ(tensor.device_data(), storage->data());
   EXPECT_EQ(tensor.size_bytes(), 8u);
@@ -1319,14 +1314,14 @@ TEST(SimpleTensorDevice, OwnsCopiesAndRetainsViewsWithoutHostAccess) {
   Tensor view = tensor.BorrowView();
   Tensor view_copy = view;
   EXPECT_EQ(view_copy.device_data(), tensor.device_data());
-  Tensor assigned = Tensor::FromFloat("host", {1}, {1});
+  Tensor assigned = Tensor::FromFloat({1}, {1});
   assigned = tensor;
   EXPECT_NE(assigned.device_data(), tensor.device_data());
   EXPECT_EQ(arena->allocated_count(), 4u);
   Tensor moved = std::move(assigned);
   EXPECT_TRUE(moved.is_device_resident());
   EXPECT_FALSE(assigned.is_device_resident());
-  assigned = Tensor::FromFloat("host", {1}, {1});
+  assigned = Tensor::FromFloat({1}, {1});
   EXPECT_FLOAT_EQ(assigned.AsFloat()[0], 1);
   tensor = Tensor{};
   storage.reset();
@@ -1335,7 +1330,7 @@ TEST(SimpleTensorDevice, OwnsCopiesAndRetainsViewsWithoutHostAccess) {
 
 TEST(SimpleTensorDevice, RejectsCopiesOfStorageAdoptedOutsideAnArena) {
   Tensor tensor =
-      Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, std::make_shared<TestDeviceStorage>(8));
+      Tensor::FromDeviceStorage(DataType::FLOAT, {2}, std::make_shared<TestDeviceStorage>(8));
   EXPECT_THROW(Tensor{tensor}, std::invalid_argument);
   EXPECT_THROW(tensor.ToOwned(), std::invalid_argument);
   Tensor view = tensor.BorrowView();
@@ -1357,7 +1352,7 @@ protected:
 
 TEST(DeviceArena, RejectsCopiesWithoutCopyBlock) {
   auto arena = std::make_shared<NoCopyDeviceArena>();
-  Tensor tensor = Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, arena->Allocate(8));
+  Tensor tensor = Tensor::FromDeviceStorage(DataType::FLOAT, {2}, arena->Allocate(8));
   EXPECT_THROW(Tensor{tensor}, std::invalid_argument);
   EXPECT_THROW(tensor.ToOwned(), std::invalid_argument);
   EXPECT_EQ(Tensor{tensor.BorrowView()}.device_data(), tensor.device_data());
@@ -1604,38 +1599,34 @@ TEST(DeviceArena, StoragesKeepTheArenaAliveAndRejectInvalidBackends) {
 
 TEST(SimpleTensorDevice, ValidatesDeviceShapeAndStorageIncludingEmptyTensors) {
   auto storage = std::make_shared<TestDeviceStorage>(4);
-  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT, {2}, storage),
-               std::invalid_argument);
-  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT, {-1}, storage),
-               std::invalid_argument);
-  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT,
-                                         {std::numeric_limits<int64_t>::max(), 2}, storage),
-               std::invalid_argument);
-  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::STRING, {1}, storage),
-               std::invalid_argument);
-  EXPECT_THROW(Tensor::FromDeviceStorage("x", DataType::FLOAT, {1}, nullptr),
-               std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage(DataType::FLOAT, {2}, storage), std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage(DataType::FLOAT, {-1}, storage), std::invalid_argument);
   EXPECT_THROW(
-      Tensor::FromDeviceStorage("x", DataType::FLOAT, {1}, std::make_shared<NullDeviceStorage>(4)),
+      Tensor::FromDeviceStorage(DataType::FLOAT, {std::numeric_limits<int64_t>::max(), 2}, storage),
+      std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage(DataType::STRING, {1}, storage), std::invalid_argument);
+  EXPECT_THROW(Tensor::FromDeviceStorage(DataType::FLOAT, {1}, nullptr), std::invalid_argument);
+  EXPECT_THROW(
+      Tensor::FromDeviceStorage(DataType::FLOAT, {1}, std::make_shared<NullDeviceStorage>(4)),
       std::invalid_argument);
   EXPECT_THROW(Tensor::FromDeviceStorage(
-                   "x", DataType::FLOAT, {1},
+                   DataType::FLOAT, {1},
                    std::make_shared<TestDeviceStorage>(4, core::symbolic::Device::kCPU)),
                std::invalid_argument);
   auto arena = std::make_shared<TestDeviceArena>();
-  Tensor empty = Tensor::FromDeviceStorage("empty", DataType::FLOAT, {0}, arena->Allocate(0));
+  Tensor empty = Tensor::FromDeviceStorage(DataType::FLOAT, {0}, arena->Allocate(0));
   EXPECT_EQ(empty.size_bytes(), 0u);
   EXPECT_TRUE(empty.ToOwned().is_device_resident());
   EXPECT_THROW(empty.bytes(), std::invalid_argument);
-  Tensor invalid_clone = Tensor::FromDeviceStorage("empty", DataType::FLOAT, {0},
-                                                   std::make_shared<NullDeviceStorage>(0));
+  Tensor invalid_clone =
+      Tensor::FromDeviceStorage(DataType::FLOAT, {0}, std::make_shared<NullDeviceStorage>(0));
   EXPECT_THROW(invalid_clone.ToOwned(), std::invalid_argument);
 }
 
 TEST(SimpleTensorDevice, RejectsPersistentDeviceStorageAndSafelyComparesDeviceViews) {
   using core::runtime::PersistentTensor;
   const Tensor device = MakeTestTensor(core::symbolic::Device::kGPU0);
-  const PersistentTensor persistent(Tensor::FromFloat("host", {1}, {1}));
+  const PersistentTensor persistent(Tensor::FromFloat({1}, {1}));
   EXPECT_THROW(static_cast<void>(PersistentTensor(device.BorrowView())), std::invalid_argument);
   EXPECT_FALSE(persistent.Matches(device.BorrowView()));
   EXPECT_TRUE(persistent.Matches(persistent.BorrowView()));
@@ -1652,7 +1643,7 @@ TEST(SimpleTensorDevice, RuntimeAllocatesPublishesAndLogsWithoutHostStaging) {
   void *pointer = input.device_data();
   ctx.Set("x", std::move(input));
   EXPECT_EQ(ctx.Get("x").device_data(), pointer);
-  EXPECT_THROW(ctx.Set("host", Tensor::FromFloat("host", {1}, {1})), std::invalid_argument);
+  EXPECT_THROW(ctx.Set("host", Tensor::FromFloat({1}, {1})), std::invalid_argument);
   EXPECT_THROW(ctx.MakeOutputTensor(0, DataType::FLOAT, {2}, 4), std::invalid_argument);
   EXPECT_THROW(ctx.MakeOutputTensor(0, DataType::STRING, {0}, 0), std::invalid_argument);
   EXPECT_EQ(arena->block_allocation_count(), 1u);
@@ -1672,11 +1663,11 @@ TEST(SimpleTensorDevice, RuntimeAllocatesPublishesAndLogsWithoutHostStaging) {
   EXPECT_THROW((RuntimeContext(RuntimeContextOptions{.device_arena = arena})),
                std::invalid_argument);
   EXPECT_THROW(
-      ctx.Put("wrong-device", Tensor::FromDeviceStorage("wrong-device", DataType::FLOAT, {1},
+      ctx.Put("wrong-device", Tensor::FromDeviceStorage(DataType::FLOAT, {1},
                                                         std::make_shared<TestDeviceStorage>(
                                                             4, core::symbolic::MakeGPUDevice(1)))),
       std::invalid_argument);
-  ctx.RestoreSlot(BindValueSlot(ctx, "bypassed"), Tensor::FromFloat("bypassed", {1}, {1}));
+  ctx.RestoreSlot(BindValueSlot(ctx, "bypassed"), Tensor::FromFloat({1}, {1}));
   EXPECT_THROW(ctx.Get("bypassed"), std::invalid_argument);
 }
 

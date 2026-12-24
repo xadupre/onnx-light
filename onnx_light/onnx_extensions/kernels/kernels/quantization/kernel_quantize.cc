@@ -28,7 +28,6 @@ void Quantize::Run(RuntimeContext &rt) {
                                     GetOptionalInput(node, 5, rt), GetOptionalInput(node, 6, rt),
                                     GetOptionalInput(node, 7, rt), GetOptionalInput(node, 8, rt)};
   auto input = GetInput(node, 0, rt).BorrowView();
-  input.name = node.output(0);
   if (const auto *reference = FindAttribute(node, "parameter_ref")) {
     EXT_ENFORCE_INVALID(reference->type() == AttributeProto::STRING && reference->has_s() &&
                             !reference->s().empty(),

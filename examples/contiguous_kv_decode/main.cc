@@ -59,7 +59,7 @@ ModelProto DecodeModel(int64_t heads) {
 
 RuntimeValue Filled(int64_t heads, int64_t length, float value) {
   return RuntimeValue(
-      Tensor::FromFloat("", {1, heads, length, kWidth},
+      Tensor::FromFloat({1, heads, length, kWidth},
                         std::vector<float>(static_cast<size_t>(heads * length * kWidth), value)));
 }
 

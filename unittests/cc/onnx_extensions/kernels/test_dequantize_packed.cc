@@ -72,7 +72,7 @@ Tensor Corpus(const PackedQuantizationProfile &profile) {
       p[0] = (i * 17) & 255;
   }
   const int64_t count = bytes.size();
-  return Tensor("", TensorProto::UINT8, {count}, std::move(bytes));
+  return Tensor(TensorProto::UINT8, {count}, std::move(bytes));
 }
 
 NodeProto PackedNode(const std::string &format, const std::vector<int64_t> &shape,
@@ -105,8 +105,8 @@ TEST(DequantizePacked, AllProfilesMatchIndependentGgmlOraclesAndOutputConversion
     EXPECT_EQ(hash, kOracle[profile_index++]);
     std::vector<uint8_t> unaligned(input.size_bytes() + 1);
     std::memcpy(unaligned.data() + 1, input.bytes(), input.size_bytes());
-    const Tensor borrowed = Tensor::Borrow("", TensorProto::UINT8, input.shape,
-                                           unaligned.data() + 1, input.size_bytes());
+    const Tensor borrowed =
+        Tensor::Borrow(TensorProto::UINT8, input.shape, unaligned.data() + 1, input.size_bytes());
     const auto unaligned_output =
         DequantizePackedTensor(borrowed, profile.format, shape, TensorProto::FLOAT);
     EXPECT_EQ(std::memcmp(output.bytes(), unaligned_output.bytes(), output.size_bytes()), 0);
@@ -131,7 +131,7 @@ TEST(DequantizePacked, AllProfilesMatchIndependentGgmlOraclesAndOutputConversion
 }
 
 TEST(DequantizePacked, RejectsInvalidLayoutsBeforeEmptyFastPaths) {
-  const Tensor empty("", TensorProto::UINT8, {0}, {});
+  const Tensor empty(TensorProto::UINT8, {0}, {});
   const int64_t max = std::numeric_limits<int64_t>::max();
   EXPECT_THROW(DequantizePackedTensor(empty, "gguf:Q4_0", {0, 32}, TensorProto::FLOAT),
                std::invalid_argument);
@@ -144,17 +144,17 @@ TEST(DequantizePacked, RejectsInvalidLayoutsBeforeEmptyFastPaths) {
                std::invalid_argument);
   EXPECT_THROW(DequantizePackedTensor(empty, "gguf:q4_0", {0, 32}, int64_t{1} << 32),
                std::invalid_argument);
-  EXPECT_THROW(DequantizePackedTensor(Tensor("", TensorProto::INT8, {0}, {}), "gguf:q4_0", {0, 32},
+  EXPECT_THROW(DequantizePackedTensor(Tensor(TensorProto::INT8, {0}, {}), "gguf:q4_0", {0, 32},
                                       TensorProto::FLOAT),
                std::invalid_argument);
-  EXPECT_THROW(DequantizePackedTensor(Tensor("", TensorProto::UINT8, {0, 1}, {}), "gguf:q4_0",
-                                      {0, 32}, TensorProto::FLOAT),
+  EXPECT_THROW(DequantizePackedTensor(Tensor(TensorProto::UINT8, {0, 1}, {}), "gguf:q4_0", {0, 32},
+                                      TensorProto::FLOAT),
                std::invalid_argument);
-  EXPECT_THROW(DequantizePackedTensor(Tensor("", TensorProto::UINT8, {0}, {1}), "gguf:q4_0",
-                                      {0, 32}, TensorProto::FLOAT),
+  EXPECT_THROW(DequantizePackedTensor(Tensor(TensorProto::UINT8, {0}, {1}), "gguf:q4_0", {0, 32},
+                                      TensorProto::FLOAT),
                std::invalid_argument);
-  EXPECT_THROW(DequantizePackedTensor(Tensor("", TensorProto::UINT8, {-1}, {}), "gguf:q4_0",
-                                      {0, 32}, TensorProto::FLOAT),
+  EXPECT_THROW(DequantizePackedTensor(Tensor(TensorProto::UINT8, {-1}, {}), "gguf:q4_0", {0, 32},
+                                      TensorProto::FLOAT),
                std::invalid_argument);
   for (const Shape &shape :
        {Shape{0, int64_t{1} << 62, 32}, Shape{max, 2, 0}, Shape{max, 0, 32}, Shape{0, max - 31}}) {
@@ -216,9 +216,9 @@ TEST(DequantizePacked, Q4_0Q8_0BulkDecodingPreservesLayoutAndFloatIntermediates)
         }
       }
       const auto original = storage;
-      const Tensor input = Tensor::Borrow(
-          "", TensorProto::UINT8, {static_cast<int64_t>(blocks * profile.block_bytes)},
-          static_cast<const uint8_t *>(storage.data() + 1), storage.size() - 1);
+      const Tensor input =
+          Tensor::Borrow(TensorProto::UINT8, {static_cast<int64_t>(blocks * profile.block_bytes)},
+                         static_cast<const uint8_t *>(storage.data() + 1), storage.size() - 1);
       const Shape shape{static_cast<int64_t>(blocks), 32};
       for (const int dtype :
            {TensorProto::FLOAT, TensorProto::FLOAT16, TensorProto::BFLOAT16, TensorProto::DOUBLE}) {
@@ -255,7 +255,7 @@ TEST(DequantizePacked, PreservesNonfiniteAndSignedZeroScales) {
        {uint16_t{0x7c00}, uint16_t{0xfc00}, uint16_t{0x7e01}, uint16_t{0x8000}}) {
     std::vector<uint8_t> bytes(18, 0x98);
     Put16(bytes.data(), scale);
-    const Tensor input("", TensorProto::UINT8, {18}, bytes);
+    const Tensor input(TensorProto::UINT8, {18}, bytes);
     const auto output = DequantizePackedTensor(input, "gguf:q4_0", {32}, TensorProto::FLOAT);
     const float d = Float16BitsToFloat(scale);
     if (std::isinf(d)) {
@@ -363,7 +363,7 @@ TEST(DequantizePacked, RuntimeAcceptsHugeEmptyOutputShape) {
   *graph->add_node() = PackedNode("gguf:q4_0", {max, 2, 0});
   RuntimeSession session(model);
   RuntimeContext context;
-  context.Put("X", Tensor("", TensorProto::UINT8, {0}, {}));
+  context.Put("X", Tensor(TensorProto::UINT8, {0}, {}));
   session.Run(context);
   EXPECT_EQ(context.Get("Y").shape, (Shape{max, 2, 0}));
   EXPECT_EQ(context.Get("Y").element_count(), 0);

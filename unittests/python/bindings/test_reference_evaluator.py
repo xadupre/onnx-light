@@ -582,9 +582,7 @@ class TestReferenceEvaluator(ExtTestCase):
         io_arena = runtime.IOArena(2)
         evaluator = ReferenceEvaluator(model, allocator=execution_arena, io_allocator=io_arena)
         source = np.array([-1.0, 2.0, -3.0], dtype=np.float32)
-        tensor = runtime.tensor_from_numpy(
-            "ignored", int(TensorProto.FLOAT), [3], source.view(np.uint8)
-        )
+        tensor = runtime.tensor_from_numpy(int(TensorProto.FLOAT), [3], source.view(np.uint8))
 
         (output,) = evaluator.run(None, {"x": tensor})
 
@@ -603,9 +601,7 @@ class TestReferenceEvaluator(ExtTestCase):
         model = parser.parse_model(_ABS_ADD_MODEL_SRC)
         evaluator = ReferenceEvaluator(model)
         x = np.array([-1.0, 2.0, -3.0], dtype=np.float32)
-        x_tensor = runtime.tensor_from_numpy(
-            "not-the-feed-name", int(TensorProto.FLOAT), [3], x.view(np.uint8)
-        )
+        x_tensor = runtime.tensor_from_numpy(int(TensorProto.FLOAT), [3], x.view(np.uint8))
 
         (output,) = evaluator.run(
             None, {"x": x_tensor, "z": np.array([10.0, 20.0, 30.0], dtype=np.float32)}
@@ -622,7 +618,7 @@ class TestReferenceEvaluator(ExtTestCase):
         evaluator = ReferenceEvaluator(model)
         source = np.array(-2.0, dtype=np.float32)
         tensor = runtime.tensor_from_numpy(
-            "x", int(TensorProto.FLOAT), [], source.reshape(1).view(np.uint8)
+            int(TensorProto.FLOAT), [], source.reshape(1).view(np.uint8)
         )
 
         (output,) = evaluator.run(None, {"x": tensor})
@@ -1661,7 +1657,7 @@ sess.run(
         first = np.array([1.0, 2.0], dtype=np.float32)
         second = np.array([3.0, 4.0, 5.0], dtype=np.float32)
         second_tensor = runtime.tensor_from_numpy(
-            "ignored", int(TensorProto.FLOAT), [3], second.view(np.uint8)
+            int(TensorProto.FLOAT), [3], second.view(np.uint8)
         )
         elements = [first, second_tensor]
         expected = [first, second]
@@ -2116,7 +2112,7 @@ class TestReferenceEvaluatorTensorConversion(ExtTestCase):
         ml_dtypes = import_or_skip("ml_dtypes", "bfloat16")
         expected = np.array([1.5, -2.5, 3.0], dtype=ml_dtypes)
         raw = expected.view(np.uint8).ravel()
-        t = self._rt.tensor_from_numpy("x", int(onnxl.TensorProto.BFLOAT16), [3], raw)
+        t = self._rt.tensor_from_numpy(int(onnxl.TensorProto.BFLOAT16), [3], raw)
         out = self._evaluator._cpp_tensor_to_numpy(t)
         self.assertEqual(out.dtype, ml_dtypes)
         np.testing.assert_array_equal(out, expected)

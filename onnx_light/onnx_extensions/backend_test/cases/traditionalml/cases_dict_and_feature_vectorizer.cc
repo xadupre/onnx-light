@@ -63,9 +63,9 @@ void RegisterDictVectorizerCases(std::vector<TestCase> &registry, TestMode /*mod
 
              const std::vector<std::string> keys{"a", "c"};
              const std::vector<int64_t> values{4, 8};
-             Map x("x", Tensor::FromStrings("", {2}, keys), Tensor::FromInt64("", {2}, values));
+             Map x(Tensor::FromStrings({2}, keys), Tensor::FromInt64({2}, values));
              Tensor y = dict.template operator()<std::string, int64_t>(keys, values, vocab);
-             return IoData{{}, {std::move(y)}, {std::move(x)}};
+             return IoData{{}, {std::move(y)}, {std::move(x)}, {"x"}};
            });
   }
 
@@ -85,9 +85,9 @@ void RegisterDictVectorizerCases(std::vector<TestCase> &registry, TestMode /*mod
 
              const std::vector<int64_t> keys{10, 30};
              const std::vector<float> values{1.5f, 2.5f};
-             Map x("x", Tensor::FromInt64("", {2}, keys), Tensor::FromFloat("", {2}, values));
+             Map x(Tensor::FromInt64({2}, keys), Tensor::FromFloat({2}, values));
              Tensor y = dict.template operator()<int64_t, float>(keys, values, vocab);
-             return IoData{{}, {std::move(y)}, {std::move(x)}};
+             return IoData{{}, {std::move(y)}, {std::move(x)}, {"x"}};
            });
   }
 }
@@ -138,8 +138,8 @@ void RegisterFeatureVectorizerCases(std::vector<TestCase> &registry, TestMode mo
              const KernelContext fv_ctx{opset};
              const onnx_kernels::kernel::FeatureVectorizer fv{fv_ctx};
 
-             Tensor x0 = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-             Tensor x1 = Tensor::FromFloat("", {2, 1}, {10.0f, 20.0f});
+             Tensor x0 = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor x1 = Tensor::FromFloat({2, 1}, {10.0f, 20.0f});
              Tensor y = fv({x0, x1}, {2, 1});
 
              return IoData{{std::move(x0), std::move(x1)}, {std::move(y)}};
@@ -160,8 +160,8 @@ void RegisterFeatureVectorizerCases(std::vector<TestCase> &registry, TestMode mo
              const KernelContext fv_ctx{opset};
              const onnx_kernels::kernel::FeatureVectorizer fv{fv_ctx};
 
-             Tensor x0 = Tensor::FromInt64("", {1, 2}, {1, 2});
-             Tensor x1 = Tensor::FromFloat("", {1, 2}, {3.5f, 4.5f});
+             Tensor x0 = Tensor::FromInt64({1, 2}, {1, 2});
+             Tensor x1 = Tensor::FromFloat({1, 2}, {3.5f, 4.5f});
              Tensor y = fv({x0, x1}, {2, 2});
 
              return IoData{{std::move(x0), std::move(x1)}, {std::move(y)}};

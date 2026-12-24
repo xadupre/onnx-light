@@ -118,7 +118,7 @@ x = torch.linspace(-4.0, 4.0, 32769, device=device)
 session = runtime.RuntimeSession(model)
 for run in range(3):
     print(f"run {run}")
-    context.put("x", Tensor.from_dlpack(x, "x"), "input")
+    context.put("x", Tensor.from_dlpack(x), "input")
     session.run(context)
 y = torch.from_dlpack(context.get("y"))
 

@@ -19,17 +19,17 @@ Tensor Input(int64_t length, int64_t width, float offset = 0) {
   std::vector<float> values(static_cast<size_t>(length * width));
   for (size_t i = 0; i < values.size(); ++i)
     values[i] = offset + static_cast<float>(static_cast<int>(i) - 3) * 0.25f;
-  return Tensor::FromFloat("", {1, 1, length, width}, values);
+  return Tensor::FromFloat({1, 1, length, width}, values);
 }
 
 const RuntimeSequence &Blocks(const RuntimeValue &cache) {
   return cache.fields.at("blocks").elements;
 }
 
-Tensor ZeroPoint(int32_t type, uint8_t value) { return Tensor("", type, {}, {value}); }
+Tensor ZeroPoint(int32_t type, uint8_t value) { return Tensor(type, {}, {value}); }
 
 Tensor TypeMarker(int32_t type) {
-  return Tensor("", type, {}, std::vector<uint8_t>(PackedByteSize(type, 1), 0));
+  return Tensor(type, {}, std::vector<uint8_t>(PackedByteSize(type, 1), 0));
 }
 
 } // namespace
@@ -47,9 +47,9 @@ TEST(QuantizePagedCache, QuantizesSelectedBlocksAndRequantizesEncodedPayloads) {
   const auto selected_key = Blocks(initial)[1].fields.at("key").tensor;
 
   QuantizePagedCache quantize(context);
-  auto result = quantize(initial, Tensor::FromInt64("", {1}, {1}),
-                         Tensor::FromFloat("", {}, {0.25f}), ZeroPoint(DataType::INT2, 2),
-                         Tensor::FromFloat("", {}, {0.25f}), ZeroPoint(DataType::UINT8, 128));
+  auto result = quantize(initial, Tensor::FromInt64({1}, {1}), Tensor::FromFloat({}, {0.25f}),
+                         ZeroPoint(DataType::INT2, 2), Tensor::FromFloat({}, {0.25f}),
+                         ZeroPoint(DataType::UINT8, 128));
 
   ASSERT_EQ(Blocks(result).size(), 2u);
   EXPECT_TRUE(result.HasPagedCacheStructure());
@@ -66,9 +66,9 @@ TEST(QuantizePagedCache, QuantizesSelectedBlocksAndRequantizesEncodedPayloads) {
   for (int64_t i = 0; i < decoded_key.element_count(); ++i)
     EXPECT_NEAR(decoded_key.AsFloat()[i], selected_key.AsFloat()[i], 0.25f);
 
-  auto requantized = quantize(result, Tensor::FromInt64("", {1}, {1}),
-                              Tensor::FromFloat("", {}, {0.5f}), ZeroPoint(DataType::INT8, 0),
-                              Tensor::FromFloat("", {}, {0.5f}), ZeroPoint(DataType::UINT4, 8));
+  auto requantized = quantize(result, Tensor::FromInt64({1}, {1}), Tensor::FromFloat({}, {0.5f}),
+                              ZeroPoint(DataType::INT8, 0), Tensor::FromFloat({}, {0.5f}),
+                              ZeroPoint(DataType::UINT4, 8));
   EXPECT_EQ(Blocks(requantized)[1].fields.at("key").Encoded().affine().storage_type(),
             DataType::INT8);
   EXPECT_EQ(Blocks(requantized)[1].fields.at("value").Encoded().affine().storage_type(),
@@ -77,8 +77,8 @@ TEST(QuantizePagedCache, QuantizesSelectedBlocksAndRequantizesEncodedPayloads) {
   for (const auto &[key_type, value_type] : {std::pair{DataType::FLOAT, DataType::FLOAT},
                                              std::pair{DataType::FLOAT16, DataType::BFLOAT16}}) {
     auto dequantized =
-        quantize(result, Tensor::FromInt64("", {1}, {1}), Tensor::FromFloat("", {}, {1}),
-                 TypeMarker(key_type), Tensor::FromFloat("", {}, {1}), TypeMarker(value_type));
+        quantize(result, Tensor::FromInt64({1}, {1}), Tensor::FromFloat({}, {1}),
+                 TypeMarker(key_type), Tensor::FromFloat({}, {1}), TypeMarker(value_type));
     EXPECT_TRUE(dequantized.HasPagedCacheStructure());
     const auto &key = Blocks(dequantized)[1].fields.at("key");
     const auto &value = Blocks(dequantized)[1].fields.at("value");
@@ -104,16 +104,16 @@ TEST(QuantizePagedCache, RejectsInvalidIndicesAndParametersWithoutChangingInput)
       append(Input(1, 2), Input(1, 2), Input(1, 2), PagedAttention::EmptyCache(), {}).present;
   const auto pointer = Blocks(cache)[0].fields.at("key").tensor.bytes();
   QuantizePagedCache quantize(context);
-  const auto scale = Tensor::FromFloat("", {}, {0.25f});
+  const auto scale = Tensor::FromFloat({}, {0.25f});
   const auto zero = ZeroPoint(DataType::INT8, 0);
 
-  EXPECT_THROW(quantize(cache, Tensor::FromInt64("", {2}, {0, 0}), scale, zero, scale, zero),
+  EXPECT_THROW(quantize(cache, Tensor::FromInt64({2}, {0, 0}), scale, zero, scale, zero),
                std::invalid_argument);
-  EXPECT_THROW(quantize(cache, Tensor::FromInt64("", {1}, {1}), scale, zero, scale, zero),
+  EXPECT_THROW(quantize(cache, Tensor::FromInt64({1}, {1}), scale, zero, scale, zero),
                std::invalid_argument);
-  EXPECT_THROW(quantize(cache, Tensor::FromInt64("", {1}, {0}), Tensor::FromFloat("", {}, {0}),
-                        zero, scale, zero),
-               std::invalid_argument);
+  EXPECT_THROW(
+      quantize(cache, Tensor::FromInt64({1}, {0}), Tensor::FromFloat({}, {0}), zero, scale, zero),
+      std::invalid_argument);
   EXPECT_EQ(Blocks(cache)[0].fields.at("key").tensor.bytes(), pointer);
   EXPECT_FALSE(Blocks(cache)[0].fields.at("key").encoded);
 }
@@ -181,14 +181,14 @@ TEST(QuantizePagedCache, PartialPageCommitsThroughFixedCapacityPersistentCache) 
   auto cache =
       append(Input(2, 2), Input(2, 2), Input(2, 2), PagedAttention::EmptyCache(), {}).present;
   auto partial = Blocks(cache)[0].BorrowView();
-  partial.fields.at("length") = RuntimeValue(Tensor::FromInt64("", {}, {1}));
+  partial.fields.at("length") = RuntimeValue(Tensor::FromInt64({}, {1}));
   cache.fields.at("blocks").elements.Set(0, std::move(partial));
   RuntimeSession state_session(model, {{"past", cache}});
   PersistentValueState &state = state_session.persistent_state();
   RuntimeContext context;
-  const RuntimeValueMap feeds{{"indices", RuntimeValue(Tensor::FromInt64("", {1}, {0}))},
-                              {"key_scale", RuntimeValue(Tensor::FromFloat("", {}, {1}))},
-                              {"value_scale", RuntimeValue(Tensor::FromFloat("", {}, {1}))},
+  const RuntimeValueMap feeds{{"indices", RuntimeValue(Tensor::FromInt64({1}, {0}))},
+                              {"key_scale", RuntimeValue(Tensor::FromFloat({}, {1}))},
+                              {"value_scale", RuntimeValue(Tensor::FromFloat({}, {1}))},
                               {"key_zero", RuntimeValue(TypeMarker(DataType::FLOAT16))},
                               {"value_zero", RuntimeValue(TypeMarker(DataType::BFLOAT16))}};
   for (int iteration = 0; iteration < 2; ++iteration) {
@@ -226,16 +226,15 @@ TEST(QuantizePagedCache, PreservesPartialCapacityAcrossAllConversionsWithoutRead
     return values;
   };
   RuntimeValue page;
-  page.fields.emplace("start", RuntimeValue(Tensor::FromInt64("", {}, {0})));
-  page.fields.emplace("length", RuntimeValue(Tensor::FromInt64("", {}, {1})));
-  page.fields.emplace("key", RuntimeValue(Tensor::FromFloat("", {2, 2, 3, 3}, partial_values(3))));
-  page.fields.emplace("value",
-                      RuntimeValue(Tensor::FromFloat("", {2, 2, 3, 2}, partial_values(2))));
+  page.fields.emplace("start", RuntimeValue(Tensor::FromInt64({}, {0})));
+  page.fields.emplace("length", RuntimeValue(Tensor::FromInt64({}, {1})));
+  page.fields.emplace("key", RuntimeValue(Tensor::FromFloat({2, 2, 3, 3}, partial_values(3))));
+  page.fields.emplace("value", RuntimeValue(Tensor::FromFloat({2, 2, 3, 2}, partial_values(2))));
   RuntimeValue cache;
   cache.fields.emplace("blocks", RuntimeValue(std::vector<RuntimeValue>{std::move(page)}));
   cache = std::move(cache).Retain();
-  const auto indices = Tensor::FromInt64("", {1}, {0});
-  const auto scale = Tensor::FromFloat("", {}, {0.25f});
+  const auto indices = Tensor::FromInt64({1}, {0});
+  const auto scale = Tensor::FromFloat({}, {0.25f});
   for (int32_t dtype :
        {DataType::INT2, DataType::UINT2, DataType::INT4, DataType::UINT4, DataType::INT8,
         DataType::UINT8, DataType::FLOAT, DataType::FLOAT16, DataType::BFLOAT16}) {
@@ -276,20 +275,20 @@ TEST(QuantizePagedCache, RejectsMalformedIndexStorageBeforeReadingOrReserving) {
       append(Input(1, 2), Input(1, 2), Input(1, 2), PagedAttention::EmptyCache(), {}).present;
   const auto *payload = Blocks(cache)[0].fields.at("key").tensor.bytes();
   QuantizePagedCache quantize(context);
-  const auto scale = Tensor::FromFloat("", {}, {0.25f});
+  const auto scale = Tensor::FromFloat({}, {0.25f});
   const auto zero = ZeroPoint(DataType::INT8, 0);
   const std::vector<Tensor> invalid{
-      Tensor("", DataType::INT64, {-1}, {}),
-      Tensor("", DataType::INT64, {INT64_MAX}, {}),
-      Tensor("", DataType::INT64, {int64_t{1} << 61}, {}),
-      Tensor("", DataType::INT64, {1}, {}),
-      Tensor("", DataType::INT64, {1}, std::vector<uint8_t>(7)),
-      Tensor("", DataType::INT64, {1}, std::vector<uint8_t>(16)),
-      Tensor("", DataType::INT64, {0}, std::vector<uint8_t>(8)),
-      Tensor::FromInt64("", {}, {0}),
-      Tensor::FromInt64("", {1, 1}, {0}),
-      Tensor::FromFloat("", {1}, {0}),
-      Tensor::Borrow("", DataType::INT64, {1}, nullptr, sizeof(int64_t)),
+      Tensor(DataType::INT64, {-1}, {}),
+      Tensor(DataType::INT64, {INT64_MAX}, {}),
+      Tensor(DataType::INT64, {int64_t{1} << 61}, {}),
+      Tensor(DataType::INT64, {1}, {}),
+      Tensor(DataType::INT64, {1}, std::vector<uint8_t>(7)),
+      Tensor(DataType::INT64, {1}, std::vector<uint8_t>(16)),
+      Tensor(DataType::INT64, {0}, std::vector<uint8_t>(8)),
+      Tensor::FromInt64({}, {0}),
+      Tensor::FromInt64({1, 1}, {0}),
+      Tensor::FromFloat({1}, {0}),
+      Tensor::Borrow(DataType::INT64, {1}, nullptr, sizeof(int64_t)),
   };
   for (size_t i = 0; i < invalid.size(); ++i) {
     SCOPED_TRACE(i);
@@ -297,7 +296,7 @@ TEST(QuantizePagedCache, RejectsMalformedIndexStorageBeforeReadingOrReserving) {
     EXPECT_EQ(Blocks(cache)[0].fields.at("key").tensor.bytes(), payload);
     EXPECT_EQ(Blocks(cache)[0].fields.at("key").kind, RuntimeValue::Kind::kTensor);
   }
-  auto unchanged = quantize(cache, Tensor::FromInt64("", {0}, {}), scale, zero, scale, zero);
+  auto unchanged = quantize(cache, Tensor::FromInt64({0}, {}), scale, zero, scale, zero);
   EXPECT_EQ(Blocks(unchanged)[0].fields.at("key").tensor.bytes(), payload);
 }
 
@@ -310,34 +309,34 @@ TEST(QuantizePagedCache, ValidatesAllPagesIncludingEmptyAndPartialSelections) {
       append(Input(2, 2), Input(2, 2), Input(2, 3), PagedAttention::EmptyCache(), options).present;
   const auto *first_payload = Blocks(cache)[0].fields.at("key").tensor.bytes();
   QuantizePagedCache quantize(context);
-  const auto scale = Tensor::FromFloat("", {}, {0.25f});
+  const auto scale = Tensor::FromFloat({}, {0.25f});
   const auto zero = ZeroPoint(DataType::INT8, 0);
   for (int failure = 0; failure < 9; ++failure) {
     SCOPED_TRACE(failure);
     auto invalid = cache.BorrowView();
     auto page = Blocks(invalid)[1].BorrowView();
     if (failure == 0)
-      page.fields.at("start") = RuntimeValue(Tensor::FromInt64("", {}, {2}));
+      page.fields.at("start") = RuntimeValue(Tensor::FromInt64({}, {2}));
     else if (failure == 1)
-      page.fields.at("start") = RuntimeValue(Tensor::FromInt64("", {}, {INT64_MAX}));
+      page.fields.at("start") = RuntimeValue(Tensor::FromInt64({}, {INT64_MAX}));
     else if (failure == 2)
-      page.fields.at("length") = RuntimeValue(Tensor::FromInt64("", {}, {0}));
+      page.fields.at("length") = RuntimeValue(Tensor::FromInt64({}, {0}));
     else if (failure == 3)
-      page.fields.at("length") = RuntimeValue(Tensor::FromInt64("", {}, {2}));
+      page.fields.at("length") = RuntimeValue(Tensor::FromInt64({}, {2}));
     else if (failure == 4)
       page.fields.at("value") = RuntimeValue(Input(2, 3)).Retain();
     else if (failure == 5)
       page.fields.at("key") = RuntimeValue(Input(1, 3)).Retain();
     else if (failure == 6)
-      page.fields.emplace("extra", RuntimeValue(Tensor::FromInt64("", {}, {0})));
+      page.fields.emplace("extra", RuntimeValue(Tensor::FromInt64({}, {0})));
     else if (failure == 7)
-      page.fields.at("key") = RuntimeValue(Tensor("", DataType::FLOAT, {1, 1, 1, 2},
-                                                  std::vector<uint8_t>(sizeof(float))))
-                                  .Retain();
+      page.fields.at("key") =
+          RuntimeValue(Tensor(DataType::FLOAT, {1, 1, 1, 2}, std::vector<uint8_t>(sizeof(float))))
+              .Retain();
     else
       page.fields.erase("value");
     invalid.fields.at("blocks").elements.Set(1, std::move(page));
-    for (const auto &indices : {Tensor::FromInt64("", {0}, {}), Tensor::FromInt64("", {1}, {0})}) {
+    for (const auto &indices : {Tensor::FromInt64({0}, {}), Tensor::FromInt64({1}, {0})}) {
       SCOPED_TRACE(indices.element_count());
       EXPECT_THROW(quantize(invalid, indices, scale, zero, scale, zero), std::invalid_argument);
       EXPECT_EQ(Blocks(invalid)[0].fields.at("key").tensor.bytes(), first_payload);
@@ -345,14 +344,14 @@ TEST(QuantizePagedCache, ValidatesAllPagesIncludingEmptyAndPartialSelections) {
     }
   }
 
-  auto encoded = quantize(cache, Tensor::FromInt64("", {2}, {0, 1}), scale, zero, scale, zero);
-  auto unchanged = quantize(encoded, Tensor::FromInt64("", {0}, {}), scale, zero, scale, zero);
+  auto encoded = quantize(cache, Tensor::FromInt64({2}, {0, 1}), scale, zero, scale, zero);
+  auto unchanged = quantize(encoded, Tensor::FromInt64({0}, {}), scale, zero, scale, zero);
   for (size_t i = 0; i < Blocks(encoded).size(); ++i)
     EXPECT_EQ(Blocks(unchanged)[i].fields.at("key").Encoded().raw_data().data(),
               Blocks(encoded)[i].fields.at("key").Encoded().raw_data().data());
-  EXPECT_EQ(quantize(PagedAttention::EmptyCache(), Tensor::FromInt64("", {0}, {}), scale, zero,
-                     scale, zero)
-                .ToPagedCache()
-                .blocks_size(),
-            0);
+  EXPECT_EQ(
+      quantize(PagedAttention::EmptyCache(), Tensor::FromInt64({0}, {}), scale, zero, scale, zero)
+          .ToPagedCache()
+          .blocks_size(),
+      0);
 }

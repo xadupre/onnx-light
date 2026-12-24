@@ -40,7 +40,7 @@ TEST(GemmOutputTransposePattern, NumericallyPreservesNonSquareMatricesAndAllFlag
           std::reverse(right_shape.begin(), right_shape.end());
         }
         core::builder::GraphBuilder builder("g", schemas, {{"", 13}});
-        std::vector<core::runtime::Tensor> feeds;
+        core::runtime::NamedTensors feeds;
         for (bool is_left : {true, false}) {
           const std::string name = is_left ? "x" : "w";
           const auto &dims = is_left ? left_shape : right_shape;
@@ -52,7 +52,7 @@ TEST(GemmOutputTransposePattern, NumericallyPreservesNonSquareMatricesAndAllFlag
             for (int64_t dim : dims)
               shape.PushBack(core::symbolic::SymDim(dim));
             builder.MakeInput(name, core::symbolic::TensorType::kFloat, shape);
-            feeds.push_back(core::runtime::Tensor::FromFloat(name, dims, values));
+            feeds.emplace_back(name, core::runtime::Tensor::FromFloat(dims, values));
           }
           if (input_transposes)
             builder.MakeNode("Transpose", {name}, {name + "t"});

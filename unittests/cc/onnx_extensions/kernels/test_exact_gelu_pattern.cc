@@ -63,20 +63,20 @@ TEST(GeluPattern, ExactNumericallyMatchesOriginalGraphsAcrossDtypesAndArrangemen
         static_cast<TensorProto::DataType>(core::symbolic::TensorTypeToDataType(type));
     core::runtime::Tensor input;
     if (type == core::symbolic::TensorType::kDouble) {
-      input = core::runtime::Tensor::FromDouble("x", {2, 13}, values);
+      input = core::runtime::Tensor::FromDouble({2, 13}, values);
     } else if (type == core::symbolic::TensorType::kFloat) {
       std::vector<float> float_values;
       float_values.reserve(values.size());
       for (double value : values)
         float_values.push_back(static_cast<float>(value));
-      input = core::runtime::Tensor::FromFloat("x", {2, 13}, float_values);
+      input = core::runtime::Tensor::FromFloat({2, 13}, float_values);
     } else {
       core::runtime::RawByteBuffer bytes(values.size() * sizeof(uint16_t));
       for (size_t index = 0; index < values.size(); ++index) {
         const uint16_t bits = core::runtime::FloatToFloat16Bits(static_cast<float>(values[index]));
         std::memcpy(bytes.data() + index * sizeof(bits), &bits, sizeof(bits));
       }
-      input = core::runtime::Tensor::FromRawBytes("x", dtype, {2, 13}, std::move(bytes));
+      input = core::runtime::Tensor::FromRawBytes(dtype, {2, 13}, std::move(bytes));
     }
     const auto element = [type](const core::runtime::Tensor &tensor, size_t index) {
       if (type == core::symbolic::TensorType::kDouble)
@@ -122,7 +122,7 @@ TEST(GeluPattern, ExactNumericallyMatchesOriginalGraphsAcrossDtypesAndArrangemen
                      "y");
             }
             builder.MakeOutput("y");
-            const auto expected = core::runtime::RunModel(builder.ToModel(), {input});
+            const auto expected = core::runtime::RunModel(builder.ToModel(), {{"x", input}});
             std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;
             patterns.push_back(onnx_patterns::CreatePattern("Gelu"));
             core::builder::GraphGraph graph(builder, std::move(patterns));
@@ -141,7 +141,7 @@ TEST(GeluPattern, ExactNumericallyMatchesOriginalGraphsAcrossDtypesAndArrangemen
               EXPECT_EQ(GetAttributeOr<std::string>(builder.Nodes()[0], "approximate", ""), "none");
               EXPECT_EQ(element(expected[0], values.size() - 2), element(input, values.size() - 2));
             }
-            const auto actual = core::runtime::RunModel(builder.ToModel(), {input});
+            const auto actual = core::runtime::RunModel(builder.ToModel(), {{"x", input}});
             ASSERT_EQ(actual.size(), 1u);
             ASSERT_EQ(expected.size(), 1u);
             EXPECT_EQ(actual[0].shape, expected[0].shape);

@@ -60,8 +60,8 @@ TEST(BackendTestCase, ExpectPreservesDefaultAndCustomTolerances) {
   node.set_op_type("Abs");
   node.add_input("x");
   node.add_output("y");
-  const Tensors inputs{core::runtime::Tensor::FromFloat("", {1}, {-2.0f})};
-  const Tensors outputs{core::runtime::Tensor::FromFloat("", {1}, {2.0f})};
+  const Tensors inputs{core::runtime::Tensor::FromFloat({1}, {-2.0f})};
+  const Tensors outputs{core::runtime::Tensor::FromFloat({1}, {2.0f})};
   std::vector<TestCase> cases;
   Expect(node, inputs, outputs, "default", {{"", 13}}, "backend-test", cases);
   Expect(node, inputs, outputs, "custom", {{"", 13}}, "backend-test", cases, TestCaseTag::NONE, {},
@@ -89,8 +89,8 @@ TEST(BackendTestCase, LazyExpectPreservesCustomTolerances) {
     return result;
   };
   auto make_io = []() -> IoData {
-    return {{core::runtime::Tensor::FromFloat("", {1}, {-2.0f})},
-            {core::runtime::Tensor::FromFloat("", {1}, {2.0f})}};
+    return {{core::runtime::Tensor::FromFloat({1}, {-2.0f})},
+            {core::runtime::Tensor::FromFloat({1}, {2.0f})}};
   };
   std::vector<TestCase> cases;
   Expect(cases, node(), "default", {{"", 13}}, make_io);
@@ -219,8 +219,7 @@ TEST(BackendTestCase, AbsExpectedOutputsIgnoreExternalKernelOverrides) {
         const auto &x = ctx.Get(node.input(0));
         ctx.Put(node.output(0),
                 core::runtime::Tensor::FromFloat(
-                    node.output(0), x.shape,
-                    std::vector<float>(static_cast<size_t>(x.element_count()), 42.0f)));
+                    x.shape, std::vector<float>(static_cast<size_t>(x.element_count()), 42.0f)));
       });
 
   const auto cases = CollectTestCases("Abs");

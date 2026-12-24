@@ -388,7 +388,7 @@ VptqWeights ExportVptqWeights(const EncodedValueProto &v, size_t max_bytes,
     std::vector<uint8_t> raw(s.bytes);
     Copy(raw.data(), reinterpret_cast<const uint8_t *>(v.raw_data().data()) + s.offset, s.bytes,
          s.width);
-    decoded.weights.tensors.emplace(s.name, Tensor(s.name, s.dtype, s.shape, std::move(raw)));
+    decoded.weights.tensors.emplace(s.name, Tensor(s.dtype, s.shape, std::move(raw)));
   }
   return std::move(decoded.weights);
 }
@@ -404,7 +404,7 @@ Tensor ReconstructVptqWeights(const EncodedValueProto &v, size_t max_bytes,
   const auto &w = decoded.weights;
   const auto &g = decoded.layout;
   const auto *data = reinterpret_cast<const uint8_t *>(v.raw_data().data());
-  Tensor result(std::string(v.name().value()), TensorProto::FLOAT, {w.out_features, w.in_features},
+  Tensor result(TensorProto::FLOAT, {w.out_features, w.in_features},
                 std::vector<uint8_t>(g.count * 4));
   auto *output = reinterpret_cast<float *>(result.mutable_bytes());
   const auto *centroids = data + g.Get("centroids.weight").offset;

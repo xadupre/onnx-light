@@ -518,7 +518,8 @@ def _ds_inputs_to_python(tc: Any) -> list[list[BackendTestValue]]:
 
     For graph inputs declared with ``map(K, V)`` type (used by
     ``ai.onnx.ml::DictVectorizer`` and ``ai.onnx.ml::CastMap``), the
-    DataSet stores a Map object in ``ds.maps``. The keys and values
+    DataSet stores a Map object in ``ds.maps`` (named by the parallel
+    ``ds.map_names``). The keys and values
     tensors are combined into a single Python ``dict`` so the backend
     harness (which zips them against ``sess.input_names``) feeds the
     map under its original graph-input name.
@@ -526,8 +527,8 @@ def _ds_inputs_to_python(tc: Any) -> list[list[BackendTestValue]]:
     graph_inputs = list(tc.model.graph.input)
     data_sets: list[list[BackendTestValue]] = []
     for ds in tc.data_sets:
-        by_name = {t.name: _tensor_to_np(t) for t in ds.inputs}
-        maps_by_name = {m.name: m for m in ds.maps} if ds.maps else {}
+        by_name = {name: _tensor_to_np(t) for name, t in zip(ds.input_names, ds.inputs)}
+        maps_by_name = dict(zip(ds.map_names, ds.maps))
         inputs: list[BackendTestValue] = []
         for gi in graph_inputs:
             if gi.type.has_map_type():
@@ -544,7 +545,7 @@ def _ds_inputs_to_python(tc: Any) -> list[list[BackendTestValue]]:
     return data_sets
 
 
-def _expected_output_to_python(t, sequence_outputs):
+def _expected_output_to_python(name, t, sequence_outputs):
     """Converts a DataSet output ``Tensor`` to its Python expected value.
 
     Sequence-typed graph outputs are materialized by the C++ test cases as a
@@ -555,11 +556,11 @@ def _expected_output_to_python(t, sequence_outputs):
     "sequence vs non-sequence".
 
     Returns:
-        A list of per-element ``numpy.ndarray`` when ``t`` names a
+        A list of per-element ``numpy.ndarray`` when ``name`` is a
         sequence-typed graph output, otherwise the single ``numpy.ndarray``.
     """
     arr = _tensor_to_np(t)
-    if t.name in sequence_outputs:
+    if name in sequence_outputs:
         return [arr[i] for i in range(arr.shape[0])]
     return arr
 
@@ -572,7 +573,13 @@ def _cc_payload_to_python(
     sequence_outputs = {o.name for o in model.graph.output if o.type.has_sequence_type()}
     py_inputs = _ds_inputs_to_python(cc_tc)
     data_sets = [
-        (py_inputs[i], [_expected_output_to_python(y, sequence_outputs) for y in ds.outputs])
+        (
+            py_inputs[i],
+            [
+                _expected_output_to_python(name, y, sequence_outputs)
+                for name, y in zip(ds.output_names, ds.outputs)
+            ],
+        )
         for i, ds in enumerate(cc_tc.data_sets)
     ]
     return model, data_sets

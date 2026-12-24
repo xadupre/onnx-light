@@ -141,11 +141,10 @@ void RegisterNestedLocalFunctionAddShapeInferenceCases(std::vector<TestCase> &re
       x_values[i] = static_cast<float>(i) * 0.1f;
       y_values[i] = static_cast<float>(i) * 0.01f + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("X", data_shape, x_values);
-    Tensor y = Tensor::FromFloat("Y", data_shape, y_values);
+    Tensor x = Tensor::FromFloat(data_shape, x_values);
+    Tensor y = Tensor::FromFloat(data_shape, y_values);
     Tensor z_pre_abs = kernel_1(x, y);
     Tensor z = kernel_2(z_pre_abs);
-    z.name = "Z";
 
     AppendDataSet(tc, {x, y}, {z});
 

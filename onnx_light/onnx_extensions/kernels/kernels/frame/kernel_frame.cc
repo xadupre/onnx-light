@@ -645,7 +645,7 @@ void FrameShape::Run(RuntimeContext &rt) {
   const ViewProto &view = InputView(node, 0, rt, "FrameShape");
   const std::vector<int64_t> values{RowCount(view, "FrameShape"), ColumnCount(view),
                                     static_cast<int64_t>(view.blocks().size())};
-  SetOutput(node, 0, Tensor::FromInt64(node.output(0), Shape({3}), values), rt);
+  SetOutput(node, 0, Tensor::FromInt64(Shape({3}), values), rt);
 }
 
 void FrameConcat::Run(RuntimeContext &rt) {

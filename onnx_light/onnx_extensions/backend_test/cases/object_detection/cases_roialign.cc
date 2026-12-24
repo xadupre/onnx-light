@@ -23,7 +23,7 @@ Tensor MakeFeatureMap() {
   for (int i = 0; i < 100; ++i) {
     values[i] = static_cast<float>(i) / 100.0f;
   }
-  return Tensor::FromFloat("", {1, 1, 10, 10}, values);
+  return Tensor::FromFloat({1, 1, 10, 10}, values);
 }
 
 // Builds the deterministic 1x1x10x10 feature map used by the upstream
@@ -42,7 +42,7 @@ Tensor MakeUpstreamFeatureMap() {
       0.5697f, 0.8511f, 0.6711f, 0.9406f, 0.8751f, 0.7496f, 0.1650f, 0.1049f, 0.1559f, 0.2514f,
       0.7012f, 0.4056f, 0.7879f, 0.3461f, 0.0415f, 0.2998f, 0.5094f, 0.3727f, 0.5482f, 0.0502f,
   };
-  return Tensor::FromFloat("", {1, 1, 10, 10}, values);
+  return Tensor::FromFloat({1, 1, 10, 10}, values);
 }
 
 } // namespace
@@ -115,36 +115,35 @@ void RegisterRoiAlignCases(std::vector<TestCase> &registry, TestMode mode) {
     ss->set_f(1.0f);
 
     const int64_t roi_count = 4096;
-    Expect(registry, std::move(node), "test_cc_roialign_benchmark", {opset},
-           {1 * 1 * 64 * 64, roi_count * 4, roi_count}, {roi_count * 1 * 5 * 5}, []() -> IoData {
-             const OpsetId opset = DefaultOpset(16);
+    Expect(
+        registry, std::move(node), "test_cc_roialign_benchmark", {opset},
+        {1 * 1 * 64 * 64, roi_count * 4, roi_count}, {roi_count * 1 * 5 * 5}, []() -> IoData {
+          const OpsetId opset = DefaultOpset(16);
 
-             const KernelContext roialign_kernel_ctx{opset};
-             const onnx_kernels::kernel::RoiAlign roialign_kernel{roialign_kernel_ctx};
+          const KernelContext roialign_kernel_ctx{opset};
+          const onnx_kernels::kernel::RoiAlign roialign_kernel{roialign_kernel_ctx};
 
-             Tensor x = RandnTensor(DataType::FLOAT, {1, 1, 64, 64}, 987654321ULL);
-             std::vector<float> rois_values;
-             rois_values.reserve(static_cast<size_t>(roi_count * 4));
-             for (int64_t i = 0; i < roi_count; ++i) {
-               const float y0 = static_cast<float>(i % 48);
-               const float x0 = static_cast<float>((i / 48) % 48);
-               rois_values.insert(rois_values.end(), {x0, y0, x0 + 15.0f, y0 + 15.0f});
-             }
-             Tensor rois = Tensor::FromFloat("", {roi_count, 4}, rois_values);
-             Tensor batch_indices =
-                 Tensor::FromInt64("", {roi_count}, std::vector<int64_t>(roi_count, 0));
+          Tensor x = RandnTensor(DataType::FLOAT, {1, 1, 64, 64}, 987654321ULL);
+          std::vector<float> rois_values;
+          rois_values.reserve(static_cast<size_t>(roi_count * 4));
+          for (int64_t i = 0; i < roi_count; ++i) {
+            const float y0 = static_cast<float>(i % 48);
+            const float x0 = static_cast<float>((i / 48) % 48);
+            rois_values.insert(rois_values.end(), {x0, y0, x0 + 15.0f, y0 + 15.0f});
+          }
+          Tensor rois = Tensor::FromFloat({roi_count, 4}, rois_values);
+          Tensor batch_indices = Tensor::FromInt64({roi_count}, std::vector<int64_t>(roi_count, 0));
 
-             onnx_kernels::kernel::RoiAlign::Attributes attrs;
-             attrs.mode = "avg";
-             attrs.output_height = 5;
-             attrs.output_width = 5;
-             attrs.sampling_ratio = 2;
-             attrs.spatial_scale = 1.0f;
-             attrs.coordinate_transformation_mode = "half_pixel";
-             Tensor y = roialign_kernel(x, rois, batch_indices, attrs);
-             return IoData{{std::move(x), std::move(rois), std::move(batch_indices)},
-                           {std::move(y)}};
-           });
+          onnx_kernels::kernel::RoiAlign::Attributes attrs;
+          attrs.mode = "avg";
+          attrs.output_height = 5;
+          attrs.output_width = 5;
+          attrs.sampling_ratio = 2;
+          attrs.spatial_scale = 1.0f;
+          attrs.coordinate_transformation_mode = "half_pixel";
+          Tensor y = roialign_kernel(x, rois, batch_indices, attrs);
+          return IoData{{std::move(x), std::move(rois), std::move(batch_indices)}, {std::move(y)}};
+        });
     return;
   }
 
@@ -198,8 +197,8 @@ void RegisterRoiAlignCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::RoiAlign roialign_kernel{roialign_kernel_ctx};
 
              Tensor x = MakeFeatureMap();
-             Tensor rois = Tensor::FromFloat("", rois_shape, rois_values);
-             Tensor batch_indices = Tensor::FromInt64("", {2}, batch_indices_values);
+             Tensor rois = Tensor::FromFloat(rois_shape, rois_values);
+             Tensor batch_indices = Tensor::FromInt64({2}, batch_indices_values);
 
              onnx_kernels::kernel::RoiAlign::Attributes attrs;
              attrs.mode = "avg";
@@ -262,8 +261,8 @@ void RegisterRoiAlignCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::RoiAlign roialign_kernel{roialign_kernel_ctx};
 
              Tensor x = MakeFeatureMap();
-             Tensor rois = Tensor::FromFloat("", rois_shape, rois_values);
-             Tensor batch_indices = Tensor::FromInt64("", {2}, batch_indices_values);
+             Tensor rois = Tensor::FromFloat(rois_shape, rois_values);
+             Tensor batch_indices = Tensor::FromInt64({2}, batch_indices_values);
 
              onnx_kernels::kernel::RoiAlign::Attributes attrs;
              attrs.mode = "max";
@@ -320,8 +319,8 @@ void RegisterRoiAlignCases(std::vector<TestCase> &registry, TestMode mode) {
                  const onnx_kernels::kernel::RoiAlign roialign_kernel{roialign_kernel_ctx};
 
                  Tensor x = MakeUpstreamFeatureMap();
-                 Tensor rois = Tensor::FromFloat("", upstream_rois_shape, upstream_rois_values);
-                 Tensor batch_indices = Tensor::FromInt64("", {3}, upstream_batch_indices_values);
+                 Tensor rois = Tensor::FromFloat(upstream_rois_shape, upstream_rois_values);
+                 Tensor batch_indices = Tensor::FromInt64({3}, upstream_batch_indices_values);
 
                  onnx_kernels::kernel::RoiAlign::Attributes attrs;
                  attrs.mode = mode.empty() ? "avg" : mode;

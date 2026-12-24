@@ -89,7 +89,6 @@ Tensor Dropout::operator()(const Tensor &data, float ratio, bool training_mode, 
       }
     }
     Tensor output = data.BorrowView();
-    output.name.clear();
     return output;
   }
 
@@ -157,7 +156,6 @@ void Dropout::Run(RuntimeContext &rt) {
                         core::symbolic::DeviceName(data.device()), "'.");
     if (node.output_size() == 1 || node.output(1).empty()) {
       Tensor output = data.BorrowView();
-      output.name.clear();
       SetOutput(node, 0, std::move(output), rt);
       return;
     }

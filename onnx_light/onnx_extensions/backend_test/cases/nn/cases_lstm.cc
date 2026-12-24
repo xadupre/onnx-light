@@ -101,9 +101,9 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
                                 weight_scale);
       std::vector<float> r_data(static_cast<size_t>(kNumGates * hidden_size * hidden_size),
                                 weight_scale);
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {1, kNumGates * hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, kNumGates * hidden_size, hidden_size}, r_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({1, kNumGates * hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, kNumGates * hidden_size, hidden_size}, r_data);
 
       auto [y_unused, y_h, y_c_unused] = lstm_kernel(x, w, r);
       (void)y_c_unused;
@@ -150,10 +150,10 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
       for (int64_t i = 0; i < kNumGates * hidden_size; ++i) {
         b_data[static_cast<size_t>(i)] = custom_bias;
       }
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {1, kNumGates * hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, kNumGates * hidden_size, hidden_size}, r_data);
-      Tensor b = Tensor::FromFloat("", {1, 2 * kNumGates * hidden_size}, b_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({1, kNumGates * hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, kNumGates * hidden_size, hidden_size}, r_data);
+      Tensor b = Tensor::FromFloat({1, 2 * kNumGates * hidden_size}, b_data);
 
       auto [y_unused, y_h, y_c_unused] = lstm_kernel(x, w, r, b);
       (void)y_c_unused;
@@ -207,14 +207,14 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
       std::vector<float> c0_data(static_cast<size_t>(batch_size * hidden_size), 0.0f);
       std::vector<float> p_data(static_cast<size_t>(kNumPeepholes * hidden_size), weight_scale);
 
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {1, kNumGates * hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, kNumGates * hidden_size, hidden_size}, r_data);
-      Tensor b = Tensor::FromFloat("", {1, 2 * kNumGates * hidden_size}, b_data);
-      Tensor seq_lens = Tensor::FromInt32("", {batch_size}, seq_lens_data);
-      Tensor h0 = Tensor::FromFloat("", {1, batch_size, hidden_size}, h0_data);
-      Tensor c0 = Tensor::FromFloat("", {1, batch_size, hidden_size}, c0_data);
-      Tensor p_tensor = Tensor::FromFloat("", {1, kNumPeepholes * hidden_size}, p_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({1, kNumGates * hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, kNumGates * hidden_size, hidden_size}, r_data);
+      Tensor b = Tensor::FromFloat({1, 2 * kNumGates * hidden_size}, b_data);
+      Tensor seq_lens = Tensor::FromInt32({batch_size}, seq_lens_data);
+      Tensor h0 = Tensor::FromFloat({1, batch_size, hidden_size}, h0_data);
+      Tensor c0 = Tensor::FromFloat({1, batch_size, hidden_size}, c0_data);
+      Tensor p_tensor = Tensor::FromFloat({1, kNumPeepholes * hidden_size}, p_data);
 
       auto [y_unused, y_h, y_c_unused] = lstm_kernel(x, w, r, b, h0, c0, p_tensor);
       (void)y_c_unused;
@@ -259,7 +259,7 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
       // Input is [batch_size, seq_length, input_size] for layout=1.
       const std::vector<float> x_batchwise_data{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
       Tensor x_batchwise =
-          Tensor::FromFloat("", {batch_size, seq_length, input_size}, x_batchwise_data);
+          Tensor::FromFloat({batch_size, seq_length, input_size}, x_batchwise_data);
 
       // Same contents but laid out for layout=0
       // ([seq_length, batch_size, input_size]); for seq_length=1 the axis
@@ -274,15 +274,14 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
           }
         }
       }
-      Tensor x_layout0 =
-          Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_layout0_data);
+      Tensor x_layout0 = Tensor::FromFloat({seq_length, batch_size, input_size}, x_layout0_data);
 
       std::vector<float> w_data(static_cast<size_t>(kNumGates * hidden_size * input_size),
                                 weight_scale);
       std::vector<float> r_data(static_cast<size_t>(kNumGates * hidden_size * hidden_size),
                                 weight_scale);
-      Tensor w = Tensor::FromFloat("", {1, kNumGates * hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, kNumGates * hidden_size, hidden_size}, r_data);
+      Tensor w = Tensor::FromFloat({1, kNumGates * hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, kNumGates * hidden_size, hidden_size}, r_data);
 
       auto [y_layout0, y_h_layout0, y_c_layout0] = lstm_kernel(x_layout0, w, r);
 
@@ -300,7 +299,7 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
         }
       }
       Tensor y_batchwise =
-          Tensor::FromFloat("", {batch_size, seq_length, 1, hidden_size}, y_batchwise_data);
+          Tensor::FromFloat({batch_size, seq_length, 1, hidden_size}, y_batchwise_data);
 
       // Permute Y_h: [1, batch, hidden] -> [batch, 1, hidden]. With
       // num_directions=1 the leading 1-axis simply moves to the middle, so
@@ -308,15 +307,13 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
       const float *pyh0 = y_h_layout0.AsFloat();
       std::vector<float> y_h_batchwise_data(pyh0,
                                             pyh0 + static_cast<size_t>(batch_size * hidden_size));
-      Tensor y_h_batchwise =
-          Tensor::FromFloat("", {batch_size, 1, hidden_size}, y_h_batchwise_data);
+      Tensor y_h_batchwise = Tensor::FromFloat({batch_size, 1, hidden_size}, y_h_batchwise_data);
 
       // Y_c has the same layout transformation as Y_h.
       const float *pyc0 = y_c_layout0.AsFloat();
       std::vector<float> y_c_batchwise_data(pyc0,
                                             pyc0 + static_cast<size_t>(batch_size * hidden_size));
-      Tensor y_c_batchwise =
-          Tensor::FromFloat("", {batch_size, 1, hidden_size}, y_c_batchwise_data);
+      Tensor y_c_batchwise = Tensor::FromFloat({batch_size, 1, hidden_size}, y_c_batchwise_data);
 
       return IoData{{std::move(x_batchwise), std::move(w), std::move(r)},
                     {std::move(y_batchwise), std::move(y_h_batchwise), std::move(y_c_batchwise)}};
@@ -353,9 +350,9 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
                                 weight_scale);
       std::vector<float> r_data(static_cast<size_t>(kNumGates * hidden_size * hidden_size),
                                 weight_scale);
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {1, kNumGates * hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, kNumGates * hidden_size, hidden_size}, r_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({1, kNumGates * hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, kNumGates * hidden_size, hidden_size}, r_data);
 
       auto [y_unused, y_h, y_c] =
           lstm_kernel(x, w, r, Tensor{}, Tensor{}, Tensor{}, Tensor{}, 0, "reverse");
@@ -407,11 +404,9 @@ void RegisterLSTMCases(std::vector<TestCase> &registry, TestMode mode) {
           r_data[static_cast<size_t>(d * r_block + i)] = scales[d];
         }
       }
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w =
-          Tensor::FromFloat("", {num_directions, kNumGates * hidden_size, input_size}, w_data);
-      Tensor r =
-          Tensor::FromFloat("", {num_directions, kNumGates * hidden_size, hidden_size}, r_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({num_directions, kNumGates * hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({num_directions, kNumGates * hidden_size, hidden_size}, r_data);
 
       auto [y, y_h, y_c] =
           lstm_kernel(x, w, r, Tensor{}, Tensor{}, Tensor{}, Tensor{}, 0, "bidirectional");

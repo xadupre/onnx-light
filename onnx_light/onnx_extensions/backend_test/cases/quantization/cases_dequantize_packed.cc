@@ -65,9 +65,9 @@ void RegisterDequantizePackedCases(std::vector<TestCase> &registry, TestMode mod
         expected.insert(expected.end(), 16, 0.0f);
       }
       const int64_t length = bytes.size();
-      Tensor x("", TensorProto::UINT8, {length}, std::move(bytes));
-      Tensor y = kind == "iq4_nl" ? MakeFloat16Tensor("", shape, expected)
-                                  : Tensor::FromFloat("", shape, expected);
+      Tensor x(TensorProto::UINT8, {length}, std::move(bytes));
+      Tensor y = kind == "iq4_nl" ? MakeFloat16Tensor(shape, expected)
+                                  : Tensor::FromFloat(shape, expected);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }

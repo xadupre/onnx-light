@@ -15,7 +15,7 @@ Sequence SequenceEmpty::operator()(int32_t dtype) const {
   const int32_t elem_type = (dtype == static_cast<int32_t>(DataType::UNDEFINED))
                                 ? static_cast<int32_t>(DataType::FLOAT)
                                 : dtype;
-  return Sequence(std::string{}, elem_type, Tensors{});
+  return Sequence(elem_type, Tensors{});
 }
 
 void SequenceEmpty::Run(RuntimeContext &rt) {

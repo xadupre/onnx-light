@@ -81,9 +81,9 @@ TEST(OnnxKernelsDispatchTable, ConstantFoldingRunsCpuIdentityFactoryForGpuTarget
             rt.Put(node.output(0), input.BorrowView());
           } else {
             const float offset = mode == "transform" ? 10.0f : 0.0f;
-            rt.Put(node.output(0), core::runtime::Tensor::FromFloat(
-                                       node.output(0), input.shape,
-                                       {input.AsFloat()[0] + offset, input.AsFloat()[1] + offset}));
+            rt.Put(node.output(0),
+                   core::runtime::Tensor::FromFloat(
+                       input.shape, {input.AsFloat()[0] + offset, input.AsFloat()[1] + offset}));
           }
         });
     core::runtime::RegisterKernelFn("", "Identity", core::symbolic::Device::kCPU,

@@ -101,9 +101,9 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
       for (size_t i = 0; i < r_data.size(); ++i) {
         r_data[i] = static_cast<float>(i % 7) * 0.05f - 0.15f;
       }
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {1, hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, hidden_size, hidden_size}, r_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({1, hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, hidden_size, hidden_size}, r_data);
 
       auto [y_unused, y_h] = rnn_kernel(x, w, r);
       (void)y_unused; // Y is skipped (empty output name).
@@ -157,11 +157,11 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
              for (size_t i = 0; i < h0_data.size(); ++i) {
                h0_data[i] = static_cast<float>(i) * 0.03f - 0.1f;
              }
-             Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-             Tensor w = Tensor::FromFloat("", {1, hidden_size, input_size}, w_data);
-             Tensor r = Tensor::FromFloat("", {1, hidden_size, hidden_size}, r_data);
-             Tensor b = Tensor::FromFloat("", {1, 2 * hidden_size}, b_data);
-             Tensor h0 = Tensor::FromFloat("", {1, batch_size, hidden_size}, h0_data);
+             Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+             Tensor w = Tensor::FromFloat({1, hidden_size, input_size}, w_data);
+             Tensor r = Tensor::FromFloat({1, hidden_size, hidden_size}, r_data);
+             Tensor b = Tensor::FromFloat({1, 2 * hidden_size}, b_data);
+             Tensor h0 = Tensor::FromFloat({1, batch_size, hidden_size}, h0_data);
 
              auto [y, y_h] = rnn_kernel(x, w, r, b, h0);
 
@@ -209,10 +209,10 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
       for (size_t i = 0; i < b_data.size(); ++i) {
         b_data[i] = static_cast<float>(i) * 0.03f - 0.07f;
       }
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {1, hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, hidden_size, hidden_size}, r_data);
-      Tensor b = Tensor::FromFloat("", {1, 2 * hidden_size}, b_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({1, hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, hidden_size, hidden_size}, r_data);
+      Tensor b = Tensor::FromFloat({1, 2 * hidden_size}, b_data);
 
       auto [y_unused, y_h] = rnn_kernel(x, w, r, b);
       (void)y_unused; // Y is skipped (empty output name).
@@ -251,7 +251,7 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
       // Input is [batch_size, seq_length, input_size] for layout=1.
       const std::vector<float> x_batchwise_data{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
       Tensor x_batchwise =
-          Tensor::FromFloat("", {batch_size, seq_length, input_size}, x_batchwise_data);
+          Tensor::FromFloat({batch_size, seq_length, input_size}, x_batchwise_data);
 
       // Same numerical contents but laid out for layout=0
       // ([seq_length, batch_size, input_size]); for seq_length=1 the axis
@@ -266,14 +266,13 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
           }
         }
       }
-      Tensor x_layout0 =
-          Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_layout0_data);
+      Tensor x_layout0 = Tensor::FromFloat({seq_length, batch_size, input_size}, x_layout0_data);
 
       const float weight_scale = 0.5f;
       std::vector<float> w_data(static_cast<size_t>(hidden_size * input_size), weight_scale);
       std::vector<float> r_data(static_cast<size_t>(hidden_size * hidden_size), weight_scale);
-      Tensor w = Tensor::FromFloat("", {1, hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, hidden_size, hidden_size}, r_data);
+      Tensor w = Tensor::FromFloat({1, hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, hidden_size, hidden_size}, r_data);
 
       auto [y_layout0, y_h_layout0] = rnn_kernel(x_layout0, w, r);
 
@@ -291,7 +290,7 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
         }
       }
       Tensor y_batchwise =
-          Tensor::FromFloat("", {batch_size, seq_length, 1, hidden_size}, y_batchwise_data);
+          Tensor::FromFloat({batch_size, seq_length, 1, hidden_size}, y_batchwise_data);
 
       // Permute Y_h: [1, batch, hidden] -> [batch, 1, hidden]. With
       // num_directions=1 the leading 1-axis simply moves to the middle, so
@@ -299,8 +298,7 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
       const float *pyh0 = y_h_layout0.AsFloat();
       std::vector<float> y_h_batchwise_data(pyh0,
                                             pyh0 + static_cast<size_t>(batch_size * hidden_size));
-      Tensor y_h_batchwise =
-          Tensor::FromFloat("", {batch_size, 1, hidden_size}, y_h_batchwise_data);
+      Tensor y_h_batchwise = Tensor::FromFloat({batch_size, 1, hidden_size}, y_h_batchwise_data);
 
       return IoData{{std::move(x_batchwise), std::move(w), std::move(r)},
                     {std::move(y_batchwise), std::move(y_h_batchwise)}};
@@ -334,9 +332,9 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
       const float weight_scale = 0.1f;
       std::vector<float> w_data(static_cast<size_t>(hidden_size * input_size), weight_scale);
       std::vector<float> r_data(static_cast<size_t>(hidden_size * hidden_size), weight_scale);
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {1, hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {1, hidden_size, hidden_size}, r_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({1, hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({1, hidden_size, hidden_size}, r_data);
 
       auto [y_unused, y_h] = rnn_kernel(x, w, r, Tensor{}, Tensor{}, 0, "reverse");
       (void)y_unused; // Y is skipped (empty output name).
@@ -384,9 +382,9 @@ void RegisterRNNCases(std::vector<TestCase> &registry, TestMode mode) {
           r_data[static_cast<size_t>(d * hidden_size * hidden_size + i)] = scales[d];
         }
       }
-      Tensor x = Tensor::FromFloat("", {seq_length, batch_size, input_size}, x_data);
-      Tensor w = Tensor::FromFloat("", {num_directions, hidden_size, input_size}, w_data);
-      Tensor r = Tensor::FromFloat("", {num_directions, hidden_size, hidden_size}, r_data);
+      Tensor x = Tensor::FromFloat({seq_length, batch_size, input_size}, x_data);
+      Tensor w = Tensor::FromFloat({num_directions, hidden_size, input_size}, w_data);
+      Tensor r = Tensor::FromFloat({num_directions, hidden_size, hidden_size}, r_data);
 
       auto [y, y_h] = rnn_kernel(x, w, r, Tensor{}, Tensor{}, 0, "bidirectional");
 

@@ -57,13 +57,13 @@ TEST(Gemm29, Float16FunctionExpansionMatchesNativeExecution) {
   onnx_light::FunctionExpandHelper(node, function, *graph);
 
   const onnx_light::core::runtime::Tensor a =
-      onnx_light::core::runtime::MakeFloat16Tensor("A", {1}, {60000.0F});
+      onnx_light::core::runtime::MakeFloat16Tensor({1}, {60000.0F});
   const onnx_light::core::runtime::Tensor b =
-      onnx_light::core::runtime::MakeFloat16Tensor("B", {1, 1}, {2.0F});
+      onnx_light::core::runtime::MakeFloat16Tensor({1, 1}, {2.0F});
   const onnx_light::core::runtime::Tensor native =
       onnx_light::onnx_kernels::kernel::Gemm{onnx_light::onnx_kernels::kernel::KernelContext{
           onnx_light::core::runtime::DefaultOpset(29)}}(a, b, nullptr, 0.5F, 1.0F, 0, 0);
-  const auto expanded = onnx_light::core::runtime::RunModel(model, {a, b});
+  const auto expanded = onnx_light::core::runtime::RunModel(model, {{"A", a}, {"B", b}});
   ASSERT_EQ(expanded.size(), 1u);
   ASSERT_EQ(expanded[0].data_type, onnx_light::TensorProto::FLOAT16);
   const std::uint16_t expected = onnx_light::core::runtime::FloatToFloat16Bits(60000.0F);

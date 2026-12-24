@@ -37,7 +37,7 @@ void RegisterStringSplitCases(std::vector<TestCase> &registry, TestMode mode) {
              for (size_t i = 0; i < values.size(); ++i) {
                values[i] = (i % 2 == 0) ? "abc.com" : "def.net";
              }
-             Tensor x = Tensor::FromStrings("", {count}, values);
+             Tensor x = Tensor::FromStrings({count}, values);
              auto [substrings, length] = string_split(x, ".");
              return IoData{{std::move(x)}, {std::move(substrings), std::move(length)}};
            });
@@ -57,7 +57,7 @@ void RegisterStringSplitCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext string_split_ctx{opset};
       const onnx_kernels::kernel::StringSplit string_split{string_split_ctx};
 
-      Tensor x = Tensor::FromStrings("", {2}, {"abc.com", "def.net"});
+      Tensor x = Tensor::FromStrings({2}, {"abc.com", "def.net"});
       auto [substrings, length] = string_split(x, ".");
 
       return IoData{{std::move(x)}, {std::move(substrings), std::move(length)}};
@@ -77,8 +77,8 @@ void RegisterStringSplitCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext string_split_ctx{opset};
       const onnx_kernels::kernel::StringSplit string_split{string_split_ctx};
 
-      Tensor x = Tensor::FromStrings("", {2, 2},
-                                     {"hello world", "def.net", "o n n x", "the quick brown fox"});
+      Tensor x =
+          Tensor::FromStrings({2, 2}, {"hello world", "def.net", "o n n x", "the quick brown fox"});
       auto [substrings, length] = string_split(x, "", 2);
 
       return IoData{{std::move(x)}, {std::move(substrings), std::move(length)}};
@@ -99,7 +99,7 @@ void RegisterStringSplitCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext string_split_ctx{opset};
              const onnx_kernels::kernel::StringSplit string_split{string_split_ctx};
 
-             Tensor x = Tensor::FromStrings("", {2}, {"o-n-n--x-", "o-n----nx"});
+             Tensor x = Tensor::FromStrings({2}, {"o-n-n--x-", "o-n----nx"});
              auto [substrings, length] = string_split(x, "-");
 
              return IoData{{std::move(x)}, {std::move(substrings), std::move(length)}};
@@ -129,7 +129,7 @@ void RegisterStringSplitCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::StringSplit string_split{string_split_ctx};
 
       Tensor x =
-          Tensor::FromStrings("", {3}, {"hello world !", "  hello   world !", " hello world   ! "});
+          Tensor::FromStrings({3}, {"hello world !", "  hello   world !", " hello world   ! "});
       auto [substrings, length] = string_split(x);
       return IoData{{std::move(x)}, {std::move(substrings), std::move(length)}};
     });
@@ -147,7 +147,7 @@ void RegisterStringSplitCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext string_split_ctx{opset};
       const onnx_kernels::kernel::StringSplit string_split{string_split_ctx};
 
-      Tensor x = Tensor::FromStrings("", {0}, std::vector<std::string>{});
+      Tensor x = Tensor::FromStrings({0}, std::vector<std::string>{});
       auto [substrings, length] = string_split(x);
 
       return IoData{{std::move(x)}, {std::move(substrings), std::move(length)}};

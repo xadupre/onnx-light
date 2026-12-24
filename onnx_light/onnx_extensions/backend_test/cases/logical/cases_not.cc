@@ -68,7 +68,7 @@ void RegisterNotCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext not_kernel_ctx{opset};
       const onnx_kernels::kernel::Not not_kernel{not_kernel_ctx};
 
-      Tensor x("", DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+      Tensor x(DataType::BOOL, {2, 2}, {1, 0, 1, 0});
       Tensor y = not_kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};

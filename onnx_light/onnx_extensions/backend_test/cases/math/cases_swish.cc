@@ -31,7 +31,7 @@ void RegisterSwishCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Swish swish_kernel{swish_kernel_ctx};
 
       // No alpha attribute: defaults to 1.0 (standard Swish / SiLU).
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-4.0f, -1.0f, 0.0f, 1.0f, 2.0f, 4.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-4.0f, -1.0f, 0.0f, 1.0f, 2.0f, 4.0f});
       Tensor y = swish_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -54,7 +54,7 @@ void RegisterSwishCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext swish_kernel_ctx{opset};
       const onnx_kernels::kernel::Swish swish_kernel{swish_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-4.0f, -1.0f, 0.0f, 1.0f, 2.0f, 4.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-4.0f, -1.0f, 0.0f, 1.0f, 2.0f, 4.0f});
       Tensor y = swish_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

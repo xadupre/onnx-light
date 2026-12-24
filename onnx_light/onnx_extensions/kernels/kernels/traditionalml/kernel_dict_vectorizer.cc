@@ -61,7 +61,7 @@ Tensor DictVectorizer::operator()(std::span<const K> input_keys, std::span<const
   const onnx_kernels::Shape shape{c};
   if constexpr (std::is_same_v<V, std::string>) {
     Tensor out = rt ? rt->MakeOutputTensor(0, static_cast<int32_t>(DataType::STRING), shape, 0)
-                    : Tensor::FromStrings("", shape, std::vector<std::string>(vocabulary.size()));
+                    : Tensor::FromStrings(shape, std::vector<std::string>(vocabulary.size()));
     out.string_data.assign(vocabulary.size(), std::string());
     FillImpl(input_keys, input_values, vocabulary,
              [&out](size_t pos, const std::string &value) { out.string_data[pos] = value; });

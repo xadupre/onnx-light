@@ -45,7 +45,6 @@ void RegisterSequenceEmptyCase(const std::string &name, bool has_dtype, int64_t 
     // is always 0.
     const Sequence empty_seq = has_dtype ? kernel_1(static_cast<int32_t>(dtype)) : kernel_2();
     Tensor expected = kernel_3(empty_seq);
-    expected.name = "length";
 
     TestCase tc(name, name);
     tc.rtol = 1e-3;
@@ -77,7 +76,7 @@ void RegisterSequenceEmptyCase(const std::string &name, bool has_dtype, int64_t 
     len_node->add_output("length");
 
     // No graph inputs. Graph output is the scalar INT64 length.
-    FillValueInfo(expected, *graph->add_output());
+    FillValueInfo("length", expected, *graph->add_output());
 
     DataSet ds;
     ds.outputs.push_back(expected);

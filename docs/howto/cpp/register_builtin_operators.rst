@@ -115,7 +115,7 @@ outputs (typically by calling the kernel itself), through the
          node.add_input("x");
          node.add_output("y");
          Expect(registry, std::move(node), "test_cc_abs", {opset}, [=]() -> IoData {
-           Tensor x = Tensor::FromFloat("", {2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+           Tensor x = Tensor::FromFloat({2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
            Tensor y = abs_kernel(x);
            return IoData{{std::move(x)}, {std::move(y)}};
          });

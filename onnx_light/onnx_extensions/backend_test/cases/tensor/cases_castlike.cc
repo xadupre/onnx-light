@@ -54,28 +54,27 @@ struct CastLikeDtype {
 std::vector<CastLikeDtype> SupportedCastLikeDtypes() {
   return {
       {DataType::FLOAT, "FLOAT",
-       []() { return Tensor::FromFloat("input", {4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
+       []() { return Tensor::FromFloat({4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
       {DataType::DOUBLE, "DOUBLE",
-       []() { return Tensor::FromDouble("input", {4}, {-1.5, 0.0, 2.75, 4.0}); }},
-      {DataType::INT32, "INT32", []() { return Tensor::FromInt32("input", {4}, {-3, 0, 7, 42}); }},
-      {DataType::INT64, "INT64", []() { return Tensor::FromInt64("input", {4}, {-3, 0, 7, 42}); }},
-      {DataType::INT8, "INT8", []() { return Tensor::FromInt8("input", {4}, {-3, 0, 7, 42}); }},
-      {DataType::UINT8, "UINT8", []() { return Tensor::FromUint8("input", {4}, {0, 1, 7, 42}); }},
-      {DataType::INT16, "INT16", []() { return Tensor::FromInt16("input", {4}, {-3, 0, 7, 42}); }},
-      {DataType::UINT16, "UINT16",
-       []() { return Tensor::FromUint16("input", {4}, {0, 1, 7, 42}); }},
-      {DataType::BOOL, "BOOL", []() { return Tensor::FromBool("input", {4}, {0, 1, 1, 0}); }},
+       []() { return Tensor::FromDouble({4}, {-1.5, 0.0, 2.75, 4.0}); }},
+      {DataType::INT32, "INT32", []() { return Tensor::FromInt32({4}, {-3, 0, 7, 42}); }},
+      {DataType::INT64, "INT64", []() { return Tensor::FromInt64({4}, {-3, 0, 7, 42}); }},
+      {DataType::INT8, "INT8", []() { return Tensor::FromInt8({4}, {-3, 0, 7, 42}); }},
+      {DataType::UINT8, "UINT8", []() { return Tensor::FromUint8({4}, {0, 1, 7, 42}); }},
+      {DataType::INT16, "INT16", []() { return Tensor::FromInt16({4}, {-3, 0, 7, 42}); }},
+      {DataType::UINT16, "UINT16", []() { return Tensor::FromUint16({4}, {0, 1, 7, 42}); }},
+      {DataType::BOOL, "BOOL", []() { return Tensor::FromBool({4}, {0, 1, 1, 0}); }},
       {DataType::STRING, "STRING",
-       []() { return Tensor::FromStrings("input", {4}, {"-3", "0", "7", "42"}); }},
+       []() { return Tensor::FromStrings({4}, {"-3", "0", "7", "42"}); }},
       // FLOAT16 inputs use a vector that is exactly representable in
       // IEEE-754 binary16 so cross-casts to integer / boolean dtypes do
       // not depend on the round-half-to-even path.
       {DataType::FLOAT16, "FLOAT16",
-       []() { return MakeFloat16Tensor("input", {4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
+       []() { return MakeFloat16Tensor({4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
       // BFLOAT16 inputs use ``np.arange``-style integer-valued floats so
       // the round-to-nearest-even encoder lands on an exact value.
       {DataType::BFLOAT16, "BFLOAT16",
-       []() { return MakeBfloat16Tensor("input", {4}, {-3.0f, 0.0f, 7.0f, 42.0f}); }},
+       []() { return MakeBfloat16Tensor({4}, {-3.0f, 0.0f, 7.0f, 42.0f}); }},
   };
 }
 
@@ -89,31 +88,31 @@ Tensor MakeTargetTypeTensor(const CastLikeDtype &to) {
   // target dtype.
   switch (to.dtype) {
   case DataType::FLOAT:
-    return Tensor::FromFloat("target_type", {1}, {0.0f});
+    return Tensor::FromFloat({1}, {0.0f});
   case DataType::DOUBLE:
-    return Tensor::FromDouble("target_type", {1}, {0.0});
+    return Tensor::FromDouble({1}, {0.0});
   case DataType::INT32:
-    return Tensor::FromInt32("target_type", {1}, {0});
+    return Tensor::FromInt32({1}, {0});
   case DataType::INT64:
-    return Tensor::FromInt64("target_type", {1}, {0});
+    return Tensor::FromInt64({1}, {0});
   case DataType::INT8:
-    return Tensor::FromInt8("target_type", {1}, {0});
+    return Tensor::FromInt8({1}, {0});
   case DataType::UINT8:
-    return Tensor::FromUint8("target_type", {1}, {0});
+    return Tensor::FromUint8({1}, {0});
   case DataType::INT16:
-    return Tensor::FromInt16("target_type", {1}, {0});
+    return Tensor::FromInt16({1}, {0});
   case DataType::UINT16:
-    return Tensor::FromUint16("target_type", {1}, {0});
+    return Tensor::FromUint16({1}, {0});
   case DataType::BOOL:
-    return Tensor::FromBool("target_type", {1}, {0});
+    return Tensor::FromBool({1}, {0});
   case DataType::FLOAT16:
-    return MakeFloat16Tensor("target_type", {1}, {0.0f});
+    return MakeFloat16Tensor({1}, {0.0f});
   case DataType::BFLOAT16:
-    return MakeBfloat16Tensor("target_type", {1}, {0.0f});
+    return MakeBfloat16Tensor({1}, {0.0f});
   case DataType::STRING:
-    return Tensor::FromStrings("target_type", {1}, {""});
+    return Tensor::FromStrings({1}, {""});
   default:
-    return Tensor("target_type", static_cast<int32_t>(to.dtype), {1}, std::vector<uint8_t>(0));
+    return Tensor(static_cast<int32_t>(to.dtype), {1}, std::vector<uint8_t>(0));
   }
 }
 
@@ -135,7 +134,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
              Tensor input = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 2001);
-             Tensor target_type = Tensor::FromDouble("target_type", {1}, {0.0});
+             Tensor target_type = Tensor::FromDouble({1}, {0.0});
              Tensor output = castlike_kernel(input, target_type);
              return IoData{{std::move(input), std::move(target_type)}, {std::move(output)}};
            });
@@ -231,10 +230,10 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
   for (const auto &v : kFloat8Variants) {
     // Build a 1-element target_type tensor of the destination dtype. Its
     // content is irrelevant; only its data_type is read by CastLike.
-    Tensor low_target("target_type", static_cast<int32_t>(v.dtype), {1},
+    Tensor low_target(static_cast<int32_t>(v.dtype), {1},
                       std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
-    Tensor float_target = Tensor::FromFloat("target_type", {1}, {0.0f});
-    Tensor float16_target = MakeFloat16Tensor("target_type", {1}, {0.0f});
+    Tensor float_target = Tensor::FromFloat({1}, {0.0f});
+    Tensor float16_target = MakeFloat16Tensor({1}, {0.0f});
 
     // FLOAT -> v.dtype
     {
@@ -242,7 +241,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT_to_") + v.name,
              {opset_v21}, [v]() -> IoData {
                Tensor low_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -250,7 +249,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = Tensor::FromFloat("input", v.shape, v.values);
+               Tensor input = Tensor::FromFloat(v.shape, v.values);
                Tensor output = castlike_kernel(input, low_target);
                return IoData{{std::move(input), std::move(low_target)}, {std::move(output)}};
              });
@@ -261,14 +260,14 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
       Tensor encoded =
-          cast_kernel(Tensor::FromFloat("input", v.shape, v.values), static_cast<int32_t>(v.dtype));
-      return Tensor("input", static_cast<int32_t>(v.dtype), v.shape, std::move(encoded.data));
+          cast_kernel(Tensor::FromFloat(v.shape, v.values), static_cast<int32_t>(v.dtype));
+      return Tensor(static_cast<int32_t>(v.dtype), v.shape, std::move(encoded.data));
     };
     {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT",
              {opset_v21}, [make_packed_input]() -> IoData {
-               Tensor float_target = Tensor::FromFloat("target_type", {1}, {0.0f});
+               Tensor float_target = Tensor::FromFloat({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -287,7 +286,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT16_to_") + v.name,
              {opset_v21}, [v]() -> IoData {
                Tensor low_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -295,7 +294,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = MakeFloat16Tensor("input", v.shape, v.values);
+               Tensor input = MakeFloat16Tensor(v.shape, v.values);
                Tensor output = castlike_kernel(input, low_target);
                return IoData{{std::move(input), std::move(low_target)}, {std::move(output)}};
              });
@@ -305,7 +304,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT16",
              {opset_v21}, [make_packed_input]() -> IoData {
-               Tensor float16_target = MakeFloat16Tensor("target_type", {1}, {0.0f});
+               Tensor float16_target = MakeFloat16Tensor({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -323,10 +322,10 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
   // FLOAT4E2M1 variant (opset 23)
   {
     const LowPrecisionVariant v = {DataType::FLOAT4E2M1, "FLOAT4E2M1", {3, 5}, f4_fp32_values};
-    Tensor low_target("target_type", static_cast<int32_t>(v.dtype), {1},
+    Tensor low_target(static_cast<int32_t>(v.dtype), {1},
                       std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
-    Tensor float_target = Tensor::FromFloat("target_type", {1}, {0.0f});
-    Tensor float16_target = MakeFloat16Tensor("target_type", {1}, {0.0f});
+    Tensor float_target = Tensor::FromFloat({1}, {0.0f});
+    Tensor float16_target = MakeFloat16Tensor({1}, {0.0f});
 
     // FLOAT -> FLOAT4E2M1
     {
@@ -334,7 +333,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT_to_") + v.name,
              {opset_v23}, [v]() -> IoData {
                Tensor low_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -342,7 +341,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = Tensor::FromFloat("input", v.shape, v.values);
+               Tensor input = Tensor::FromFloat(v.shape, v.values);
                Tensor output = castlike_kernel(input, low_target);
                return IoData{{std::move(input), std::move(low_target)}, {std::move(output)}};
              });
@@ -353,14 +352,14 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
       Tensor encoded =
-          cast_kernel(Tensor::FromFloat("input", v.shape, v.values), static_cast<int32_t>(v.dtype));
-      return Tensor("input", static_cast<int32_t>(v.dtype), v.shape, std::move(encoded.data));
+          cast_kernel(Tensor::FromFloat(v.shape, v.values), static_cast<int32_t>(v.dtype));
+      return Tensor(static_cast<int32_t>(v.dtype), v.shape, std::move(encoded.data));
     };
     {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT",
              {opset_v23}, [make_packed_input]() -> IoData {
-               Tensor float_target = Tensor::FromFloat("target_type", {1}, {0.0f});
+               Tensor float_target = Tensor::FromFloat({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -379,7 +378,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT16_to_") + v.name,
              {opset_v23}, [v]() -> IoData {
                Tensor low_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -387,7 +386,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = MakeFloat16Tensor("input", v.shape, v.values);
+               Tensor input = MakeFloat16Tensor(v.shape, v.values);
                Tensor output = castlike_kernel(input, low_target);
                return IoData{{std::move(input), std::move(low_target)}, {std::move(output)}};
              });
@@ -397,7 +396,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT16",
              {opset_v23}, [make_packed_input]() -> IoData {
-               Tensor float16_target = MakeFloat16Tensor("target_type", {1}, {0.0f});
+               Tensor float16_target = MakeFloat16Tensor({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -431,15 +430,13 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
   };
   const std::vector<SubByteVariant> kInt4Variants = {
       {DataType::UINT4, "UINT4", DataType::UINT8, "UINT8",
-       []() { return Tensor::FromUint8("target_type", {1}, {0}); }},
-      {DataType::INT4, "INT4", DataType::INT8, "INT8",
-       []() { return Tensor::FromInt8("target_type", {1}, {0}); }},
+       []() { return Tensor::FromUint8({1}, {0}); }},
+      {DataType::INT4, "INT4", DataType::INT8, "INT8", []() { return Tensor::FromInt8({1}, {0}); }},
   };
   const std::vector<SubByteVariant> kInt2Variants = {
       {DataType::UINT2, "UINT2", DataType::UINT8, "UINT8",
-       []() { return Tensor::FromUint8("target_type", {1}, {0}); }},
-      {DataType::INT2, "INT2", DataType::INT8, "INT8",
-       []() { return Tensor::FromInt8("target_type", {1}, {0}); }},
+       []() { return Tensor::FromUint8({1}, {0}); }},
+      {DataType::INT2, "INT2", DataType::INT8, "INT8", []() { return Tensor::FromInt8({1}, {0}); }},
   };
 
   // INT4 / UINT4 — input shape (5, 5) with the 25-element ``np.arange(-9, 16)``
@@ -457,12 +454,12 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
     int2_fp32_values[static_cast<size_t>(i)] = static_cast<float>(i - 3);
   }
 
-  const Tensor float_target = Tensor::FromFloat("target_type", {1}, {0.0f});
-  const Tensor float16_target = MakeFloat16Tensor("target_type", {1}, {0.0f});
+  const Tensor float_target = Tensor::FromFloat({1}, {0.0f});
+  const Tensor float16_target = MakeFloat16Tensor({1}, {0.0f});
 
   // INT4/UINT4 cases (opset 21)
   for (const auto &v : kInt4Variants) {
-    Tensor sub_target("target_type", static_cast<int32_t>(v.dtype), {1},
+    Tensor sub_target(static_cast<int32_t>(v.dtype), {1},
                       std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
     Tensor wide_target = v.make_wide_target();
     // FLOAT -> sub-byte
@@ -471,7 +468,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT_to_") + v.name,
              {opset_v21}, [int4_shape, int4_fp32_values, v]() -> IoData {
                Tensor sub_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -479,7 +476,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = Tensor::FromFloat("input", int4_shape, int4_fp32_values);
+               Tensor input = Tensor::FromFloat(int4_shape, int4_fp32_values);
                Tensor output = castlike_kernel(input, sub_target);
                return IoData{{std::move(input), std::move(sub_target)}, {std::move(output)}};
              });
@@ -489,15 +486,15 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cast_kernel_ctx{opset};
       const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-      Tensor encoded = cast_kernel(Tensor::FromFloat("input", int4_shape, int4_fp32_values),
+      Tensor encoded = cast_kernel(Tensor::FromFloat(int4_shape, int4_fp32_values),
                                    static_cast<int32_t>(v.dtype));
-      return Tensor("input", static_cast<int32_t>(v.dtype), int4_shape, std::move(encoded.data));
+      return Tensor(static_cast<int32_t>(v.dtype), int4_shape, std::move(encoded.data));
     };
     {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT",
              {opset_v21}, [make_packed_input]() -> IoData {
-               const Tensor float_target = Tensor::FromFloat("target_type", {1}, {0.0f});
+               const Tensor float_target = Tensor::FromFloat({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -535,7 +532,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT16_to_") + v.name,
              {opset_v21}, [int4_shape, int4_fp32_values, v]() -> IoData {
                Tensor sub_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -543,7 +540,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = MakeFloat16Tensor("input", int4_shape, int4_fp32_values);
+               Tensor input = MakeFloat16Tensor(int4_shape, int4_fp32_values);
                Tensor output = castlike_kernel(input, sub_target);
                return IoData{{std::move(input), std::move(sub_target)}, {std::move(output)}};
              });
@@ -553,7 +550,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT16",
              {opset_v21}, [make_packed_input]() -> IoData {
-               const Tensor float16_target = MakeFloat16Tensor("target_type", {1}, {0.0f});
+               const Tensor float16_target = MakeFloat16Tensor({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -570,7 +567,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
 
   // INT2/UINT2 cases (opset 25)
   for (const auto &v : kInt2Variants) {
-    Tensor sub_target("target_type", static_cast<int32_t>(v.dtype), {1},
+    Tensor sub_target(static_cast<int32_t>(v.dtype), {1},
                       std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
     Tensor wide_target = v.make_wide_target();
     // FLOAT -> sub-byte
@@ -579,7 +576,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT_to_") + v.name,
              {opset_v25}, [int2_shape, int2_fp32_values, v]() -> IoData {
                Tensor sub_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -587,7 +584,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = Tensor::FromFloat("input", int2_shape, int2_fp32_values);
+               Tensor input = Tensor::FromFloat(int2_shape, int2_fp32_values);
                Tensor output = castlike_kernel(input, sub_target);
                return IoData{{std::move(input), std::move(sub_target)}, {std::move(output)}};
              });
@@ -597,15 +594,15 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cast_kernel_ctx{opset};
       const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-      Tensor encoded = cast_kernel(Tensor::FromFloat("input", int2_shape, int2_fp32_values),
+      Tensor encoded = cast_kernel(Tensor::FromFloat(int2_shape, int2_fp32_values),
                                    static_cast<int32_t>(v.dtype));
-      return Tensor("input", static_cast<int32_t>(v.dtype), int2_shape, std::move(encoded.data));
+      return Tensor(static_cast<int32_t>(v.dtype), int2_shape, std::move(encoded.data));
     };
     {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT",
              {opset_v25}, [make_packed_input]() -> IoData {
-               const Tensor float_target = Tensor::FromFloat("target_type", {1}, {0.0f});
+               const Tensor float_target = Tensor::FromFloat({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -643,7 +640,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node), std::string("test_cc_castlike_FLOAT16_to_") + v.name,
              {opset_v25}, [int2_shape, int2_fp32_values, v]() -> IoData {
                Tensor sub_target(
-                   "target_type", static_cast<int32_t>(v.dtype), {1},
+                   static_cast<int32_t>(v.dtype), {1},
                    std::vector<uint8_t>(PackedByteSize(static_cast<int32_t>(v.dtype), 1)));
 
                const OpsetId opset = DefaultOpset(15);
@@ -651,7 +648,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext castlike_kernel_ctx{opset};
                const onnx_kernels::kernel::CastLike castlike_kernel{castlike_kernel_ctx};
 
-               Tensor input = MakeFloat16Tensor("input", int2_shape, int2_fp32_values);
+               Tensor input = MakeFloat16Tensor(int2_shape, int2_fp32_values);
                Tensor output = castlike_kernel(input, sub_target);
                return IoData{{std::move(input), std::move(sub_target)}, {std::move(output)}};
              });
@@ -661,7 +658,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       NodeProto node = MakeCastLikeNode();
       Expect(registry, std::move(node), std::string("test_cc_castlike_") + v.name + "_to_FLOAT16",
              {opset_v25}, [make_packed_input]() -> IoData {
-               const Tensor float16_target = MakeFloat16Tensor("target_type", {1}, {0.0f});
+               const Tensor float16_target = MakeFloat16Tensor({1}, {0.0f});
 
                const OpsetId opset = DefaultOpset(15);
 
@@ -697,8 +694,7 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
     };
 
     for (const auto &v : kFloat8Variants) {
-      Tensor low_target("target_type", static_cast<int32_t>(v.dtype), {1},
-                        std::vector<uint8_t>(1, 0u));
+      Tensor low_target(static_cast<int32_t>(v.dtype), {1}, std::vector<uint8_t>(1, 0u));
       // FLOAT -> FLOAT8* (no_saturate)
       {
         NodeProto node;
@@ -710,15 +706,14 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
         Expect(registry, std::move(node),
                std::string("test_castlike_no_saturate_FLOAT_to_") + v.name, {opset_v21},
                [f8_shape, f8_fp32_values, v]() -> IoData {
-                 Tensor low_target("target_type", static_cast<int32_t>(v.dtype), {1},
-                                   std::vector<uint8_t>(1, 0u));
+                 Tensor low_target(static_cast<int32_t>(v.dtype), {1}, std::vector<uint8_t>(1, 0u));
 
                  const OpsetId opset = DefaultOpset(15);
 
                  const KernelContext cast_k_ctx{opset};
                  const onnx_kernels::kernel::Cast cast_k{cast_k_ctx};
 
-                 Tensor input = Tensor::FromFloat("input", f8_shape, f8_fp32_values);
+                 Tensor input = Tensor::FromFloat(f8_shape, f8_fp32_values);
                  Tensor output = cast_k(input, static_cast<int32_t>(v.dtype), /*saturate=*/false);
                  return IoData{{std::move(input), std::move(low_target)}, {std::move(output)}};
                });
@@ -734,15 +729,14 @@ void RegisterCastLikeCases(std::vector<TestCase> &registry, TestMode mode) {
         Expect(registry, std::move(node),
                std::string("test_castlike_no_saturate_FLOAT16_to_") + v.name, {opset_v21},
                [f8_shape, f8_fp32_values, v]() -> IoData {
-                 Tensor low_target("target_type", static_cast<int32_t>(v.dtype), {1},
-                                   std::vector<uint8_t>(1, 0u));
+                 Tensor low_target(static_cast<int32_t>(v.dtype), {1}, std::vector<uint8_t>(1, 0u));
 
                  const OpsetId opset = DefaultOpset(15);
 
                  const KernelContext cast_k_ctx{opset};
                  const onnx_kernels::kernel::Cast cast_k{cast_k_ctx};
 
-                 Tensor input = MakeFloat16Tensor("input", f8_shape, f8_fp32_values);
+                 Tensor input = MakeFloat16Tensor(f8_shape, f8_fp32_values);
                  Tensor output = cast_k(input, static_cast<int32_t>(v.dtype), /*saturate=*/false);
                  return IoData{{std::move(input), std::move(low_target)}, {std::move(output)}};
                });

@@ -115,17 +115,15 @@ std::string_view Bytes(const Tensor &tensor) {
   return {reinterpret_cast<const char *>(tensor.bytes()), tensor.size_bytes()};
 }
 
-Tensor MakeTensor(std::string name, int32_t type, Shape shape, std::string_view bytes) {
-  return Tensor(std::move(name), type, std::move(shape),
-                std::vector<uint8_t>(bytes.begin(), bytes.end()));
+Tensor MakeTensor(int32_t type, Shape shape, std::string_view bytes) {
+  return Tensor(type, std::move(shape), std::vector<uint8_t>(bytes.begin(), bytes.end()));
 }
 
-Tensor MakeInt64Tensor(std::string name, const Shape &shape) {
+Tensor MakeInt64Tensor(const Shape &shape) {
   std::string bytes(shape.size() * sizeof(int64_t), '\0');
   for (size_t i = 0; i < shape.size(); ++i)
     std::memcpy(bytes.data() + i * sizeof(int64_t), &shape[i], sizeof(int64_t));
-  return MakeTensor(std::move(name), TensorProto::INT64, {static_cast<int64_t>(shape.size())},
-                    bytes);
+  return MakeTensor(TensorProto::INT64, {static_cast<int64_t>(shape.size())}, bytes);
 }
 
 void ValidateArguments(const CompressedTensorsQuantizationArgs &args, std::string_view scale,
@@ -381,20 +379,18 @@ std::unordered_map<std::string, Tensor> ExportInteger(const EncodedValueProto &v
   const size_t packed_columns = (columns * geometry.bits + 31) / 32;
   std::unordered_map<std::string, Tensor> tensors;
   tensors.emplace("weight_packed",
-                  MakeTensor("weight_packed", TensorProto::INT32,
-                             {shape[0], static_cast<int64_t>(packed_columns)},
+                  MakeTensor(TensorProto::INT32, {shape[0], static_cast<int64_t>(packed_columns)},
                              PackCompressedTensorInt32(codes, rows, columns, geometry.bits, 1)));
-  tensors.emplace("weight_shape", MakeInt64Tensor("weight_shape", shape));
-  tensors.emplace("weight_scale",
-                  MakeTensor("weight_scale", TensorProto::FLOAT, geometry.parameters, scales));
+  tensors.emplace("weight_shape", MakeInt64Tensor(shape));
+  tensors.emplace("weight_scale", MakeTensor(TensorProto::FLOAT, geometry.parameters, scales));
   if (!args.symmetric) {
     if (args.strategy == "tensor") {
-      tensors.emplace("weight_zero_point", MakeTensor("weight_zero_point", TensorProto::INT8,
-                                                      geometry.parameters, zeros));
+      tensors.emplace("weight_zero_point",
+                      MakeTensor(TensorProto::INT8, geometry.parameters, zeros));
     } else {
       const size_t groups = static_cast<size_t>(geometry.parameters[1]);
       tensors.emplace("weight_zero_point",
-                      MakeTensor("weight_zero_point", TensorProto::INT32,
+                      MakeTensor(TensorProto::INT32,
                                  {(shape[0] * static_cast<int64_t>(geometry.bits) + 31) / 32,
                                   static_cast<int64_t>(groups)},
                                  PackCompressedTensorInt32(zeros, rows, groups, geometry.bits, 0)));
@@ -533,8 +529,7 @@ ExportCompressedTensorsWeights(const EncodedValueProto &value, std::string compr
       result.tensors.emplace("weight_scale", weights.weight_scale);
       std::string global(sizeof(float), '\0');
       std::memcpy(global.data(), &weights.weight_global_scale, sizeof(float));
-      result.tensors.emplace("weight_global_scale",
-                             MakeTensor("weight_global_scale", TensorProto::FLOAT, {1}, global));
+      result.tensors.emplace("weight_global_scale", MakeTensor(TensorProto::FLOAT, {1}, global));
     } else {
       const auto weights = ExportMxfp4Weights(value);
       result.tensors.emplace("weight_packed", weights.weight_packed);

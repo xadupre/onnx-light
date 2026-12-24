@@ -65,13 +65,13 @@ TEST(AttentionGQAPattern, PreservesFloat16FullyBlockedRows) {
   builder.MakeNode("Cast", {"probs"}, {"probs16"}, "", "", cast16.attribute());
   builder.MakeNode("MatMul", {"probs16", "value_r"}, {"Y"});
   builder.MakeOutput("Y");
-  const std::vector<core::runtime::Tensor> feeds = {
-      core::runtime::MakeFloat16Tensor("query", {1, 2, 1, 1}, {2, 2}),
-      core::runtime::MakeFloat16Tensor("key", {1, 1, 1, 1}, {1}),
-      core::runtime::MakeFloat16Tensor("past_key", {1, 1, 1, 1}, {0}),
-      core::runtime::MakeFloat16Tensor("value", {1, 1, 1, 1}, {1}),
-      core::runtime::MakeFloat16Tensor("past_value", {1, 1, 1, 1}, {0}),
-      core::runtime::Tensor::FromBool("visible", {1, 1, 1, 2}, {false, false})};
+  const core::runtime::NamedTensors feeds = {
+      {"query", core::runtime::MakeFloat16Tensor({1, 2, 1, 1}, {2, 2})},
+      {"key", core::runtime::MakeFloat16Tensor({1, 1, 1, 1}, {1})},
+      {"past_key", core::runtime::MakeFloat16Tensor({1, 1, 1, 1}, {0})},
+      {"value", core::runtime::MakeFloat16Tensor({1, 1, 1, 1}, {1})},
+      {"past_value", core::runtime::MakeFloat16Tensor({1, 1, 1, 1}, {0})},
+      {"visible", core::runtime::Tensor::FromBool({1, 1, 1, 2}, {false, false})}};
   const auto before = core::runtime::RunModel(builder.ToModel(), feeds);
   std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;
   patterns.push_back(std::make_unique<onnx_patterns::AttentionGQAPattern>());

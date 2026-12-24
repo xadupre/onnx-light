@@ -40,9 +40,8 @@ void EmitReduceSumOnnxCase(std::vector<TestCase> &registry, const std::string &c
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::ReduceSum kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
-           Tensor axes =
-               Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
+           Tensor axes = Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
            Tensor reduced = kernel(data, axes, keepdims, noop_with_empty_axes);
 
            return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
@@ -203,13 +202,12 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
                    dtype == DataType::FLOAT16 ? MakeFloat16Tensor : MakeBfloat16Tensor;
                // Adding one to this value in the input dtype would round it away.
                const float large = dtype == DataType::FLOAT16 ? 2048.0f : 256.0f;
-               Tensor data =
-                   make_tensor("", {2, 3}, {large, 1.0f, -large, -0.5f, 2.0f, 2.5f}, nullptr);
+               Tensor data = make_tensor({2, 3}, {large, 1.0f, -large, -0.5f, 2.0f, 2.5f}, nullptr);
                if (explicit_axes) {
-                 return IoData{{std::move(data), Tensor::FromInt64("", {1}, {-1})},
-                               {make_tensor("", {2}, {1.0f, 4.0f}, nullptr)}};
+                 return IoData{{std::move(data), Tensor::FromInt64({1}, {-1})},
+                               {make_tensor({2}, {1.0f, 4.0f}, nullptr)}};
                }
-               return IoData{{std::move(data)}, {make_tensor("", {}, {5.0f}, nullptr)}};
+               return IoData{{std::move(data)}, {make_tensor({}, {5.0f}, nullptr)}};
              });
     }
   }
@@ -228,9 +226,9 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
     node.add_output("reduced");
     AddAttribute<int64_t>(node, "keepdims", 0);
     Expect(registry, std::move(node), "test_cc_reducesum_int64", {opset}, []() -> IoData {
-      return IoData{{Tensor::FromInt64("", {2, 2}, {9007199254740993LL, -2, 4, 5}),
-                     Tensor::FromInt64("", {1}, {1})},
-                    {Tensor::FromInt64("", {2}, {9007199254740991LL, 9})}};
+      return IoData{
+          {Tensor::FromInt64({2, 2}, {9007199254740993LL, -2, 4, 5}), Tensor::FromInt64({1}, {1})},
+          {Tensor::FromInt64({2}, {9007199254740991LL, 9})}};
     });
   }
 
@@ -248,7 +246,7 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reduce_sum_kernel_ctx{opset};
              const onnx_kernels::kernel::ReduceSum reduce_sum_kernel{reduce_sum_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", example_shape, example_values);
+             Tensor data = Tensor::FromFloat(example_shape, example_values);
              Tensor reduced = reduce_sum_kernel(data, /*keepdims=*/true,
                                                 /*noop_with_empty_axes=*/false);
 
@@ -271,8 +269,8 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reduce_sum_kernel_ctx{opset};
              const onnx_kernels::kernel::ReduceSum reduce_sum_kernel{reduce_sum_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", example_shape, example_values);
-             Tensor axes = Tensor::FromInt64("", {1}, {1});
+             Tensor data = Tensor::FromFloat(example_shape, example_values);
+             Tensor axes = Tensor::FromInt64({1}, {1});
              Tensor reduced = reduce_sum_kernel(data, axes, /*keepdims=*/true,
                                                 /*noop_with_empty_axes=*/false);
 
@@ -299,8 +297,8 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reduce_sum_kernel_ctx{opset};
              const onnx_kernels::kernel::ReduceSum reduce_sum_kernel{reduce_sum_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", example_shape, example_values);
-             Tensor axes = Tensor::FromInt64("", {1}, {1});
+             Tensor data = Tensor::FromFloat(example_shape, example_values);
+             Tensor axes = Tensor::FromInt64({1}, {1});
              Tensor reduced = reduce_sum_kernel(data, axes, /*keepdims=*/false,
                                                 /*noop_with_empty_axes=*/false);
 
@@ -322,8 +320,8 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reduce_sum_kernel_ctx{opset};
              const onnx_kernels::kernel::ReduceSum reduce_sum_kernel{reduce_sum_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", example_shape, example_values);
-             Tensor axes = Tensor::FromInt64("", {1}, {-2});
+             Tensor data = Tensor::FromFloat(example_shape, example_values);
+             Tensor axes = Tensor::FromInt64({1}, {-2});
              Tensor reduced = reduce_sum_kernel(data, axes, /*keepdims=*/true,
                                                 /*noop_with_empty_axes=*/false);
 
@@ -351,8 +349,8 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reduce_sum_kernel_ctx{opset};
              const onnx_kernels::kernel::ReduceSum reduce_sum_kernel{reduce_sum_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", example_shape, example_values);
-             Tensor axes = Tensor::FromInt64("", {0}, {});
+             Tensor data = Tensor::FromFloat(example_shape, example_values);
+             Tensor axes = Tensor::FromInt64({0}, {});
              Tensor reduced = reduce_sum_kernel(data, axes, /*keepdims=*/true,
                                                 /*noop_with_empty_axes=*/true);
 
@@ -374,8 +372,8 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext reduce_sum_kernel_ctx{opset};
       const onnx_kernels::kernel::ReduceSum reduce_sum_kernel{reduce_sum_kernel_ctx};
 
-      Tensor data = Tensor::FromFloat("", {2, 0, 4}, {});
-      Tensor axes = Tensor::FromInt64("", {1}, {1});
+      Tensor data = Tensor::FromFloat({2, 0, 4}, {});
+      Tensor axes = Tensor::FromInt64({1}, {1});
       Tensor reduced = reduce_sum_kernel(data, axes, /*keepdims=*/true,
                                          /*noop_with_empty_axes=*/false);
 
@@ -398,8 +396,8 @@ void RegisterReduceSumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reduce_sum_kernel_ctx{opset};
              const onnx_kernels::kernel::ReduceSum reduce_sum_kernel{reduce_sum_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", {2, 0, 4}, {});
-             Tensor axes = Tensor::FromInt64("", {1}, {2});
+             Tensor data = Tensor::FromFloat({2, 0, 4}, {});
+             Tensor axes = Tensor::FromInt64({1}, {2});
              Tensor reduced = reduce_sum_kernel(data, axes, /*keepdims=*/true,
                                                 /*noop_with_empty_axes=*/false);
 

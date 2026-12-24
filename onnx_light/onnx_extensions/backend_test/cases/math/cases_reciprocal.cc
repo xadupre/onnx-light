@@ -25,7 +25,7 @@ Tensor PositiveRandFloat(const std::vector<int64_t> &shape, uint64_t seed) {
     }
     v += 0.5f;
   }
-  return Tensor::FromFloat("", shape, values);
+  return Tensor::FromFloat(shape, values);
 }
 
 } // namespace
@@ -56,7 +56,7 @@ void RegisterReciprocalCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext reciprocal_kernel_ctx{opset};
       const onnx_kernels::kernel::Reciprocal reciprocal_kernel{reciprocal_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-2.0f, -0.5f, 0.25f, 1.0f, 2.0f, 4.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-2.0f, -0.5f, 0.25f, 1.0f, 2.0f, 4.0f});
       Tensor y = reciprocal_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -74,7 +74,7 @@ void RegisterReciprocalCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext reciprocal_kernel_ctx{opset};
       const onnx_kernels::kernel::Reciprocal reciprocal_kernel{reciprocal_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2}, {-4.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({2}, {-4.0f, 2.0f});
       Tensor y = reciprocal_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -109,7 +109,7 @@ void RegisterReciprocalCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext reciprocal_kernel_ctx{opset};
       const onnx_kernels::kernel::Reciprocal reciprocal_kernel{reciprocal_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {0.5f, 1.0f, 2.0f, 4.0f, 0.25f, 8.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {0.5f, 1.0f, 2.0f, 4.0f, 0.25f, 8.0f});
       Tensor y = reciprocal_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -132,7 +132,7 @@ void RegisterReciprocalCases(std::vector<TestCase> &registry, TestMode mode) {
       auto *dst = reinterpret_cast<uint16_t *>(raw.data());
       for (size_t i = 0; i < vals.size(); ++i)
         dst[i] = FloatToBfloat16Bits(vals[i]);
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
       Tensor y = reciprocal_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

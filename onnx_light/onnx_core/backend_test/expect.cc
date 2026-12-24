@@ -39,12 +39,15 @@ std::vector<std::string> NonEmpty(const utils::RepeatedField<utils::String> &nam
 BuiltCase BuildSingleNodeCase(const NodeProto &node, Tensors inputs, Tensors outputs,
                               const std::string &name, const std::vector<OpsetId> &opset_imports,
                               const std::string &producer_name,
-                              const std::vector<TypeSpec> &output_types, std::vector<Map> maps) {
+                              const std::vector<TypeSpec> &output_types, std::vector<Map> maps,
+                              std::vector<std::string> map_names) {
   const auto present_inputs = NonEmpty(node.ref_input());
   const auto present_outputs = NonEmpty(node.ref_output());
   EXT_ENFORCE_INVALID(
       present_inputs.size() == inputs.size() + maps.size(),
       "BuildSingleNodeCase: number of input tensors does not match the non-empty inputs.");
+  EXT_ENFORCE_INVALID(map_names.size() == maps.size(),
+                      "BuildSingleNodeCase: every map requires exactly one name.");
   EXT_ENFORCE_INVALID(
       present_outputs.size() == outputs.size() || outputs.empty(),
       "BuildSingleNodeCase: number of output tensors does not match the non-empty outputs.");
@@ -60,9 +63,9 @@ BuiltCase BuildSingleNodeCase(const NodeProto &node, Tensors inputs, Tensors out
   std::unordered_set<std::string> present_input_set(present_inputs.begin(), present_inputs.end());
   std::unordered_map<std::string, size_t> map_index;
   for (size_t i = 0; i < maps.size(); ++i) {
-    EXT_ENFORCE_INVALID(present_input_set.count(maps[i].name) != 0, "BuildSingleNodeCase: map '",
-                        maps[i].name, "' is not a non-empty node input.");
-    map_index[maps[i].name] = i;
+    EXT_ENFORCE_INVALID(present_input_set.count(map_names[i]) != 0, "BuildSingleNodeCase: map '",
+                        map_names[i], "' is not a non-empty node input.");
+    map_index[map_names[i]] = i;
   }
 
   BuiltCase built;
@@ -88,27 +91,30 @@ BuiltCase BuildSingleNodeCase(const NodeProto &node, Tensors inputs, Tensors out
       AppendValueInfo(*graph->add_input(), inp_name,
                       MapTypeSpec(m.key_type, TensorTypeSpec(m.value_type)));
     } else {
-      inputs[tensor_idx].name = inp_name;
-      FillValueInfo(inputs[tensor_idx], *graph->add_input());
+      FillValueInfo(inp_name, inputs[tensor_idx], *graph->add_input());
       ++tensor_idx;
     }
   }
   for (size_t i = 0; i < present_outputs.size(); ++i) {
-    if (!outputs.empty()) {
-      outputs[i].name = present_outputs[i];
-    }
     if (output_types.empty()) {
-      FillValueInfo(outputs[i], *graph->add_output());
+      FillValueInfo(present_outputs[i], outputs[i], *graph->add_output());
     } else {
       AppendValueInfo(*graph->add_output(), present_outputs[i], output_types[i]);
     }
   }
 
   DataSet ds;
+  for (const std::string &inp_name : present_inputs) {
+    if (map_index.count(inp_name) == 0)
+      ds.input_names.push_back(inp_name);
+  }
+  if (!outputs.empty())
+    ds.output_names = present_outputs;
   ds.inputs = std::move(inputs);
   ds.outputs = std::move(outputs);
   ds.expected_outputs_generated = !ds.outputs.empty() || present_outputs.empty();
   ds.maps = std::move(maps);
+  ds.map_names = std::move(map_names);
   built.data_sets.emplace_back(std::move(ds));
   return built;
 }
@@ -138,9 +144,10 @@ std::function<BuiltCase(bool)> MakeLazyBuild(std::shared_ptr<LazyCaseState> stat
       IoData io = state->make_io(generate_outputs);
       EXT_ENFORCE_INVALID(!generate_outputs || io.expected_outputs_generated,
                           "Expect: callback did not generate requested expected outputs.");
-      BuiltCase built = BuildSingleNodeCase(
-          state->node, std::move(io.inputs), std::move(io.outputs), state->name,
-          state->opset_imports, state->producer_name, state->output_types, std::move(io.maps));
+      BuiltCase built =
+          BuildSingleNodeCase(state->node, std::move(io.inputs), std::move(io.outputs), state->name,
+                              state->opset_imports, state->producer_name, state->output_types,
+                              std::move(io.maps), std::move(io.map_names));
       for (DataSet &ds : built.data_sets) {
         ds.expected_outputs_generated = io.expected_outputs_generated;
         if (!io.expected_outputs_generated) {

@@ -38,12 +38,12 @@ std::string TensorBytes(const Tensor &tensor) {
 
 Tensor TypedTensor(DataType dtype, const Shape &shape, const std::vector<float> &values) {
   if (dtype == DataType::FLOAT16)
-    return MakeFloat16Tensor("", shape, values);
+    return MakeFloat16Tensor(shape, values);
   if (dtype == DataType::BFLOAT16)
-    return MakeBfloat16Tensor("", shape, values);
+    return MakeBfloat16Tensor(shape, values);
   if (dtype == DataType::DOUBLE)
-    return Tensor::FromDouble("", shape, std::vector<double>(values.begin(), values.end()));
-  return Tensor::FromFloat("", shape, values);
+    return Tensor::FromDouble(shape, std::vector<double>(values.begin(), values.end()));
+  return Tensor::FromFloat(shape, values);
 }
 } // namespace
 
@@ -140,7 +140,7 @@ TEST(KernelGeGLU, ScalarsEmptyAndDefaultAttribute) {
     }
   }
   const Shape huge_empty{0, std::numeric_limits<int64_t>::max(), 2};
-  const Tensor empty("", DataType::FLOAT, huge_empty, {});
+  const Tensor empty(DataType::FLOAT, huge_empty, {});
   const Tensor y = kernel(empty, empty);
   EXPECT_EQ(y.shape, huge_empty);
   EXPECT_EQ(y.size_bytes(), 0u);
@@ -150,10 +150,9 @@ TEST(KernelGeGLU, SignedZerosSmallValuesAndSpecialValuesMatchGelu) {
   const GeGLU kernel{KernelContext{DefaultOpset(29)}};
   const float infinity = std::numeric_limits<float>::infinity();
   for (const std::string mode : {"none", "tanh"}) {
-    const Tensor a = Tensor::FromFloat("", {9},
-                                       {-0.0f, 0.0f, -1e-20f, 1e-20f, -100, 100, -infinity,
-                                        infinity, std::numeric_limits<float>::quiet_NaN()});
-    const Tensor b = Tensor::FromFloat("", {9}, std::vector<float>(9, 2));
+    const Tensor a = Tensor::FromFloat({9}, {-0.0f, 0.0f, -1e-20f, 1e-20f, -100, 100, -infinity,
+                                             infinity, std::numeric_limits<float>::quiet_NaN()});
+    const Tensor b = Tensor::FromFloat({9}, std::vector<float>(9, 2));
     const Tensor y = kernel(a, b, mode);
     EXPECT_EQ(y.AsFloat()[0], 0);
     EXPECT_TRUE(std::signbit(y.AsFloat()[0]));
@@ -171,32 +170,32 @@ TEST(KernelGeGLU, SignedZerosSmallValuesAndSpecialValuesMatchGelu) {
 TEST(KernelGeGLU, RejectsInvalidInputsBeforeAllocationAndInvalidOutputs) {
   const GeGLU kernel{KernelContext{DefaultOpset(29)}};
   RuntimeContext rt{KernelContext{DefaultOpset(29)}};
-  const Tensor a = Tensor::FromFloat("", {2}, {1, 2});
-  const Tensor broadcast = Tensor::FromFloat("", {1}, {1});
-  const Tensor different_rank = Tensor::FromFloat("", {1, 2}, {1, 2});
-  const Tensor different_type = Tensor::FromDouble("", {2}, {1, 2});
-  const Tensor malformed("", DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
-  const Tensor huge("", DataType::FLOAT, {std::numeric_limits<int64_t>::max(), 2}, {});
-  const Tensor negative("", DataType::FLOAT, {-1}, {});
-  const Tensor integer = Tensor::FromInt32("", {0}, {});
+  const Tensor a = Tensor::FromFloat({2}, {1, 2});
+  const Tensor broadcast = Tensor::FromFloat({1}, {1});
+  const Tensor different_rank = Tensor::FromFloat({1, 2}, {1, 2});
+  const Tensor different_type = Tensor::FromDouble({2}, {1, 2});
+  const Tensor malformed(DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
+  const Tensor huge(DataType::FLOAT, {std::numeric_limits<int64_t>::max(), 2}, {});
+  const Tensor negative(DataType::FLOAT, {-1}, {});
+  const Tensor integer = Tensor::FromInt32({0}, {});
   for (const Tensor *bad : {&broadcast, &different_rank, &different_type, &malformed}) {
     EXPECT_THROW(kernel(a, *bad), std::invalid_argument);
     EXPECT_THROW(kernel(a, *bad, "none", &rt), std::invalid_argument);
-    Tensor out = Tensor::FromFloat("", {2}, {0, 0});
+    Tensor out = Tensor::FromFloat({2}, {0, 0});
     EXPECT_THROW(kernel(a, *bad, "none", out), std::invalid_argument);
   }
   for (const Tensor *bad : {&huge, &negative, &integer, &malformed}) {
     EXPECT_THROW(kernel(*bad, *bad), std::invalid_argument);
     EXPECT_THROW(kernel(*bad, *bad, "none", &rt), std::invalid_argument);
   }
-  const Tensor empty = Tensor::FromFloat("", {0}, {});
+  const Tensor empty = Tensor::FromFloat({0}, {});
   for (const std::string attr : {"", "TANH", "sigmoid"}) {
     EXPECT_THROW(kernel(a, a, attr), std::invalid_argument);
     EXPECT_THROW(kernel(empty, empty, attr, &rt), std::invalid_argument);
   }
-  Tensor wrong_type = Tensor::FromDouble("", {2}, {0, 0});
-  Tensor wrong_shape = Tensor::FromFloat("", {1, 2}, {0, 0});
-  Tensor wrong_size("", DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
+  Tensor wrong_type = Tensor::FromDouble({2}, {0, 0});
+  Tensor wrong_shape = Tensor::FromFloat({1, 2}, {0, 0});
+  Tensor wrong_size(DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
   for (Tensor *out : {&wrong_type, &wrong_shape, &wrong_size}) {
     EXPECT_THROW(kernel(a, a, "none", *out), std::invalid_argument);
   }
@@ -222,8 +221,8 @@ TEST(KernelGeGLU, RuntimeDispatchAttributesAndTuning) {
       attr->set_s(mode);
     }
     RuntimeContext rt{KernelContext{DefaultOpset(29)}};
-    rt.Set("A", Tensor::FromFloat("", {}, {-4}));
-    rt.Set("B", Tensor::FromFloat("", {}, {2}));
+    rt.Set("A", Tensor::FromFloat({}, {-4}));
+    rt.Set("B", Tensor::FromFloat({}, {2}));
     if (mode == "invalid") {
       EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
       EXPECT_FALSE(rt.Has("Y"));
@@ -241,8 +240,8 @@ TEST(KernelGeGLU, RuntimeDispatchAttributesAndTuning) {
   attr->set_type(AttributeProto::INT);
   attr->set_i(0);
   RuntimeContext rt{KernelContext{DefaultOpset(29)}};
-  rt.Set("A", Tensor::FromFloat("", {0}, {}));
-  rt.Set("B", Tensor::FromFloat("", {0}, {}));
+  rt.Set("A", Tensor::FromFloat({0}, {}));
+  rt.Set("B", Tensor::FromFloat({0}, {}));
   EXPECT_THROW(RunNode(wrong_type, rt), std::invalid_argument);
   EXPECT_FALSE(rt.Has("Y"));
 }
@@ -283,11 +282,9 @@ TEST(KernelGeGLU, FunctionExpansionExecutesWithSingleLowPrecisionRounding) {
       FunctionExpandHelper(node, function, *graph);
       Tensor a = TypedTensor(dtype, {4}, {-4, -1.125f, 0.3f, 3.25f});
       Tensor b = TypedTensor(dtype, {4}, {1.375f, -2, 1.375f, 0.5f});
-      a.name = "A";
-      b.name = "B";
       const GeGLU kernel{KernelContext{DefaultOpset(29)}};
       const Tensor native = kernel(a, b, mode.empty() ? "none" : mode);
-      const auto expanded = RunModel(model, {a, b});
+      const auto expanded = RunModel(model, {{"A", a}, {"B", b}});
       ASSERT_EQ(expanded.size(), 1u);
       EXPECT_EQ(expanded[0].data_type, native.data_type);
       EXPECT_EQ(TensorBytes(expanded[0]), TensorBytes(native));

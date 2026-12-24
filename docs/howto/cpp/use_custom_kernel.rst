@@ -45,7 +45,7 @@ the current headers.
     using namespace onnx_light::core::runtime;
 
     RuntimeContext rt(KernelContext(/*opset=*/18));
-    rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+    rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
 
     // Register a "my.domain.Scale" kernel that multiplies its single
     // input by the "factor" attribute.
@@ -64,7 +64,7 @@ the current headers.
           for (size_t i = 0; i < out.size(); ++i) {
             out[i] = src[i] * factor;
           }
-          SetOutput(node, 0, Tensor::FromFloat("", in.shape, out), ctx);
+          SetOutput(node, 0, Tensor::FromFloat(in.shape, out), ctx);
         });
 
     // node has op_type="Scale", domain="my.domain", input "x", output "y".
@@ -137,7 +137,7 @@ the current input shape on each run:
         std::vector<float> values(static_cast<size_t>(x.element_count()));
         for (size_t i = 0; i < values.size(); ++i)
           values[i] = x.AsFloat()[i] * factor_;
-        SetOutput(*node_, 0, Tensor::FromFloat("", x.shape, values, rt.allocator()), rt);
+        SetOutput(*node_, 0, Tensor::FromFloat(x.shape, values, rt.allocator()), rt);
       }
 
     private:
@@ -330,7 +330,7 @@ kernel.
     using namespace onnx_light::core::runtime;
 
     RuntimeContext rt(KernelContext(/*opset=*/18));
-    rt.Set("x", Tensor::FromFloat("x", {3}, {-1.0f, -2.0f, -3.0f}));
+    rt.Set("x", Tensor::FromFloat({3}, {-1.0f, -2.0f, -3.0f}));
 
     // The empty domain is normalised to "ai.onnx", so this overrides
     // the built-in Abs entry with a negation.
@@ -343,7 +343,7 @@ kernel.
             out[i] = -src[i];
           }
           ctx.Put(node.output(0),
-                  Tensor::FromFloat(node.output(0), in.shape, out));
+                  Tensor::FromFloat(in.shape, out));
         });
     // Abs replaced by negation: y == [1., 2., 3.]
 

@@ -42,9 +42,8 @@ void EmitReduceLogSumCase(std::vector<TestCase> &registry, const std::string &op
            const KernelContext ctx{opset};
            const Kernel kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
-           Tensor axes =
-               Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
+           Tensor axes = Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
            Tensor reduced = kernel(data, axes, keepdims, noop_with_empty_axes);
 
            return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
@@ -73,7 +72,7 @@ void EmitReduceLogSumDefaultAxesCase(std::vector<TestCase> &registry, const std:
            const KernelContext ctx{opset};
            const Kernel kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
            Tensor reduced = kernel(data, keepdims, /*noop_with_empty_axes=*/false);
 
            return IoData{{std::move(data)}, {std::move(reduced)}};
@@ -237,8 +236,8 @@ void RegisterReduceLogSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::ReduceLogSum kernel{kernel_ctx};
 
       Tensor data = Tensor::FromDouble(
-          "", {3, 2, 2}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0});
-      Tensor axes = Tensor::FromInt64("", {1}, {1});
+          {3, 2, 2}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0});
+      Tensor axes = Tensor::FromInt64({1}, {1});
       Tensor reduced = kernel(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
       return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
     });
@@ -280,9 +279,9 @@ void RegisterReduceLogSumExpCases(std::vector<TestCase> &registry, TestMode mode
     Expect(registry, std::move(node), "test_reduce_log_sum_exp_float16_large_sum", {opset},
            []() -> IoData {
              Tensor data =
-                 core::runtime::MakeFloat16Tensor("", {256, 256}, std::vector<float>(65536, 0.0f));
-             Tensor axes = Tensor::FromInt64("", {2}, {0, 1});
-             Tensor reduced = core::runtime::MakeFloat16Tensor("", {1, 1}, {std::log(65536.0f)});
+                 core::runtime::MakeFloat16Tensor({256, 256}, std::vector<float>(65536, 0.0f));
+             Tensor axes = Tensor::FromInt64({2}, {0, 1});
+             Tensor reduced = core::runtime::MakeFloat16Tensor({1, 1}, {std::log(65536.0f)});
              return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
            });
   }
@@ -301,8 +300,8 @@ void RegisterReduceLogSumExpCases(std::vector<TestCase> &registry, TestMode mode
       const onnx_kernels::kernel::ReduceLogSumExp kernel{kernel_ctx};
 
       Tensor data = Tensor::FromDouble(
-          "", {3, 2, 2}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0});
-      Tensor axes = Tensor::FromInt64("", {1}, {1});
+          {3, 2, 2}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0});
+      Tensor axes = Tensor::FromInt64({1}, {1});
       Tensor reduced = kernel(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
       return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
     });

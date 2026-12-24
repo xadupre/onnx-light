@@ -58,7 +58,7 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
              Tensor x = RandnTensor(DataType::FLOAT, shape, 442);
-             Tensor k = Tensor::FromInt64("", {1}, {100});
+             Tensor k = Tensor::FromInt64({1}, {100});
              auto [values, indices] =
                  topk_kernel(x, 100, /*axis=*/1, /*largest=*/true, /*sorted=*/true);
              return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
@@ -71,8 +71,8 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
            "test_cc_top_k_positive_k_opset_" + std::to_string(version), {DefaultOpset(version)},
            []() -> IoData {
              return IoData{
-                 {Tensor::FromFloat("", {3}, {3.0f, 1.0f, 2.0f}), Tensor::FromInt64("", {1}, {1})},
-                 {Tensor::FromFloat("", {1}, {3.0f}), Tensor::FromInt64("", {1}, {0})}};
+                 {Tensor::FromFloat({3}, {3.0f, 1.0f, 2.0f}), Tensor::FromInt64({1}, {1})},
+                 {Tensor::FromFloat({1}, {3.0f}), Tensor::FromInt64({1}, {0})}};
            });
   }
 
@@ -85,9 +85,9 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 4},
-                                   {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f, 10.f, 11.f});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x =
+          Tensor::FromFloat({3, 4}, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f, 10.f, 11.f});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/1, /*largest=*/true, /*sorted=*/true);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });
@@ -103,9 +103,9 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 4},
-                                   {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 11.f, 10.f, 9.f, 8.f});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x =
+          Tensor::FromFloat({3, 4}, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 11.f, 10.f, 9.f, 8.f});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/1, /*largest=*/false, /*sorted=*/true);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });
@@ -120,9 +120,9 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 4},
-                                   {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f, 10.f, 11.f});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x =
+          Tensor::FromFloat({3, 4}, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f, 10.f, 11.f});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/-1, /*largest=*/true, /*sorted=*/true);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });
@@ -140,9 +140,9 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 4},
-                                   {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f, 10.f, 11.f});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x =
+          Tensor::FromFloat({3, 4}, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f, 10.f, 11.f});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/1, /*largest=*/true, /*sorted=*/false);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });
@@ -158,8 +158,8 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {5}, {1.f, 2.f, 3.f, 3.f, 2.f});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x = Tensor::FromFloat({5}, {1.f, 2.f, 3.f, 3.f, 2.f});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/0, /*largest=*/true, /*sorted=*/true);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });
@@ -174,8 +174,8 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 4}, {1.f, 2.f, 2.f, 3.f, 5.f, 5.f, 4.f, 3.f});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x = Tensor::FromFloat({2, 4}, {1.f, 2.f, 2.f, 3.f, 5.f, 5.f, 4.f, 3.f});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/1, /*largest=*/true, /*sorted=*/true);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });
@@ -191,8 +191,8 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {5}, {1.f, 2.f, 3.f, 3.f, 2.f});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x = Tensor::FromFloat({5}, {1.f, 2.f, 3.f, 3.f, 2.f});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/0, /*largest=*/true, /*sorted=*/true);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });
@@ -208,8 +208,8 @@ void RegisterTopKCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext topk_kernel_ctx{opset};
       const onnx_kernels::kernel::TopK topk_kernel{topk_kernel_ctx};
 
-      Tensor x = Tensor::FromUint64("", {3, 4}, {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u});
-      Tensor k = Tensor::FromInt64("", {1}, {3});
+      Tensor x = Tensor::FromUint64({3, 4}, {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u});
+      Tensor k = Tensor::FromInt64({1}, {3});
       auto [values, indices] = topk_kernel(x, 3, /*axis=*/1, /*largest=*/true, /*sorted=*/true);
       return IoData{{std::move(x), std::move(k)}, {std::move(values), std::move(indices)}};
     });

@@ -363,8 +363,7 @@ GptqWeights ExportGptqWeights(const EncodedValueProto &value, size_t max_bytes,
     std::vector<uint8_t> bytes(field.bytes);
     if (field.bytes != 0)
       CopyWords(bytes.data(), data + field.offset, field.bytes, field.width);
-    result.tensors.emplace(field.name,
-                           Tensor(field.name, field.type, field.shape, std::move(bytes)));
+    result.tensors.emplace(field.name, Tensor(field.type, field.shape, std::move(bytes)));
   }
   return result;
 }
@@ -372,8 +371,7 @@ GptqWeights ExportGptqWeights(const EncodedValueProto &value, size_t max_bytes,
 Tensor UnpackGptqCodes(const EncodedValueProto &value, size_t max_bytes,
                        const StructTypeCatalogue &catalogue) {
   const auto g = Validate(value, max_bytes, catalogue);
-  Tensor result(std::string(value.name().value()), TensorProto::UINT8, {g.n, g.k},
-                std::vector<uint8_t>(g.count));
+  Tensor result(TensorProto::UINT8, {g.n, g.k}, std::vector<uint8_t>(g.count));
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   for (size_t n = 0; g.count != 0 && n < static_cast<size_t>(g.n); ++n)
     for (size_t k = 0; k < static_cast<size_t>(g.k); ++k)
@@ -385,7 +383,7 @@ Tensor UnpackGptqCodes(const EncodedValueProto &value, size_t max_bytes,
 Tensor UnpackGptqZeros(const EncodedValueProto &value, size_t max_bytes,
                        const StructTypeCatalogue &catalogue) {
   const auto g = Validate(value, max_bytes, catalogue);
-  Tensor result("zeros", TensorProto::INT16, {static_cast<int64_t>(g.groups), g.n},
+  Tensor result(TensorProto::INT16, {static_cast<int64_t>(g.groups), g.n},
                 std::vector<uint8_t>(Product(Product(g.groups, static_cast<size_t>(g.n)), 2)));
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   for (size_t group = 0; group < g.groups; ++group)
@@ -399,8 +397,7 @@ Tensor UnpackGptqZeros(const EncodedValueProto &value, size_t max_bytes,
 Tensor ReconstructGptqWeights(const EncodedValueProto &value, size_t max_bytes,
                               const StructTypeCatalogue &catalogue) {
   const auto g = Validate(value, max_bytes, catalogue);
-  Tensor result(std::string(value.name().value()), TensorProto::FLOAT, {g.n, g.k},
-                std::vector<uint8_t>(g.count * sizeof(float)));
+  Tensor result(TensorProto::FLOAT, {g.n, g.k}, std::vector<uint8_t>(g.count * sizeof(float)));
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   for (size_t n = 0; g.count != 0 && n < static_cast<size_t>(g.n); ++n)
     for (size_t k = 0; k < static_cast<size_t>(g.k); ++k) {

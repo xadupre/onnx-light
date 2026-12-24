@@ -101,7 +101,6 @@ Tensor Transpose::operator()(const Tensor &data, const onnx_kernels::Shape &perm
       (void)ElementSize(data.data_type);
       Tensor output = data.BorrowView();
       output.shape = out_shape;
-      output.name.clear();
       return output;
     }
     EXT_THROW_INVALID("kernel::Transpose: reordering requires element access on device '",

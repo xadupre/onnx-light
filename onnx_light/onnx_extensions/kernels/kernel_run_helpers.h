@@ -57,7 +57,7 @@ inline Tensor GetRequiredAttributeTensor(const NodeProto &node, const std::strin
 // Returns an empty (zero-element) tensor of ``data_type``.
 inline Tensor MakeEmptyTensor(int32_t data_type) {
   const Tensor &empty = EmptyTensorPrototype();
-  return Tensor("", data_type, empty.shape, empty.data);
+  return Tensor(data_type, empty.shape, empty.data);
 }
 
 // Same as :func:`GetRequiredAttributeTensor` but returns an empty (zero-

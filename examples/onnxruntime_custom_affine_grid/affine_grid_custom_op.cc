@@ -74,17 +74,17 @@ public:
                       const Ort::Custom::Tensor<int64_t> &size,
                       Ort::Custom::Tensor<float> &output) {
     runtime::Tensor onnx_theta = runtime::Tensor::Borrow(
-        "theta", static_cast<int32_t>(runtime::DataType::FLOAT), theta.Shape(),
+        static_cast<int32_t>(runtime::DataType::FLOAT), theta.Shape(),
         reinterpret_cast<const uint8_t *>(theta.Data()), theta.SizeInBytes());
-    runtime::Tensor onnx_size = runtime::Tensor::Borrow(
-        "size", static_cast<int32_t>(runtime::DataType::INT64), size.Shape(),
-        reinterpret_cast<const uint8_t *>(size.Data()), size.SizeInBytes());
+    runtime::Tensor onnx_size =
+        runtime::Tensor::Borrow(static_cast<int32_t>(runtime::DataType::INT64), size.Shape(),
+                                reinterpret_cast<const uint8_t *>(size.Data()), size.SizeInBytes());
     const runtime::Shape output_shape =
         kernels::kernel::AffineGrid::ComputeOutputShape(onnx_theta, onnx_size);
     float *output_data = output.Allocate(output_shape);
     runtime::Tensor onnx_output =
-        runtime::Tensor::Borrow("grid", static_cast<int32_t>(runtime::DataType::FLOAT),
-                                output_shape, reinterpret_cast<const uint8_t *>(output_data),
+        runtime::Tensor::Borrow(static_cast<int32_t>(runtime::DataType::FLOAT), output_shape,
+                                reinterpret_cast<const uint8_t *>(output_data),
                                 static_cast<size_t>(output.NumberOfElement()) * sizeof(float));
 
     const runtime::CpuExecutorDispatchScope dispatch_scope(executor_.get(), context);

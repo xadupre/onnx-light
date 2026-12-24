@@ -62,7 +62,7 @@ TEST(QuantizedValueKernels, ExecutesNativeGgufCheckpointWeightsWithoutRepacking)
     const size_t scale_offset = layout.subtype == "Q6_K" ? 208 : 0;
     bytes[scale_offset + 1] = 0x3c; // IEEE binary16 scale 1.
     const GptqModelGgufWeights checkpoint{
-        Tensor::Borrow("Q", TensorProto::UINT8, {1, static_cast<int64_t>(layout.type_size)},
+        Tensor::Borrow(TensorProto::UINT8, {1, static_cast<int64_t>(layout.type_size)},
                        reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()),
         {1, static_cast<int64_t>(layout.block_size)},
         layout.subtype};
@@ -110,8 +110,8 @@ TEST(QuantizedValueKernels, CalibratesAffineBlocksAndReusesKernel) {
   kernel.set_node(node);
   RuntimeContext context;
   for (float multiplier : {1.f, 2.f}) {
-    context.Put("X", Tensor::FromFloat("", {8},
-                                       {-8 * multiplier, -4 * multiplier, 0, 7 * multiplier,
+    context.Put("X",
+                Tensor::FromFloat({8}, {-8 * multiplier, -4 * multiplier, 0, 7 * multiplier,
                                         -16 * multiplier, 0, 8 * multiplier, 14 * multiplier}));
     kernel.Run(context);
     plan.runs[0].blocks[0].scale = multiplier;
@@ -147,9 +147,9 @@ TEST(QuantizedValueKernels, ReplacesCategoriesAndPreservesAliasedInputs) {
     quantize.set_node(encode);
     dequantize.set_node(decode);
     for (float scale : {1.f, 2.f}) {
-      context.Put("X", Tensor::FromFloat("X", {3}, {-scale, 0, scale}));
+      context.Put("X", Tensor::FromFloat({3}, {-scale, 0, scale}));
       if (!alias) {
-        context.Put("Q", Tensor::FromFloat("Q", {1}, {999}));
+        context.Put("Q", Tensor::FromFloat({1}, {999}));
         context.PutValue("Y", RuntimeValue{});
       }
       quantize.Run(context);
@@ -165,18 +165,18 @@ TEST(QuantizedValueKernels, ReplacesCategoriesAndPreservesAliasedInputs) {
 }
 
 TEST(QuantizedValueKernels, OptionalParametersAndLearnedCodebooks) {
-  const auto input = Tensor::FromFloat("", {3}, {-1, 0, 1});
+  const auto input = Tensor::FromFloat({3}, {-1, 0, 1});
   auto plan = MakeQuantizationPlan(QuantizationFormat::kSqueezellm, 3);
   const auto type = MakeQuantizationType(plan);
   EXPECT_THROW(QuantizeTensor(input, type), std::invalid_argument);
   const auto table =
-      Tensor::FromDouble("", {16}, {-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14});
-  const auto scale = Tensor::FromDouble("", {}, {1});
+      Tensor::FromDouble({16}, {-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14});
+  const auto scale = Tensor::FromDouble({}, {1});
   QuantizationParameters parameters;
   parameters.scales = &scale;
   parameters.codebooks = &table;
   ExpectValues(DequantizeTensor(QuantizeTensor(input, type, parameters)), {-1, 0, 1});
-  const auto bad = Tensor::FromDouble("", {2}, {1, 2});
+  const auto bad = Tensor::FromDouble({2}, {1, 2});
   parameters.scales = &bad;
   EXPECT_THROW(QuantizeTensor(input, type, parameters), std::invalid_argument);
   parameters.scales = &scale;
@@ -185,7 +185,7 @@ TEST(QuantizedValueKernels, OptionalParametersAndLearnedCodebooks) {
 }
 
 TEST(QuantizedValueKernels, RequiresAndAppliesTransformsAndPermutation) {
-  const auto input = Tensor::FromFloat("", {2}, {-4, 6});
+  const auto input = Tensor::FromFloat({2}, {-4, 6});
   auto plan = MakeQuantizationPlan(QuantizationFormat::kSmoothquant, 2);
   plan.permutation = {1, 0};
   plan.transform_size = 2;
@@ -193,12 +193,10 @@ TEST(QuantizedValueKernels, RequiresAndAppliesTransformsAndPermutation) {
   plan.inverse = {.5, 0, 0, .5};
   const auto type = MakeQuantizationType(plan);
   EXPECT_THROW(QuantizeTensor(input, type), std::invalid_argument);
-  const auto permutation = Tensor::FromInt64("", {2}, {1, 0});
-  const auto forward =
-      Tensor::FromDouble("", {plan.transform_size, plan.transform_size}, plan.forward);
-  const auto inverse =
-      Tensor::FromDouble("", {plan.transform_size, plan.transform_size}, plan.inverse);
-  const auto scale = Tensor::FromDouble("", {}, {2});
+  const auto permutation = Tensor::FromInt64({2}, {1, 0});
+  const auto forward = Tensor::FromDouble({plan.transform_size, plan.transform_size}, plan.forward);
+  const auto inverse = Tensor::FromDouble({plan.transform_size, plan.transform_size}, plan.inverse);
+  const auto scale = Tensor::FromDouble({}, {2});
   QuantizationParameters parameters;
   parameters.permutation = &permutation;
   parameters.forward = &forward;
@@ -207,8 +205,8 @@ TEST(QuantizedValueKernels, RequiresAndAppliesTransformsAndPermutation) {
   ExpectValues(DequantizeTensor(QuantizeTensor(input, type, parameters)), {-4, 6});
 
   for (const Shape &shape : {Shape{4}, Shape{1, 4}, Shape{4, 1}, Shape{1, 2, 2}}) {
-    const auto bad_forward = Tensor::FromDouble("", shape, plan.forward);
-    const auto bad_inverse = Tensor::FromDouble("", shape, plan.inverse);
+    const auto bad_forward = Tensor::FromDouble(shape, plan.forward);
+    const auto bad_inverse = Tensor::FromDouble(shape, plan.inverse);
     parameters.forward = &bad_forward;
     EXPECT_THROW(QuantizeTensor(input, type, parameters), std::invalid_argument);
     parameters.forward = &forward;
@@ -220,14 +218,14 @@ TEST(QuantizedValueKernels, RequiresAndAppliesTransformsAndPermutation) {
 }
 
 TEST(QuantizedValueKernels, RejectsScalarTransformForOneByOneMatrix) {
-  const auto input = Tensor::FromFloat("", {1}, {2});
+  const auto input = Tensor::FromFloat({1}, {2});
   auto plan = MakeQuantizationPlan(QuantizationFormat::kSmoothquant, 1);
   plan.transform_size = 1;
   plan.forward = {1};
   plan.inverse = {1};
   const auto type = MakeQuantizationType(plan);
-  const auto matrix = Tensor::FromDouble("", {1, 1}, {1});
-  const auto scalar = Tensor::FromDouble("", {}, {1});
+  const auto matrix = Tensor::FromDouble({1, 1}, {1});
+  const auto scalar = Tensor::FromDouble({}, {1});
   QuantizationParameters parameters;
   parameters.forward = &matrix;
   parameters.inverse = &matrix;
@@ -240,7 +238,7 @@ TEST(QuantizedValueKernels, RejectsScalarTransformForOneByOneMatrix) {
 }
 
 TEST(QuantizedValueKernels, DequantizesToEachRequestedDtypeAndRejectsOverflow) {
-  const auto input = Tensor::FromFloat("", {3}, {-1, 0, 1});
+  const auto input = Tensor::FromFloat({3}, {-1, 0, 1});
   const auto encoded = QuantizeTensor(input, MakeQuantizationPlan(QuantizationFormat::kInt4, 3));
   SimpleRawBufferAllocator allocator(4);
   onnx_kernels::kernel::Dequantize kernel{KernelContext(OpsetId{"ai.rt", 1}, &allocator)};
@@ -253,7 +251,7 @@ TEST(QuantizedValueKernels, DequantizesToEachRequestedDtypeAndRejectsOverflow) {
   }
   EXPECT_THROW(kernel(encoded.Encoded(), TensorProto::INT8), std::invalid_argument);
   EXPECT_THROW(kernel(encoded.Encoded(), TensorProto::UNDEFINED), std::invalid_argument);
-  const auto large = QuantizeTensor(Tensor::FromFloat("", {1}, {65536}),
+  const auto large = QuantizeTensor(Tensor::FromFloat({1}, {65536}),
                                     MakeQuantizationPlan(QuantizationFormat::kTiledFloat, 1));
   EXPECT_THROW(kernel(large.Encoded(), TensorProto::FLOAT16), std::invalid_argument);
   auto corrupt = encoded.Encoded();
@@ -263,13 +261,13 @@ TEST(QuantizedValueKernels, DequantizesToEachRequestedDtypeAndRejectsOverflow) {
 
 TEST(QuantizedValueKernels, RejectsMalformedTypesAndInputs) {
   auto type = MakeQuantizationType(MakeQuantizationPlan(QuantizationFormat::kInt4, 3));
-  auto input = Tensor::FromFloat("", {3}, {-1, 0, 1});
+  auto input = Tensor::FromFloat({3}, {-1, 0, 1});
   type.set_name("unknown");
   EXPECT_THROW(QuantizeTensor(input, type), std::invalid_argument);
   type = MakeQuantizationType(MakeQuantizationPlan(QuantizationFormat::kInt4, 4));
   EXPECT_THROW(QuantizeTensor(input, type), std::invalid_argument);
   type = MakeQuantizationType(MakeQuantizationPlan(QuantizationFormat::kInt4, 3));
-  input = Tensor::FromFloat("", {3}, {0, 1, std::numeric_limits<float>::infinity()});
+  input = Tensor::FromFloat({3}, {0, 1, std::numeric_limits<float>::infinity()});
   EXPECT_THROW(QuantizeTensor(input, type), std::invalid_argument);
   auto node = QuantizeNode(type);
   node.clear_attribute();
@@ -297,11 +295,12 @@ TEST(QuantizedValueKernels, SchemasAndBackendCases) {
       RuntimeSession session(model);
       RuntimeContext context;
       RegisterModelFunctions(model, context);
-      for (const auto &input : test.data_sets()[0].inputs)
-        context.Put(input.name, input);
+      const auto &data = test.data_sets()[0];
+      for (std::size_t i = 0; i < data.inputs.size(); ++i)
+        context.Put(data.input_names[i], data.inputs[i]);
       session.Run(context);
-      const auto &expected = test.data_sets()[0].outputs[0];
-      const auto &actual = context.Get(expected.name);
+      const auto &expected = data.outputs[0];
+      const auto &actual = context.Get(data.output_names[0]);
       ASSERT_EQ(actual.data_type, expected.data_type);
       ASSERT_EQ(actual.shape, expected.shape);
       ASSERT_EQ(actual.size_bytes(), expected.size_bytes());
@@ -351,7 +350,7 @@ TEST(QuantizedValueKernels, ResolvesModelTypesInSessionsAndChildren) {
   graph->add_output()->set_name("Q");
   RuntimeSession session(model);
   RuntimeContext context;
-  context.Put("X", Tensor::FromFloat("", {3}, {-1, 0, 1}));
+  context.Put("X", Tensor::FromFloat({3}, {-1, 0, 1}));
   session.Run(context);
   EXPECT_EQ(context.struct_type_catalogue().size(), 1);
   auto child = context.MakeFunctionContext();
@@ -367,7 +366,7 @@ TEST(QuantizedValueKernels, SharedParametersStayIndependentOfTypeReferences) {
   onnx_shapes::RegisterShapeFunctions();
   RuntimeValue retained;
   {
-    const auto source = Tensor::FromFloat("X", {3}, {-2, 0, 2});
+    const auto source = Tensor::FromFloat({3}, {-2, 0, 2});
     auto type = MakeQuantizationType(MakeQuantizationPlan(QuantizationFormat::kInt4, 3));
     ModelProto model;
     auto *opset = model.add_opset_import();
@@ -431,7 +430,7 @@ TEST(QuantizedValueKernels, SharedParametersStayIndependentOfTypeReferences) {
     RuntimeSession session(model);
     RuntimeContext context;
     context.Put("X", source);
-    context.Put("Q", Tensor::FromFloat("Q", {1}, {42}));
+    context.Put("Q", Tensor::FromFloat({1}, {42}));
     session.Run(context);
     EXPECT_FALSE(context.Has("Q"));
     ASSERT_EQ(context.HasStructuredValue("Q"), 1u);
@@ -457,7 +456,7 @@ TEST(QuantizedValueKernels, SharedParametersStayIndependentOfTypeReferences) {
 }
 
 TEST(QuantizedValueKernels, CalibratesOrtColumnsAndAllBitWidths) {
-  const auto input = Tensor::FromFloat("", {3, 2}, {-1, -2, 0, 0, 1, 2});
+  const auto input = Tensor::FromFloat({3, 2}, {-1, -2, 0, 0, 1, 2});
   for (auto format :
        {QuantizationFormat::kOrtMatmulnbitsInt2, QuantizationFormat::kOrtMatmulnbitsInt4,
         QuantizationFormat::kOrtMatmulnbitsInt8}) {
@@ -474,18 +473,18 @@ TEST(QuantizedValueKernels, CalibratesOrtColumnsAndAllBitWidths) {
 }
 
 TEST(QuantizedValueKernels, ScalarsEmptyAndOutliers) {
-  const auto scalar = Tensor::FromFloat("", {}, {0});
+  const auto scalar = Tensor::FromFloat({}, {0});
   ExpectValues(DequantizeTensor(QuantizeTensor(scalar, MakeQuantizationType(MakeQuantizationPlan(
                                                            QuantizationFormat::kInt4, 1)))),
                {0});
-  const auto empty = Tensor::FromFloat("", {0}, {});
+  const auto empty = Tensor::FromFloat({0}, {});
   const auto decoded = DequantizeTensor(QuantizeTensor(
       empty, MakeQuantizationType(MakeQuantizationPlan(QuantizationFormat::kInt4, 0))));
   EXPECT_EQ(decoded.shape, empty.shape);
   auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 3);
   plan.outliers = {0};
-  const auto input = Tensor::FromFloat("", {3}, {1000, -1, 1});
-  const auto indices = Tensor::FromInt64("", {1}, {0});
+  const auto input = Tensor::FromFloat({3}, {1000, -1, 1});
+  const auto indices = Tensor::FromInt64({1}, {0});
   QuantizationParameters parameters;
   parameters.outliers = &indices;
   ExpectValues(DequantizeTensor(QuantizeTensor(input, MakeQuantizationType(plan), parameters)),
@@ -493,8 +492,8 @@ TEST(QuantizedValueKernels, ScalarsEmptyAndOutliers) {
 }
 
 TEST(QuantizedValueKernels, MatchesExplicitCodecPlansAcrossAllProfiles) {
-  const auto input = Tensor::FromFloat("", {4, 2}, std::vector<float>(8, 1));
-  const auto scale = Tensor::FromDouble("", {}, {1});
+  const auto input = Tensor::FromFloat({4, 2}, std::vector<float>(8, 1));
+  const auto scale = Tensor::FromDouble({}, {1});
   for (auto format : QuantizationFormats()) {
     if (format == QuantizationFormat::kMxfp8 || format == QuantizationFormat::kMxfp6E2m3 ||
         IsGgufQuantizationFormat(format))
@@ -518,11 +517,11 @@ TEST(QuantizedValueKernels, MatchesExplicitCodecPlansAcrossAllProfiles) {
       plan.inverse = plan.forward;
     }
     const auto expected = QuantizeTensor(input, plan);
-    const auto codebooks = Tensor::FromDouble("", {static_cast<int64_t>(tables.size())}, tables);
+    const auto codebooks = Tensor::FromDouble({static_cast<int64_t>(tables.size())}, tables);
     const auto forward =
-        Tensor::FromDouble("", {plan.transform_size, plan.transform_size}, plan.forward);
+        Tensor::FromDouble({plan.transform_size, plan.transform_size}, plan.forward);
     const auto inverse =
-        Tensor::FromDouble("", {plan.transform_size, plan.transform_size}, plan.inverse);
+        Tensor::FromDouble({plan.transform_size, plan.transform_size}, plan.inverse);
     QuantizationParameters parameters;
     parameters.scales = &scale;
     if (!tables.empty())

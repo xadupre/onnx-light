@@ -54,9 +54,9 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int64_t i = 0; i < index_count; ++i) {
                index_values[static_cast<std::size_t>(i)] = i % 12;
              }
-             Tensor indices = Tensor::FromInt64("indices", {index_count}, index_values);
-             Tensor depth = Tensor::FromFloat("depth", {}, {12.0f});
-             Tensor values = Tensor::FromInt32("values", {2}, {2, 5});
+             Tensor indices = Tensor::FromInt64({index_count}, index_values);
+             Tensor depth = Tensor::FromFloat({}, {12.0f});
+             Tensor values = Tensor::FromInt32({2}, {2, 5});
              onnx_kernels::kernel::OneHot::Attributes attrs;
              Tensor y = one_hot_kernel(indices, depth, values, attrs);
              return IoData{{std::move(indices), std::move(depth), std::move(values)},
@@ -68,10 +68,10 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeOneHotNode(false, -1), "test_onehot_with_string_values", {opset},
            []() -> IoData {
-             Tensor indices = Tensor::FromInt64("indices", {2}, {0, 1});
-             Tensor depth = Tensor::FromInt64("depth", {}, {2});
-             Tensor values = Tensor::FromStrings("values", {2}, {"off", "on"});
-             Tensor output = Tensor::FromStrings("y", {2, 2}, {"on", "off", "off", "on"});
+             Tensor indices = Tensor::FromInt64({2}, {0, 1});
+             Tensor depth = Tensor::FromInt64({}, {2});
+             Tensor values = Tensor::FromStrings({2}, {"off", "on"});
+             Tensor output = Tensor::FromStrings({2, 2}, {"on", "off", "off", "on"});
              return IoData{{std::move(indices), std::move(depth), std::move(values)},
                            {std::move(output)}};
            });
@@ -80,10 +80,10 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeOneHotNode(true, 1), "test_onehot_with_bfloat16_values",
            {DefaultOpset(28)}, []() -> IoData {
-             Tensor indices = Tensor::FromInt64("indices", {2}, {0, 2});
-             Tensor depth = Tensor::FromFloat("depth", {}, {4});
-             Tensor values = MakeBfloat16Tensor("values", {2}, {1, 3});
-             Tensor output = MakeBfloat16Tensor("y", {2, 4}, {3, 1, 1, 1, 1, 1, 3, 1});
+             Tensor indices = Tensor::FromInt64({2}, {0, 2});
+             Tensor depth = Tensor::FromFloat({}, {4});
+             Tensor values = MakeBfloat16Tensor({2}, {1, 3});
+             Tensor output = MakeBfloat16Tensor({2, 4}, {3, 1, 1, 1, 1, 1, 3, 1});
              return IoData{{std::move(indices), std::move(depth), std::move(values)},
                            {std::move(output)}};
            });
@@ -99,9 +99,9 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext one_hot_kernel_ctx{opset};
              const onnx_kernels::kernel::OneHot one_hot_kernel{one_hot_kernel_ctx};
 
-             const Tensor indices = Tensor::FromInt64("indices", {3}, {0, 7, 8});
-             const Tensor depth = Tensor::FromFloat("depth", {}, {12.0f});
-             const Tensor values = Tensor::FromInt32("values", {2}, {2, 5});
+             const Tensor indices = Tensor::FromInt64({3}, {0, 7, 8});
+             const Tensor depth = Tensor::FromFloat({}, {12.0f});
+             const Tensor values = Tensor::FromInt32({2}, {2, 5});
              onnx_kernels::kernel::OneHot::Attributes attrs; // axis = -1
              const Tensor y = one_hot_kernel(indices, depth, values, attrs);
              return IoData{{std::move(indices), std::move(depth), std::move(values)},
@@ -119,9 +119,9 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext one_hot_kernel_ctx{opset};
              const onnx_kernels::kernel::OneHot one_hot_kernel{one_hot_kernel_ctx};
 
-             const Tensor indices = Tensor::FromFloat("indices", {2, 2}, {1.0f, 9.0f, 2.0f, 4.0f});
-             const Tensor depth = Tensor::FromFloat("depth", {}, {10.0f});
-             const Tensor values = Tensor::FromFloat("values", {2}, {1.0f, 3.0f});
+             const Tensor indices = Tensor::FromFloat({2, 2}, {1.0f, 9.0f, 2.0f, 4.0f});
+             const Tensor depth = Tensor::FromFloat({}, {10.0f});
+             const Tensor values = Tensor::FromFloat({2}, {1.0f, 3.0f});
              onnx_kernels::kernel::OneHot::Attributes attrs;
              attrs.axis = 1;
              const Tensor y = one_hot_kernel(indices, depth, values, attrs);
@@ -140,9 +140,9 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext one_hot_kernel_ctx{opset};
              const onnx_kernels::kernel::OneHot one_hot_kernel{one_hot_kernel_ctx};
 
-             const Tensor indices = Tensor::FromInt64("indices", {3}, {0, -7, -8});
-             const Tensor depth = Tensor::FromFloat("depth", {}, {10.0f});
-             const Tensor values = Tensor::FromFloat("values", {2}, {1.0f, 3.0f});
+             const Tensor indices = Tensor::FromInt64({3}, {0, -7, -8});
+             const Tensor depth = Tensor::FromFloat({}, {10.0f});
+             const Tensor values = Tensor::FromFloat({2}, {1.0f, 3.0f});
              onnx_kernels::kernel::OneHot::Attributes attrs;
              attrs.axis = 1;
              const Tensor y = one_hot_kernel(indices, depth, values, attrs);
@@ -161,9 +161,9 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext one_hot_kernel_ctx{opset};
              const onnx_kernels::kernel::OneHot one_hot_kernel{one_hot_kernel_ctx};
 
-             const Tensor indices = Tensor::FromInt64("indices", {3}, {5, -6, -1});
-             const Tensor depth = Tensor::FromFloat("depth", {}, {5.0f});
-             const Tensor values = Tensor::FromFloat("values", {2}, {1.0f, 3.0f});
+             const Tensor indices = Tensor::FromInt64({3}, {5, -6, -1});
+             const Tensor depth = Tensor::FromFloat({}, {5.0f});
+             const Tensor values = Tensor::FromFloat({2}, {1.0f, 3.0f});
              onnx_kernels::kernel::OneHot::Attributes attrs;
              attrs.axis = 1;
              const Tensor y = one_hot_kernel(indices, depth, values, attrs);
@@ -182,9 +182,9 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext one_hot_kernel_ctx{opset};
              const onnx_kernels::kernel::OneHot one_hot_kernel{one_hot_kernel_ctx};
 
-             const Tensor indices = Tensor::FromFloat("indices", {2, 2}, {1.0f, 9.0f, 2.0f, 4.0f});
-             const Tensor depth = Tensor::FromFloat("depth", {}, {10.0f});
-             const Tensor values = Tensor::FromFloat("values", {2}, {1.0f, 3.0f});
+             const Tensor indices = Tensor::FromFloat({2, 2}, {1.0f, 9.0f, 2.0f, 4.0f});
+             const Tensor depth = Tensor::FromFloat({}, {10.0f});
+             const Tensor values = Tensor::FromFloat({2}, {1.0f, 3.0f});
              onnx_kernels::kernel::OneHot::Attributes attrs;
              attrs.axis = -2;
              const Tensor y = one_hot_kernel(indices, depth, values, attrs);
@@ -203,9 +203,9 @@ void RegisterOneHotCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext one_hot_kernel_ctx{opset};
              const onnx_kernels::kernel::OneHot one_hot_kernel{one_hot_kernel_ctx};
 
-             const Tensor indices = Tensor::FromInt64("indices", {2}, {1, 0});
-             const Tensor depth = Tensor::FromInt64("depth", {}, {3});
-             const Tensor values = Tensor::FromFloat("values", {2}, {0.0f, 1.0f});
+             const Tensor indices = Tensor::FromInt64({2}, {1, 0});
+             const Tensor depth = Tensor::FromInt64({}, {3});
+             const Tensor values = Tensor::FromFloat({2}, {0.0f, 1.0f});
              onnx_kernels::kernel::OneHot::Attributes attrs;
              const Tensor y = one_hot_kernel(indices, depth, values, attrs);
              return IoData{{std::move(indices), std::move(depth), std::move(values)},

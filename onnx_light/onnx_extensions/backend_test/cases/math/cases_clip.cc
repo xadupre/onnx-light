@@ -39,8 +39,8 @@ NodeProto MakeClipNodeNoBounds() {
 
 template <typename T> Tensor ScalarTensor(T value);
 
-template <> Tensor ScalarTensor<float>(float value) { return Tensor::FromFloat("", {}, {value}); }
-template <> Tensor ScalarTensor<int8_t>(int8_t value) { return Tensor::FromInt8("", {}, {value}); }
+template <> Tensor ScalarTensor<float>(float value) { return Tensor::FromFloat({}, {value}); }
+template <> Tensor ScalarTensor<int8_t>(int8_t value) { return Tensor::FromInt8({}, {value}); }
 
 // Casts a vector of floats element-wise to int8_t. Used to mirror the
 // upstream ``np.random.randn(...).astype(np.int8)`` pattern from
@@ -92,7 +92,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext clip_kernel_ctx{opset};
       const onnx_kernels::kernel::Clip clip_kernel{clip_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {5}, {-2.0f, -0.5f, 0.0f, 0.5f, 2.0f});
+      Tensor x = Tensor::FromFloat({5}, {-2.0f, -0.5f, 0.0f, 0.5f, 2.0f});
       Tensor min_val = ScalarTensor<float>(-1.0f);
       Tensor max_val = ScalarTensor<float>(1.0f);
       Tensor y = clip_kernel(x, &min_val, &max_val);
@@ -109,7 +109,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext clip_kernel_ctx{opset};
       const onnx_kernels::kernel::Clip clip_kernel{clip_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-2.0f, 0.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({3}, {-2.0f, 0.0f, 2.0f});
       Tensor min_val = ScalarTensor<float>(-1.0f);
       Tensor max_val = ScalarTensor<float>(1.0f);
       Tensor y = clip_kernel(x, &min_val, &max_val);
@@ -144,7 +144,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
 
       Tensor min_val = ScalarTensor<float>(-5.0f);
       Tensor max_val = ScalarTensor<float>(5.0f);
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = clip_kernel(x, &min_val, &max_val);
       return IoData{{std::move(x), std::move(min_val), std::move(max_val)}, {std::move(y)}};
     });
@@ -159,7 +159,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
 
       Tensor min_val = ScalarTensor<float>(-5.0f);
       Tensor max_val = ScalarTensor<float>(5.0f);
-      Tensor x = Tensor::FromFloat("", {3}, {-6.0f, 0.0f, 6.0f});
+      Tensor x = Tensor::FromFloat({3}, {-6.0f, 0.0f, 6.0f});
       Tensor y = clip_kernel(x, &min_val, &max_val);
       return IoData{{std::move(x), std::move(min_val), std::move(max_val)}, {std::move(y)}};
     });
@@ -174,7 +174,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
 
       Tensor min_val = ScalarTensor<float>(-5.0f);
       Tensor max_val = ScalarTensor<float>(5.0f);
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 6.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 6.0f});
       Tensor y = clip_kernel(x, &min_val, &max_val);
       return IoData{{std::move(x), std::move(min_val), std::move(max_val)}, {std::move(y)}};
     });
@@ -191,7 +191,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
 
       Tensor min_val = ScalarTensor<float>(2.0f);
       Tensor max_val = ScalarTensor<float>(1.0f);
-      Tensor x = Tensor::FromFloat("", {3}, {-2.0f, 0.0f, 6.0f});
+      Tensor x = Tensor::FromFloat({3}, {-2.0f, 0.0f, 6.0f});
       Tensor y = clip_kernel(x, &min_val, &max_val);
       return IoData{{std::move(x), std::move(min_val), std::move(max_val)}, {std::move(y)}};
     });
@@ -247,7 +247,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext clip_kernel_ctx{opset};
       const onnx_kernels::kernel::Clip clip_kernel{clip_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = clip_kernel(x, /*min=*/nullptr, /*max=*/nullptr);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -271,7 +271,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
 
       Tensor min_val = ScalarTensor<int8_t>(0);
       const std::vector<int64_t> shape = {3, 4, 5};
-      Tensor x = Tensor::FromInt8("", shape, ToInt8(Randn<float>(shape, /*seed=*/4)));
+      Tensor x = Tensor::FromInt8(shape, ToInt8(Randn<float>(shape, /*seed=*/4)));
       Tensor y = clip_kernel12(x, &min_val, /*max=*/nullptr);
       return IoData{{std::move(x), std::move(min_val)}, {std::move(y)}};
     });
@@ -291,7 +291,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
 
       Tensor max_val = ScalarTensor<int8_t>(0);
       const std::vector<int64_t> shape = {3, 4, 5};
-      Tensor x = Tensor::FromInt8("", shape, ToInt8(Randn<float>(shape, /*seed=*/5)));
+      Tensor x = Tensor::FromInt8(shape, ToInt8(Randn<float>(shape, /*seed=*/5)));
       Tensor y = clip_kernel12(x, /*min=*/nullptr, &max_val);
       return IoData{{std::move(x), std::move(max_val)}, {std::move(y)}};
     });
@@ -304,7 +304,7 @@ void RegisterClipCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext clip_kernel12_ctx{opset12};
       const onnx_kernels::kernel::Clip clip_kernel12{clip_kernel12_ctx};
 
-      Tensor x = Tensor::FromInt8("", {3}, {-1, 0, 1});
+      Tensor x = Tensor::FromInt8({3}, {-1, 0, 1});
       Tensor y = clip_kernel12(x, /*min=*/nullptr, /*max=*/nullptr);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

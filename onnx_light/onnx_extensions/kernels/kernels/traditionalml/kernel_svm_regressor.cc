@@ -47,7 +47,7 @@ Tensor SVMRegressor::operator()(const Tensor &x, const std::vector<float> &suppo
     predictions[static_cast<size_t>(n)] = static_cast<float>(value);
   }
   if (rt == nullptr) {
-    return Tensor::FromFloat("", {sample_count, 1}, predictions, ctx_.allocator);
+    return Tensor::FromFloat({sample_count, 1}, predictions, ctx_.allocator);
   }
   Tensor out = rt->MakeOutputTensor(0, DataType::FLOAT, {sample_count, 1},
                                     static_cast<size_t>(sample_count) * sizeof(float));

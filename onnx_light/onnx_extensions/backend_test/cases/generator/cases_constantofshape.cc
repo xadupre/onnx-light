@@ -38,7 +38,7 @@ void RegisterOneConstantOfShape(const std::string &case_name,
     const onnx_kernels::kernel::ConstantOfShape kernel_1{ctx_1};
 
     const Tensor shape_input =
-        Tensor::FromInt64("x", {static_cast<int64_t>(shape_values.size())}, shape_values);
+        Tensor::FromInt64({static_cast<int64_t>(shape_values.size())}, shape_values);
     Tensor y = kernel_1(shape_input, value);
 
     return IoData{{std::move(shape_input)}, {std::move(y)}};
@@ -59,7 +59,7 @@ void RegisterConstantOfShapeCases(std::vector<TestCase> &registry, TestMode mode
   const OpsetId opset = DefaultOpset(20);
 
   if (mode == TestMode::BENCHMARK) {
-    const Tensor value = Tensor::FromFloat("", /*shape=*/{1}, {1.0f});
+    const Tensor value = Tensor::FromFloat(/*shape=*/{1}, {1.0f});
     const std::vector<int64_t> shape_values = {kBenchmarkElementwiseSize};
     NodeProto node;
     node.set_op_type("ConstantOfShape");
@@ -78,7 +78,7 @@ void RegisterConstantOfShapeCases(std::vector<TestCase> &registry, TestMode mode
 
     Expect(registry, std::move(node), "test_constantofshape_float_ones_benchmark", {opset}, {1},
            {kBenchmarkElementwiseSize}, [shape_values]() -> IoData {
-             const Tensor value = Tensor::FromFloat("", /*shape=*/{1}, {1.0f});
+             const Tensor value = Tensor::FromFloat(/*shape=*/{1}, {1.0f});
 
              const OpsetId opset = DefaultOpset(20);
 
@@ -87,7 +87,7 @@ void RegisterConstantOfShapeCases(std::vector<TestCase> &registry, TestMode mode
                  constant_of_shape_kernel_ctx};
 
              Tensor shape_input =
-                 Tensor::FromInt64("x", {static_cast<int64_t>(shape_values.size())}, shape_values);
+                 Tensor::FromInt64({static_cast<int64_t>(shape_values.size())}, shape_values);
              Tensor y = constant_of_shape_kernel(shape_input, value);
              return IoData{{std::move(shape_input)}, {std::move(y)}};
            });
@@ -97,7 +97,7 @@ void RegisterConstantOfShapeCases(std::vector<TestCase> &registry, TestMode mode
   // Upstream ``test_constantofshape_float_ones``: shape ``[4, 3, 2]``,
   // ``value`` = FLOAT 1.0 -> output is a FLOAT 1-filled tensor.
   {
-    const Tensor value = Tensor::FromFloat("", /*shape=*/{1}, {1.0f});
+    const Tensor value = Tensor::FromFloat(/*shape=*/{1}, {1.0f});
     RegisterOneConstantOfShape("test_constantofshape_float_ones", {4, 3, 2}, value, registry,
                                opset);
   }
@@ -105,21 +105,21 @@ void RegisterConstantOfShapeCases(std::vector<TestCase> &registry, TestMode mode
   // Upstream ``test_constantofshape_int_zeros``: shape ``[10, 6]``,
   // ``value`` = INT32 0 -> output is an INT32 0-filled tensor.
   {
-    const Tensor value = Tensor::FromInt32("", /*shape=*/{1}, {0});
+    const Tensor value = Tensor::FromInt32(/*shape=*/{1}, {0});
     RegisterOneConstantOfShape("test_constantofshape_int_zeros", {10, 6}, value, registry, opset);
   }
 
   // Upstream ``test_constantofshape_int_shape_zero``: shape ``[0]`` ->
   // output is a length-0 INT32 1-filled tensor.
   {
-    const Tensor value = Tensor::FromInt32("", /*shape=*/{1}, {1});
+    const Tensor value = Tensor::FromInt32(/*shape=*/{1}, {1});
     RegisterOneConstantOfShape("test_constantofshape_int_shape_zero", {0}, value, registry, opset);
   }
 
   // Library-local case with a non-trivial fill value, verifying that the
   // attribute's element is broadcast to every output position.
   {
-    const Tensor value = Tensor::FromInt64("", /*shape=*/{1}, {static_cast<int64_t>(42)});
+    const Tensor value = Tensor::FromInt64(/*shape=*/{1}, {static_cast<int64_t>(42)});
     RegisterOneConstantOfShape("test_cc_constantofshape_int64_fortytwo", {2, 3}, value, registry,
                                opset);
   }

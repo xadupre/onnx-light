@@ -30,8 +30,7 @@ namespace {
 // ``i * scale + offset`` for the i-th element in row-major order. This avoids
 // relying on platform-dependent RNGs and makes the recorded expected output
 // stable.
-Tensor MakeFloatTensor(const std::string &name, const std::vector<int64_t> &shape, float scale,
-                       float offset) {
+Tensor MakeFloatTensor(const std::vector<int64_t> &shape, float scale, float offset) {
   int64_t total = 1;
   for (int64_t d : shape) {
     total *= d;
@@ -40,7 +39,7 @@ Tensor MakeFloatTensor(const std::string &name, const std::vector<int64_t> &shap
   for (int64_t i = 0; i < total; ++i) {
     data[static_cast<size_t>(i)] = static_cast<float>(i) * scale + offset;
   }
-  return Tensor::FromFloat(name, shape, data);
+  return Tensor::FromFloat(shape, data);
 }
 
 // Registers a single RMSNormalization case named ``test_cc_<base>``.
@@ -63,8 +62,8 @@ void RegisterCase(std::vector<TestCase> &registry, const OpsetId &opset, const s
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::RMSNormalization kernel{ctx};
 
-           Tensor x = MakeFloatTensor("", x_shape, 0.05f, -0.5f);
-           Tensor scale = MakeFloatTensor("", scale_shape, 0.02f, 0.5f);
+           Tensor x = MakeFloatTensor(x_shape, 0.05f, -0.5f);
+           Tensor scale = MakeFloatTensor(scale_shape, 0.02f, 0.5f);
            Tensor y = kernel(x, scale, axis, epsilon);
            return IoData{{std::move(x), std::move(scale)}, {std::move(y)}};
          });
@@ -94,8 +93,8 @@ void RegisterRMSNormalizationCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext rmsnorm_kernel_ctx{opset};
              const onnx_kernels::kernel::RMSNormalization rmsnorm_kernel{rmsnorm_kernel_ctx};
 
-             Tensor x = MakeFloatTensor("", x_shape, 0.05f, -0.5f);
-             Tensor scale = MakeFloatTensor("", scale_shape, 0.02f, 0.5f);
+             Tensor x = MakeFloatTensor(x_shape, 0.05f, -0.5f);
+             Tensor scale = MakeFloatTensor(scale_shape, 0.02f, 0.5f);
              Tensor y = rmsnorm_kernel(x, scale, /*axis=*/0, kDefaultEpsilon);
              return IoData{{std::move(x), std::move(scale)}, {std::move(y)}};
            });
@@ -117,14 +116,12 @@ void RegisterRMSNormalizationCases(std::vector<TestCase> &registry, TestMode mod
            affine ? "test_cc_rms_normalization_float16_affine_precision"
                   : "test_cc_rms_normalization_float16_float32_stash",
            {opset}, [affine]() -> IoData {
-             return IoData{
-                 {MakeFloat16Tensor("", {1, 2},
-                                    affine ? std::vector<float>{1.0f, 2.0f}
-                                           : std::vector<float>{256.0f, 256.0f}),
-                  MakeFloat16Scalar("", affine ? 1.3f : 1.0f)},
-                 {MakeFloat16Tensor("", {1, 2},
-                                    affine ? std::vector<float>{0.82177734375f, 1.6435546875f}
-                                           : std::vector<float>{1.0f, 1.0f})}};
+             return IoData{{MakeFloat16Tensor({1, 2}, affine ? std::vector<float>{1.0f, 2.0f}
+                                                             : std::vector<float>{256.0f, 256.0f}),
+                            MakeFloat16Scalar(affine ? 1.3f : 1.0f)},
+                           {MakeFloat16Tensor(
+                               {1, 2}, affine ? std::vector<float>{0.82177734375f, 1.6435546875f}
+                                              : std::vector<float>{1.0f, 1.0f})}};
            });
   }
 

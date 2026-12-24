@@ -25,7 +25,7 @@ TEST(TensorStatistics, BasicAndDefaultHistogramThresholds) {
   for (int64_t count : {9, 10, 500, 501}) {
     std::vector<double> values(static_cast<size_t>(count));
     std::iota(values.begin(), values.end(), 0.0);
-    const auto tensor = Tensor::FromDouble("X", {count}, values);
+    const auto tensor = Tensor::FromDouble({count}, values);
     const auto stats = ComputeTensorStatistics(tensor);
     EXPECT_EQ(stats.dtype, TensorProto::DOUBLE);
     EXPECT_EQ(stats.shape, std::vector<int64_t>({count}));
@@ -48,11 +48,11 @@ TEST(TensorStatistics, BasicAndDefaultHistogramThresholds) {
 }
 
 TEST(TensorStatistics, CustomHistogramAndConstant) {
-  const auto tensor = Tensor::FromDouble("X", {10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+  const auto tensor = Tensor::FromDouble({10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
   auto stats = ComputeTensorStatistics(tensor, 3);
   EXPECT_EQ(stats.distribution, std::vector<int64_t>({3, 3, 4}));
   EXPECT_EQ(stats.bin_edges, std::vector<double>({0, 3, 6, 9}));
-  stats = ComputeTensorStatistics(Tensor::FromFloat("X", {10}, std::vector<float>(10, 2)));
+  stats = ComputeTensorStatistics(Tensor::FromFloat({10}, std::vector<float>(10, 2)));
   EXPECT_DOUBLE_EQ(stats.bin_edges.front(), 1.5);
   EXPECT_DOUBLE_EQ(stats.bin_edges.back(), 2.5);
   EXPECT_EQ(stats.distribution[5], 10);
@@ -71,7 +71,7 @@ TEST(TensorStatistics, HistogramMatchesRoundedBoundaryNeighbors) {
                                    0.9,
                                    std::nextafter(0.9, 1.0)};
   const auto stats = ComputeTensorStatistics(
-      Tensor::FromDouble("X", {static_cast<int64_t>(values.size())}, values), 10);
+      Tensor::FromDouble({static_cast<int64_t>(values.size())}, values), 10);
   EXPECT_EQ(stats.distribution, std::vector<int64_t>({1, 0, 1, 2, 0, 1, 2, 0, 1, 3}));
 }
 
@@ -90,7 +90,7 @@ TEST(TensorStatistics, HistogramHandlesCollapsedEdgesAndExtremeWidths) {
       values[i] = range[i % 2];
     for (int64_t bins : {3, 10, 257}) {
       SCOPED_TRACE(bins);
-      const auto stats = ComputeTensorStatistics(Tensor::FromDouble("X", {12}, values), bins);
+      const auto stats = ComputeTensorStatistics(Tensor::FromDouble({12}, values), bins);
       std::vector<int64_t> expected(static_cast<size_t>(bins));
       for (double value : values)
         for (size_t bin = 0; bin < expected.size(); ++bin)
@@ -111,7 +111,7 @@ TEST(TensorStatistics, ParallelStatisticsMatchSerialExecutor) {
   std::vector<double> values(static_cast<size_t>(count));
   for (int64_t i = 0; i < count; ++i)
     values[static_cast<size_t>(i)] = static_cast<double>(i % 4);
-  const auto tensor = Tensor::FromDouble("X", {count}, values);
+  const auto tensor = Tensor::FromDouble({count}, values);
   CpuExecutorRegistry registry(2);
   TensorStatistics serial;
   for (int32_t threads : {1, 3}) {
@@ -149,7 +149,7 @@ TEST(TensorStatistics, ParallelStatisticsMatchSerialExecutor) {
 TEST(TensorStatistics, MixedAxisRectangleResize) {
   const int64_t count = 100000;
   const auto tensor =
-      Tensor::FromDouble("X", {count, 1}, std::vector<double>(static_cast<size_t>(count), 2.5));
+      Tensor::FromDouble({count, 1}, std::vector<double>(static_cast<size_t>(count), 2.5));
   const auto stats = ComputeTensorStatistics(tensor, 0, {}, false, {1, count});
   EXPECT_EQ(stats.rectangle_map.size(), static_cast<size_t>(count));
   for (double value : stats.rectangle_map)
@@ -165,7 +165,7 @@ TEST(TensorStatistics, MixedAxisRectanglePreservesLocalNonfiniteValues) {
   values[6] = -inf;
   values[11] = nan;
   const auto stats =
-      ComputeTensorStatistics(Tensor::FromDouble("X", {count, 4}, values), 0, {}, false, {1, 8});
+      ComputeTensorStatistics(Tensor::FromDouble({count, 4}, values), 0, {}, false, {1, 8});
   ASSERT_EQ(stats.rectangle_map.size(), 8u);
   for (size_t i = 0; i < 8; ++i) {
     if (i < 2)
@@ -178,8 +178,8 @@ TEST(TensorStatistics, MixedAxisRectanglePreservesLocalNonfiniteValues) {
       EXPECT_TRUE(std::isnan(stats.rectangle_map[i]));
   }
   const auto transposed = ComputeTensorStatistics(
-      Tensor::FromDouble("X", {1, count}, std::vector<double>(static_cast<size_t>(count), 2.5)), 0,
-      {}, false, {count, 1});
+      Tensor::FromDouble({1, count}, std::vector<double>(static_cast<size_t>(count), 2.5)), 0, {},
+      false, {count, 1});
   for (double value : transposed.rectangle_map)
     EXPECT_DOUBLE_EQ(value, 2.5);
 }
@@ -189,7 +189,7 @@ TEST(TensorStatistics, DirectReductionsMatchMaterializedStatistics) {
   std::vector<int32_t> values(static_cast<size_t>(count));
   for (int64_t i = 0; i < count; ++i)
     values[static_cast<size_t>(i)] = static_cast<int32_t>(i % 257) - 128;
-  const auto tensor = Tensor::FromInt32("X", {count}, values);
+  const auto tensor = Tensor::FromInt32({count}, values);
   const auto direct = ComputeTensorStatistics(tensor);
   const auto materialized = ComputeTensorStatistics(tensor, 0, {0.25, 0.75}, true);
   EXPECT_EQ(direct.min, -128);
@@ -217,8 +217,8 @@ TEST(TensorStatistics, ParallelChunkBoundariesPreserveNonfiniteAndPackedValues) 
     std::vector<double> values(static_cast<size_t>(count), 1);
     values[32768] = exceptional;
     values.back() = exceptional;
-    const auto stats = ComputeTensorStatistics(Tensor::FromDouble("X", {count}, values), 4, {0.5},
-                                               true, {1, count});
+    const auto stats =
+        ComputeTensorStatistics(Tensor::FromDouble({count}, values), 4, {0.5}, true, {1, count});
     EXPECT_EQ(std::accumulate(stats.distribution.begin(), stats.distribution.end(), int64_t{0}),
               count - 2);
     if (std::isnan(exceptional)) {
@@ -236,7 +236,7 @@ TEST(TensorStatistics, ParallelChunkBoundariesPreserveNonfiniteAndPackedValues) 
   std::vector<double> values(static_cast<size_t>(count), 0);
   values[0] = inf;
   values.back() = -inf;
-  const auto mixed = ComputeTensorStatistics(Tensor::FromDouble("X", {count}, values));
+  const auto mixed = ComputeTensorStatistics(Tensor::FromDouble({count}, values));
   EXPECT_TRUE(std::isnan(mixed.mean));
   for (DataType dtype : {DataType::INT2, DataType::UINT2, DataType::INT4, DataType::UINT4}) {
     const auto tensor =
@@ -250,17 +250,16 @@ TEST(TensorStatistics, ParallelChunkBoundariesPreserveNonfiniteAndPackedValues) 
 
 TEST(TensorStatistics, ExactIntegerDistinctAndUnalignedStorage) {
   const int64_t base = int64_t{1} << 60;
-  auto stats =
-      ComputeTensorStatistics(Tensor::FromInt64("X", {4}, {base, base + 1, base, base + 2}));
+  auto stats = ComputeTensorStatistics(Tensor::FromInt64({4}, {base, base + 1, base, base + 2}));
   EXPECT_EQ(stats.distinct_count, 3);
   const uint64_t maximum = std::numeric_limits<uint64_t>::max();
-  const auto tensor = Tensor::FromUint64("X", {3}, {maximum, maximum - 1, maximum});
+  const auto tensor = Tensor::FromUint64({3}, {maximum, maximum - 1, maximum});
   stats = ComputeTensorStatistics(tensor);
   EXPECT_EQ(stats.distinct_count, 2);
   std::vector<uint8_t> buffer(tensor.size_bytes() + 1);
   std::memcpy(buffer.data() + 1, tensor.bytes(), tensor.size_bytes());
   const auto borrowed =
-      Tensor::Borrow("X", tensor.data_type, tensor.shape, buffer.data() + 1, tensor.size_bytes());
+      Tensor::Borrow(tensor.data_type, tensor.shape, buffer.data() + 1, tensor.size_bytes());
   EXPECT_EQ(ComputeTensorStatistics(borrowed).distinct_count, 2);
 }
 
@@ -268,34 +267,33 @@ TEST(TensorStatistics, LargeIntegerDistinctCount) {
   std::vector<int32_t> values(100000);
   for (size_t i = 0; i < values.size(); ++i)
     values[i] = static_cast<int32_t>(i % 257);
-  EXPECT_EQ(ComputeTensorStatistics(Tensor::FromInt32("X", {100000}, values)).distinct_count, 257);
+  EXPECT_EQ(ComputeTensorStatistics(Tensor::FromInt32({100000}, values)).distinct_count, 257);
 }
 
 TEST(TensorStatistics, IntegerBooleanAndEmptyDistinctCounts) {
   for (const auto &tensor : {
-           Tensor::FromInt8("X", {3}, {0, 1, 1}),
-           Tensor::FromUint8("X", {3}, {0, 1, 1}),
-           Tensor::FromInt16("X", {3}, {0, 1, 1}),
-           Tensor::FromUint16("X", {3}, {0, 1, 1}),
-           Tensor::FromInt32("X", {3}, {0, 1, 1}),
-           Tensor::FromUint32("X", {3}, {0, 1, 1}),
-           Tensor::FromBool("X", {3}, {0, 1, 1}),
+           Tensor::FromInt8({3}, {0, 1, 1}),
+           Tensor::FromUint8({3}, {0, 1, 1}),
+           Tensor::FromInt16({3}, {0, 1, 1}),
+           Tensor::FromUint16({3}, {0, 1, 1}),
+           Tensor::FromInt32({3}, {0, 1, 1}),
+           Tensor::FromUint32({3}, {0, 1, 1}),
+           Tensor::FromBool({3}, {0, 1, 1}),
        }) {
     const auto stats = ComputeTensorStatistics(tensor);
     EXPECT_EQ(stats.distinct_count, 2);
     EXPECT_DOUBLE_EQ(stats.mean, 2.0 / 3);
   }
-  EXPECT_EQ(ComputeTensorStatistics(Tensor::FromInt64("X", {0}, {})).distinct_count, 0);
+  EXPECT_EQ(ComputeTensorStatistics(Tensor::FromInt64({0}, {})).distinct_count, 0);
 }
 
 TEST(TensorStatistics, QuantilesAndMedian) {
-  const auto stats = ComputeTensorStatistics(Tensor::FromInt32("X", {4}, {30, 0, 20, 10}), 0,
+  const auto stats = ComputeTensorStatistics(Tensor::FromInt32({4}, {30, 0, 20, 10}), 0,
                                              {1, 0, 0.25, 0.5, 0.75}, true);
   EXPECT_EQ(stats.quantiles, std::vector<double>({30, 0, 7.5, 15, 22.5}));
   ASSERT_TRUE(stats.median);
   EXPECT_DOUBLE_EQ(*stats.median, 15);
-  const auto scalar =
-      ComputeTensorStatistics(Tensor::FromDouble("S", {}, {7}), 0, {0, 0.5, 1}, true);
+  const auto scalar = ComputeTensorStatistics(Tensor::FromDouble({}, {7}), 0, {0, 0.5, 1}, true);
   EXPECT_EQ(scalar.quantiles, std::vector<double>({7, 7, 7}));
   EXPECT_DOUBLE_EQ(*scalar.median, 7);
 }
@@ -311,7 +309,7 @@ TEST(TensorStatistics, SelectedQuantilesMatchFullSortAndPreserveInput) {
       state = state * 1664525u + 1013904223u;
       value = static_cast<float>(static_cast<int32_t>(state % 257) - 128) / 7;
     }
-    const auto tensor = Tensor::FromFloat("X", {count}, values);
+    const auto tensor = Tensor::FromFloat({count}, values);
     const auto stats = ComputeTensorStatistics(tensor, 0, quantiles, true, {1, count});
     EXPECT_EQ(std::memcmp(tensor.bytes(), values.data(), values.size() * sizeof(float)), 0);
     EXPECT_EQ(stats.rectangle_map, std::vector<double>(values.begin(), values.end()));
@@ -332,11 +330,11 @@ TEST(TensorStatistics, SelectionPreservesWideIntegersAndDoublePrecision) {
   const uint64_t base = uint64_t{1} << 63;
   const uint64_t largest = std::numeric_limits<uint64_t>::max();
   const std::vector<uint64_t> values{largest, base + 4097, base + 1, base, base + 8193, base + 2};
-  const auto tensor = Tensor::FromUint64("X", {6}, values);
+  const auto tensor = Tensor::FromUint64({6}, values);
   std::vector<uint8_t> unaligned(tensor.size_bytes() + 1);
   std::memcpy(unaligned.data() + 1, tensor.bytes(), tensor.size_bytes());
-  const auto borrowed = Tensor::Borrow("X", tensor.data_type, tensor.shape, unaligned.data() + 1,
-                                       tensor.size_bytes());
+  const auto borrowed =
+      Tensor::Borrow(tensor.data_type, tensor.shape, unaligned.data() + 1, tensor.size_bytes());
   auto sorted = values;
   std::sort(sorted.begin(), sorted.end());
   const std::vector<double> quantiles{0, 0.2, 0.5, 0.6, 0.9, 1};
@@ -353,15 +351,14 @@ TEST(TensorStatistics, SelectionPreservesWideIntegersAndDoublePrecision) {
   const int64_t small = std::numeric_limits<int64_t>::min();
   const int64_t large = std::numeric_limits<int64_t>::max();
   const auto signed_stats = ComputeTensorStatistics(
-      Tensor::FromInt64("X", {4}, {large, small, small + 4097, large - 4097}), 0, {0, 0.5, 1},
-      true);
+      Tensor::FromInt64({4}, {large, small, small + 4097, large - 4097}), 0, {0, 0.5, 1}, true);
   const double signed_median = static_cast<double>(std::lerp(
       static_cast<long double>(small + 4097), static_cast<long double>(large - 4097), 0.5L));
   EXPECT_EQ(signed_stats.quantiles, std::vector<double>({static_cast<double>(small), signed_median,
                                                          static_cast<double>(large)}));
   const double next = std::nextafter(1.0, 2.0);
   const auto precise =
-      ComputeTensorStatistics(Tensor::FromDouble("X", {3}, {next, 1, next}), 0, {0, 0.5, 1}, true);
+      ComputeTensorStatistics(Tensor::FromDouble({3}, {next, 1, next}), 0, {0, 0.5, 1}, true);
   EXPECT_EQ(precise.quantiles, std::vector<double>({1, next, next}));
 }
 
@@ -388,7 +385,7 @@ TEST(TensorStatistics, LargeFloatHistogramQuantilesMatchFullSort) {
                       ? palettes[dataset][state % palettes[dataset].size()]
                       : std::bit_cast<float>((state & 0x807fffffu) | ((state >> 24) % 255) << 23);
     }
-    const auto tensor = Tensor::FromFloat("X", {count}, values);
+    const auto tensor = Tensor::FromFloat({count}, values);
     std::vector<long double> sorted(values.begin(), values.end());
     std::sort(sorted.begin(), sorted.end());
     for (int64_t bins : {1, 3, 50, 257, 65537}) {
@@ -421,7 +418,7 @@ TEST(TensorStatistics, LargeFloatHistogramCancellationAndManyRanksFallback) {
   std::vector<float> values(static_cast<size_t>(count));
   for (int64_t i = 0; i < count; ++i)
     values[static_cast<size_t>(i)] = static_cast<float>((i * 197) % count);
-  const auto tensor = Tensor::FromFloat("X", {count}, values);
+  const auto tensor = Tensor::FromFloat({count}, values);
   for (int64_t stop : {0, 1, 2, 3}) {
     int64_t completed_passes = -1;
     const TensorStatisticsProgressCallback cancel = [&](TensorStatisticsPhase phase,
@@ -452,12 +449,12 @@ TEST(TensorStatistics, LargeFloatHistogramCancellationAndManyRanksFallback) {
 
 TEST(TensorStatistics, SelectionHandlesRepeatedInfinitiesAndMedianOnly) {
   const double inf = std::numeric_limits<double>::infinity();
-  const auto tensor = Tensor::FromDouble("X", {6}, {inf, -inf, 2, inf, -inf, 2});
+  const auto tensor = Tensor::FromDouble({6}, {inf, -inf, 2, inf, -inf, 2});
   const auto stats = ComputeTensorStatistics(tensor, 0, {0, 0.1, 0.2, 0.5, 0.8, 0.9, 1}, true);
   EXPECT_EQ(stats.quantiles, std::vector<double>({-inf, -inf, -inf, 2, inf, inf, inf}));
   EXPECT_EQ(stats.median, 2);
   EXPECT_EQ(ComputeTensorStatistics(tensor, 0, {}, true).median, 2);
-  const auto mixed = ComputeTensorStatistics(Tensor::FromDouble("X", {2}, {inf, -inf}), 0,
+  const auto mixed = ComputeTensorStatistics(Tensor::FromDouble({2}, {inf, -inf}), 0,
                                              {0, 0.25, 0.5, 0.75, 1}, true);
   EXPECT_EQ(mixed.quantiles.front(), -inf);
   EXPECT_EQ(mixed.quantiles.back(), inf);
@@ -467,7 +464,7 @@ TEST(TensorStatistics, SelectionHandlesRepeatedInfinitiesAndMedianOnly) {
 }
 
 TEST(TensorStatistics, ProgressPhasesAndCancellationAcrossOverloads) {
-  const auto tensor = Tensor::FromFloat("X", {12}, {9, 3, 6, 2, 5, 8, 1, 4, 7, 0, 10, 11});
+  const auto tensor = Tensor::FromFloat({12}, {9, 3, 6, 2, 5, 8, 1, 4, 7, 0, 10, 11});
   const auto encoded = QuantizeTensor(tensor, MakeQuantizationPlan(QuantizationFormat::kInt8, 12));
   const auto caller = std::this_thread::get_id();
   const auto check = [&](const auto &value, bool expect_decode) {
@@ -526,7 +523,7 @@ TEST(TensorStatistics, ProgressPhasesAndCancellationAcrossOverloads) {
 }
 
 TEST(TensorStatistics, CancelsBetweenSelectionsAndPropagatesCallbackErrors) {
-  const auto tensor = Tensor::FromFloat("X", {10}, {9, 1, 8, 2, 7, 3, 6, 4, 5, 0});
+  const auto tensor = Tensor::FromFloat({10}, {9, 1, 8, 2, 7, 3, 6, 4, 5, 0});
   int64_t selected = 0;
   const TensorStatisticsProgressCallback cancel = [&](TensorStatisticsPhase phase,
                                                       int64_t completed, int64_t total) {
@@ -556,7 +553,7 @@ TEST(TensorStatistics, CancelsBetweenSelectionsAndPropagatesCallbackErrors) {
   EXPECT_THROW(
       ComputeTensorStatistics(malformed, 0, {}, false, {}, kTensorStatisticsMaxOutputBytes, fail),
       std::invalid_argument);
-  const auto empty = Tensor::FromFloat("X", {0}, {});
+  const auto empty = Tensor::FromFloat({0}, {});
   std::vector<TensorStatisticsPhase> phases;
   ComputeTensorStatistics(empty, 0, {}, false, {}, kTensorStatisticsMaxOutputBytes,
                           [&](TensorStatisticsPhase phase, int64_t completed, int64_t total) {
@@ -570,23 +567,23 @@ TEST(TensorStatistics, CancelsBetweenSelectionsAndPropagatesCallbackErrors) {
 }
 
 TEST(TensorStatistics, AreaAverageRectangle) {
-  const auto tensor = Tensor::FromDouble("X", {2, 2, 2}, {0, 1, 2, 3, 4, 5, 6, 7});
+  const auto tensor = Tensor::FromDouble({2, 2, 2}, {0, 1, 2, 3, 4, 5, 6, 7});
   auto stats = ComputeTensorStatistics(tensor, 0, {}, false, {1, 2});
   EXPECT_EQ(stats.rectangle_shape, std::vector<int64_t>({1, 2}));
   EXPECT_EQ(stats.rectangle_map, std::vector<double>({2.5, 4.5}));
-  stats = ComputeTensorStatistics(Tensor::FromDouble("V", {3}, {0, 6, 12}), 0, {}, false, {2, 2});
+  stats = ComputeTensorStatistics(Tensor::FromDouble({3}, {0, 6, 12}), 0, {}, false, {2, 2});
   ASSERT_EQ(stats.rectangle_map.size(), 4u);
   for (size_t i = 0; i < 4; ++i)
     EXPECT_NEAR(stats.rectangle_map[i], i % 2 == 0 ? 2 : 10, 1e-12);
-  stats = ComputeTensorStatistics(Tensor::FromDouble("S", {}, {7}), 0, {}, false, {2, 3});
+  stats = ComputeTensorStatistics(Tensor::FromDouble({}, {7}), 0, {}, false, {2, 3});
   EXPECT_EQ(stats.rectangle_map, std::vector<double>(6, 7));
 }
 
 TEST(TensorStatistics, MixedAxisRectangleResizeIsSeparable) {
   std::vector<double> values(100000);
   std::iota(values.begin(), values.end(), 0.0);
-  const auto stats = ComputeTensorStatistics(Tensor::FromDouble("X", {100000, 1}, values), 0, {},
-                                             false, {1, 100000});
+  const auto stats =
+      ComputeTensorStatistics(Tensor::FromDouble({100000, 1}, values), 0, {}, false, {1, 100000});
   ASSERT_EQ(stats.rectangle_map.size(), values.size());
   for (double value : stats.rectangle_map)
     EXPECT_DOUBLE_EQ(value, 49999.5);
@@ -595,20 +592,20 @@ TEST(TensorStatistics, MixedAxisRectangleResizeIsSeparable) {
 TEST(TensorStatistics, RectangleScalesOnlyLocalContributors) {
   const double largest = std::numeric_limits<double>::max();
   const double smallest = std::numeric_limits<double>::min();
-  const auto identity = ComputeTensorStatistics(Tensor::FromDouble("X", {2}, {largest, smallest}),
-                                                0, {}, false, {1, 2});
+  const auto identity =
+      ComputeTensorStatistics(Tensor::FromDouble({2}, {largest, smallest}), 0, {}, false, {1, 2});
   EXPECT_EQ(identity.rectangle_map, std::vector<double>({largest, smallest}));
   const auto mixed = ComputeTensorStatistics(
-      Tensor::FromDouble("X", {2, 2}, {largest, 0, smallest, smallest}), 0, {}, false, {2, 1});
+      Tensor::FromDouble({2, 2}, {largest, 0, smallest, smallest}), 0, {}, false, {2, 1});
   EXPECT_EQ(mixed.rectangle_map, std::vector<double>({largest / 2, smallest}));
   const auto signed_identity = ComputeTensorStatistics(
-      Tensor::FromDouble("X", {4}, {largest, smallest, -largest, -smallest}), 0, {}, false, {1, 4});
+      Tensor::FromDouble({4}, {largest, smallest, -largest, -smallest}), 0, {}, false, {1, 4});
   EXPECT_EQ(signed_identity.rectangle_map,
             std::vector<double>({largest, smallest, -largest, -smallest}));
 }
 
 TEST(TensorStatistics, EmptyAndInvalidOptions) {
-  const auto empty = Tensor::FromFloat("X", {0, 2}, {});
+  const auto empty = Tensor::FromFloat({0, 2}, {});
   const auto stats = ComputeTensorStatistics(empty, 0, {0, 0.5, 1}, true, {2, 2});
   EXPECT_EQ(stats.count, 0);
   EXPECT_FALSE(stats.distinct_count);
@@ -640,7 +637,7 @@ TEST(TensorStatistics, EmptyAndInvalidOptions) {
 }
 
 TEST(TensorStatistics, OutputAllocationBudgetBoundaries) {
-  const auto tensor = Tensor::FromFloat("X", {10}, std::vector<float>(10, 2));
+  const auto tensor = Tensor::FromFloat({10}, std::vector<float>(10, 2));
   const auto encoded = QuantizeTensor(tensor, MakeQuantizationPlan(QuantizationFormat::kInt8, 10));
   constexpr int64_t histogram_bins = 2;
   constexpr int64_t rectangle_rows = 1;
@@ -706,7 +703,7 @@ TEST(TensorStatistics, OutputAllocationBudgetBoundaries) {
                                        histogram_rectangle_bytes - 1),
                std::invalid_argument);
 
-  const auto empty = Tensor::FromFloat("X", {0}, {});
+  const auto empty = Tensor::FromFloat({0}, {});
   const int64_t maximum_bins =
       (kTensorStatisticsMaxOutputBytes - sizeof(double)) / (sizeof(int64_t) + sizeof(double));
   const int64_t maximum_cells =
@@ -788,7 +785,7 @@ TEST(TensorStatistics, RejectsOutputBudgetBeforeReadingOrDecodingInput) {
       EXPECT_NE(std::string(error.what()).find("max_output_bytes"), std::string::npos);
     }
   };
-  const auto empty = Tensor::FromFloat("X", {0}, {});
+  const auto empty = Tensor::FromFloat({0}, {});
   Tensor malformed;
   EncodedValueProto undecodable;
   RuntimeValue encoded;
@@ -808,7 +805,7 @@ TEST(TensorStatistics, RejectsOutputBudgetBeforeReadingOrDecodingInput) {
 }
 
 TEST(TensorStatistics, MalformedAndUnsupportedTensors) {
-  auto tensor = Tensor::FromFloat("X", {1}, {2});
+  auto tensor = Tensor::FromFloat({1}, {2});
   tensor.shape = {2};
   EXPECT_THROW(ComputeTensorStatistics(tensor), std::invalid_argument);
   tensor.shape = {-1};
@@ -832,7 +829,7 @@ TEST(TensorStatistics, MalformedAndUnsupportedTensors) {
 TEST(TensorStatistics, DeterministicNonfiniteValues) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
-  const auto tensor = Tensor::FromDouble("X", {10}, {nan, nan, -inf, inf, 0, -0., 1, 2, 3, 4});
+  const auto tensor = Tensor::FromDouble({10}, {nan, nan, -inf, inf, 0, -0., 1, 2, 3, 4});
   auto stats = ComputeTensorStatistics(tensor, 2, {0, 0.5, 1}, true, {1, 1});
   EXPECT_TRUE(std::isnan(stats.min));
   EXPECT_TRUE(std::isnan(stats.max));
@@ -844,14 +841,13 @@ TEST(TensorStatistics, DeterministicNonfiniteValues) {
     EXPECT_TRUE(std::isnan(value));
   EXPECT_TRUE(std::isnan(*stats.median));
   EXPECT_TRUE(std::isnan(stats.rectangle_map[0]));
-  stats =
-      ComputeTensorStatistics(Tensor::FromDouble("X", {3}, {-inf, 0, inf}), 0, {0, 0.5, 1}, true);
+  stats = ComputeTensorStatistics(Tensor::FromDouble({3}, {-inf, 0, inf}), 0, {0, 0.5, 1}, true);
   EXPECT_EQ(stats.min, -inf);
   EXPECT_EQ(stats.max, inf);
   EXPECT_TRUE(std::isnan(stats.mean));
   EXPECT_EQ(stats.quantiles, std::vector<double>({-inf, 0, inf}));
   EXPECT_DOUBLE_EQ(*stats.median, 0);
-  stats = ComputeTensorStatistics(Tensor::FromDouble("X", {10}, std::vector<double>(10, inf)));
+  stats = ComputeTensorStatistics(Tensor::FromDouble({10}, std::vector<double>(10, inf)));
   EXPECT_TRUE(stats.distribution.empty());
   EXPECT_EQ(stats.mean, inf);
 }
@@ -859,18 +855,18 @@ TEST(TensorStatistics, DeterministicNonfiniteValues) {
 TEST(TensorStatistics, ExtremeFiniteValues) {
   const double largest = std::numeric_limits<double>::max();
   auto stats = ComputeTensorStatistics(
-      Tensor::FromDouble("X", {10}, {-largest, largest, 0, 0, 0, 0, 0, 0, 0, 0}), 2, {0.5}, true);
+      Tensor::FromDouble({10}, {-largest, largest, 0, 0, 0, 0, 0, 0, 0, 0}), 2, {0.5}, true);
   EXPECT_DOUBLE_EQ(stats.mean, 0);
   EXPECT_EQ(stats.distribution, std::vector<int64_t>({1, 9}));
   EXPECT_EQ(stats.bin_edges, std::vector<double>({-largest, 0, largest}));
-  stats = ComputeTensorStatistics(Tensor::FromDouble("X", {10}, std::vector<double>(10, largest)));
+  stats = ComputeTensorStatistics(Tensor::FromDouble({10}, std::vector<double>(10, largest)));
   EXPECT_TRUE(std::isfinite(stats.mean));
   EXPECT_EQ(std::accumulate(stats.distribution.begin(), stats.distribution.end(), int64_t{0}), 10);
   for (int64_t count : {3, 100, 501, 65539}) {
     for (double value : {largest, -largest}) {
       stats = ComputeTensorStatistics(
-          Tensor::FromDouble("X", {count}, std::vector<double>(static_cast<size_t>(count), value)),
-          0, {0.1, 0.5, 0.9}, true, {1, 1});
+          Tensor::FromDouble({count}, std::vector<double>(static_cast<size_t>(count), value)), 0,
+          {0.1, 0.5, 0.9}, true, {1, 1});
       EXPECT_DOUBLE_EQ(stats.mean, value);
       ASSERT_EQ(stats.rectangle_map.size(), 1u);
       EXPECT_NEAR(stats.rectangle_map[0] / value, 1, 1e-12);
@@ -880,7 +876,7 @@ TEST(TensorStatistics, ExtremeFiniteValues) {
         EXPECT_DOUBLE_EQ(q, value);
     }
   }
-  stats = ComputeTensorStatistics(Tensor::FromDouble("X", {3}, {-largest, largest, largest}));
+  stats = ComputeTensorStatistics(Tensor::FromDouble({3}, {-largest, largest, largest}));
   EXPECT_NEAR(stats.mean / largest, 1.0 / 3, 1e-15);
 }
 
@@ -906,8 +902,8 @@ TEST(TensorStatistics, PackedAndReducedPrecision) {
     EXPECT_DOUBLE_EQ(stats.mean, 1);
     EXPECT_FALSE(stats.distinct_count);
   };
-  check(MakeFloat16Tensor("X", {3}, {0, 1, 2}));
-  check(MakeBfloat16Tensor("X", {3}, {0, 1, 2}));
+  check(MakeFloat16Tensor({3}, {0, 1, 2}));
+  check(MakeBfloat16Tensor({3}, {0, 1, 2}));
   check(MakeFloat4E2M1Tensor({3}, {0, 1, 2}));
   check(MakeFloat8Tensor(DataType::FLOAT8E4M3FN, {3}, {0, 1, 2}, FloatToFloat8E4M3FNBits));
   check(MakeFloat8Tensor(DataType::FLOAT8E4M3FNUZ, {3}, {0, 1, 2}, FloatToFloat8E4M3FNUZBits));
@@ -930,7 +926,7 @@ TEST(TensorStatistics, PackedAndReducedPrecision) {
 }
 
 TEST(TensorStatistics, QuantizedAndRuntimeValuesPreserveStorageMetadata) {
-  const auto source = Tensor::FromFloat("X", {2, 5}, {-4, -3, -2, -1, 0, 0, 1, 2, 3, 4});
+  const auto source = Tensor::FromFloat({2, 5}, {-4, -3, -2, -1, 0, 0, 1, 2, 3, 4});
   for (auto format : {QuantizationFormat::kInt4, QuantizationFormat::kInt8}) {
     const auto encoded = QuantizeTensor(source, MakeQuantizationPlan(format, 10, 5));
     const auto reconstructed = DequantizeTensor(encoded);
@@ -958,7 +954,7 @@ TEST(TensorStatistics, QuantizedAndRuntimeValuesPreserveStorageMetadata) {
 }
 
 TEST(TensorStatistics, EncodedCatalogueLastOverload) {
-  auto encoded = QuantizeTensor(Tensor::FromFloat("X", {3}, {-1, 0, 1}),
+  auto encoded = QuantizeTensor(Tensor::FromFloat({3}, {-1, 0, 1}),
                                 MakeQuantizationPlan(QuantizationFormat::kInt8, 3))
                      .Encoded();
   const auto expected = ComputeTensorStatistics(encoded, 0, {0.5}, true, {1, 1});
@@ -991,7 +987,7 @@ TEST(TensorStatistics, EncodedStatisticsRequireLogicalTensorType) {
 }
 
 TEST(TensorStatistics, EncodedValuesRequireLogicalTensorMetadata) {
-  auto encoded = QuantizeTensor(Tensor::FromFloat("X", {3}, {-1, 0, 1}),
+  auto encoded = QuantizeTensor(Tensor::FromFloat({3}, {-1, 0, 1}),
                                 MakeQuantizationPlan(QuantizationFormat::kInt8, 3))
                      .Encoded();
   encoded.clear_logical_type();

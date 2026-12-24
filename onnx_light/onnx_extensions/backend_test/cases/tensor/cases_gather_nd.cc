@@ -47,13 +47,13 @@ void RegisterGatherNDCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int64_t i = 0; i < kBenchmarkElementwiseSize; ++i) {
                data_values[static_cast<std::size_t>(i)] = static_cast<int32_t>(i % 65536);
              }
-             Tensor data = Tensor::FromInt32("", {4096, 1024}, data_values);
+             Tensor data = Tensor::FromInt32({4096, 1024}, data_values);
              std::vector<int64_t> index_values(kBenchmarkElementwiseSize * 2);
              for (int64_t i = 0; i < kBenchmarkElementwiseSize; ++i) {
                index_values[static_cast<std::size_t>(2 * i)] = i % 4096;
                index_values[static_cast<std::size_t>(2 * i + 1)] = i % 1024;
              }
-             Tensor indices = Tensor::FromInt64("", {kBenchmarkElementwiseSize, 2}, index_values);
+             Tensor indices = Tensor::FromInt64({kBenchmarkElementwiseSize, 2}, index_values);
              Tensor output = gnd_kernel(data, indices, 0);
              return IoData{{std::move(data), std::move(indices)}, {std::move(output)}};
            });
@@ -64,11 +64,11 @@ void RegisterGatherNDCases(std::vector<TestCase> &registry, TestMode mode) {
     Expect(registry, MakeGatherNDNode(1, true), "test_cc_gathernd_selected_kv_int32_indices",
            {DefaultOpset(29)}, []() -> IoData {
              Tensor data =
-                 Tensor::FromFloat("", {2, 4, 3}, {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
-                                                   12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23});
-             Tensor indices = Tensor::FromInt32("", {2, 1, 2, 1}, {0, 2, 1, -1});
+                 Tensor::FromFloat({2, 4, 3}, {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
+                                               12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23});
+             Tensor indices = Tensor::FromInt32({2, 1, 2, 1}, {0, 2, 1, -1});
              Tensor output =
-                 Tensor::FromFloat("", {2, 1, 2, 3}, {0, 1, 2, 6, 7, 8, 15, 16, 17, 21, 22, 23});
+                 Tensor::FromFloat({2, 1, 2, 3}, {0, 1, 2, 6, 7, 8, 15, 16, 17, 21, 22, 23});
              return IoData{{std::move(data), std::move(indices)}, {std::move(output)}};
            });
   }
@@ -83,8 +83,8 @@ void RegisterGatherNDCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext gnd_kernel_ctx{opset};
              const onnx_kernels::kernel::GatherND gnd_kernel{gnd_kernel_ctx};
 
-             Tensor data = Tensor::FromInt32("", {2, 2}, {0, 1, 2, 3});
-             Tensor indices = Tensor::FromInt64("", {2, 2}, {0, 0, 1, 1});
+             Tensor data = Tensor::FromInt32({2, 2}, {0, 1, 2, 3});
+             Tensor indices = Tensor::FromInt64({2, 2}, {0, 0, 1, 1});
              Tensor output = gnd_kernel(data, indices, 0);
              return IoData{{std::move(data), std::move(indices)}, {std::move(output)}};
            });
@@ -100,8 +100,8 @@ void RegisterGatherNDCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext gnd_kernel_ctx{opset};
              const onnx_kernels::kernel::GatherND gnd_kernel{gnd_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", {2, 2}, {0.0f, 1.0f, 2.0f, 3.0f});
-             Tensor indices = Tensor::FromInt64("", {2, 1}, {1, 0});
+             Tensor data = Tensor::FromFloat({2, 2}, {0.0f, 1.0f, 2.0f, 3.0f});
+             Tensor indices = Tensor::FromInt64({2, 1}, {1, 0});
              Tensor output = gnd_kernel(data, indices, 0);
              return IoData{{std::move(data), std::move(indices)}, {std::move(output)}};
            });
@@ -117,8 +117,8 @@ void RegisterGatherNDCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext gnd_kernel_ctx{opset};
              const onnx_kernels::kernel::GatherND gnd_kernel{gnd_kernel_ctx};
 
-             Tensor data = Tensor::FromInt32("", {2, 2, 2}, {0, 1, 2, 3, 4, 5, 6, 7});
-             Tensor indices = Tensor::FromInt64("", {2, 1}, {1, 0});
+             Tensor data = Tensor::FromInt32({2, 2, 2}, {0, 1, 2, 3, 4, 5, 6, 7});
+             Tensor indices = Tensor::FromInt64({2, 1}, {1, 0});
              Tensor output = gnd_kernel(data, indices, 1);
              return IoData{{std::move(data), std::move(indices)}, {std::move(output)}};
            });

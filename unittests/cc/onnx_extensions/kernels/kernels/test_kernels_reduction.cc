@@ -51,8 +51,8 @@ TEST(KernelClass, HalfReductionsStridedAxes) {
   using core::runtime::MakeFloat16Tensor;
   for (const DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
     auto make_tensor = [dtype](const Shape &shape, const std::vector<float> &values) {
-      return dtype == DataType::FLOAT16 ? MakeFloat16Tensor("", shape, values)
-                                        : MakeBfloat16Tensor("", shape, values);
+      return dtype == DataType::FLOAT16 ? MakeFloat16Tensor(shape, values)
+                                        : MakeBfloat16Tensor(shape, values);
     };
     const Tensor input = make_tensor({2, 3, 2}, {1, -2, 3, -4, 5, -6, 7, 9, -9, 12, -11, 15});
     for (bool keepdims : {false, true}) {
@@ -67,12 +67,12 @@ TEST(KernelClass, HalfReductionsStridedAxes) {
         kernel(input, axes, keepdims, false, preallocated);
         EXPECT_EQ(preallocated.data, expected.data);
       };
-      const Tensor first_axis = Tensor::FromInt64("", {1}, {0});
+      const Tensor first_axis = Tensor::FromInt64({1}, {0});
       const Shape first_shape = keepdims ? Shape{1, 3, 2} : Shape{3, 2};
       check(sum, first_axis, first_shape, {8, 7, -6, 8, -6, 9});
       check(l1, first_axis, first_shape, {8, 11, 12, 16, 16, 21});
       check(prod, first_axis, first_shape, {7, -18, -27, -48, -55, -90});
-      const Tensor non_adjacent_axes = Tensor::FromInt64("", {2}, {0, 2});
+      const Tensor non_adjacent_axes = Tensor::FromInt64({2}, {0, 2});
       const Shape non_adjacent_shape = keepdims ? Shape{1, 3, 1} : Shape{3};
       check(sum, non_adjacent_axes, non_adjacent_shape, {15, 2, 3});
       check(l1, non_adjacent_axes, non_adjacent_shape, {19, 28, 37});
@@ -85,8 +85,8 @@ TEST(KernelClass, ReduceLogSumExpNonFiniteInputs) {
   const float inf = std::numeric_limits<float>::infinity();
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const Tensor data =
-      Tensor::FromFloat("", {5, 2}, {inf, -inf, -inf, -inf, -inf, 2.0f, inf, nan, 0.0f, 0.0f});
-  const Tensor axes = Tensor::FromInt64("", {1}, {1});
+      Tensor::FromFloat({5, 2}, {inf, -inf, -inf, -inf, -inf, 2.0f, inf, nan, 0.0f, 0.0f});
+  const Tensor axes = Tensor::FromInt64({1}, {1});
   for (int64_t opset : {13, 18}) {
     const ReduceLogSumExp kernel{KernelContext{DefaultOpset(opset)}};
     const Tensor result = kernel(data, axes, /*keepdims=*/false);
@@ -100,7 +100,7 @@ TEST(KernelClass, ReduceLogSumExpNonFiniteInputs) {
 }
 
 TEST(KernelClass, ReduceLogSumExpFloat16LargeReduction) {
-  const Tensor axes = Tensor::FromInt64("", {1}, {1});
+  const Tensor axes = Tensor::FromInt64({1}, {1});
   for (int64_t opset : {13, 18, 28}) {
     const ReduceLogSumExp kernel{KernelContext{DefaultOpset(opset)}};
     for (bool keepdims : {false, true}) {
@@ -112,7 +112,7 @@ TEST(KernelClass, ReduceLogSumExpFloat16LargeReduction) {
           input.insert(input.end(), values.begin(), values.end());
         }
         const Tensor data =
-            core::runtime::MakeFloat16Tensor("", {1, static_cast<int64_t>(input.size())}, input);
+            core::runtime::MakeFloat16Tensor({1, static_cast<int64_t>(input.size())}, input);
         const Tensor result = opset == 13 ? kernel(data, keepdims) : kernel(data, axes, keepdims);
         EXPECT_EQ(result.data_type, core::runtime::DataType::FLOAT16);
         const std::vector<int64_t> expected_shape = keepdims      ? std::vector<int64_t>{1, 1}
@@ -124,10 +124,9 @@ TEST(KernelClass, ReduceLogSumExpFloat16LargeReduction) {
           sum += std::exp(value);
         }
         const float expected = std::log(static_cast<float>(repeats)) + std::log(sum);
-        const Tensor expected_tensor =
-            core::runtime::MakeFloat16Tensor("", result.shape, {expected});
+        const Tensor expected_tensor = core::runtime::MakeFloat16Tensor(result.shape, {expected});
         EXPECT_EQ(result.data, expected_tensor.data);
-        Tensor preallocated = core::runtime::MakeFloat16Tensor("", result.shape, {0.0f});
+        Tensor preallocated = core::runtime::MakeFloat16Tensor(result.shape, {0.0f});
         if (opset == 13) {
           kernel(data, keepdims, /*noop_with_empty_axes=*/false, preallocated);
         } else {
@@ -141,13 +140,13 @@ TEST(KernelClass, ReduceLogSumExpFloat16LargeReduction) {
 
 TEST(KernelClass, NativeReductionDoublePrecisionAndEmptyIdentities) {
   const KernelContext ctx{DefaultOpset(18)};
-  const Tensor data = Tensor::FromDouble("", {2, 2}, {1, 1 + 1e-12, 2, 2 + 1e-12});
-  const Tensor axes = Tensor::FromInt64("", {1}, {-1});
-  const Tensor empty_axes = Tensor::FromInt64("", {0}, {});
+  const Tensor data = Tensor::FromDouble({2, 2}, {1, 1 + 1e-12, 2, 2 + 1e-12});
+  const Tensor axes = Tensor::FromInt64({1}, {-1});
+  const Tensor empty_axes = Tensor::FromInt64({0}, {});
   ReduceMin minimum{ctx};
   ReduceMax maximum{ctx};
   ReduceMean mean{ctx};
-  Tensor out = Tensor::FromDouble("", {2}, {0, 0});
+  Tensor out = Tensor::FromDouble({2}, {0, 0});
   minimum(data, axes, false, false, out);
   EXPECT_EQ(out.AsDouble()[0], 1);
   maximum(data, axes, false, false, out);
@@ -155,8 +154,8 @@ TEST(KernelClass, NativeReductionDoublePrecisionAndEmptyIdentities) {
   mean(data, axes, false, false, out);
   EXPECT_EQ(out.AsDouble()[0], (1 + (1 + 1e-12)) / 2);
   EXPECT_EQ(mean(data, empty_axes, false, true).data, data.data);
-  const Tensor empty = Tensor::FromDouble("", {0, 3}, {});
-  const Tensor axis0 = Tensor::FromInt64("", {1}, {0});
+  const Tensor empty = Tensor::FromDouble({0, 3}, {});
+  const Tensor axis0 = Tensor::FromInt64({1}, {0});
   Tensor low = minimum(empty, axis0, false);
   Tensor high = maximum(empty, axis0, false);
   Tensor average = mean(empty, axis0, false);
@@ -165,9 +164,9 @@ TEST(KernelClass, NativeReductionDoublePrecisionAndEmptyIdentities) {
     EXPECT_EQ(high.AsDouble()[i], -std::numeric_limits<double>::infinity());
     EXPECT_TRUE(std::isnan(average.AsDouble()[i]));
   }
-  const Tensor integers = Tensor::FromInt64("", {2}, {9007199254740993LL, 9007199254740992LL});
+  const Tensor integers = Tensor::FromInt64({2}, {9007199254740993LL, 9007199254740992LL});
   EXPECT_EQ(maximum(integers).AsInt64()[0], 9007199254740993LL);
-  const Tensor nan_data = Tensor::FromDouble("", {2}, {NAN, 1});
+  const Tensor nan_data = Tensor::FromDouble({2}, {NAN, 1});
   EXPECT_TRUE(std::isnan(minimum(nan_data).AsDouble()[0]));
   EXPECT_TRUE(std::isnan(maximum(nan_data).AsDouble()[0]));
 }
@@ -175,7 +174,7 @@ TEST(KernelClass, NativeReductionDoublePrecisionAndEmptyIdentities) {
 TEST(KernelClass, ReduceSumDefaultAxesReducesAll) {
   const KernelContext ctx{DefaultOpset(13)};
   ReduceSum reduce_sum{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
   Tensor y = reduce_sum(data); // keepdims=true, noop_with_empty_axes=false
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 1}));
@@ -188,53 +187,53 @@ TEST(KernelClass, ReduceSumUint32PreservesHighBitsAndWrapsWithoutFloatConversion
   ASSERT_NE(core::runtime::GetKernelTuningRegistry().FindSchema(
                 sum.TuningKey(core::runtime::DataType::UINT32)),
             nullptr);
-  const Tensor data = Tensor::FromUint32("", {2, 3}, {0x80000000, 0x7FFFFFFF, 0, 0xFFFFFFFF, 1, 1});
-  const Tensor axis = Tensor::FromInt64("", {1}, {-1});
-  const Tensor empty_axes = Tensor::FromInt64("", {0}, {});
+  const Tensor data = Tensor::FromUint32({2, 3}, {0x80000000, 0x7FFFFFFF, 0, 0xFFFFFFFF, 1, 1});
+  const Tensor axis = Tensor::FromInt64({1}, {-1});
+  const Tensor empty_axes = Tensor::FromInt64({0}, {});
   for (bool keepdims : {false, true}) {
     const Shape shape = keepdims ? Shape{2, 1} : Shape{2};
-    const Tensor expected = Tensor::FromUint32("", shape, {0xFFFFFFFF, 1});
+    const Tensor expected = Tensor::FromUint32(shape, {0xFFFFFFFF, 1});
     const Tensor result = sum(data, axis, keepdims);
     EXPECT_EQ(result.data_type, core::runtime::DataType::UINT32);
     EXPECT_EQ(result.shape, shape);
     EXPECT_EQ(result.size_bytes(), 2 * sizeof(uint32_t));
     EXPECT_EQ(result.data, expected.data);
-    Tensor preallocated = Tensor::FromUint32("", shape, {0, 0});
+    Tensor preallocated = Tensor::FromUint32(shape, {0, 0});
     sum(data, axis, keepdims, false, preallocated);
     EXPECT_EQ(preallocated.data, expected.data);
     const Shape all_shape = keepdims ? Shape{1, 1} : Shape{};
-    const Tensor all_expected = Tensor::FromUint32("", all_shape, {0});
+    const Tensor all_expected = Tensor::FromUint32(all_shape, {0});
     EXPECT_EQ(sum(data, keepdims).data, all_expected.data);
-    Tensor all_preallocated = Tensor::FromUint32("", all_shape, {1});
+    Tensor all_preallocated = Tensor::FromUint32(all_shape, {1});
     sum(data, keepdims, false, all_preallocated);
     EXPECT_EQ(all_preallocated.data, all_expected.data);
     EXPECT_EQ(sum(data, empty_axes, keepdims).data, all_expected.data);
     EXPECT_EQ(sum(data, keepdims, true).data, data.data);
     EXPECT_EQ(sum(data, empty_axes, keepdims, true).data, data.data);
-    Tensor noop = Tensor::FromUint32("", data.shape, std::vector<uint32_t>(6, 0));
+    Tensor noop = Tensor::FromUint32(data.shape, std::vector<uint32_t>(6, 0));
     sum(data, keepdims, true, noop);
     EXPECT_EQ(noop.data, data.data);
     sum(data, empty_axes, keepdims, true, noop);
     EXPECT_EQ(noop.data, data.data);
   }
-  const Tensor high_bit = Tensor::FromUint32("", {1}, {0x80000000});
+  const Tensor high_bit = Tensor::FromUint32({1}, {0x80000000});
   EXPECT_EQ(sum(high_bit, false).data, high_bit.data);
-  Tensor wrong_size("", core::runtime::DataType::UINT32, {}, std::vector<uint8_t>(8));
+  Tensor wrong_size(core::runtime::DataType::UINT32, {}, std::vector<uint8_t>(8));
   EXPECT_THROW(sum(data, false, false, wrong_size), std::invalid_argument);
-  Tensor wrong_type = Tensor::FromInt64("", {}, {0});
+  Tensor wrong_type = Tensor::FromInt64({}, {0});
   EXPECT_THROW(sum(data, false, false, wrong_type), std::invalid_argument);
 }
 
 TEST(KernelClass, ReduceSumUint32EmptyReductionAndNoop) {
   const ReduceSum sum{KernelContext{DefaultOpset(29)}};
-  const Tensor empty = Tensor::FromUint32("", {2, 0, 3}, {});
-  const Tensor axis = Tensor::FromInt64("", {1}, {1});
-  const Tensor empty_axes = Tensor::FromInt64("", {0}, {});
-  const Tensor expected = Tensor::FromUint32("", {2, 3}, std::vector<uint32_t>(6, 0));
+  const Tensor empty = Tensor::FromUint32({2, 0, 3}, {});
+  const Tensor axis = Tensor::FromInt64({1}, {1});
+  const Tensor empty_axes = Tensor::FromInt64({0}, {});
+  const Tensor expected = Tensor::FromUint32({2, 3}, std::vector<uint32_t>(6, 0));
   const Tensor result = sum(empty, axis, false);
   EXPECT_EQ(result.shape, expected.shape);
   EXPECT_EQ(result.data, expected.data);
-  EXPECT_EQ(sum(empty, false).data, Tensor::FromUint32("", {}, {0}).data);
+  EXPECT_EQ(sum(empty, false).data, Tensor::FromUint32({}, {0}).data);
   const Tensor noop = sum(empty, empty_axes, false, true);
   EXPECT_EQ(noop.shape, empty.shape);
   EXPECT_EQ(noop.size_bytes(), 0u);
@@ -256,10 +255,10 @@ TEST(KernelClass, ReduceSumParallelLeadingSlicesMatchSerial) {
   std::vector<float> values(2 * 4 * 257);
   for (size_t i = 0; i < values.size(); ++i)
     values[i] = static_cast<float>(static_cast<int>(i % 17) - 8) / 7;
-  const Tensor data = Tensor::FromFloat("", {2, 4, 257}, values);
-  const Tensor last_axis = Tensor::FromInt64("", {1}, {-1});
-  const Tensor middle_axis = Tensor::FromInt64("", {1}, {1});
-  const Tensor first_axis = Tensor::FromInt64("", {1}, {0});
+  const Tensor data = Tensor::FromFloat({2, 4, 257}, values);
+  const Tensor last_axis = Tensor::FromInt64({1}, {-1});
+  const Tensor middle_axis = Tensor::FromInt64({1}, {1});
+  const Tensor first_axis = Tensor::FromInt64({1}, {0});
   const Tensor serial = sum(data, last_axis, false);
   const Tensor serial_middle = sum(data, middle_axis, false);
   const Tensor serial_first = sum(data, first_axis, false);
@@ -277,12 +276,12 @@ TEST(KernelClass, ReduceSumParallelLeadingSlicesMatchSerial) {
   ASSERT_EQ(collector.events().size(), 3u);
   EXPECT_EQ(collector.events()[2].admitted_threads, 1);
 
-  const Tensor empty = Tensor::FromFloat("", {2, 0, 257}, {});
+  const Tensor empty = Tensor::FromFloat({2, 0, 257}, {});
   EXPECT_EQ(sum(empty, last_axis, false).element_count(), 0);
   std::vector<int64_t> integers(values.size());
   for (size_t i = 0; i < integers.size(); ++i)
     integers[i] = static_cast<int64_t>(i % 17) - 8;
-  const Tensor int_data = Tensor::FromInt64("", {2, 4, 257}, integers);
+  const Tensor int_data = Tensor::FromInt64({2, 4, 257}, integers);
   sum.Configure({sum.TuningKey(core::runtime::DataType::INT64),
                  {{"parallel.minimum_elements", std::numeric_limits<int64_t>::max()}}});
   const Tensor int_serial = sum(int_data, last_axis, false);
@@ -294,7 +293,7 @@ TEST(KernelClass, ReduceSumParallelLeadingSlicesMatchSerial) {
   ASSERT_EQ(collector.events().size(), 5u);
   EXPECT_EQ(collector.events()[4].admitted_threads, 2);
   std::vector<double> doubles(values.begin(), values.end());
-  const Tensor double_data = Tensor::FromDouble("", {2, 4, 257}, doubles);
+  const Tensor double_data = Tensor::FromDouble({2, 4, 257}, doubles);
   sum.Configure({sum.TuningKey(core::runtime::DataType::DOUBLE),
                  {{"parallel.minimum_elements", std::numeric_limits<int64_t>::max()}}});
   const Tensor double_serial = sum(double_data, middle_axis, false);
@@ -309,15 +308,15 @@ TEST(KernelClass, ReduceSumParallelLeadingSlicesMatchSerial) {
 
 TEST(KernelClass, ReduceSumInt64DefaultAndPreallocatedAxes) {
   const ReduceSum reduce_sum{KernelContext{DefaultOpset(13)}};
-  const Tensor data = Tensor::FromInt64("", {2, 2}, {9007199254740993LL, -2, 4, 5});
-  const Tensor axes = Tensor::FromInt64("", {1}, {1});
+  const Tensor data = Tensor::FromInt64({2, 2}, {9007199254740993LL, -2, 4, 5});
+  const Tensor axes = Tensor::FromInt64({1}, {1});
 
   const Tensor total = reduce_sum(data, /*keepdims=*/false);
   EXPECT_EQ(total.data_type, static_cast<int32_t>(core::runtime::DataType::INT64));
   EXPECT_EQ(total.shape, (std::vector<int64_t>{}));
   EXPECT_EQ(total.AsInt64()[0], 9007199254741000LL);
 
-  Tensor out = Tensor::FromInt64("", {2}, {0, 0});
+  Tensor out = Tensor::FromInt64({2}, {0, 0});
   reduce_sum(data, axes, /*keepdims=*/false, /*noop_with_empty_axes=*/false, out);
   EXPECT_EQ(out.AsInt64()[0], 9007199254740991LL);
   EXPECT_EQ(out.AsInt64()[1], 9);
@@ -326,18 +325,18 @@ TEST(KernelClass, ReduceSumInt64DefaultAndPreallocatedAxes) {
   EXPECT_EQ(noop.data_type, data.data_type);
   EXPECT_EQ(noop.data, data.data);
 
-  const Tensor overflow = Tensor::FromInt64("", {2}, {std::numeric_limits<int64_t>::max(), 1});
+  const Tensor overflow = Tensor::FromInt64({2}, {std::numeric_limits<int64_t>::max(), 1});
   EXPECT_EQ(reduce_sum(overflow, /*keepdims=*/false).AsInt64()[0],
             std::numeric_limits<int64_t>::min());
 
-  Tensor wrong_type = Tensor::FromDouble("", {2}, {0, 0});
+  Tensor wrong_type = Tensor::FromDouble({2}, {0, 0});
   EXPECT_THROW(reduce_sum(data, axes, false, false, wrong_type), std::invalid_argument);
 }
 
 TEST(KernelClass, ReduceSumDefaultAxesNoKeepdimsProducesScalar) {
   const KernelContext ctx{DefaultOpset(13)};
   ReduceSum reduce_sum{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
   Tensor y = reduce_sum(data, /*keepdims=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{}));
   ASSERT_EQ(y.element_count(), 1);
@@ -347,7 +346,7 @@ TEST(KernelClass, ReduceSumDefaultAxesNoKeepdimsProducesScalar) {
 TEST(KernelClass, ReduceSumNoopWithEmptyAxesIsIdentity) {
   const KernelContext ctx{DefaultOpset(13)};
   ReduceSum reduce_sum{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
   Tensor y = reduce_sum(data, /*keepdims=*/true, /*noop_with_empty_axes=*/true);
   ASSERT_EQ(y.shape, data.shape);
   EXPECT_EQ(y.data, data.data);
@@ -356,8 +355,8 @@ TEST(KernelClass, ReduceSumNoopWithEmptyAxesIsIdentity) {
 TEST(KernelClass, ReduceSumExplicitAxisReducesAlongAxis) {
   const KernelContext ctx{DefaultOpset(13)};
   ReduceSum reduce_sum{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_sum(data, axes, /*keepdims=*/false,
                         /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
@@ -370,8 +369,8 @@ TEST(KernelClass, ReduceSumNegativeAxisKeepdims) {
   const KernelContext ctx{DefaultOpset(13)};
   ReduceSum reduce_sum{ctx};
   Tensor data = Tensor::FromFloat(
-      "", {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {-2});
+      {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+  Tensor axes = Tensor::FromInt64({1}, {-2});
   Tensor y = reduce_sum(data, axes, /*keepdims=*/true,
                         /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{3, 1, 2}));
@@ -391,9 +390,9 @@ TEST(KernelClass, ReduceSumNegativeAxisKeepdims) {
 TEST(KernelClass, ReduceSumInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   ReduceSum reduce_sum{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {0});
-  Tensor out("", static_cast<int32_t>(core::runtime::DataType::FLOAT), {1, 3},
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor axes = Tensor::FromInt64({1}, {0});
+  Tensor out(static_cast<int32_t>(core::runtime::DataType::FLOAT), {1, 3},
              std::vector<uint8_t>(3 * sizeof(float), 0u));
   reduce_sum(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false, out);
   const float *po = out.AsFloat();
@@ -405,23 +404,23 @@ TEST(KernelClass, ReduceSumInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, ReduceSumRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(13)};
   ReduceSum reduce_sum{ctx};
-  Tensor data = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+  Tensor data = Tensor::FromFloat({2}, {1.0f, 2.0f});
 
   // Non-FLOAT data is rejected.
-  Tensor bad_data = Tensor::FromInt32("", {2}, {1, 2});
+  Tensor bad_data = Tensor::FromInt32({2}, {1, 2});
   EXPECT_THROW(reduce_sum(bad_data), std::invalid_argument);
 
   // Non-INT64 axes is rejected.
-  Tensor bad_axes = Tensor::FromInt32("", {1}, {0});
+  Tensor bad_axes = Tensor::FromInt32({1}, {0});
   EXPECT_THROW(reduce_sum(data, bad_axes), std::invalid_argument);
 
   // Out-of-range axis is rejected.
-  Tensor oob_axes = Tensor::FromInt64("", {1}, {5});
+  Tensor oob_axes = Tensor::FromInt64({1}, {5});
   EXPECT_THROW(reduce_sum(data, oob_axes), std::invalid_argument);
 
   // In-place overload with mismatched output shape is rejected.
-  Tensor axes = Tensor::FromInt64("", {1}, {0});
-  Tensor bad_shape("", static_cast<int32_t>(core::runtime::DataType::FLOAT), {2},
+  Tensor axes = Tensor::FromInt64({1}, {0});
+  Tensor bad_shape(static_cast<int32_t>(core::runtime::DataType::FLOAT), {2},
                    std::vector<uint8_t>(2 * sizeof(float), 0u));
   EXPECT_THROW(reduce_sum(data, axes, /*keepdims=*/true,
                           /*noop_with_empty_axes=*/false, bad_shape),
@@ -431,8 +430,8 @@ TEST(KernelClass, ReduceSumRejectsBadInputs) {
 TEST(KernelClass, ReduceMaxExplicitAxisNoKeepdims) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMax reduce_max{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 9.0f, 3.0f, 4.0f, 2.0f, 6.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 9.0f, 3.0f, 4.0f, 2.0f, 6.0f});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_max(data, axes, /*keepdims=*/false, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
   const float *py = y.AsFloat();
@@ -443,8 +442,8 @@ TEST(KernelClass, ReduceMaxExplicitAxisNoKeepdims) {
 TEST(KernelClass, ReduceMinNegativeAxisKeepdims) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMin reduce_min{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2, 2}, {4.0f, 2.0f, 3.0f, 7.0f, 1.0f, 9.0f, 6.0f, 5.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {-1});
+  Tensor data = Tensor::FromFloat({2, 2, 2}, {4.0f, 2.0f, 3.0f, 7.0f, 1.0f, 9.0f, 6.0f, 5.0f});
+  Tensor axes = Tensor::FromInt64({1}, {-1});
   Tensor y = reduce_min(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2, 2, 1}));
   const float *py = y.AsFloat();
@@ -458,8 +457,8 @@ TEST(KernelClass, ReduceMaxAndMinNoopWithEmptyAxesIsIdentity) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMax reduce_max{ctx};
   ReduceMin reduce_min{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, 5.0f, 3.0f, 4.0f});
-  Tensor empty_axes = Tensor::FromInt64("", {0}, {});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, 5.0f, 3.0f, 4.0f});
+  Tensor empty_axes = Tensor::FromInt64({0}, {});
   Tensor y_max = reduce_max(data, empty_axes, /*keepdims=*/true, /*noop_with_empty_axes=*/true);
   Tensor y_min = reduce_min(data, empty_axes, /*keepdims=*/true, /*noop_with_empty_axes=*/true);
   EXPECT_EQ(y_max.shape, data.shape);
@@ -471,14 +470,14 @@ TEST(KernelClass, ReduceMaxAndMinNoopWithEmptyAxesIsIdentity) {
 TEST(KernelClass, ReduceMinMaxRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMax reduce_max{ctx};
-  Tensor data = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor bad_data = Tensor::FromStrings("", {2}, {"a", "b"});
+  Tensor data = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor bad_data = Tensor::FromStrings({2}, {"a", "b"});
   EXPECT_THROW(reduce_max(bad_data), std::invalid_argument);
 
-  Tensor bad_axes = Tensor::FromInt32("", {1}, {0});
+  Tensor bad_axes = Tensor::FromInt32({1}, {0});
   EXPECT_THROW(reduce_max(data, bad_axes), std::invalid_argument);
 
-  Tensor oob_axes = Tensor::FromInt64("", {1}, {5});
+  Tensor oob_axes = Tensor::FromInt64({1}, {5});
   EXPECT_THROW(reduce_max(data, oob_axes), std::invalid_argument);
 }
 
@@ -486,8 +485,8 @@ TEST(KernelClass, ReduceMaxBoolInputsIsLogicalOr) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMax reduce_max{ctx};
   // shape (4, 2): [[T,T],[T,F],[F,T],[F,F]]
-  Tensor data = Tensor::FromBool("", {4, 2}, {1, 1, 1, 0, 0, 1, 0, 0});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromBool({4, 2}, {1, 1, 1, 0, 0, 1, 0, 0});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_max(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{4, 1}));
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -501,8 +500,8 @@ TEST(KernelClass, ReduceMaxBoolInputsIsLogicalOr) {
 TEST(KernelClass, ReduceMinBoolInputsIsLogicalAnd) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMin reduce_min{ctx};
-  Tensor data = Tensor::FromBool("", {4, 2}, {1, 1, 1, 0, 0, 1, 0, 0});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromBool({4, 2}, {1, 1, 1, 0, 0, 1, 0, 0});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_min(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{4, 1}));
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -519,8 +518,8 @@ TEST(KernelClass, ReduceL1ExplicitAxisSumsAbsoluteValues) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL1 reduce_l1{ctx};
   // Mix of positives and negatives so the result differs from ReduceSum.
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, -2.0f, 3.0f, -4.0f, 5.0f, -6.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, -2.0f, 3.0f, -4.0f, 5.0f, -6.0f});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_l1(data, axes, /*keepdims=*/false, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
   const float *py = y.AsFloat();
@@ -531,8 +530,8 @@ TEST(KernelClass, ReduceL1ExplicitAxisSumsAbsoluteValues) {
 TEST(KernelClass, ReduceL2ExplicitAxisIsSqrtOfSumOfSquares) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL2 reduce_l2{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {3.0f, 4.0f, -6.0f, 8.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromFloat({2, 2}, {3.0f, 4.0f, -6.0f, 8.0f});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_l2(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2, 1}));
   const float *py = y.AsFloat();
@@ -543,7 +542,7 @@ TEST(KernelClass, ReduceL2ExplicitAxisIsSqrtOfSumOfSquares) {
 TEST(KernelClass, ReduceL1DefaultAxesReducesAll) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL1 reduce_l1{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
   Tensor y = reduce_l1(data); // keepdims=true, noop_with_empty_axes=false
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 1}));
   EXPECT_FLOAT_EQ(y.AsFloat()[0], 10.0f);
@@ -552,14 +551,14 @@ TEST(KernelClass, ReduceL1DefaultAxesReducesAll) {
 TEST(KernelClass, ReduceL1LowPrecisionPreservesSmallSummands) {
   const KernelContext ctx{DefaultOpset(18)};
   const ReduceL1 kernel{ctx};
-  const Tensor axes = Tensor::FromInt64("", {1}, {-1});
+  const Tensor axes = Tensor::FromInt64({1}, {-1});
   using core::runtime::DataType;
   using core::runtime::MakeBfloat16Tensor;
   using core::runtime::MakeFloat16Tensor;
   for (const DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
     const bool half = dtype == DataType::FLOAT16;
     auto make_tensor = [half](const Shape &shape, const std::vector<float> &values) {
-      return half ? MakeFloat16Tensor("", shape, values) : MakeBfloat16Tensor("", shape, values);
+      return half ? MakeFloat16Tensor(shape, values) : MakeBfloat16Tensor(shape, values);
     };
     // Each unit term is individually lost if added to the large term in the input dtype.
     const float large = half ? 2048.0f : 256.0f;
@@ -576,8 +575,8 @@ TEST(KernelClass, ReduceL1LowPrecisionPreservesSmallSummands) {
 TEST(KernelClass, ReduceL2NoopWithEmptyAxesAppliesElementwiseAbs) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL2 reduce_l2{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
-  Tensor empty_axes = Tensor::FromInt64("", {0}, {});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
+  Tensor empty_axes = Tensor::FromInt64({0}, {});
   Tensor y = reduce_l2(data, empty_axes, /*keepdims=*/true, /*noop_with_empty_axes=*/true);
   EXPECT_EQ(y.shape, data.shape);
   const float *py = y.AsFloat();
@@ -590,14 +589,14 @@ TEST(KernelClass, ReduceL2NoopWithEmptyAxesAppliesElementwiseAbs) {
 TEST(KernelClass, ReduceL1L2RejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL1 reduce_l1{ctx};
-  Tensor bad_data = Tensor::FromInt32("", {2}, {1, 2});
+  Tensor bad_data = Tensor::FromInt32({2}, {1, 2});
   EXPECT_THROW(reduce_l1(bad_data), std::invalid_argument);
 
-  Tensor data = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor bad_axes = Tensor::FromInt32("", {1}, {0});
+  Tensor data = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor bad_axes = Tensor::FromInt32({1}, {0});
   EXPECT_THROW(reduce_l1(data, bad_axes), std::invalid_argument);
 
-  Tensor oob_axes = Tensor::FromInt64("", {1}, {5});
+  Tensor oob_axes = Tensor::FromInt64({1}, {5});
   EXPECT_THROW(reduce_l1(data, oob_axes), std::invalid_argument);
 }
 
@@ -606,8 +605,8 @@ TEST(KernelClass, ReduceL1L2RejectsBadInputs) {
 TEST(KernelClass, ReduceSumSquareExplicitAxisIsSumOfSquares) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceSumSquare reduce_sum_square{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {3.0f, 4.0f, -6.0f, 8.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromFloat({2, 2}, {3.0f, 4.0f, -6.0f, 8.0f});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_sum_square(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2, 1}));
   const float *py = y.AsFloat();
@@ -618,7 +617,7 @@ TEST(KernelClass, ReduceSumSquareExplicitAxisIsSumOfSquares) {
 TEST(KernelClass, ReduceSumSquareDefaultAxesReducesAll) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceSumSquare reduce_sum_square{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
   Tensor y = reduce_sum_square(data); // keepdims=true, noop_with_empty_axes=false
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 1}));
   EXPECT_FLOAT_EQ(y.AsFloat()[0], 30.0f); // 1 + 4 + 9 + 16
@@ -627,8 +626,8 @@ TEST(KernelClass, ReduceSumSquareDefaultAxesReducesAll) {
 TEST(KernelClass, ReduceSumSquareNoopWithEmptyAxesAppliesElementwiseSquare) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceSumSquare reduce_sum_square{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
-  Tensor empty_axes = Tensor::FromInt64("", {0}, {});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, -2.0f, 3.0f, -4.0f});
+  Tensor empty_axes = Tensor::FromInt64({0}, {});
   Tensor y = reduce_sum_square(data, empty_axes, /*keepdims=*/true,
                                /*noop_with_empty_axes=*/true);
   EXPECT_EQ(y.shape, data.shape);
@@ -642,8 +641,8 @@ TEST(KernelClass, ReduceSumSquareNoopWithEmptyAxesAppliesElementwiseSquare) {
 TEST(KernelClass, ReduceSumSquareNegativeAxisAndNoKeepdims) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceSumSquare reduce_sum_square{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {-1});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor axes = Tensor::FromInt64({1}, {-1});
   Tensor y = reduce_sum_square(data, axes, /*keepdims=*/false,
                                /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
@@ -660,7 +659,7 @@ using onnx_kernels::kernel::ArgMin;
 TEST(KernelClass, ArgMaxAlongAxisKeepdims) {
   const KernelContext ctx{DefaultOpset(13)};
   ArgMax argmax{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
   Tensor y = argmax(data, /*axis=*/1, /*keepdims=*/true,
                     /*select_last_index=*/false);
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::INT64));
@@ -673,7 +672,7 @@ TEST(KernelClass, ArgMaxAlongAxisKeepdims) {
 TEST(KernelClass, ArgMaxDefaultAxisNoKeepdims) {
   const KernelContext ctx{DefaultOpset(13)};
   ArgMax argmax{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
   Tensor y = argmax(data, /*axis=*/0, /*keepdims=*/false,
                     /*select_last_index=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
@@ -685,7 +684,7 @@ TEST(KernelClass, ArgMaxDefaultAxisNoKeepdims) {
 TEST(KernelClass, ArgMaxNegativeAxisSelectLastIndex) {
   const KernelContext ctx{DefaultOpset(13)};
   ArgMax argmax{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
   Tensor y = argmax(data, /*axis=*/-1, /*keepdims=*/true,
                     /*select_last_index=*/true);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2, 1}));
@@ -698,7 +697,7 @@ TEST(KernelClass, ArgMaxNegativeAxisSelectLastIndex) {
 TEST(KernelClass, ArgMinAlongAxisSelectLastIndex) {
   const KernelContext ctx{DefaultOpset(13)};
   ArgMin argmin{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {2.0f, 2.0f, 3.0f, 10.0f});
   Tensor y = argmin(data, /*axis=*/1, /*keepdims=*/false,
                     /*select_last_index=*/true);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
@@ -711,8 +710,8 @@ TEST(KernelClass, ArgMinAlongAxisSelectLastIndex) {
 TEST(KernelClass, ArgReduceInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   ArgMax argmax{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 5.0f, 2.0f, 4.0f, 0.0f, 9.0f});
-  Tensor out("", static_cast<int32_t>(core::runtime::DataType::INT64), {2, 1},
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 5.0f, 2.0f, 4.0f, 0.0f, 9.0f});
+  Tensor out(static_cast<int32_t>(core::runtime::DataType::INT64), {2, 1},
              std::vector<uint8_t>(2 * sizeof(int64_t), 0u));
   argmax(data, /*axis=*/1, /*keepdims=*/true, /*select_last_index=*/false, out);
   const int64_t *po = out.AsInt64();
@@ -723,10 +722,10 @@ TEST(KernelClass, ArgReduceInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, ArgReduceRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(13)};
   ArgMax argmax{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
 
   // Wrong data dtype.
-  Tensor bad_data("", static_cast<int32_t>(core::runtime::DataType::INT32), {2, 3},
+  Tensor bad_data(static_cast<int32_t>(core::runtime::DataType::INT32), {2, 3},
                   std::vector<uint8_t>(6 * sizeof(int32_t)));
   EXPECT_THROW(argmax(bad_data, /*axis=*/0), std::invalid_argument);
 
@@ -734,18 +733,18 @@ TEST(KernelClass, ArgReduceRejectsBadInputs) {
   EXPECT_THROW(argmax(data, /*axis=*/5), std::invalid_argument);
 
   // Scalar input.
-  Tensor scalar("", static_cast<int32_t>(core::runtime::DataType::FLOAT), {},
+  Tensor scalar(static_cast<int32_t>(core::runtime::DataType::FLOAT), {},
                 std::vector<uint8_t>(sizeof(float), 0u));
   EXPECT_THROW(argmax(scalar, /*axis=*/0), std::invalid_argument);
 
   // Mismatched preallocated output shape.
-  Tensor bad_out("", static_cast<int32_t>(core::runtime::DataType::INT64), {2, 3},
+  Tensor bad_out(static_cast<int32_t>(core::runtime::DataType::INT64), {2, 3},
                  std::vector<uint8_t>(6 * sizeof(int64_t), 0u));
   EXPECT_THROW(argmax(data, /*axis=*/0, /*keepdims=*/true, /*select_last_index=*/false, bad_out),
                std::invalid_argument);
 
   // Wrong output dtype.
-  Tensor wrong_dtype_out("", static_cast<int32_t>(core::runtime::DataType::FLOAT), {1, 3},
+  Tensor wrong_dtype_out(static_cast<int32_t>(core::runtime::DataType::FLOAT), {1, 3},
                          std::vector<uint8_t>(3 * sizeof(float), 0u));
   EXPECT_THROW(
       argmax(data, /*axis=*/0, /*keepdims=*/true, /*select_last_index=*/false, wrong_dtype_out),
@@ -757,7 +756,7 @@ TEST(KernelClass, ArgReduceRejectsBadInputs) {
 TEST(KernelClass, ReduceProdDefaultAxesReducesAll) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
   Tensor y = reduce_prod(data); // keepdims=true, noop_with_empty_axes=false
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 1}));
   EXPECT_FLOAT_EQ(y.AsFloat()[0], 720.0f);
@@ -766,14 +765,14 @@ TEST(KernelClass, ReduceProdDefaultAxesReducesAll) {
 TEST(KernelClass, ReduceProdLowPrecisionRoundsOnlyTheOutput) {
   const KernelContext ctx{DefaultOpset(18)};
   const ReduceProd kernel{ctx};
-  const Tensor axes = Tensor::FromInt64("", {1}, {-1});
+  const Tensor axes = Tensor::FromInt64({1}, {-1});
   using core::runtime::DataType;
   using core::runtime::MakeBfloat16Tensor;
   using core::runtime::MakeFloat16Tensor;
   for (const DataType dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
     const bool half = dtype == DataType::FLOAT16;
     auto make_tensor = [half](const Shape &shape, const std::vector<float> &values) {
-      return half ? MakeFloat16Tensor("", shape, values) : MakeBfloat16Tensor("", shape, values);
+      return half ? MakeFloat16Tensor(shape, values) : MakeBfloat16Tensor(shape, values);
     };
     const Tensor input = make_tensor({3}, {0.6f, 0.7f, 1.3f});
     // Rounding the first product would yield 0.5458984375 or 0.54296875 instead.
@@ -789,8 +788,8 @@ TEST(KernelClass, ReduceProdLowPrecisionRoundsOnlyTheOutput) {
 TEST(KernelClass, ReduceProdExplicitAxisReducesAlongAxis) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_prod(data, axes, /*keepdims=*/false,
                          /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
@@ -802,8 +801,8 @@ TEST(KernelClass, ReduceProdNegativeAxisKeepdims) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
   Tensor data = Tensor::FromFloat(
-      "", {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {-2});
+      {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+  Tensor axes = Tensor::FromInt64({1}, {-2});
   Tensor y = reduce_prod(data, axes, /*keepdims=*/true,
                          /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{3, 1, 2}));
@@ -823,7 +822,7 @@ TEST(KernelClass, ReduceProdNegativeAxisKeepdims) {
 TEST(KernelClass, ReduceProdNoopWithEmptyAxesIsIdentity) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
   Tensor y = reduce_prod(data, /*keepdims=*/true, /*noop_with_empty_axes=*/true);
   ASSERT_EQ(y.shape, data.shape);
   EXPECT_EQ(y.data, data.data);
@@ -833,8 +832,8 @@ TEST(KernelClass, ReduceProdEmptySetIdentityIsOne) {
   // Reducing over an axis of size 0 must yield the identity (1).
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data("", static_cast<int32_t>(core::runtime::DataType::FLOAT), {2, 0, 4}, {});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data(static_cast<int32_t>(core::runtime::DataType::FLOAT), {2, 0, 4}, {});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_prod(data, axes, /*keepdims=*/true, /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2, 1, 4}));
   const float *py = y.AsFloat();
@@ -846,8 +845,8 @@ TEST(KernelClass, ReduceProdEmptySetIdentityIsOne) {
 TEST(KernelClass, ReduceProdSupportsInt64Data) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data = Tensor::FromInt64("", {2, 3}, {1, 2, 3, 4, 5, 6});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromInt64({2, 3}, {1, 2, 3, 4, 5, 6});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_prod(data, axes, /*keepdims=*/false,
                          /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::INT64));
@@ -855,7 +854,7 @@ TEST(KernelClass, ReduceProdSupportsInt64Data) {
   EXPECT_EQ(y.AsInt64()[0], 6);
   EXPECT_EQ(y.AsInt64()[1], 120);
 
-  Tensor empty("", static_cast<int32_t>(core::runtime::DataType::INT64), {0}, {});
+  Tensor empty(static_cast<int32_t>(core::runtime::DataType::INT64), {0}, {});
   Tensor identity = reduce_prod(empty);
   ASSERT_EQ(identity.shape, (std::vector<int64_t>{1}));
   EXPECT_EQ(identity.AsInt64()[0], 1);
@@ -864,7 +863,7 @@ TEST(KernelClass, ReduceProdSupportsInt64Data) {
 TEST(KernelClass, ReduceProdRejectsUnsupportedData) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data = Tensor("", static_cast<int32_t>(core::runtime::DataType::INT32), {2},
+  Tensor data = Tensor(static_cast<int32_t>(core::runtime::DataType::INT32), {2},
                        std::vector<uint8_t>(2 * sizeof(int32_t), 0u));
   EXPECT_THROW(reduce_prod(data), std::invalid_argument);
 }
@@ -887,10 +886,10 @@ TEST(KernelClass, ReduceMeanParallelLeadingSlicesMatchSerial) {
   std::vector<float> values(2 * 4 * 257);
   for (size_t i = 0; i < values.size(); ++i)
     values[i] = static_cast<float>(static_cast<int>(i % 17) - 8) / 7;
-  const Tensor data = Tensor::FromFloat("", {2, 4, 257}, values);
-  const Tensor last_axis = Tensor::FromInt64("", {1}, {-1});
-  const Tensor middle_axis = Tensor::FromInt64("", {1}, {1});
-  const Tensor first_axis = Tensor::FromInt64("", {1}, {0});
+  const Tensor data = Tensor::FromFloat({2, 4, 257}, values);
+  const Tensor last_axis = Tensor::FromInt64({1}, {-1});
+  const Tensor middle_axis = Tensor::FromInt64({1}, {1});
+  const Tensor first_axis = Tensor::FromInt64({1}, {0});
   const Tensor serial = mean(data, last_axis, false);
   const Tensor serial_middle = mean(data, middle_axis, true);
   const Tensor serial_first = mean(data, first_axis, false);
@@ -909,7 +908,7 @@ TEST(KernelClass, ReduceMeanParallelLeadingSlicesMatchSerial) {
   EXPECT_EQ(collector.events()[2].admitted_threads, 1);
 
   std::vector<double> doubles(values.begin(), values.end());
-  const Tensor double_data = Tensor::FromDouble("", {2, 4, 257}, doubles);
+  const Tensor double_data = Tensor::FromDouble({2, 4, 257}, doubles);
   mean.Configure({mean.TuningKey(core::runtime::DataType::DOUBLE),
                   {{"parallel.minimum_elements", std::numeric_limits<int64_t>::max()}}});
   const Tensor double_serial = mean(double_data, last_axis, false);
@@ -929,9 +928,9 @@ TEST(KernelClass, ReduceMeanParallelLeadingSlicesMatchSerial) {
     ASSERT_NE(parallel_event, collector.events().rend());
     EXPECT_EQ(parallel_event->admitted_threads, 2);
   }
-  const Tensor empty = Tensor::FromFloat("", {2, 0, 257}, {});
+  const Tensor empty = Tensor::FromFloat({2, 0, 257}, {});
   EXPECT_EQ(mean(empty, last_axis, false).element_count(), 0);
-  const Tensor empty_reduced = Tensor::FromFloat("", {2, 257, 0}, {});
+  const Tensor empty_reduced = Tensor::FromFloat({2, 257, 0}, {});
   EXPECT_TRUE(std::isnan(mean(empty_reduced, last_axis, false).AsFloat()[0]));
 }
 
@@ -972,8 +971,8 @@ TEST(KernelClass, ReduceMeanSessionTunesForIntermediateDataType) {
 
   constexpr int64_t count = 2 * 4 * 257;
   RuntimeContext rt(ctx);
-  rt.Set("source", Tensor::FromFloat("source", {2, 4, 257}, std::vector<float>(count, 1.0f)));
-  rt.Set("axes", Tensor::FromInt64("axes", {1}, {-1}));
+  rt.Set("source", Tensor::FromFloat({2, 4, 257}, std::vector<float>(count, 1.0f)));
+  rt.Set("axes", Tensor::FromInt64({1}, {-1}));
   auto collector = std::make_shared<core::runtime::ParallelRegionCollector>(4);
   core::runtime::RuntimeSession session(rt.GetExecutionPlan(graph),
                                         core::runtime::RuntimeSessionOptions{
@@ -1020,8 +1019,8 @@ TEST(KernelClass, ReduceMeanRepairsOnlyOverflowedFiniteSlices) {
               }
             }
           }
-          const Tensor data = Tensor::From<T>("", transposed ? Shape{4, 9} : Shape{9, 4}, input);
-          const Tensor axes = Tensor::FromInt64("", {1}, {transposed ? 0 : -1});
+          const Tensor data = Tensor::From<T>(transposed ? Shape{4, 9} : Shape{9, 4}, input);
+          const Tensor axes = Tensor::FromInt64({1}, {transposed ? 0 : -1});
           const Tensor result = mean(data, axes, keepdims);
           ASSERT_EQ(result.shape, keepdims ? (transposed ? Shape{1, 9} : Shape{9, 1}) : Shape{9});
           EXPECT_EQ(result.data_type, data.data_type);
@@ -1051,7 +1050,7 @@ TEST(KernelClass, ReduceMeanOverflowCancellationRetainsSmallTerms) {
     const T tiny = static_cast<T>(1e-10);
     const ReduceMean mean{KernelContext{DefaultOpset(18)}};
     const Tensor data =
-        Tensor::From<T>("", {6}, {magnitude, magnitude, tiny, -magnitude, -magnitude, tiny});
+        Tensor::From<T>({6}, {magnitude, magnitude, tiny, -magnitude, -magnitude, tiny});
     const Tensor result = mean(data, /*keepdims=*/false);
     ASSERT_TRUE(result.shape.empty());
     EXPECT_EQ(result.As<T>()[0], tiny / T{3});
@@ -1067,9 +1066,9 @@ TEST(KernelClass, ReduceMeanFiniteRangeAxesAndEmptyInputs) {
     for (bool keepdims : {false, true}) {
       for (const std::vector<int64_t> &axes_values :
            {std::vector<int64_t>{0, -1}, std::vector<int64_t>{}}) {
-        const Tensor data = Tensor::From<T>("", {2, 3, 2}, std::vector<T>(12, magnitude));
+        const Tensor data = Tensor::From<T>({2, 3, 2}, std::vector<T>(12, magnitude));
         const Tensor axes =
-            Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+            Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
         const Tensor result = mean(data, axes, keepdims);
         const Shape expected_shape = axes_values.empty() ? (keepdims ? Shape{1, 1, 1} : Shape{})
                                                          : (keepdims ? Shape{1, 3, 1} : Shape{3});
@@ -1086,14 +1085,14 @@ TEST(KernelClass, ReduceMeanFiniteRangeAxesAndEmptyInputs) {
         }
       }
     }
-    const Tensor empty = Tensor::From<T>("", {0, 3}, {});
-    const Tensor axes = Tensor::FromInt64("", {1}, {0});
+    const Tensor empty = Tensor::From<T>({0, 3}, {});
+    const Tensor axes = Tensor::FromInt64({1}, {0});
     const Tensor result = mean(empty, axes, /*keepdims=*/false);
     ASSERT_EQ(result.shape, (Shape{3}));
     for (int64_t i = 0; i < 3; ++i) {
       EXPECT_TRUE(std::isnan(result.As<T>()[i]));
     }
-    const Tensor scalar = Tensor::From<T>("", {}, {magnitude});
+    const Tensor scalar = Tensor::From<T>({}, {magnitude});
     EXPECT_EQ(mean(scalar).As<T>()[0], magnitude);
   };
   check(std::numeric_limits<float>::max());
@@ -1103,7 +1102,7 @@ TEST(KernelClass, ReduceMeanFiniteRangeAxesAndEmptyInputs) {
 TEST(KernelClass, ReduceMeanDefaultAxesReducesAll) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMean reduce_mean{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
   Tensor y = reduce_mean(data); // keepdims=true, noop_with_empty_axes=false
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 1}));
   EXPECT_FLOAT_EQ(y.AsFloat()[0], 3.5f);
@@ -1112,8 +1111,8 @@ TEST(KernelClass, ReduceMeanDefaultAxesReducesAll) {
 TEST(KernelClass, ReduceMeanExplicitAxisReducesAlongAxis) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMean reduce_mean{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {1});
+  Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor axes = Tensor::FromInt64({1}, {1});
   Tensor y = reduce_mean(data, axes, /*keepdims=*/false,
                          /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{2}));
@@ -1125,8 +1124,8 @@ TEST(KernelClass, ReduceMeanNegativeAxisKeepdims) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMean reduce_mean{ctx};
   Tensor data = Tensor::FromFloat(
-      "", {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
-  Tensor axes = Tensor::FromInt64("", {1}, {-2});
+      {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+  Tensor axes = Tensor::FromInt64({1}, {-2});
   Tensor y = reduce_mean(data, axes, /*keepdims=*/true,
                          /*noop_with_empty_axes=*/false);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{3, 1, 2}));
@@ -1146,7 +1145,7 @@ TEST(KernelClass, ReduceMeanNegativeAxisKeepdims) {
 TEST(KernelClass, ReduceMeanNoopWithEmptyAxesIsIdentity) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMean reduce_mean{ctx};
-  Tensor data = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor data = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
   Tensor y = reduce_mean(data, /*keepdims=*/true, /*noop_with_empty_axes=*/true);
   ASSERT_EQ(y.shape, data.shape);
   EXPECT_EQ(y.data, data.data);
@@ -1155,7 +1154,7 @@ TEST(KernelClass, ReduceMeanNoopWithEmptyAxesIsIdentity) {
 TEST(KernelClass, ReduceMeanRejectsNonFloatData) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMean reduce_mean{ctx};
-  Tensor data = Tensor::FromInt64("", {2}, {1, 2});
+  Tensor data = Tensor::FromInt64({2}, {1, 2});
   EXPECT_THROW(reduce_mean(data), std::invalid_argument);
 }
 

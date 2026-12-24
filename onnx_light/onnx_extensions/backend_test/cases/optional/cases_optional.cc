@@ -56,9 +56,9 @@ void RegisterOptionalCases(std::vector<TestCase> &registry, TestMode mode) {
            const KernelContext ctx_1{opset};
            const onnx_kernels::kernel::Optional kernel_1{ctx_1};
 
-           Tensor input =
-               benchmark ? RandnTensor(DataType::FLOAT, shape, 4001)
-                         : Tensor::FromFloat("", shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+           Tensor input = benchmark
+                              ? RandnTensor(DataType::FLOAT, shape, 4001)
+                              : Tensor::FromFloat(shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
            Tensor output = kernel_1(input);
            return IoData{{std::move(input)}, {std::move(output)}};
          },

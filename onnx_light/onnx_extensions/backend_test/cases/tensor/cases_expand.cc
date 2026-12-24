@@ -35,7 +35,7 @@ Tensor MakeShapeTensor(const std::vector<int64_t> &dims) {
   const std::vector<int64_t> shape_shape = {static_cast<int64_t>(dims.size())};
   std::vector<uint8_t> data(dims.size() * sizeof(int64_t));
   std::memcpy(data.data(), dims.data(), data.size());
-  return Tensor("", static_cast<int32_t>(DataType::INT64), shape_shape, std::move(data));
+  return Tensor(static_cast<int32_t>(DataType::INT64), shape_shape, std::move(data));
 }
 
 } // namespace
@@ -71,7 +71,7 @@ void RegisterExpandCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext expand_kernel_ctx{opset};
       const onnx_kernels::kernel::Expand expand_kernel{expand_kernel_ctx};
 
-      const Tensor input = Tensor::FromFloat("", {3, 1}, {1.0f, 2.0f, 3.0f});
+      const Tensor input = Tensor::FromFloat({3, 1}, {1.0f, 2.0f, 3.0f});
       const Tensor shape = MakeShapeTensor({2, 3, 6});
       const Tensor output = expand_kernel(input, shape);
       return IoData{{std::move(input), std::move(shape)}, {std::move(output)}};
@@ -89,7 +89,7 @@ void RegisterExpandCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext expand_kernel_ctx{opset};
       const onnx_kernels::kernel::Expand expand_kernel{expand_kernel_ctx};
 
-      const Tensor input = Tensor::FromFloat("", {3, 1}, {1.0f, 2.0f, 3.0f});
+      const Tensor input = Tensor::FromFloat({3, 1}, {1.0f, 2.0f, 3.0f});
       const Tensor shape = MakeShapeTensor({3, 4});
       const Tensor output = expand_kernel(input, shape);
       return IoData{{std::move(input), std::move(shape)}, {std::move(output)}};
@@ -107,7 +107,7 @@ void RegisterExpandCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext expand_kernel_ctx{opset};
       const onnx_kernels::kernel::Expand expand_kernel{expand_kernel_ctx};
 
-      const Tensor input = Tensor::FromFloat("", {4}, {1.0f, 2.0f, 3.0f, 4.0f});
+      const Tensor input = Tensor::FromFloat({4}, {1.0f, 2.0f, 3.0f, 4.0f});
       const Tensor shape = MakeShapeTensor({3, 4});
       const Tensor output = expand_kernel(input, shape);
       return IoData{{std::move(input), std::move(shape)}, {std::move(output)}};

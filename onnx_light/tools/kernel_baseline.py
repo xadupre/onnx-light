@@ -318,11 +318,7 @@ def _run_policy_case(
         for name, array in inputs.items():
             raw = numpy.ascontiguousarray(array).view(numpy.uint8).ravel()
             tensor = runtime.tensor_from_numpy(
-                name,
-                int(oh.np_dtype_to_tensor_dtype(array.dtype)),
-                list(array.shape),
-                raw,
-                copy=False,
+                int(oh.np_dtype_to_tensor_dtype(array.dtype)), list(array.shape), raw, copy=False
             )
             context.set(name, tensor)
         return session, context

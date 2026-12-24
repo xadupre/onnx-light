@@ -23,12 +23,12 @@ template <typename T> T ExpectedGeGLU(T a, T b, bool approximate) {
 
 Tensor MakeTensor(DataType dtype, const Shape &shape, const std::vector<float> &values) {
   if (dtype == DataType::FLOAT16)
-    return MakeFloat16Tensor("", shape, values);
+    return MakeFloat16Tensor(shape, values);
   if (dtype == DataType::BFLOAT16)
-    return MakeBfloat16Tensor("", shape, values);
+    return MakeBfloat16Tensor(shape, values);
   if (dtype == DataType::DOUBLE)
-    return Tensor::FromDouble("", shape, std::vector<double>(values.begin(), values.end()));
-  return Tensor::FromFloat("", shape, values);
+    return Tensor::FromDouble(shape, std::vector<double>(values.begin(), values.end()));
+  return Tensor::FromFloat(shape, values);
 }
 } // namespace
 
@@ -76,7 +76,7 @@ void RegisterGeGLUCases(std::vector<TestCase> &registry, TestMode mode) {
             yd[i] = ExpectedGeGLU(static_cast<double>(a[i]), static_cast<double>(b[i]),
                                   approximate == "tanh");
           }
-          Tensor expected = dtype == DataType::DOUBLE ? Tensor::FromDouble("", shape, yd)
+          Tensor expected = dtype == DataType::DOUBLE ? Tensor::FromDouble(shape, yd)
                                                       : MakeTensor(dtype, shape, y);
           return IoData{{MakeTensor(dtype, shape, a), MakeTensor(dtype, shape, b)},
                         {std::move(expected)}};

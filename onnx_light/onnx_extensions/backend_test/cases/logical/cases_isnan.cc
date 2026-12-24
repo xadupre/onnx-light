@@ -53,7 +53,7 @@ void RegisterIsNaNCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext isnan_kernel_ctx{opset};
       const onnx_kernels::kernel::IsNaN isnan_kernel{isnan_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {1.0f, nan_v, 2.0f});
+      Tensor x = Tensor::FromFloat({3}, {1.0f, nan_v, 2.0f});
       Tensor y = isnan_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -70,7 +70,7 @@ void RegisterIsNaNCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext isnan_kernel_ctx{opset};
       const onnx_kernels::kernel::IsNaN isnan_kernel{isnan_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
+      Tensor x = Tensor::FromFloat({6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
       Tensor y = isnan_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -87,7 +87,7 @@ void RegisterIsNaNCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext isnan_kernel_ctx{opset};
       const onnx_kernels::kernel::IsNaN isnan_kernel{isnan_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
+      Tensor x = MakeFloat16Tensor({6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
       Tensor y = isnan_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -109,7 +109,7 @@ void RegisterIsNaNCases(std::vector<TestCase> &registry, TestMode mode) {
              auto *dst = reinterpret_cast<uint16_t *>(raw.data());
              for (size_t i = 0; i < vals.size(); ++i)
                dst[i] = FloatToBfloat16Bits(vals[i]);
-             Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {6}, std::move(raw));
+             Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {6}, std::move(raw));
              Tensor y = isnan_kernel(x);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -126,7 +126,7 @@ void RegisterIsNaNCases(std::vector<TestCase> &registry, TestMode mode) {
 
       const double nan_d = std::numeric_limits<double>::quiet_NaN();
       const double inf_d = std::numeric_limits<double>::infinity();
-      Tensor x = Tensor::FromDouble("", {6}, {-1.2, nan_d, inf_d, 2.8, -inf_d, nan_d});
+      Tensor x = Tensor::FromDouble({6}, {-1.2, nan_d, inf_d, 2.8, -inf_d, nan_d});
       Tensor y = isnan_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

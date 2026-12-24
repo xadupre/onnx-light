@@ -255,7 +255,7 @@ reference, exact codes/packing, scale rounding, reconstruction and validation.
 .. code-block:: cpp
 
     using namespace onnx_light::core::runtime;
-    auto weights = Tensor::FromFloat("weight", {2, 64}, std::vector<float>(128, 1));
+    auto weights = Tensor::FromFloat({2, 64}, std::vector<float>(128, 1));
     auto plan = MakeQuantizationPlan(QuantizationFormat::kMxfp6E2m3, 128);
     auto encoded = QuantizeTensor(weights, plan);
     auto native = ExportMxfp6E2m3Weights(encoded.Encoded());
@@ -279,7 +279,7 @@ range extensions and rejection policies.
 
 .. code-block:: cpp
 
-    Tensor weights = Tensor::FromFloat("W", {2, 64}, std::vector<float>(128, 1.f));
+    Tensor weights = Tensor::FromFloat({2, 64}, std::vector<float>(128, 1.f));
     auto plan = MakeQuantizationPlan(QuantizationFormat::kMxfp8, 128);
     RuntimeValue encoded = QuantizeTensor(weights, plan);
     // The dedicated entry point produces the same self-contained codec.
@@ -329,7 +329,7 @@ contract. It does not provide an accelerated MXFP4 compute kernel.
 
 .. code-block:: cpp
 
-    Tensor weights = Tensor::FromFloat("W", {2, 64}, std::vector<float>(128, 1.f));
+    Tensor weights = Tensor::FromFloat({2, 64}, std::vector<float>(128, 1.f));
     EncodedValueProto encoded = QuantizeMxfp4Weights(weights);
     Mxfp4Weights parameters = ExportMxfp4Weights(encoded);
     EncodedValueProto imported = ImportMxfp4Weights(parameters);
@@ -352,8 +352,8 @@ policies. Activation-local dynamic scaling is **not** supported.
 .. code-block:: cpp
 
     // Both inputs are FLOAT tensors; K must be a positive multiple of 16.
-    Tensor weights = Tensor::FromFloat("W", {2, 32}, std::vector<float>(64, 1.f));
-    Tensor local = Tensor::FromFloat("scale", {2, 2}, std::vector<float>(4, 1.f));
+    Tensor weights = Tensor::FromFloat({2, 32}, std::vector<float>(64, 1.f));
+    Tensor local = Tensor::FromFloat({2, 2}, std::vector<float>(4, 1.f));
     EncodedValueProto encoded = QuantizeNvfp4Weights(weights, local, 2.f);
     Tensor restored = DequantizeTensor(encoded);
     Nvfp4Weights parameters = ExportNvfp4Weights(encoded);
@@ -579,7 +579,7 @@ C++
     #include "onnx_core/runtime/quantization.h"
 
     using namespace onnx_light::core::runtime;
-    Tensor input = Tensor::FromFloat("weight", {3}, {-4, 0, 3.5f});
+    Tensor input = Tensor::FromFloat({3}, {-4, 0, 3.5f});
     auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 3);
     plan.runs[0].blocks[0].scale = 0.5;
     RuntimeValue encoded = QuantizeTensor(input, plan);

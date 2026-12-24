@@ -62,7 +62,7 @@ void RegisterCategoryMapperCases(std::vector<TestCase> &registry, TestMode mode)
              for (int64_t i = 0; i < count; ++i) {
                x_values[static_cast<size_t>(i)] = (i % 3) + 1;
              }
-             Tensor x = Tensor::FromInt64("", {count}, x_values);
+             Tensor x = Tensor::FromInt64({count}, x_values);
              Tensor y = category_mapper.template operator()<int64_t, std::string>(
                  x, cats_strings, cats_int64s, default_string);
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -103,7 +103,7 @@ void RegisterCategoryMapperCases(std::vector<TestCase> &registry, TestMode mode)
              const KernelContext category_mapper_ctx{opset};
              const onnx_kernels::kernel::CategoryMapper category_mapper{category_mapper_ctx};
 
-             Tensor x = Tensor::FromStrings("", {4}, {"hello", "world", "?", "good morning"});
+             Tensor x = Tensor::FromStrings({4}, {"hello", "world", "?", "good morning"});
              Tensor y = category_mapper.template operator()<std::string, int64_t>(
                  x, cats_strings, cats_int64s, default_int64);
 
@@ -144,7 +144,7 @@ void RegisterCategoryMapperCases(std::vector<TestCase> &registry, TestMode mode)
              const KernelContext category_mapper_ctx{opset};
              const onnx_kernels::kernel::CategoryMapper category_mapper{category_mapper_ctx};
 
-             Tensor x = Tensor::FromInt64("", {4}, {1, 2, 4, 3});
+             Tensor x = Tensor::FromInt64({4}, {1, 2, 4, 3});
              Tensor y = category_mapper.template operator()<int64_t, std::string>(
                  x, cats_strings, cats_int64s, default_string);
 

@@ -73,8 +73,8 @@ void RegisterAndCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext and_kernel_ctx{opset};
       const onnx_kernels::kernel::And and_kernel{and_kernel_ctx};
 
-      Tensor x("", DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-      Tensor y("", DataType::BOOL, {2, 2}, {1, 1, 0, 0});
+      Tensor x(DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+      Tensor y(DataType::BOOL, {2, 2}, {1, 1, 0, 0});
       Tensor z = and_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -90,8 +90,8 @@ void RegisterAndCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext and_kernel_ctx{opset};
       const onnx_kernels::kernel::And and_kernel{and_kernel_ctx};
 
-      Tensor x("", DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-      Tensor y("", DataType::BOOL, {}, {1});
+      Tensor x(DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+      Tensor y(DataType::BOOL, {}, {1});
       Tensor z = and_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};

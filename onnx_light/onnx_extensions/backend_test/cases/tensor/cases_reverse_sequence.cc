@@ -52,8 +52,7 @@ void RegisterReverseSequenceCases(std::vector<TestCase> &registry, TestMode mode
              const onnx_kernels::kernel::ReverseSequence reverse_seq_kernel{reverse_seq_kernel_ctx};
 
              Tensor x = RandnTensor(DataType::FLOAT, {4096, 1024}, 2001);
-             Tensor seq =
-                 Tensor::FromInt64("sequence_lens", {1024}, std::vector<int64_t>(1024, 4096));
+             Tensor seq = Tensor::FromInt64({1024}, std::vector<int64_t>(1024, 4096));
              onnx_kernels::kernel::ReverseSequence::Attributes attrs;
              attrs.time_axis = 0;
              attrs.batch_axis = 1;
@@ -66,9 +65,9 @@ void RegisterReverseSequenceCases(std::vector<TestCase> &registry, TestMode mode
   {
     Expect(registry, MakeReverseSequenceNode(1, 0, true, true), "test_reversesequence_bfloat16",
            {DefaultOpset(28)}, []() -> IoData {
-             Tensor input = MakeBfloat16Tensor("X", {2, 4}, {1, 2, 3, 4, 5, 6, 7, 8});
-             Tensor sequence_lens = Tensor::FromInt64("sequence_lens", {2}, {4, 3});
-             Tensor output = MakeBfloat16Tensor("Y", {2, 4}, {4, 3, 2, 1, 7, 6, 5, 8});
+             Tensor input = MakeBfloat16Tensor({2, 4}, {1, 2, 3, 4, 5, 6, 7, 8});
+             Tensor sequence_lens = Tensor::FromInt64({2}, {4, 3});
+             Tensor output = MakeBfloat16Tensor({2, 4}, {4, 3, 2, 1, 7, 6, 5, 8});
              return IoData{{std::move(input), std::move(sequence_lens)}, {std::move(output)}};
            });
   }
@@ -84,10 +83,9 @@ void RegisterReverseSequenceCases(std::vector<TestCase> &registry, TestMode mode
              const onnx_kernels::kernel::ReverseSequence reverse_seq_kernel{reverse_seq_kernel_ctx};
 
              const Tensor x =
-                 Tensor::FromFloat("X", {4, 4},
-                                   {0.0f, 4.0f, 8.0f, 12.0f, 1.0f, 5.0f, 9.0f, 13.0f, 2.0f, 6.0f,
-                                    10.0f, 14.0f, 3.0f, 7.0f, 11.0f, 15.0f});
-             const Tensor seq = Tensor::FromInt64("sequence_lens", {4}, {4, 3, 2, 1});
+                 Tensor::FromFloat({4, 4}, {0.0f, 4.0f, 8.0f, 12.0f, 1.0f, 5.0f, 9.0f, 13.0f, 2.0f,
+                                            6.0f, 10.0f, 14.0f, 3.0f, 7.0f, 11.0f, 15.0f});
+             const Tensor seq = Tensor::FromInt64({4}, {4, 3, 2, 1});
              onnx_kernels::kernel::ReverseSequence::Attributes attrs;
              attrs.time_axis = 0;
              attrs.batch_axis = 1;
@@ -107,10 +105,9 @@ void RegisterReverseSequenceCases(std::vector<TestCase> &registry, TestMode mode
              const onnx_kernels::kernel::ReverseSequence reverse_seq_kernel{reverse_seq_kernel_ctx};
 
              const Tensor x =
-                 Tensor::FromFloat("X", {4, 4},
-                                   {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
-                                    10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f});
-             const Tensor seq = Tensor::FromInt64("sequence_lens", {4}, {1, 2, 3, 4});
+                 Tensor::FromFloat({4, 4}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f,
+                                            9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f});
+             const Tensor seq = Tensor::FromInt64({4}, {1, 2, 3, 4});
              onnx_kernels::kernel::ReverseSequence::Attributes attrs;
              attrs.time_axis = 1;
              attrs.batch_axis = 0;
@@ -129,8 +126,8 @@ void RegisterReverseSequenceCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext reverse_seq_kernel_ctx{opset};
              const onnx_kernels::kernel::ReverseSequence reverse_seq_kernel{reverse_seq_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat("X", {3, 2}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-             const Tensor seq = Tensor::FromInt64("sequence_lens", {2}, {3, 2});
+             const Tensor x = Tensor::FromFloat({3, 2}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+             const Tensor seq = Tensor::FromInt64({2}, {3, 2});
              onnx_kernels::kernel::ReverseSequence::Attributes attrs;
              const Tensor y = reverse_seq_kernel(x, seq, attrs);
              return IoData{{std::move(x), std::move(seq)}, {std::move(y)}};
@@ -148,10 +145,9 @@ void RegisterReverseSequenceCases(std::vector<TestCase> &registry, TestMode mode
              const onnx_kernels::kernel::ReverseSequence reverse_seq_kernel{reverse_seq_kernel_ctx};
 
              // shape [3 (time), 2 (batch), 2 (inner)]
-             const Tensor x = Tensor::FromFloat(
-                 "X", {3, 2, 2},
-                 {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
-             const Tensor seq = Tensor::FromInt64("sequence_lens", {2}, {3, 1});
+             const Tensor x = Tensor::FromFloat({3, 2, 2}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f,
+                                                            6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
+             const Tensor seq = Tensor::FromInt64({2}, {3, 1});
              onnx_kernels::kernel::ReverseSequence::Attributes attrs;
              attrs.time_axis = 0;
              attrs.batch_axis = 1;

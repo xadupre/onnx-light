@@ -67,8 +67,7 @@ namespace Test {
 // ---------------------------------------------------------------------------
 
 TEST(BackendTestCase, TensorFromFloatRoundTrip) {
-  Tensor t = Tensor::FromFloat("a", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  EXPECT_EQ(t.name, "a");
+  Tensor t = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
   EXPECT_EQ(t.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
   EXPECT_EQ(t.shape, (std::vector<int64_t>{2, 3}));
   EXPECT_EQ(t.element_count(), 6);
@@ -80,24 +79,24 @@ TEST(BackendTestCase, TensorFromFloatRoundTrip) {
 }
 
 TEST(BackendTestCase, TensorScalarHasSingleElement) {
-  Tensor t = Tensor::FromFloat("s", {}, {3.5f});
+  Tensor t = Tensor::FromFloat({}, {3.5f});
   EXPECT_EQ(t.element_count(), 1);
   EXPECT_EQ(t.shape.size(), 0u);
   EXPECT_FLOAT_EQ(t.AsFloat()[0], 3.5f);
 }
 
 TEST(BackendTestCase, TensorRejectsShapeValueMismatch) {
-  EXPECT_THROW(Tensor::FromFloat("x", {2, 3}, {1.0f}), std::invalid_argument);
+  EXPECT_THROW(Tensor::FromFloat({2, 3}, {1.0f}), std::invalid_argument);
 }
 
 TEST(BackendTestCase, TensorAsRejectsWrongDtype) {
-  Tensor t = Tensor::FromFloat("x", {2}, {1.0f, 2.0f});
+  Tensor t = Tensor::FromFloat({2}, {1.0f, 2.0f});
   EXPECT_THROW((void)t.AsInt64(), std::invalid_argument);
 }
 
 TEST(BackendTestCase, TensorTemplatedFromAndAs) {
   // Float
-  Tensor tf = Tensor::From<float>("f", {2}, {1.5f, 2.5f});
+  Tensor tf = Tensor::From<float>({2}, {1.5f, 2.5f});
   EXPECT_EQ(tf.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
   EXPECT_FLOAT_EQ(tf.As<float>()[0], 1.5f);
   EXPECT_FLOAT_EQ(tf.As<float>()[1], 2.5f);
@@ -105,17 +104,17 @@ TEST(BackendTestCase, TensorTemplatedFromAndAs) {
   EXPECT_FLOAT_EQ(ctf.As<float>()[0], 1.5f);
 
   // Double
-  Tensor td = Tensor::From<double>("d", {3}, {1.0, 2.0, 3.0});
+  Tensor td = Tensor::From<double>({3}, {1.0, 2.0, 3.0});
   EXPECT_EQ(td.data_type, static_cast<int32_t>(core::runtime::DataType::DOUBLE));
   EXPECT_DOUBLE_EQ(td.As<double>()[2], 3.0);
 
   // Int32
-  Tensor ti = Tensor::From<int32_t>("i", {2}, {-7, 8});
+  Tensor ti = Tensor::From<int32_t>({2}, {-7, 8});
   EXPECT_EQ(ti.data_type, static_cast<int32_t>(core::runtime::DataType::INT32));
   EXPECT_EQ(ti.As<int32_t>()[0], -7);
 
   // Int64
-  Tensor tl = Tensor::From<int64_t>("l", {1}, {1234567890123LL});
+  Tensor tl = Tensor::From<int64_t>({1}, {1234567890123LL});
   EXPECT_EQ(tl.data_type, static_cast<int32_t>(core::runtime::DataType::INT64));
   EXPECT_EQ(tl.As<int64_t>()[0], 1234567890123LL);
 
@@ -124,7 +123,7 @@ TEST(BackendTestCase, TensorTemplatedFromAndAs) {
   EXPECT_THROW((void)ctf.As<double>(), std::invalid_argument);
 
   // Shape/value mismatch throws via templated From<T>
-  EXPECT_THROW((void)Tensor::From<float>("x", {2, 3}, {1.0f}), std::invalid_argument);
+  EXPECT_THROW((void)Tensor::From<float>({2, 3}, {1.0f}), std::invalid_argument);
 }
 
 TEST(BackendTestCase, ExpectBuildsSingleNodeModel) {
@@ -137,9 +136,8 @@ TEST(BackendTestCase, ExpectBuildsSingleNodeModel) {
   OpsetId osid("", 14);
 
   std::vector<TestCase> registry;
-  Expect(node,
-         {Tensor::FromFloat("x", {2}, {1.0f, 2.0f}), Tensor::FromFloat("y", {2}, {3.0f, 4.0f})},
-         {Tensor::FromFloat("z", {2}, {4.0f, 6.0f})}, "test_dummy_add", {osid}, "backend-test",
+  Expect(node, {Tensor::FromFloat({2}, {1.0f, 2.0f}), Tensor::FromFloat({2}, {3.0f, 4.0f})},
+         {Tensor::FromFloat({2}, {4.0f, 6.0f})}, "test_dummy_add", {osid}, "backend-test",
          registry);
 
   ASSERT_EQ(registry.size(), 1u);
@@ -170,7 +168,7 @@ TEST(BackendTestCase, LazyCaseCanUnloadAndRematerialize) {
     BuiltCase built;
     built.model.set_ir_version(9);
     DataSet data_set;
-    data_set.inputs.push_back(Tensor::FromFloat("x", {1}, {1.0f}));
+    data_set.inputs.push_back(Tensor::FromFloat({1}, {1.0f}));
     built.data_sets.push_back(std::move(data_set));
     return built;
   };
@@ -224,12 +222,12 @@ TEST(BackendTestCase, RematerializedCaseKeepsBorrowedDataAlive) {
   TestCase tc("borrowing_case");
   tc.set_rebuild([](bool) {
     auto source = std::make_shared<TestCase>("borrowing_source");
-    source->build = [value = Tensor::FromFloat("y", {3}, {1.5f, 2.5f, 3.5f})](bool) {
+    source->build = [value = Tensor::FromFloat({3}, {1.5f, 2.5f, 3.5f})](bool) {
       BuiltCase inner;
       inner.model.set_ir_version(9);
       DataSet data_set;
       data_set.outputs.push_back(
-          Tensor::Borrow("y", value.data_type, value.shape, value.bytes(), value.size_bytes()));
+          Tensor::Borrow(value.data_type, value.shape, value.bytes(), value.size_bytes()));
       inner.data_sets.push_back(std::move(data_set));
       return inner;
     };
@@ -275,8 +273,8 @@ TEST(BackendTestCase, ExpectRejectsArityMismatch) {
   node.add_output("y");
 
   std::vector<TestCase> registry;
-  EXPECT_THROW(Expect(node, /*inputs=*/{}, /*outputs=*/{Tensor::FromFloat("y", {1}, {1.0f})}, "bad",
-                      {}, "backend-test", registry),
+  EXPECT_THROW(Expect(node, /*inputs=*/{}, /*outputs=*/{Tensor::FromFloat({1}, {1.0f})}, "bad", {},
+                      "backend-test", registry),
                std::invalid_argument);
 }
 
@@ -356,9 +354,8 @@ TEST(BackendTestCase, TagDefaultsToDomainForNonDefaultDomainNode) {
   node.add_output("y");
 
   std::vector<TestCase> registry;
-  Expect(node, {Tensor::FromFloat("x", {2}, {1.0f, 2.0f})},
-         {Tensor::FromFloat("y", {2}, {0.0f, 1.0f})}, "test_cc_domain_tag",
-         {OpsetId("ai.onnx.ml", 1)}, "backend-test", registry);
+  Expect(node, {Tensor::FromFloat({2}, {1.0f, 2.0f})}, {Tensor::FromFloat({2}, {0.0f, 1.0f})},
+         "test_cc_domain_tag", {OpsetId("ai.onnx.ml", 1)}, "backend-test", registry);
 
   ASSERT_EQ(registry.size(), 1u);
   EXPECT_EQ(registry[0].tag, TestCaseTag::AI_ONNX_ML);
@@ -372,9 +369,8 @@ TEST(BackendTestCase, TagStaysEmptyForDefaultDomainNode) {
   node.add_output("z");
 
   std::vector<TestCase> registry;
-  Expect(node,
-         {Tensor::FromFloat("x", {2}, {1.0f, 2.0f}), Tensor::FromFloat("y", {2}, {3.0f, 4.0f})},
-         {Tensor::FromFloat("z", {2}, {4.0f, 6.0f})}, "test_cc_default_tag", {DefaultOpset(14)},
+  Expect(node, {Tensor::FromFloat({2}, {1.0f, 2.0f}), Tensor::FromFloat({2}, {3.0f, 4.0f})},
+         {Tensor::FromFloat({2}, {4.0f, 6.0f})}, "test_cc_default_tag", {DefaultOpset(14)},
          "backend-test", registry);
 
   ASSERT_EQ(registry.size(), 1u);
@@ -391,11 +387,11 @@ TEST(BackendTestCase, InputOnlyLazyCaseSkipsExpectedOutputOracle) {
   std::vector<TestCase> registry;
   Expect(registry, std::move(node), "input_only", {DefaultOpset(14)}, {2}, {2},
          [&oracle_called](bool generate_outputs) {
-           IoData io{{Tensor::FromFloat("", {2}, {-1.0f, 2.0f})}, {}};
+           IoData io{{Tensor::FromFloat({2}, {-1.0f, 2.0f})}, {}};
            io.expected_outputs_generated = generate_outputs;
            if (generate_outputs) {
              oracle_called = true;
-             io.outputs.emplace_back(Tensor::FromFloat("", {2}, {1.0f, 2.0f}));
+             io.outputs.emplace_back(Tensor::FromFloat({2}, {1.0f, 2.0f}));
            }
            return io;
          },
@@ -421,9 +417,9 @@ TEST(BackendTestCase, ExplicitTagOverridesDomainDefault) {
   node.add_output("y");
 
   std::vector<TestCase> registry;
-  Expect(node, {Tensor::FromFloat("x", {2}, {1.0f, 2.0f})},
-         {Tensor::FromFloat("y", {2}, {0.0f, 1.0f})}, "test_cc_explicit_tag",
-         {OpsetId("ai.onnx.ml", 1)}, "backend-test", registry, TestCaseTag::INFERENCE);
+  Expect(node, {Tensor::FromFloat({2}, {1.0f, 2.0f})}, {Tensor::FromFloat({2}, {0.0f, 1.0f})},
+         "test_cc_explicit_tag", {OpsetId("ai.onnx.ml", 1)}, "backend-test", registry,
+         TestCaseTag::INFERENCE);
 
   ASSERT_EQ(registry.size(), 1u);
   EXPECT_EQ(registry[0].tag, TestCaseTag::INFERENCE);
@@ -774,9 +770,8 @@ TEST(BackendTestCase, CollectPreservesPreExistingEntries) {
   node.add_input("x");
   node.add_input("y");
   node.add_output("z");
-  Expect(node,
-         {Tensor::FromFloat("x", {2}, {1.0f, 2.0f}), Tensor::FromFloat("y", {2}, {3.0f, 4.0f})},
-         {Tensor::FromFloat("z", {2}, {4.0f, 6.0f})}, "pre_existing_add", {DefaultOpset(14)},
+  Expect(node, {Tensor::FromFloat({2}, {1.0f, 2.0f}), Tensor::FromFloat({2}, {3.0f, 4.0f})},
+         {Tensor::FromFloat({2}, {4.0f, 6.0f})}, "pre_existing_add", {DefaultOpset(14)},
          "backend-test", registry);
   ASSERT_EQ(registry.size(), 1u);
 

@@ -40,9 +40,8 @@ void EmitReduceMinMaxCase(std::vector<TestCase> &registry, const std::string &op
            const KernelContext ctx{opset};
            const Kernel kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
-           Tensor axes =
-               Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
+           Tensor axes = Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
            Tensor reduced = kernel(data, axes, keepdims, noop_with_empty_axes);
 
            return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
@@ -71,7 +70,7 @@ void EmitReduceMinMaxDefaultAxesCase(std::vector<TestCase> &registry, const std:
            const KernelContext ctx{opset};
            const Kernel kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
            Tensor reduced = kernel(data, keepdims, /*noop_with_empty_axes=*/false);
 
            return IoData{{std::move(data)}, {std::move(reduced)}};
@@ -210,8 +209,8 @@ void RegisterReduceMaxCases(std::vector<TestCase> &registry, TestMode mode) {
 
       // shape (4, 2): [[T,T],[T,F],[F,T],[F,F]]
       const std::vector<uint8_t> bool_data = {1, 1, 1, 0, 0, 1, 0, 0};
-      Tensor data = Tensor::FromBool("", {4, 2}, bool_data);
-      Tensor axes = Tensor::FromInt64("", {1}, {1});
+      Tensor data = Tensor::FromBool({4, 2}, bool_data);
+      Tensor axes = Tensor::FromInt64({1}, {1});
       Tensor reduced = reduce_max_kernel(data, axes, /*keepdims=*/true, /*noop=*/false);
       return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
     });
@@ -233,8 +232,8 @@ void RegisterReduceMaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext reduce_max_kernel_ctx{DefaultOpset(18)};
       const onnx_kernels::kernel::ReduceMax reduce_max_kernel{reduce_max_kernel_ctx};
 
-      Tensor data = Tensor::FromBool("", {2, 0, 4}, {});
-      Tensor axes = Tensor::FromInt64("", {1}, {1});
+      Tensor data = Tensor::FromBool({2, 0, 4}, {});
+      Tensor axes = Tensor::FromInt64({1}, {1});
       Tensor reduced = reduce_max_kernel(data, axes, /*keepdims=*/true, /*noop=*/false);
       return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
     });
@@ -286,8 +285,8 @@ void RegisterReduceMinCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::ReduceMin reduce_min_kernel{reduce_min_kernel_ctx};
 
       const std::vector<uint8_t> bool_data = {1, 1, 1, 0, 0, 1, 0, 0};
-      Tensor data = Tensor::FromBool("", {4, 2}, bool_data);
-      Tensor axes = Tensor::FromInt64("", {1}, {1});
+      Tensor data = Tensor::FromBool({4, 2}, bool_data);
+      Tensor axes = Tensor::FromInt64({1}, {1});
       Tensor reduced = reduce_min_kernel(data, axes, /*keepdims=*/true, /*noop=*/false);
       return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
     });

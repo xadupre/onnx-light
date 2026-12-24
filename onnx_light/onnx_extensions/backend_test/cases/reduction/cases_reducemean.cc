@@ -39,9 +39,8 @@ void EmitReduceMeanCase(std::vector<TestCase> &registry, const std::string &case
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::ReduceMean kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
-           Tensor axes =
-               Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
+           Tensor axes = Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
            Tensor reduced = kernel(data, axes, keepdims, noop_with_empty_axes);
 
            return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
@@ -68,7 +67,7 @@ void EmitReduceMeanDefaultAxesCase(std::vector<TestCase> &registry, const std::s
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::ReduceMean kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
            Tensor reduced = kernel(data, keepdims, /*noop_with_empty_axes=*/false);
 
            return IoData{{std::move(data)}, {std::move(reduced)}};
@@ -122,15 +121,14 @@ void RegisterReduceMeanCases(std::vector<TestCase> &registry, TestMode mode) {
                                std::to_string(version);
       Expect(registry, std::move(node), name, {DefaultOpset(version)},
              [version, use_double]() -> IoData {
-               Tensor data = use_double
-                                 ? Tensor::FromDouble("", {2, 2}, {1e308, 1e308, -1e308, -1e308})
-                                 : Tensor::FromFloat("", {2, 2}, {3e38f, 3e38f, -3e38f, -3e38f});
-               Tensor expected = use_double ? Tensor::FromDouble("", {2}, {1e308, -1e308})
-                                            : Tensor::FromFloat("", {2}, {3e38f, -3e38f});
+               Tensor data = use_double ? Tensor::FromDouble({2, 2}, {1e308, 1e308, -1e308, -1e308})
+                                        : Tensor::FromFloat({2, 2}, {3e38f, 3e38f, -3e38f, -3e38f});
+               Tensor expected = use_double ? Tensor::FromDouble({2}, {1e308, -1e308})
+                                            : Tensor::FromFloat({2}, {3e38f, -3e38f});
                std::vector<Tensor> inputs;
                inputs.push_back(std::move(data));
                if (version >= 18) {
-                 inputs.push_back(Tensor::FromInt64("", {1}, {1}));
+                 inputs.push_back(Tensor::FromInt64({1}, {1}));
                }
                return IoData{std::move(inputs), {std::move(expected)}};
              });

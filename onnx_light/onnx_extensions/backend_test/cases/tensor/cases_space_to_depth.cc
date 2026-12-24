@@ -71,7 +71,7 @@ void RegisterSpaceToDepthCases(std::vector<TestCase> &registry, TestMode mode) {
                                           3,  12, 4,  13, 5,  14, 21, 30, 22, 31, 23, 32,
                                           36, 45, 37, 46, 38, 47, 54, 63, 55, 64, 56, 65,
                                           39, 48, 40, 49, 41, 50, 57, 66, 58, 67, 59, 68};
-             Tensor input = Tensor::FromFloat("", {1, 2, 4, 6}, values);
+             Tensor input = Tensor::FromFloat({1, 2, 4, 6}, values);
              onnx_kernels::kernel::SpaceToDepth::Attributes attrs;
              attrs.blocksize = 2;
              attrs.mode = layout;
@@ -95,7 +95,7 @@ void RegisterSpaceToDepthCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int i = 0; i < 16; ++i) {
                values[static_cast<std::size_t>(i)] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {1, 2, 2, 4}, values);
+             const Tensor input = Tensor::FromFloat({1, 2, 2, 4}, values);
              onnx_kernels::kernel::SpaceToDepth::Attributes attrs;
              attrs.blocksize = 2;
              const Tensor output = s2d(input, attrs);
@@ -116,7 +116,7 @@ void RegisterSpaceToDepthCases(std::vector<TestCase> &registry, TestMode mode) {
       for (int64_t i = 0; i < total; ++i) {
         values[static_cast<std::size_t>(i)] = static_cast<float>(i);
       }
-      const Tensor input = Tensor::FromFloat("", {2, 3, 4, 6}, values);
+      const Tensor input = Tensor::FromFloat({2, 3, 4, 6}, values);
       onnx_kernels::kernel::SpaceToDepth::Attributes attrs;
       attrs.blocksize = 2;
       const Tensor output = s2d(input, attrs);

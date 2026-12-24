@@ -74,7 +74,7 @@ TEST(KernelClass, LpNormalizationPreservesNonfiniteBehavior) {
   const onnx_kernels::kernel::LpNormalization kernel{ctx};
   const float inf = std::numeric_limits<float>::infinity();
   const float nan = std::numeric_limits<float>::quiet_NaN();
-  const Tensor x = Tensor::FromFloat("", {3, 2}, {inf, 1.0f, nan, 1.0f, 0.0f, 0.0f});
+  const Tensor x = Tensor::FromFloat({3, 2}, {inf, 1.0f, nan, 1.0f, 0.0f, 0.0f});
   for (int64_t p : {1, 2}) {
     SCOPED_TRACE(p);
     const Tensor y = kernel(x, -1, p);
@@ -92,7 +92,7 @@ TEST(KernelClass, LpNormalizationPreservesEmptyAxes) {
   const KernelContext ctx{DefaultOpset(22)};
   const onnx_kernels::kernel::LpNormalization kernel{ctx};
   for (const Shape &shape : {Shape{2, 0}, Shape{0, 2}}) {
-    const Tensor x = Tensor::FromFloat("", shape, {});
+    const Tensor x = Tensor::FromFloat(shape, {});
     for (int64_t axis : {0, 1, -1}) {
       for (int64_t p : {1, 2}) {
         SCOPED_TRACE(axis);
@@ -110,7 +110,7 @@ TEST(KernelClass, LpNormalizationAccumulatesLongSlices) {
   const KernelContext ctx{DefaultOpset(22)};
   const onnx_kernels::kernel::LpNormalization kernel{ctx};
   constexpr int64_t n = 65520;
-  const Tensor x = Tensor::FromFloat("", {1, n}, std::vector<float>(n, 1.0f));
+  const Tensor x = Tensor::FromFloat({1, n}, std::vector<float>(n, 1.0f));
   for (int64_t p : {1, 2}) {
     SCOPED_TRACE(p);
     const Tensor y = kernel(x, -1, p);
@@ -133,7 +133,7 @@ TEST(KernelClass, GlobalPoolsParallelSlicesMatchSerial) {
   std::vector<float> values(8 * 257);
   for (size_t i = 0; i < values.size(); ++i)
     values[i] = static_cast<float>(static_cast<int>(i % 23) - 11) / 7;
-  const Tensor x = Tensor::FromFloat("", {2, 4, 257}, values);
+  const Tensor x = Tensor::FromFloat({2, 4, 257}, values);
 
   onnx_kernels::kernel::GlobalAveragePool average{ctx};
   onnx_kernels::kernel::GlobalMaxPool maximum{ctx};
@@ -174,19 +174,19 @@ TEST(KernelClass, GlobalPoolsParallelSlicesMatchSerial) {
   for (const auto &event : collector.events())
     EXPECT_EQ(event.admitted_threads, 2);
 
-  const Tensor half = core::runtime::MakeFloat16Tensor("", {2, 4, 257}, values);
+  const Tensor half = core::runtime::MakeFloat16Tensor({2, 4, 257}, values);
   const Tensor half_result = lp(half);
   const Tensor promoted = core::runtime::PromoteToFloat32(half_result);
   for (int64_t i = 0; i < 8; ++i)
     EXPECT_NEAR(promoted.AsFloat()[i], lp_parallel.AsFloat()[i], 0.01f);
   EXPECT_THROW(lp(x, 0.0), std::invalid_argument);
 
-  const Tensor empty = Tensor::FromFloat("", {0, 4, 257}, {});
+  const Tensor empty = Tensor::FromFloat({0, 4, 257}, {});
   EXPECT_EQ(average(empty).element_count(), 0);
   EXPECT_EQ(maximum(empty).element_count(), 0);
   EXPECT_EQ(lp(empty).element_count(), 0);
-  EXPECT_THROW(average(Tensor::FromFloat("", {1, 2, 0}, {})), std::invalid_argument);
-  EXPECT_THROW(maximum(Tensor::FromFloat("", {1, 2, 0}, {})), std::invalid_argument);
+  EXPECT_THROW(average(Tensor::FromFloat({1, 2, 0}, {})), std::invalid_argument);
+  EXPECT_THROW(maximum(Tensor::FromFloat({1, 2, 0}, {})), std::invalid_argument);
 }
 
 TEST(KernelClass, LpNormalizationNonfiniteAndEmptySlices) {
@@ -194,7 +194,7 @@ TEST(KernelClass, LpNormalizationNonfiniteAndEmptySlices) {
   const onnx_kernels::kernel::LpNormalization kernel{ctx};
   const float inf = std::numeric_limits<float>::infinity();
   const float nan = std::numeric_limits<float>::quiet_NaN();
-  const Tensor x = Tensor::FromFloat("", {3, 2}, {inf, 1, -inf, 1, nan, 1});
+  const Tensor x = Tensor::FromFloat({3, 2}, {inf, 1, -inf, 1, nan, 1});
   for (const int64_t p : {1, 2}) {
     SCOPED_TRACE(p);
     const Tensor y = kernel(x, -1, p);
@@ -207,7 +207,7 @@ TEST(KernelClass, LpNormalizationNonfiniteAndEmptySlices) {
     EXPECT_TRUE(std::isnan(y.AsFloat()[4]));
     EXPECT_TRUE(std::isnan(y.AsFloat()[5]));
     for (const int64_t axis : {0, 1, -1}) {
-      const Tensor empty = Tensor::FromFloat("", {2, 0}, {});
+      const Tensor empty = Tensor::FromFloat({2, 0}, {});
       const Tensor result = kernel(empty, axis, p);
       EXPECT_EQ(result.shape, empty.shape);
       EXPECT_EQ(result.data_type, empty.data_type);
@@ -228,16 +228,16 @@ TEST(KernelClass, NormalizationsParallelSlicesMatchSerial) {
   for (size_t i = 0; i < values.size(); ++i) {
     values[i] = static_cast<float>(static_cast<int>(i % 29) - 14) / 9.0f;
   }
-  const Tensor x = Tensor::FromFloat("", {4, 4, 257}, values);
-  const Tensor scale = Tensor::FromFloat("", {4}, {1.0f, 0.75f, 1.25f, 0.5f});
-  const Tensor bias = Tensor::FromFloat("", {4}, {0.1f, -0.2f, 0.3f, -0.4f});
-  const Tensor mean = Tensor::FromFloat("", {4}, {0.0f, 0.1f, -0.1f, 0.2f});
-  const Tensor variance = Tensor::FromFloat("", {4}, {1.0f, 1.5f, 0.75f, 2.0f});
+  const Tensor x = Tensor::FromFloat({4, 4, 257}, values);
+  const Tensor scale = Tensor::FromFloat({4}, {1.0f, 0.75f, 1.25f, 0.5f});
+  const Tensor bias = Tensor::FromFloat({4}, {0.1f, -0.2f, 0.3f, -0.4f});
+  const Tensor mean = Tensor::FromFloat({4}, {0.0f, 0.1f, -0.1f, 0.2f});
+  const Tensor variance = Tensor::FromFloat({4}, {1.0f, 1.5f, 0.75f, 2.0f});
   std::vector<float> affine_values(257);
   for (size_t i = 0; i < affine_values.size(); ++i) {
     affine_values[i] = 0.5f + static_cast<float>(i % 11) / 10.0f;
   }
-  const Tensor affine = Tensor::FromFloat("", {257}, affine_values);
+  const Tensor affine = Tensor::FromFloat({257}, affine_values);
 
   BatchNormalization batch{ctx};
   onnx_kernels::kernel::InstanceNormalization instance{ctx};
@@ -340,11 +340,11 @@ TEST(KernelClass, LargeOffsetNormalizationsMatchCenteredReference) {
   for (int64_t i = 0; i < size; ++i) {
     values[static_cast<size_t>(i)] = i % 2 == 0 ? 1e8f + 128.0f : 1e8f - 128.0f;
   }
-  const Tensor x = Tensor::FromFloat("", {1, 1, size}, values);
-  const Tensor scale = Tensor::FromFloat("", {1}, {1.0f});
-  const Tensor bias = Tensor::FromFloat("", {1}, {0.0f});
-  const Tensor initial_mean = Tensor::FromFloat("", {1}, {0.0f});
-  const Tensor initial_var = Tensor::FromFloat("", {1}, {0.0f});
+  const Tensor x = Tensor::FromFloat({1, 1, size}, values);
+  const Tensor scale = Tensor::FromFloat({1}, {1.0f});
+  const Tensor bias = Tensor::FromFloat({1}, {0.0f});
+  const Tensor initial_mean = Tensor::FromFloat({1}, {0.0f});
+  const Tensor initial_var = Tensor::FromFloat({1}, {0.0f});
   BatchNormalization batch{ctx};
   const auto [batch_y, running_mean, running_var] =
       batch.TrainingForward(x, scale, bias, initial_mean, initial_var, 1e-5f, 0.0f);
@@ -356,7 +356,7 @@ TEST(KernelClass, LargeOffsetNormalizationsMatchCenteredReference) {
   MeanVarianceNormalization mvn{ctx};
   for (const Tensor &y :
        {instance(x, scale, bias), group(x, scale, bias, 1),
-        std::get<0>(layer(x, Tensor::FromFloat("", {1}, {1.0f}), bias, 2)), mvn(x, {2})}) {
+        std::get<0>(layer(x, Tensor::FromFloat({1}, {1.0f}), bias, 2)), mvn(x, {2})}) {
     EXPECT_NEAR(y.AsFloat()[0], 1.0f, 1e-5f);
     EXPECT_NEAR(y.AsFloat()[1], -1.0f, 1e-5f);
   }
@@ -366,15 +366,15 @@ TEST(KernelClass, LargeOffsetNormalizationsMatchCenteredReference) {
 TEST(KernelClass, VarianceHandlesScalarEmptyAndConstantDoubleInputs) {
   const KernelContext ctx{DefaultOpset(13)};
   MeanVarianceNormalization mvn{ctx};
-  const Tensor scalar = Tensor::FromDouble("", {}, {1e12});
+  const Tensor scalar = Tensor::FromDouble({}, {1e12});
   EXPECT_DOUBLE_EQ(mvn(scalar, {}).AsDouble()[0], 0.0);
-  const Tensor empty = Tensor::FromDouble("", {0, 2}, {});
+  const Tensor empty = Tensor::FromDouble({0, 2}, {});
   EXPECT_EQ(mvn(empty, {0}).element_count(), 0);
-  const Tensor constant = Tensor::FromDouble("", {2}, {1e12, 1e12});
+  const Tensor constant = Tensor::FromDouble({2}, {1e12, 1e12});
   for (int64_t i = 0; i < 2; ++i) {
     EXPECT_DOUBLE_EQ(mvn(constant, {0}).AsDouble()[i], 0.0);
   }
-  const Tensor varying = Tensor::FromDouble("", {2}, {1e12 - 0.25, 1e12 + 0.25});
+  const Tensor varying = Tensor::FromDouble({2}, {1e12 - 0.25, 1e12 + 0.25});
   const Tensor normalized = mvn(varying, {0});
   EXPECT_NEAR(normalized.AsDouble()[0], -1.0, 1e-7);
   EXPECT_NEAR(normalized.AsDouble()[1], 1.0, 1e-7);
@@ -405,9 +405,9 @@ TEST(KernelClass, GlobalLpPoolDtypes) {
   const KernelContext ctx{DefaultOpset(22)};
   const onnx_kernels::kernel::GlobalLpPool pool{ctx};
   for (const Tensor &x :
-       {Tensor::FromFloat("", {1, 1, 3}, {1, 2, 2}), Tensor::FromDouble("", {1, 1, 3}, {1, 2, 2}),
-        core::runtime::MakeFloat16Tensor("", {1, 1, 3}, {1, 2, 2}),
-        core::runtime::MakeBfloat16Tensor("", {1, 1, 3}, {1, 2, 2})}) {
+       {Tensor::FromFloat({1, 1, 3}, {1, 2, 2}), Tensor::FromDouble({1, 1, 3}, {1, 2, 2}),
+        core::runtime::MakeFloat16Tensor({1, 1, 3}, {1, 2, 2}),
+        core::runtime::MakeBfloat16Tensor({1, 1, 3}, {1, 2, 2})}) {
     Tensor y = pool(x);
     EXPECT_EQ(y.data_type, x.data_type);
     EXPECT_EQ(y.shape, (std::vector<int64_t>{1, 1, 1}));
@@ -423,31 +423,31 @@ TEST(KernelClass, GlobalLpPoolDtypes) {
 TEST(KernelClass, GlobalLpPoolHalfPrecisionRange) {
   const KernelContext ctx{DefaultOpset(22)};
   const onnx_kernels::kernel::GlobalLpPool pool{ctx};
-  Tensor x = core::runtime::MakeFloat16Tensor("", {1, 2, 2}, {300, 300, 1e-4f, 1e-4f});
+  Tensor x = core::runtime::MakeFloat16Tensor({1, 2, 2}, {300, 300, 1e-4f, 1e-4f});
   Tensor y = core::runtime::PromoteToFloat32(pool(x));
   Tensor expected = core::runtime::PromoteToFloat32(
-      core::runtime::MakeFloat16Tensor("", {1, 2, 1}, {424.25f, 1.415e-4f}));
+      core::runtime::MakeFloat16Tensor({1, 2, 1}, {424.25f, 1.415e-4f}));
   EXPECT_FLOAT_EQ(y.AsFloat()[0], expected.AsFloat()[0]);
   EXPECT_FLOAT_EQ(y.AsFloat()[1], expected.AsFloat()[1]);
 
-  x = core::runtime::MakeBfloat16Tensor("", {1, 1, 2}, {3e19f, 3e19f});
+  x = core::runtime::MakeBfloat16Tensor({1, 1, 2}, {3e19f, 3e19f});
   y = core::runtime::PromoteToFloat32(pool(x));
-  expected = core::runtime::PromoteToFloat32(
-      core::runtime::MakeBfloat16Tensor("", {1, 1, 1}, {4.237e19f}));
+  expected =
+      core::runtime::PromoteToFloat32(core::runtime::MakeBfloat16Tensor({1, 1, 1}, {4.237e19f}));
   EXPECT_FLOAT_EQ(y.AsFloat()[0], expected.AsFloat()[0]);
 }
 
 TEST(KernelClass, GlobalLpPoolStableDoubleAndFractionalExponent) {
   const KernelContext ctx{DefaultOpset(1)};
   const onnx_kernels::kernel::GlobalLpPool pool{ctx};
-  Tensor x = Tensor::FromDouble("", {1, 1, 2}, {1e100, 1e-300});
+  Tensor x = Tensor::FromDouble({1, 1, 2}, {1e100, 1e-300});
   Tensor y = pool(x, 0.001f);
   EXPECT_NEAR(y.AsDouble()[0] / 3.47096941e245, 1.0, 1e-6);
-  x = Tensor::FromDouble("", {1, 2, 2}, {1e200, 1e200, 1e-200, 1e-200});
+  x = Tensor::FromDouble({1, 2, 2}, {1e200, 1e200, 1e-200, 1e-200});
   y = pool(x);
   EXPECT_NEAR(y.AsDouble()[0] / 1e200, std::sqrt(2.0), 1e-12);
   EXPECT_NEAR(y.AsDouble()[1] / 1e-200, std::sqrt(2.0), 1e-12);
-  x = Tensor::FromDouble("", {1, 1, 2, 2, 2}, {1, 2, 3, 4, 5, 6, 7, 8});
+  x = Tensor::FromDouble({1, 1, 2, 2, 2}, {1, 2, 3, 4, 5, 6, 7, 8});
   y = pool(x, 3);
   EXPECT_EQ(y.shape, (std::vector<int64_t>{1, 1, 1, 1, 1}));
   EXPECT_NEAR(y.AsDouble()[0], 10.902723556992836, 1e-8);
@@ -458,15 +458,15 @@ TEST(KernelClass, GlobalLpPoolNonFiniteAndEmptyInputs) {
   const onnx_kernels::kernel::GlobalLpPool pool{ctx};
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const float inf = std::numeric_limits<float>::infinity();
-  Tensor x = Tensor::FromFloat("", {1, 5, 3},
-                               {nan, 1, 2, inf, 1, 2, inf, inf, nan, -inf, inf, 0, 0, 0, 0});
+  Tensor x =
+      Tensor::FromFloat({1, 5, 3}, {nan, 1, 2, inf, 1, 2, inf, inf, nan, -inf, inf, 0, 0, 0, 0});
   Tensor y = pool(x);
   EXPECT_TRUE(std::isnan(y.AsFloat()[0]));
   EXPECT_EQ(y.AsFloat()[1], inf);
   EXPECT_TRUE(std::isnan(y.AsFloat()[2]));
   EXPECT_EQ(y.AsFloat()[3], inf);
   EXPECT_EQ(y.AsFloat()[4], 0.0f);
-  x = Tensor::FromFloat("", {2, 3, 0, 4}, {});
+  x = Tensor::FromFloat({2, 3, 0, 4}, {});
   y = pool(x, 3);
   EXPECT_EQ(y.shape, (std::vector<int64_t>{2, 3, 1, 1}));
   for (int64_t i = 0; i < y.element_count(); ++i) {
@@ -474,7 +474,7 @@ TEST(KernelClass, GlobalLpPoolNonFiniteAndEmptyInputs) {
   }
   for (const std::vector<int64_t> &shape :
        {std::vector<int64_t>{0, 3, 4}, std::vector<int64_t>{2, 0, 4}}) {
-    y = pool(Tensor::FromFloat("", shape, {}));
+    y = pool(Tensor::FromFloat(shape, {}));
     EXPECT_EQ(y.shape, (std::vector<int64_t>{shape[0], shape[1], 1}));
     EXPECT_EQ(y.element_count(), 0);
   }
@@ -483,21 +483,20 @@ TEST(KernelClass, GlobalLpPoolNonFiniteAndEmptyInputs) {
 TEST(KernelClass, GlobalLpPoolRejectsInvalidInputs) {
   const KernelContext ctx{DefaultOpset(22)};
   const onnx_kernels::kernel::GlobalLpPool pool{ctx};
-  const Tensor x = Tensor::FromFloat("", {1, 1, 2}, {1, 2});
+  const Tensor x = Tensor::FromFloat({1, 1, 2}, {1, 2});
   for (double p : {0.0, -1.0, std::numeric_limits<double>::infinity(),
                    std::numeric_limits<double>::quiet_NaN()}) {
     EXPECT_THROW(pool(x, p), std::invalid_argument);
   }
-  EXPECT_THROW(pool(Tensor::FromFloat("", {2}, {1, 2})), std::invalid_argument);
-  EXPECT_THROW(pool(Tensor::FromInt64("", {1, 1, 2}, {1, 2})), std::invalid_argument);
+  EXPECT_THROW(pool(Tensor::FromFloat({2}, {1, 2})), std::invalid_argument);
+  EXPECT_THROW(pool(Tensor::FromInt64({1, 1, 2}, {1, 2})), std::invalid_argument);
 }
 
 TEST(KernelClass, AveragePool2DDefault) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   Tensor y = pool(x, /*kernel_shape=*/{2, 2});
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
   const std::vector<int64_t> expected_shape = {1, 1, 3, 3};
@@ -518,7 +517,7 @@ TEST(KernelClass, AveragePool2DDefault) {
 TEST(KernelClass, AveragePool2DStrides) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 5, 5},
+  Tensor x = Tensor::FromFloat({1, 1, 5, 5},
                                {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
                                 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
                                 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
@@ -537,7 +536,7 @@ TEST(KernelClass, AveragePool2DPadsCountIncludePad) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
   Tensor x =
-      Tensor::FromFloat("", {1, 1, 3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+      Tensor::FromFloat({1, 1, 3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
   // 3x3 kernel, strides 1, pad 1 on every side, count_include_pad=true =>
   // every output divides by 9 (kernel area).
   Tensor y = pool(x, /*kernel_shape=*/{3, 3}, /*strides=*/{1, 1},
@@ -557,7 +556,7 @@ TEST(KernelClass, AveragePool2DPadsCountExcludePad) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
   Tensor x =
-      Tensor::FromFloat("", {1, 1, 3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+      Tensor::FromFloat({1, 1, 3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
   Tensor y = pool(x, /*kernel_shape=*/{3, 3}, /*strides=*/{1, 1},
                   /*pads=*/{1, 1, 1, 1}, /*ceil_mode=*/false, /*count_include_pad=*/false);
   const float *py = y.AsFloat();
@@ -573,9 +572,8 @@ TEST(KernelClass, AveragePoolCeilMode) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
   // 1x1x4x4 input, 3x3 kernel, stride 2; floor gives 1x1, ceil gives 2x2.
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   Tensor y_floor = pool(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2});
   EXPECT_EQ(y_floor.shape, (std::vector<int64_t>{1, 1, 1, 1}));
   Tensor y_ceil = pool(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2}, /*pads=*/{},
@@ -586,7 +584,7 @@ TEST(KernelClass, AveragePoolCeilMode) {
 TEST(KernelClass, AveragePool1D) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
   Tensor y = pool(x, /*kernel_shape=*/{3});
   EXPECT_EQ(y.shape, (std::vector<int64_t>{1, 1, 3}));
   const float *py = y.AsFloat();
@@ -598,15 +596,14 @@ TEST(KernelClass, AveragePool1D) {
 TEST(KernelClass, AveragePoolRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   // Empty kernel_shape is rejected.
   EXPECT_THROW(pool(x, /*kernel_shape=*/{}), std::invalid_argument);
   // Rank mismatch between x and kernel_shape (x is 4-D so kernel_shape must be size 2).
   EXPECT_THROW(pool(x, /*kernel_shape=*/{2}), std::invalid_argument);
   // Non-FLOAT input.
-  Tensor bad_x = Tensor::FromInt32("", {1, 1, 4, 4}, std::vector<int32_t>(16, 1));
+  Tensor bad_x = Tensor::FromInt32({1, 1, 4, 4}, std::vector<int32_t>(16, 1));
   EXPECT_THROW(pool(bad_x, /*kernel_shape=*/{2, 2}), std::invalid_argument);
   // Wrong-length strides.
   EXPECT_THROW(pool(x, /*kernel_shape=*/{2, 2}, /*strides=*/{1}), std::invalid_argument);
@@ -620,9 +617,8 @@ TEST(KernelClass, AveragePool2DDilations) {
   // dilations (2,2), stride 1, ceil_mode -> 2x2 output [[6, 7], [10, 11]].
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   Tensor y = pool(x, /*kernel_shape=*/{2, 2}, /*strides=*/{1, 1}, /*pads=*/{},
                   /*ceil_mode=*/true, /*count_include_pad=*/false, /*dilations=*/{2, 2});
   EXPECT_EQ(y.shape, (std::vector<int64_t>{1, 1, 2, 2}));
@@ -639,7 +635,7 @@ TEST(KernelClass, AveragePool2DAutoPadSameUpperPrecomputed) {
   // [[4, 5.5, 7], [11.5, 13, 14.5], [19, 20.5, 22]].
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 5, 5},
+  Tensor x = Tensor::FromFloat({1, 1, 5, 5},
                                {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
                                 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
                                 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
@@ -662,9 +658,8 @@ TEST(KernelClass, AveragePool2DAutoPadSameUpperPrecomputed) {
 TEST(KernelClass, AveragePoolAutoPadAndPadsAreMutuallyExclusive) {
   const KernelContext ctx{DefaultOpset(19)};
   AveragePool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   // Non-empty ``pads`` together with auto_pad != NOTSET is rejected.
   EXPECT_THROW(pool(x, /*kernel_shape=*/{2, 2}, /*strides=*/{1, 1}, /*pads=*/{1, 1, 1, 1},
                     /*ceil_mode=*/false, /*count_include_pad=*/false, /*dilations=*/{},
@@ -684,11 +679,11 @@ TEST(KernelClass, BatchNormalizationInferenceMatchesFormula) {
   // epsilon = 1e-5, the inference formula reduces to:
   //   channel 0: y = x
   //   channel 1: y = (x - 3) * 1.5 / sqrt(1.5) + 1
-  Tensor x = Tensor::FromFloat("", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
-  Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
-  Tensor mean = Tensor::FromFloat("", {2}, {0.0f, 3.0f});
-  Tensor var = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
+  Tensor x = Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor scale = Tensor::FromFloat({2}, {1.0f, 1.5f});
+  Tensor bias = Tensor::FromFloat({2}, {0.0f, 1.0f});
+  Tensor mean = Tensor::FromFloat({2}, {0.0f, 3.0f});
+  Tensor var = Tensor::FromFloat({2}, {1.0f, 1.5f});
   Tensor y = bn(x, scale, bias, mean, var);
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
   const std::vector<int64_t> expected_shape = {1, 2, 1, 3};
@@ -708,23 +703,23 @@ TEST(KernelClass, BatchNormalizationInferenceMatchesFormula) {
 TEST(KernelClass, BatchNormalizationRejectsWrongChannelSize) {
   const KernelContext ctx{DefaultOpset(15)};
   BatchNormalization bn{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 2, 1, 1}, {0.0f, 0.0f});
+  Tensor x = Tensor::FromFloat({1, 2, 1, 1}, {0.0f, 0.0f});
   // scale has size 3 but C is 2 → must be rejected.
-  Tensor scale = Tensor::FromFloat("", {3}, {1.0f, 1.0f, 1.0f});
-  Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  Tensor mean = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  Tensor var = Tensor::FromFloat("", {2}, {1.0f, 1.0f});
+  Tensor scale = Tensor::FromFloat({3}, {1.0f, 1.0f, 1.0f});
+  Tensor bias = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  Tensor mean = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  Tensor var = Tensor::FromFloat({2}, {1.0f, 1.0f});
   EXPECT_THROW(bn(x, scale, bias, mean, var), std::invalid_argument);
 }
 
 TEST(KernelClass, BatchNormalizationRank1InputTreatsChannelAsOne) {
   const KernelContext ctx{DefaultOpset(15)};
   BatchNormalization bn{ctx};
-  Tensor x = Tensor::FromFloat("", {4}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor scale = Tensor::FromFloat("", {1}, {2.0f});
-  Tensor bias = Tensor::FromFloat("", {1}, {-1.0f});
-  Tensor mean = Tensor::FromFloat("", {1}, {2.5f});
-  Tensor var = Tensor::FromFloat("", {1}, {1.0f});
+  Tensor x = Tensor::FromFloat({4}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor scale = Tensor::FromFloat({1}, {2.0f});
+  Tensor bias = Tensor::FromFloat({1}, {-1.0f});
+  Tensor mean = Tensor::FromFloat({1}, {2.5f});
+  Tensor var = Tensor::FromFloat({1}, {1.0f});
   Tensor y = bn(x, scale, bias, mean, var);
   ASSERT_EQ(y.shape.size(), 1u);
   EXPECT_EQ(y.shape[0], 4);
@@ -740,11 +735,11 @@ TEST(KernelClass, BatchNormalizationTrainingModeMatchesReference) {
   // 1x2x1x3 input. Per-channel batch statistics (population variance):
   //   channel 0: values {-1, 0, 1} -> mean 0, var 2/3
   //   channel 1: values { 2, 3, 4} -> mean 3, var 2/3
-  Tensor x = Tensor::FromFloat("", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
-  Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
-  Tensor mean = Tensor::FromFloat("", {2}, {0.5f, 2.0f});
-  Tensor var = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+  Tensor x = Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor scale = Tensor::FromFloat({2}, {1.0f, 1.5f});
+  Tensor bias = Tensor::FromFloat({2}, {0.0f, 1.0f});
+  Tensor mean = Tensor::FromFloat({2}, {0.5f, 2.0f});
+  Tensor var = Tensor::FromFloat({2}, {1.0f, 2.0f});
   const float epsilon = 1e-5f;
   const float momentum = 0.9f;
   auto [y, running_mean, running_var] =
@@ -782,11 +777,11 @@ TEST(KernelClass, BatchNormalizationTrainingModeUsesAllocatorWhenRuntimeContextH
   constexpr size_t kMaxAllocations = 5;
   SimpleRawBufferAllocator alloc(kMaxAllocations);
   RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &alloc});
-  Tensor x = Tensor::FromFloat("", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
-  Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
-  Tensor mean = Tensor::FromFloat("", {2}, {0.5f, 2.0f});
-  Tensor var = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+  Tensor x = Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor scale = Tensor::FromFloat({2}, {1.0f, 1.5f});
+  Tensor bias = Tensor::FromFloat({2}, {0.0f, 1.0f});
+  Tensor mean = Tensor::FromFloat({2}, {0.5f, 2.0f});
+  Tensor var = Tensor::FromFloat({2}, {1.0f, 2.0f});
   const float epsilon = 1e-5f;
   const float momentum = 0.9f;
   auto [y, running_mean, running_var] =
@@ -829,11 +824,11 @@ TEST(KernelClass, BatchNormalizationInferenceUsesAllocatorForScratchBuffers) {
 
   const KernelContext ctx{DefaultOpset(15)};
   BatchNormalization bn{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
-  Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
-  Tensor mean = Tensor::FromFloat("", {2}, {0.0f, 3.0f});
-  Tensor var = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
+  Tensor x = Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor scale = Tensor::FromFloat({2}, {1.0f, 1.5f});
+  Tensor bias = Tensor::FromFloat({2}, {0.0f, 1.0f});
+  Tensor mean = Tensor::FromFloat({2}, {0.0f, 3.0f});
+  Tensor var = Tensor::FromFloat({2}, {1.0f, 1.5f});
 
   // Capacity for the peak: 1 result tensor (Y) plus 2 scratch buffers
   // (scale_inv_std/offset), with a little headroom.
@@ -862,7 +857,7 @@ TEST(KernelClass, BatchNormalizationInferenceUsesAllocatorForScratchBuffers) {
 TEST(KernelClass, MeanVarianceNormalizationDefaultAxes) {
   const KernelContext ctx{DefaultOpset(13)};
   MeanVarianceNormalization mvn{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2, 1, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor x = Tensor::FromFloat({2, 2, 1, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
   Tensor y = mvn(x);
   ASSERT_EQ(y.shape, x.shape);
   const float *py = y.AsFloat();
@@ -876,7 +871,7 @@ TEST(KernelClass, MeanVarianceNormalizationDefaultAxes) {
 TEST(KernelClass, MeanVarianceNormalizationCustomAxes) {
   const KernelContext ctx{DefaultOpset(13)};
   MeanVarianceNormalization mvn{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 3.0f, 5.0f, 7.0f});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 3.0f, 5.0f, 7.0f});
   Tensor y = mvn(x, {1});
   ASSERT_EQ(y.shape, x.shape);
   const float *py = y.AsFloat();
@@ -927,12 +922,12 @@ TEST(KernelClass, MeanVarianceNormalizationSchemaExpansionPreservesNumericalResu
           ASSERT_GT(graph.node_size(), 1);
           ASSERT_NO_THROW(checker::check_model(model, true));
           Tensor x = dtype == TensorProto::DOUBLE
-                         ? Tensor::FromDouble("X", {2, 2, 1, 1},
+                         ? Tensor::FromDouble({2, 2, 1, 1},
                                               std::vector<double>(values.begin(), values.end()))
-                         : Tensor::FromFloat("X", {2, 2, 1, 1}, values);
+                         : Tensor::FromFloat({2, 2, 1, 1}, values);
           if (core::runtime::IsHalfPrecision(dtype))
             x = core::runtime::DemoteFromFloat32(x, dtype);
-          const auto outputs = core::runtime::RunModel(model, {std::move(x)});
+          const auto outputs = core::runtime::RunModel(model, {{"X", std::move(x)}});
           ASSERT_EQ(outputs.size(), 1u);
           EXPECT_EQ(outputs[0].data_type, dtype);
           EXPECT_EQ(outputs[0].shape, (Shape{2, 2, 1, 1}));
@@ -962,8 +957,8 @@ TEST(KernelClass, MeanVarianceNormalization29EpsilonAndEmptyAxes) {
   for (const int32_t dtype :
        {TensorProto::FLOAT16, TensorProto::BFLOAT16, TensorProto::FLOAT, TensorProto::DOUBLE}) {
     SCOPED_TRACE(dtype);
-    Tensor x = dtype == TensorProto::DOUBLE ? Tensor::FromDouble("", {2, 2}, {1, 3, 5, 7})
-                                            : Tensor::FromFloat("", {2, 2}, {1, 3, 5, 7});
+    Tensor x = dtype == TensorProto::DOUBLE ? Tensor::FromDouble({2, 2}, {1, 3, 5, 7})
+                                            : Tensor::FromFloat({2, 2}, {1, 3, 5, 7});
     if (core::runtime::IsHalfPrecision(dtype))
       x = core::runtime::DemoteFromFloat32(x, dtype);
     const Tensor y = mvn(x, {-1}, nullptr, 1.0f);
@@ -982,8 +977,8 @@ TEST(KernelClass, MeanVarianceNormalization29EpsilonAndEmptyAxes) {
     const double first =
         dtype == TensorProto::DOUBLE ? all_axes.AsDouble()[0] : all_axes.AsFloat()[0];
     EXPECT_NEAR(first, -3.0 / (std::sqrt(5.0) + 1), 0.005);
-    Tensor constant = dtype == TensorProto::DOUBLE ? Tensor::FromDouble("", {2}, {1, 1})
-                                                   : Tensor::FromFloat("", {2}, {1, 1});
+    Tensor constant = dtype == TensorProto::DOUBLE ? Tensor::FromDouble({2}, {1, 1})
+                                                   : Tensor::FromFloat({2}, {1, 1});
     if (core::runtime::IsHalfPrecision(dtype))
       constant = core::runtime::DemoteFromFloat32(constant, dtype);
     const Tensor zero = core::runtime::PromoteToFloat32(mvn(constant, {0}));
@@ -993,13 +988,13 @@ TEST(KernelClass, MeanVarianceNormalization29EpsilonAndEmptyAxes) {
 
 TEST(KernelClass, MeanVarianceNormalization29CentersVarianceBeforeSquaring) {
   const MeanVarianceNormalization mvn{KernelContext{DefaultOpset(29)}};
-  const Tensor x = Tensor::FromFloat("", {2}, {1000000, 1000002});
+  const Tensor x = Tensor::FromFloat({2}, {1000000, 1000002});
   const Tensor y = mvn(x, {0});
   EXPECT_FLOAT_EQ(y.AsFloat()[0], -1);
   EXPECT_FLOAT_EQ(y.AsFloat()[1], 1);
-  const Tensor scalar = Tensor::FromFloat("", {}, {3});
+  const Tensor scalar = Tensor::FromFloat({}, {3});
   EXPECT_FLOAT_EQ(mvn(scalar, {}).AsFloat()[0], 0);
-  const Tensor empty = Tensor::FromFloat("", {0}, {});
+  const Tensor empty = Tensor::FromFloat({0}, {});
   EXPECT_EQ(mvn(empty, {}).element_count(), 0);
   EXPECT_THROW(mvn(empty, {1}), std::invalid_argument);
 }
@@ -1008,7 +1003,7 @@ TEST(KernelClass, MeanVarianceNormalization29MatchesExpandedFloatReduction) {
   RegisterAllOnnxOperatorSchemas();
   onnx_kernels::RegisterKernelFunctions();
   const MeanVarianceNormalization mvn{KernelContext{DefaultOpset(29)}};
-  const Tensor x = Tensor::FromFloat("X", {3}, {100000000, 100000008, 100000008});
+  const Tensor x = Tensor::FromFloat({3}, {100000000, 100000008, 100000008});
   const Tensor direct = mvn(x, {0});
 
   ModelProto model;
@@ -1034,7 +1029,7 @@ TEST(KernelClass, MeanVarianceNormalization29MatchesExpandedFloatReduction) {
   axes->add_ints(0);
   const auto selected = inliner::FunctionIdSet::Create({{"", "MeanVarianceNormalization"}});
   inliner::InlineSelectedFunctions(model, *selected, OpSchemaRegistry::Instance());
-  const auto expanded = core::runtime::RunModel(model, {x});
+  const auto expanded = core::runtime::RunModel(model, {{"X", x}});
   ASSERT_EQ(expanded.size(), 1u);
   ASSERT_EQ(expanded[0].element_count(), 3);
   for (int64_t i = 0; i < 3; ++i)
@@ -1049,7 +1044,7 @@ TEST(KernelClass, MeanVarianceNormalization29RepairsFiniteReductionOverflow) {
   onnx_kernels::RegisterKernelFunctions();
   const MeanVarianceNormalization mvn{KernelContext{DefaultOpset(29)}};
   const auto check = [&](const std::vector<float> &values, float expected) {
-    const Tensor x = Tensor::FromFloat("X", {static_cast<int64_t>(values.size())}, values);
+    const Tensor x = Tensor::FromFloat({static_cast<int64_t>(values.size())}, values);
     const Tensor direct = mvn(x, {0});
 
     ModelProto model;
@@ -1075,7 +1070,7 @@ TEST(KernelClass, MeanVarianceNormalization29RepairsFiniteReductionOverflow) {
     axes->add_ints(0);
     const auto selected = inliner::FunctionIdSet::Create({{"", "MeanVarianceNormalization"}});
     inliner::InlineSelectedFunctions(model, *selected, OpSchemaRegistry::Instance());
-    const auto expanded = core::runtime::RunModel(model, {x});
+    const auto expanded = core::runtime::RunModel(model, {{"X", x}});
     ASSERT_EQ(expanded.size(), 1u);
     for (int64_t i = 0; i < direct.element_count(); ++i) {
       EXPECT_TRUE(std::isfinite(direct.AsFloat()[i]));
@@ -1122,11 +1117,11 @@ TEST(KernelClass, MeanVarianceNormalization29LocalFunctionLinkedEpsilon) {
   for (const int32_t dtype :
        {TensorProto::FLOAT16, TensorProto::BFLOAT16, TensorProto::FLOAT, TensorProto::DOUBLE}) {
     SCOPED_TRACE(dtype);
-    Tensor x = dtype == TensorProto::DOUBLE ? Tensor::FromDouble("X", {2}, {1, 3})
-                                            : Tensor::FromFloat("X", {2}, {1, 3});
+    Tensor x = dtype == TensorProto::DOUBLE ? Tensor::FromDouble({2}, {1, 3})
+                                            : Tensor::FromFloat({2}, {1, 3});
     if (core::runtime::IsHalfPrecision(dtype))
       x = core::runtime::DemoteFromFloat32(x, dtype);
-    const auto outputs = core::runtime::RunModel(model, {std::move(x)});
+    const auto outputs = core::runtime::RunModel(model, {{"X", std::move(x)}});
     ASSERT_EQ(outputs.size(), 1u);
     EXPECT_EQ(outputs[0].data_type, dtype);
     const Tensor actual = core::runtime::PromoteToFloat32(outputs[0]);
@@ -1140,7 +1135,7 @@ TEST(KernelClass, MeanVarianceNormalization29LocalFunctionLinkedEpsilon) {
 TEST(KernelClass, MeanVarianceNormalizationRejectsAxisOutOfRange) {
   const KernelContext ctx{DefaultOpset(13)};
   MeanVarianceNormalization mvn{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
   EXPECT_THROW(mvn(x, {2}), std::invalid_argument);
 }
 
@@ -1173,7 +1168,7 @@ TEST(KernelClass, MeanVarianceNormalizationUsesAllocatorForScratchBuffers) {
 
   const KernelContext ctx{DefaultOpset(13)};
   MeanVarianceNormalization mvn{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2, 1, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor x = Tensor::FromFloat({2, 2, 1, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   // Capacity for the peak: 1 result tensor (Y) plus statistics scratch.
   constexpr size_t kAllocatorSlotCapacity = 8;
@@ -1240,9 +1235,9 @@ TEST(KernelClass, GRUUsesAllocatorForScratchBuffersAndMatchesFallback) {
   }
   std::vector<float> w_data(static_cast<size_t>(kNumGates * kHidden * kInput), kWeightScale);
   std::vector<float> r_data(static_cast<size_t>(kNumGates * kHidden * kHidden), kWeightScale);
-  Tensor x = Tensor::FromFloat("", {kSeqLength, kBatch, kInput}, x_data);
-  Tensor w = Tensor::FromFloat("", {1, kNumGates * kHidden, kInput}, w_data);
-  Tensor r = Tensor::FromFloat("", {1, kNumGates * kHidden, kHidden}, r_data);
+  Tensor x = Tensor::FromFloat({kSeqLength, kBatch, kInput}, x_data);
+  Tensor w = Tensor::FromFloat({1, kNumGates * kHidden, kInput}, w_data);
+  Tensor r = Tensor::FromFloat({1, kNumGates * kHidden, kHidden}, r_data);
 
   // Baseline: no allocator (falls back to inline std::vector storage).
   auto [y_ref, y_h_ref] = gru(x, w, r);
@@ -1293,9 +1288,9 @@ TEST(KernelClass, GRULayout1AllocatorMatchesFallback) {
   }
   std::vector<float> w_data(static_cast<size_t>(kNumGates * kHidden * kInput), kWeightScale);
   std::vector<float> r_data(static_cast<size_t>(kNumGates * kHidden * kHidden), kWeightScale);
-  Tensor x = Tensor::FromFloat("", {kBatch, kSeqLength, kInput}, x_data);
-  Tensor w = Tensor::FromFloat("", {1, kNumGates * kHidden, kInput}, w_data);
-  Tensor r = Tensor::FromFloat("", {1, kNumGates * kHidden, kHidden}, r_data);
+  Tensor x = Tensor::FromFloat({kBatch, kSeqLength, kInput}, x_data);
+  Tensor w = Tensor::FromFloat({1, kNumGates * kHidden, kInput}, w_data);
+  Tensor r = Tensor::FromFloat({1, kNumGates * kHidden, kHidden}, r_data);
 
   auto [y_ref, y_h_ref] = gru(x, w, r, Tensor{}, Tensor{}, /*linear_before_reset=*/0, /*layout=*/1);
 
@@ -1323,8 +1318,8 @@ TEST(KernelClass, GRULayout1AllocatorMatchesFallback) {
 TEST(KernelClass, DropoutInferenceModeCopiesInputAndOnesMask) {
   const KernelContext ctx{DefaultOpset(22)};
   Dropout dropout{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, -2.0f, 3.0f, -4.0f, 5.0f, -6.0f});
-  Tensor mask("", static_cast<int32_t>(core::runtime::DataType::BOOL), x.shape,
+  Tensor x = Tensor::FromFloat({2, 3}, {1.0f, -2.0f, 3.0f, -4.0f, 5.0f, -6.0f});
+  Tensor mask(static_cast<int32_t>(core::runtime::DataType::BOOL), x.shape,
               std::vector<uint8_t>(6, 0));
   Tensor y = dropout(x, /*ratio=*/0.5f, /*training_mode=*/false, mask);
   ASSERT_EQ(y.shape, x.shape);
@@ -1338,7 +1333,7 @@ TEST(KernelClass, DropoutInferenceModeCopiesInputAndOnesMask) {
 TEST(KernelClass, DropoutTrainingModeIsDeterministicForSeed) {
   const KernelContext ctx{DefaultOpset(22)};
   Dropout dropout{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, -2.0f, 3.0f, -4.0f, 5.0f, -6.0f});
+  Tensor x = Tensor::FromFloat({2, 3}, {1.0f, -2.0f, 3.0f, -4.0f, 5.0f, -6.0f});
   auto y0 = dropout(x, /*ratio=*/0.4f, /*training_mode=*/true, /*seed=*/123);
   auto y1 = dropout(x, /*ratio=*/0.4f, /*training_mode=*/true, /*seed=*/123);
   ASSERT_EQ(y0.first.data, y1.first.data);
@@ -1348,8 +1343,8 @@ TEST(KernelClass, DropoutTrainingModeIsDeterministicForSeed) {
 TEST(KernelClass, DropoutRejectsInvalidRatio) {
   const KernelContext ctx{DefaultOpset(22)};
   Dropout dropout{ctx};
-  Tensor x = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor mask("", static_cast<int32_t>(core::runtime::DataType::BOOL), x.shape,
+  Tensor x = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor mask(static_cast<int32_t>(core::runtime::DataType::BOOL), x.shape,
               std::vector<uint8_t>(2, 0));
   EXPECT_THROW(dropout(x, /*ratio=*/1.0f, /*training_mode=*/true, mask), std::invalid_argument);
 }
@@ -1365,9 +1360,9 @@ TEST(KernelClass, InstanceNormalizationHalfPrecisionLargeValues) {
     std::vector<float> values(2 * 2 * 256);
     for (size_t i = 0; i < values.size(); ++i)
       values[i] = static_cast<float>(2 * (i % 256));
-    Tensor x = make("", {2, 2, 256}, values, nullptr);
-    const Tensor scale = make("", {2}, {1.5f, -0.5f}, nullptr);
-    const Tensor bias = make("", {2}, {0.25f, -1.0f}, nullptr);
+    Tensor x = make({2, 2, 256}, values, nullptr);
+    const Tensor scale = make({2}, {1.5f, -0.5f}, nullptr);
+    const Tensor bias = make({2}, {0.25f, -1.0f}, nullptr);
     const Tensor reference =
         kernel(core::runtime::PromoteToFloat32(x), core::runtime::PromoteToFloat32(scale),
                core::runtime::PromoteToFloat32(bias));
@@ -1379,13 +1374,13 @@ TEST(KernelClass, InstanceNormalizationHalfPrecisionLargeValues) {
       EXPECT_EQ(actual[i], encode(reference.AsFloat()[i])) << i;
     EXPECT_NE(actual[0], encode(0.0f));
 
-    Tensor output = make("", x.shape, std::vector<float>(values.size(), 0.0f), nullptr);
+    Tensor output = make(x.shape, std::vector<float>(values.size(), 0.0f), nullptr);
     kernel(x, scale, bias, output);
     EXPECT_EQ(output.data, y.data);
     kernel(x, scale, bias, x);
     EXPECT_EQ(x.data, y.data);
 
-    const Tensor empty = make("", {1, 2, 0}, {}, nullptr);
+    const Tensor empty = make({1, 2, 0}, {}, nullptr);
     EXPECT_EQ(kernel(empty, scale, bias).shape, empty.shape);
   }
 }
@@ -1395,18 +1390,18 @@ TEST(KernelClass, InstanceNormalizationHalfPrecisionRejectsInvalidInputs) {
   onnx_kernels::kernel::InstanceNormalization kernel{ctx};
   for (bool bfloat : {false, true}) {
     const auto make = bfloat ? core::runtime::MakeBfloat16Tensor : core::runtime::MakeFloat16Tensor;
-    const Tensor x = make("", {1, 1, 2}, {0.0f, 510.0f}, nullptr);
-    const Tensor scale = make("", {1}, {1.0f}, nullptr);
-    const Tensor bias = make("", {1}, {0.0f}, nullptr);
-    const Tensor wrong_type = Tensor::FromFloat("", {1}, {1.0f});
+    const Tensor x = make({1, 1, 2}, {0.0f, 510.0f}, nullptr);
+    const Tensor scale = make({1}, {1.0f}, nullptr);
+    const Tensor bias = make({1}, {0.0f}, nullptr);
+    const Tensor wrong_type = Tensor::FromFloat({1}, {1.0f});
     EXPECT_THROW(kernel(x, wrong_type, bias), std::invalid_argument);
     EXPECT_THROW(kernel(x, scale, wrong_type), std::invalid_argument);
-    EXPECT_THROW(kernel(x, make("", {}, {1.0f}, nullptr), bias), std::invalid_argument);
-    EXPECT_THROW(kernel(x, scale, make("", {2}, {0.0f, 0.0f}, nullptr)), std::invalid_argument);
+    EXPECT_THROW(kernel(x, make({}, {1.0f}, nullptr), bias), std::invalid_argument);
+    EXPECT_THROW(kernel(x, scale, make({2}, {0.0f, 0.0f}, nullptr)), std::invalid_argument);
     EXPECT_THROW(kernel(scale, scale, bias), std::invalid_argument);
-    Tensor output = Tensor::FromFloat("", x.shape, {0.0f, 0.0f});
+    Tensor output = Tensor::FromFloat(x.shape, {0.0f, 0.0f});
     EXPECT_THROW(kernel(x, scale, bias, output), std::invalid_argument);
-    output = make("", {2}, {0.0f, 0.0f}, nullptr);
+    output = make({2}, {0.0f, 0.0f}, nullptr);
     EXPECT_THROW(kernel(x, scale, bias, output), std::invalid_argument);
   }
 }
@@ -1420,7 +1415,7 @@ TEST(KernelClass, LRNHalfPrecisionLargeValues) {
     const auto encode =
         bfloat ? core::runtime::FloatToBfloat16Bits : core::runtime::FloatToFloat16Bits;
     const std::vector<float> values(2 * 5 * 2, 300.0f);
-    const Tensor x = make("", {2, 5, 2}, values, nullptr);
+    const Tensor x = make({2, 5, 2}, values, nullptr);
     for (int64_t size : {1, 2, 5, 8}) {
       SCOPED_TRACE(size);
       const Tensor reference = kernel(core::runtime::PromoteToFloat32(x), size);
@@ -1434,8 +1429,8 @@ TEST(KernelClass, LRNHalfPrecisionLargeValues) {
       }
     }
     EXPECT_THROW(kernel(x, 0), std::invalid_argument);
-    EXPECT_THROW(kernel(make("", {1}, {300.0f}, nullptr), 5), std::invalid_argument);
-    const Tensor empty = make("", {1, 5, 0}, {}, nullptr);
+    EXPECT_THROW(kernel(make({1}, {300.0f}, nullptr), 5), std::invalid_argument);
+    const Tensor empty = make({1, 5, 0}, {}, nullptr);
     EXPECT_EQ(kernel(empty, 5).shape, empty.shape);
   }
 }
@@ -1453,9 +1448,9 @@ TEST(KernelClass, NormalizationHalfPrecisionStashAndPreallocatedOutputs) {
         bfloat ? core::runtime::Bfloat16BitsToFloat : core::runtime::Float16BitsToFloat;
     for (int64_t axis : {int64_t{0}, int64_t{-2}}) {
       SCOPED_TRACE(axis);
-      Tensor x = make("", {3, 1}, {1.0f, 2.0f, 4.0f}, nullptr);
-      Tensor scale = make("", {}, {1.3f}, nullptr);
-      Tensor bias = make("", {}, {0.1f}, nullptr);
+      Tensor x = make({3, 1}, {1.0f, 2.0f, 4.0f}, nullptr);
+      Tensor scale = make({}, {1.3f}, nullptr);
+      Tensor bias = make({}, {0.1f}, nullptr);
       const float s = decode(encode(1.3f));
       const float b = decode(encode(0.1f));
       auto [y, mean, inv] = LayerNormalization{ctx}(x, scale, bias, axis, 0.0f);
@@ -1476,7 +1471,7 @@ TEST(KernelClass, NormalizationHalfPrecisionStashAndPreallocatedOutputs) {
       LayerNormalization{ctx}(x, scale, bias, x, mean, inv, axis, 0.0f);
       EXPECT_EQ(x.data, y.data);
 
-      x = make("", {3, 1}, {1.0f, 2.0f, 4.0f}, nullptr);
+      x = make({3, 1}, {1.0f, 2.0f, 4.0f}, nullptr);
       y = RMSNormalization{ctx}(x, scale, axis, 0.0f);
       actual = core::runtime::PromoteToFloat32(y);
       for (int i = 0; i < 3; ++i) {
@@ -1491,15 +1486,15 @@ TEST(KernelClass, NormalizationHalfPrecisionStashAndPreallocatedOutputs) {
 
 TEST(KernelClass, NormalizationHalfPrecisionRejectsMismatchedTypes) {
   const KernelContext ctx{DefaultOpset(23)};
-  Tensor x = core::runtime::MakeFloat16Tensor("", {1, 2}, {256.0f, -256.0f});
-  Tensor scale = core::runtime::MakeFloat16Scalar("", 1.0f);
-  Tensor wrong = Tensor::FromFloat("", {}, {1.0f});
+  Tensor x = core::runtime::MakeFloat16Tensor({1, 2}, {256.0f, -256.0f});
+  Tensor scale = core::runtime::MakeFloat16Scalar(1.0f);
+  Tensor wrong = Tensor::FromFloat({}, {1.0f});
   EXPECT_THROW(LayerNormalization{ctx}(x, wrong, Tensor{}), std::invalid_argument);
   EXPECT_THROW(LayerNormalization{ctx}(x, scale, wrong), std::invalid_argument);
   auto [y, mean, inv] = LayerNormalization{ctx}(x, scale, Tensor{});
   EXPECT_THROW(LayerNormalization{ctx}(x, scale, Tensor{}, wrong, mean, inv),
                std::invalid_argument);
-  Tensor half_mean = core::runtime::MakeFloat16Tensor("", {1, 1}, {0.0f});
+  Tensor half_mean = core::runtime::MakeFloat16Tensor({1, 1}, {0.0f});
   EXPECT_THROW(LayerNormalization{ctx}(x, scale, Tensor{}, y, half_mean, inv),
                std::invalid_argument);
   EXPECT_THROW(RMSNormalization{ctx}(x, scale, wrong), std::invalid_argument);
@@ -1519,8 +1514,8 @@ TEST(KernelClass, RMSNormalizationOutputHasScaleType) {
   };
 
   // FLOAT X with a FLOAT16 scale produces FLOAT16, also when Y reuses X's buffer.
-  Tensor x = Tensor::FromFloat("", {2, 3}, values);
-  Tensor half_scale = core::runtime::MakeFloat16Tensor("", {3}, scales);
+  Tensor x = Tensor::FromFloat({2, 3}, values);
+  Tensor half_scale = core::runtime::MakeFloat16Tensor({3}, scales);
   Tensor y = RMSNormalization{ctx}(x, half_scale);
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT16));
   ASSERT_EQ(y.shape, x.shape);
@@ -1532,28 +1527,28 @@ TEST(KernelClass, RMSNormalizationOutputHasScaleType) {
                     core::runtime::Float16BitsToFloat(
                         core::runtime::FloatToFloat16Bits(normalized * scales[i % 3])));
   }
-  Tensor aliased = Tensor::Borrow("", static_cast<int32_t>(core::runtime::DataType::FLOAT16),
-                                  x.shape, x.bytes(), values.size() * 2);
+  Tensor aliased = Tensor::Borrow(static_cast<int32_t>(core::runtime::DataType::FLOAT16), x.shape,
+                                  x.bytes(), values.size() * 2);
   RMSNormalization{ctx}(x, half_scale, aliased);
   EXPECT_EQ(std::memcmp(aliased.bytes(), y.bytes(), y.size_bytes()), 0);
 
   // BFLOAT16 X with a FLOAT scale produces FLOAT.
-  Tensor half_x = core::runtime::MakeBfloat16Tensor("", {2, 3}, values);
-  Tensor float_scale = Tensor::FromFloat("", {3}, scales);
+  Tensor half_x = core::runtime::MakeBfloat16Tensor({2, 3}, values);
+  Tensor float_scale = Tensor::FromFloat({3}, scales);
   y = RMSNormalization{ctx}(half_x, float_scale);
   ASSERT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
   for (size_t i = 0; i < values.size(); ++i) {
     EXPECT_NEAR(y.AsFloat()[i], expected(i) * scales[i % 3], 1e-5f);
   }
-  Tensor wrong = core::runtime::MakeBfloat16Tensor("", {2, 3}, values);
+  Tensor wrong = core::runtime::MakeBfloat16Tensor({2, 3}, values);
   EXPECT_THROW(RMSNormalization{ctx}(half_x, float_scale, wrong), std::invalid_argument);
 }
 
 TEST(KernelClass, RMSNormalizationMatchesHandComputed) {
   const KernelContext ctx{DefaultOpset(23)};
   RMSNormalization rms{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 3}, {1.0f, 2.0f, 3.0f});
-  Tensor scale = Tensor::FromFloat("", {3}, {1.0f, 1.0f, 1.0f});
+  Tensor x = Tensor::FromFloat({1, 3}, {1.0f, 2.0f, 3.0f});
+  Tensor scale = Tensor::FromFloat({3}, {1.0f, 1.0f, 1.0f});
   Tensor y = rms(x, scale);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 3}));
 
@@ -1594,8 +1589,8 @@ TEST(KernelClass, RMSNormalizationUsesAllocatorForScratchBuffers) {
 
   const KernelContext ctx{DefaultOpset(23)};
   RMSNormalization rms{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor scale = Tensor::FromFloat("", {3}, {1.0f, 1.0f, 1.0f});
+  Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor scale = Tensor::FromFloat({3}, {1.0f, 1.0f, 1.0f});
 
   // Capacity for the peak: 1 result tensor plus 3 scratch buffers
   // (scale_index/scale_strides/coord), with a little headroom.
@@ -1650,11 +1645,11 @@ TEST(KernelClass, LSTMUsesAllocatorForScratchBuffers) {
   const KernelContext ctx{DefaultOpset(22)};
   LSTM lstm{ctx};
   Tensor x =
-      Tensor::FromFloat("", {kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+      Tensor::FromFloat({kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
   std::vector<float> w_data(static_cast<size_t>(kNumGates * kHidden * kInput), kWeightScale);
   std::vector<float> r_data(static_cast<size_t>(kNumGates * kHidden * kHidden), kWeightScale);
-  Tensor w = Tensor::FromFloat("", {1, kNumGates * kHidden, kInput}, w_data);
-  Tensor r = Tensor::FromFloat("", {1, kNumGates * kHidden, kHidden}, r_data);
+  Tensor w = Tensor::FromFloat({1, kNumGates * kHidden, kInput}, w_data);
+  Tensor r = Tensor::FromFloat({1, kNumGates * kHidden, kHidden}, r_data);
 
   // Reference result computed without an allocator (inline std::vector storage).
   auto [y_ref, y_h_ref, y_c_ref] = lstm(x, w, r);
@@ -1714,11 +1709,11 @@ TEST(KernelClass, LSTMLayout1AllocatorMatchesFallback) {
   std::vector<float> w_data(static_cast<size_t>(kNumGates * kHidden * kInput), kWeightScale);
   std::vector<float> r_data(static_cast<size_t>(kNumGates * kHidden * kHidden), kWeightScale);
   std::vector<float> init_data(static_cast<size_t>(kBatch * kHidden), 0.2f);
-  Tensor x = Tensor::FromFloat("", {kBatch, kSeqLength, kInput}, x_data);
-  Tensor w = Tensor::FromFloat("", {1, kNumGates * kHidden, kInput}, w_data);
-  Tensor r = Tensor::FromFloat("", {1, kNumGates * kHidden, kHidden}, r_data);
-  Tensor initial_h = Tensor::FromFloat("", {kBatch, 1, kHidden}, init_data);
-  Tensor initial_c = Tensor::FromFloat("", {kBatch, 1, kHidden}, init_data);
+  Tensor x = Tensor::FromFloat({kBatch, kSeqLength, kInput}, x_data);
+  Tensor w = Tensor::FromFloat({1, kNumGates * kHidden, kInput}, w_data);
+  Tensor r = Tensor::FromFloat({1, kNumGates * kHidden, kHidden}, r_data);
+  Tensor initial_h = Tensor::FromFloat({kBatch, 1, kHidden}, init_data);
+  Tensor initial_c = Tensor::FromFloat({kBatch, 1, kHidden}, init_data);
 
   // Reference result computed without an allocator (inline std::vector storage).
   auto [y_ref, y_h_ref, y_c_ref] =
@@ -1753,10 +1748,10 @@ KernelContext AttentionKernelContext() { return KernelContext(DefaultOpset(23));
 
 Tensor AttentionTensor(const Shape &shape, const std::vector<float> &values, int32_t dtype) {
   if (dtype == DataType::FLOAT16)
-    return core::runtime::MakeFloat16Tensor("", shape, values);
+    return core::runtime::MakeFloat16Tensor(shape, values);
   if (dtype == DataType::BFLOAT16)
-    return core::runtime::MakeBfloat16Tensor("", shape, values);
-  return Tensor::FromFloat("", shape, values);
+    return core::runtime::MakeBfloat16Tensor(shape, values);
+  return Tensor::FromFloat(shape, values);
 }
 
 Tensor AttentionTensor(const Shape &shape, float value, int32_t dtype) {
@@ -1776,9 +1771,9 @@ core::symbolic::SymShape AttentionShape(const Tensor &tensor) {
 TEST(KernelClass, AttentionMatchesHandComputedSingleHead) {
   // batch=1, heads=1, q_len=1, k_len=2, head_size=2, v_head_size=2,
   // default scale = 1/sqrt(head_size) = 1/sqrt(2).
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -1821,9 +1816,9 @@ TEST(KernelClass, AttentionUsesAllocatorForScratchBuffers) {
     size_t peak_ = 0;
   };
 
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   // Two result tensors and one reusable FLOAT32 score buffer.
   constexpr size_t kAllocatorSlotCapacity = 8;
@@ -1913,12 +1908,12 @@ TEST(KernelClass, AttentionCentersExtendedScoresBeforeNarrowing) {
     SCOPED_TRACE(index);
     const auto &test = cases[index];
     const int64_t width = static_cast<int64_t>(test.q.size());
-    const Tensor q = Tensor::FromFloat("", {1, 1, 1, width}, test.q);
-    const Tensor k = Tensor::FromFloat("", {1, 1, 2, width}, test.k);
-    const Tensor v = Tensor::FromFloat("", {1, 1, 2, 1}, {2.0f, 4.0f});
+    const Tensor q = Tensor::FromFloat({1, 1, 1, width}, test.q);
+    const Tensor k = Tensor::FromFloat({1, 1, 2, width}, test.k);
+    const Tensor v = Tensor::FromFloat({1, 1, 2, 1}, {2.0f, 4.0f});
     Tensor mask;
     if (!test.mask.empty())
-      mask = Tensor::FromFloat("", {1, 1, 1, 2}, test.mask);
+      mask = Tensor::FromFloat({1, 1, 1, 2}, test.mask);
     Attention::Attributes attrs;
     attrs.has_scale = true;
     attrs.scale = test.scale;
@@ -1932,14 +1927,14 @@ TEST(KernelClass, AttentionCentersExtendedScoresBeforeNarrowing) {
 
 TEST(KernelClass, AttentionKeepsMaximumFiniteValuesWithoutAdditionalScratch) {
   for (bool packed : {false, true}) {
-    const Tensor q = Tensor::FromFloat("", packed ? Shape{1, 1, 1} : Shape{1, 1, 1, 1}, {0.0f});
+    const Tensor q = Tensor::FromFloat(packed ? Shape{1, 1, 1} : Shape{1, 1, 1, 1}, {0.0f});
     const Shape kv_shape = packed ? Shape{1, 10, 1} : Shape{1, 1, 10, 1};
-    const Tensor k = Tensor::FromFloat("", kv_shape, std::vector<float>(10, 0.0f));
+    const Tensor k = Tensor::FromFloat(kv_shape, std::vector<float>(10, 0.0f));
     for (float sign : {-1.0f, 1.0f}) {
       size_t ordinary_peak = 0;
       for (float magnitude : {1.0f, std::numeric_limits<float>::max()}) {
         SCOPED_TRACE(testing::Message() << packed << "," << sign << "," << magnitude);
-        const Tensor v = Tensor::FromFloat("", kv_shape, std::vector<float>(10, sign * magnitude));
+        const Tensor v = Tensor::FromFloat(kv_shape, std::vector<float>(10, sign * magnitude));
         SimpleRawBufferAllocator execution_alloc(32), io_alloc(8);
         RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
                                                                .io_allocator = &io_alloc});
@@ -1967,12 +1962,12 @@ TEST(KernelClass, AttentionKeepsMaximumFiniteValuesWithoutAdditionalScratch) {
 }
 
 TEST(KernelClass, AttentionValueOverflowRetryPreservesNonFiniteInputs) {
-  const Tensor q = Tensor::FromFloat("", {1, 1, 1, 1}, {0.0f});
-  const Tensor k = Tensor::FromFloat("", {1, 1, 10, 1}, std::vector<float>(10, 0.0f));
+  const Tensor q = Tensor::FromFloat({1, 1, 1, 1}, {0.0f});
+  const Tensor k = Tensor::FromFloat({1, 1, 10, 1}, std::vector<float>(10, 0.0f));
   const Attention attention{AttentionKernelContext()};
   for (float bad : {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
                     std::numeric_limits<float>::quiet_NaN()}) {
-    const Tensor v = Tensor::FromFloat("", {1, 1, 10, 1}, std::vector<float>(10, bad));
+    const Tensor v = Tensor::FromFloat({1, 1, 10, 1}, std::vector<float>(10, bad));
     const float output = attention(q, k, v).AsFloat()[0];
     if (std::isnan(bad)) {
       EXPECT_TRUE(std::isnan(output));
@@ -1983,9 +1978,9 @@ TEST(KernelClass, AttentionValueOverflowRetryPreservesNonFiniteInputs) {
 }
 
 TEST(KernelClass, AttentionOverflowRetryKeepsResidualAfterCancellation) {
-  const Tensor q = Tensor::FromFloat("", {1, 1, 1, 3}, {1e20f, 1e20f, 1e-20f});
-  const Tensor k = Tensor::FromFloat("", {1, 1, 2, 3}, {1e20f, -1e20f, 1e20f, 0.0f, 0.0f, 0.0f});
-  const Tensor v = Tensor::FromFloat("", {1, 1, 2, 1}, {2.0f, 4.0f});
+  const Tensor q = Tensor::FromFloat({1, 1, 1, 3}, {1e20f, 1e20f, 1e-20f});
+  const Tensor k = Tensor::FromFloat({1, 1, 2, 3}, {1e20f, -1e20f, 1e20f, 0.0f, 0.0f, 0.0f});
+  const Tensor v = Tensor::FromFloat({1, 1, 2, 1}, {2.0f, 4.0f});
   const Attention attention{AttentionKernelContext()};
   Attention::Attributes attrs;
   attrs.has_scale = true;
@@ -2003,9 +1998,9 @@ TEST(KernelClass, AttentionOverflowRetryKeepsResidualAfterCancellation) {
 }
 
 TEST(KernelClass, AttentionOverflowRetryAppliesSoftcapBeforeNarrowing) {
-  const Tensor q = Tensor::FromFloat("", {1, 1, 1, 1}, {1e20f});
-  const Tensor k = Tensor::FromFloat("", {1, 1, 2, 1}, {1e20f, -1e20f});
-  const Tensor v = Tensor::FromFloat("", {1, 1, 2, 1}, {2.0f, 4.0f});
+  const Tensor q = Tensor::FromFloat({1, 1, 1, 1}, {1e20f});
+  const Tensor k = Tensor::FromFloat({1, 1, 2, 1}, {1e20f, -1e20f});
+  const Tensor v = Tensor::FromFloat({1, 1, 2, 1}, {2.0f, 4.0f});
   const Attention attention{AttentionKernelContext()};
   Attention::Attributes attrs;
   attrs.has_scale = true;
@@ -2024,9 +2019,9 @@ TEST(KernelClass, AttentionOverflowRetryAppliesSoftcapBeforeNarrowing) {
 
 TEST(KernelClass, AttentionOverflowRetryPreservesMasksAndNonFiniteInputs) {
   const float infinity = std::numeric_limits<float>::infinity();
-  const Tensor q = Tensor::FromFloat("", {1, 1, 1, 1}, {1e20f});
-  const Tensor k = Tensor::FromFloat("", {1, 1, 2, 1}, {1e20f, 1e20f});
-  const Tensor v = Tensor::FromFloat("", {1, 1, 2, 1}, {2.0f, 4.0f});
+  const Tensor q = Tensor::FromFloat({1, 1, 1, 1}, {1e20f});
+  const Tensor k = Tensor::FromFloat({1, 1, 2, 1}, {1e20f, 1e20f});
+  const Tensor v = Tensor::FromFloat({1, 1, 2, 1}, {2.0f, 4.0f});
   const Attention attention{AttentionKernelContext()};
   Attention::Attributes attrs;
   attrs.has_scale = true;
@@ -2034,7 +2029,7 @@ TEST(KernelClass, AttentionOverflowRetryPreservesMasksAndNonFiniteInputs) {
   attrs.qk_matmul_output_mode = 3;
   for (bool fully_masked : {false, true}) {
     const Tensor mask =
-        Tensor::FromFloat("", {1, 1, 1, 2}, {-infinity, fully_masked ? -infinity : 0.0f});
+        Tensor::FromFloat({1, 1, 1, 2}, {-infinity, fully_masked ? -infinity : 0.0f});
     const auto result = attention(q, k, v, attrs, &mask);
     EXPECT_FLOAT_EQ(result.Y.AsFloat()[0], fully_masked ? 0.0f : 4.0f);
     EXPECT_FLOAT_EQ(result.qk_matmul_output.AsFloat()[0], 0.0f);
@@ -2046,15 +2041,15 @@ TEST(KernelClass, AttentionOverflowRetryPreservesMasksAndNonFiniteInputs) {
   attrs.right_window_size = 0;
   EXPECT_FLOAT_EQ(attention(q, k, v, attrs).Y.AsFloat()[0], 2.0f);
   attrs.right_window_size = -1;
-  const Tensor nonpad = Tensor::FromInt64("", {1}, {1});
+  const Tensor nonpad = Tensor::FromInt64({1}, {1});
   EXPECT_FLOAT_EQ(attention(q, k, v, attrs, nullptr, nullptr, nullptr, &nonpad).Y.AsFloat()[0],
                   2.0f);
   attrs.softcap = 1.0f;
   for (float bad : {std::numeric_limits<float>::quiet_NaN(), infinity, -infinity}) {
-    const Tensor nonfinite_q = Tensor::FromFloat("", {1, 1, 1, 1}, {bad});
-    const Tensor zero_k = Tensor::FromFloat("", {1, 1, 2, 1}, {1.0f, 0.0f});
+    const Tensor nonfinite_q = Tensor::FromFloat({1, 1, 1, 1}, {bad});
+    const Tensor zero_k = Tensor::FromFloat({1, 1, 2, 1}, {1.0f, 0.0f});
     EXPECT_TRUE(std::isnan(attention(nonfinite_q, zero_k, v, attrs).Y.AsFloat()[0]));
-    const Tensor mask = Tensor::FromFloat("", {1, 1, 1, 2}, {bad, 0.0f});
+    const Tensor mask = Tensor::FromFloat({1, 1, 1, 2}, {bad, 0.0f});
     if (bad != -infinity) {
       EXPECT_TRUE(std::isnan(attention(q, k, v, attrs, &mask).Y.AsFloat()[0]));
     }
@@ -2068,7 +2063,7 @@ TEST(KernelClass, AttentionHalfPrecisionKeepsOmittedOutputsOutOfIOArena) {
       const uint16_t bits = core::runtime::FloatToFloat16Bits(values[i]);
       std::memcpy(bytes.data() + i * sizeof(uint16_t), &bits, sizeof(bits));
     }
-    return Tensor::FromRawBytes("", static_cast<int32_t>(core::runtime::DataType::FLOAT16), shape,
+    return Tensor::FromRawBytes(static_cast<int32_t>(core::runtime::DataType::FLOAT16), shape,
                                 std::move(bytes));
   };
 
@@ -2095,9 +2090,9 @@ TEST(KernelClass, AttentionHalfPrecisionKeepsOmittedOutputsOutOfIOArena) {
 }
 
 TEST(KernelClass, AttentionExplicitScaleMatchesDefault) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2286,9 +2281,9 @@ TEST(KernelClass, LinearAttentionZeroWidthHeadsNeedExplicitGeometryForWorkspaceB
 TEST(KernelClass, AttentionSupportsGQAHeadSharing) {
   // q_num_heads=2, kv_num_heads=1 (group_size=2). Single key/value position
   // → softmax probability is 1, so every Q head must reproduce V[0] exactly.
-  const Tensor Q = Tensor::FromFloat("", {1, 2, 1, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 1, 2}, {0.5f, -0.5f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 1, 2}, {7.0f, -3.0f});
+  const Tensor Q = Tensor::FromFloat({1, 2, 1, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 1, 2}, {0.5f, -0.5f});
+  const Tensor V = Tensor::FromFloat({1, 1, 1, 2}, {7.0f, -3.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   Attention attention{ctx};
@@ -2319,9 +2314,9 @@ TEST(KernelClass, LinearAttentionParallelHeadsPreserveRecurrence) {
   LinearAttention kernel{ctx};
   kernel.Configure(
       {kernel.TuningKey(DataType::FLOAT), {{"parallel.minimum_elements", int64_t{1}}}});
-  const Tensor query = Tensor::FromFloat("", {2, 2, 2}, std::vector<float>(8, 1.0f));
-  const Tensor key = Tensor::FromFloat("", {2, 2, 2}, std::vector<float>(8, 1.0f));
-  const Tensor value = Tensor::FromFloat("", {2, 2, 2}, std::vector<float>(8, 1.0f));
+  const Tensor query = Tensor::FromFloat({2, 2, 2}, std::vector<float>(8, 1.0f));
+  const Tensor key = Tensor::FromFloat({2, 2, 2}, std::vector<float>(8, 1.0f));
+  const Tensor value = Tensor::FromFloat({2, 2, 2}, std::vector<float>(8, 1.0f));
   LinearAttention::Attributes attrs;
   attrs.update_rule = "linear";
   attrs.has_scale = true;
@@ -2347,7 +2342,7 @@ TEST(KernelClass, LinearAttentionRejectsUnknownRuleBeforeForcedParallelDispatch)
   LinearAttention kernel{ctx};
   kernel.Configure(
       {kernel.TuningKey(DataType::FLOAT), {{"parallel.minimum_elements", int64_t{1}}}});
-  const Tensor input = Tensor::FromFloat("", {2, 1, 1}, {1.0f, 1.0f});
+  const Tensor input = Tensor::FromFloat({2, 1, 1}, {1.0f, 1.0f});
   LinearAttention::Attributes attrs;
   attrs.update_rule = "unknown";
   attrs.q_num_heads = 1;
@@ -2423,12 +2418,9 @@ TEST(KernelClass, AttentionScratchIsBoundedByAvailableParticipants) {
   const int64_t participants = core::runtime::ParallelForThreadCount();
   const int64_t task_count = participants + 1;
   const int64_t kv_seq_len = 4;
-  const Tensor Q =
-      Tensor::FromFloat("", {1, task_count, 1, 1}, std::vector<float>(task_count, 0.0f));
-  const Tensor K =
-      Tensor::FromFloat("", {1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 0.0f));
-  const Tensor V =
-      Tensor::FromFloat("", {1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 1.0f));
+  const Tensor Q = Tensor::FromFloat({1, task_count, 1, 1}, std::vector<float>(task_count, 0.0f));
+  const Tensor K = Tensor::FromFloat({1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 0.0f));
+  const Tensor V = Tensor::FromFloat({1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 1.0f));
   RecordingAllocator allocator;
   RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &allocator});
   rt.set_output_slot_io_roles({true});
@@ -2450,9 +2442,9 @@ TEST(KernelClass, AttentionCausalMasksFuturePositions) {
   // q_seq=2, kv_seq=2. ``is_causal`` allows row 0 to attend only to col 0,
   // and row 1 to attend to cols 0 and 1. With Q=I row 0 must therefore
   // reproduce V[0] exactly regardless of K[1]/V[1].
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {10.0f, -10.0f, 100.0f, -100.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {10.0f, -10.0f, 100.0f, -100.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2471,9 +2463,9 @@ TEST(KernelClass, AttentionCausalMasksFuturePositions) {
 }
 
 TEST(KernelClass, AttentionAppliesBidirectionalWindow) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 5, 1}, std::vector<float>(5, 0.0f));
-  const Tensor K = Tensor::FromFloat("", {1, 1, 5, 1}, std::vector<float>(5, 0.0f));
-  const Tensor V = Tensor::FromFloat("", {1, 1, 5, 1}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 5, 1}, std::vector<float>(5, 0.0f));
+  const Tensor K = Tensor::FromFloat({1, 1, 5, 1}, std::vector<float>(5, 0.0f));
+  const Tensor V = Tensor::FromFloat({1, 1, 5, 1}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
 
   const Attention attention{AttentionKernelContext()};
   Attention::Attributes attrs;
@@ -2489,9 +2481,9 @@ TEST(KernelClass, AttentionAppliesBidirectionalWindow) {
 }
 
 TEST(KernelClass, AttentionRejectsInvalidWindow) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 1}, {0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 1, 1}, {0.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 1, 1}, {0.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 1}, {0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 1, 1}, {0.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 1, 1}, {0.0f});
   const Attention attention{AttentionKernelContext()};
   Attention::Attributes attrs;
   attrs.left_window_size = -2;
@@ -2504,10 +2496,10 @@ TEST(KernelClass, AttentionCausalExternalCacheIsOffsetAware) {
   // ``past_key``. The bottom-right causal frontier gives offset = 3 - 1 = 2, so
   // the query attends ALL three keys. Under the previous top-left alignment
   // (offset=0) it would have attended only key 0.
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 1}, {0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 3, 1}, {0.0f, 0.0f, 0.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 3, 1}, {3.0f, 30.0f, 300.0f});
-  const Tensor nonpad_kv_seqlen = Tensor::FromInt64("", {1}, {3});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 1}, {0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 3, 1}, {0.0f, 0.0f, 0.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 3, 1}, {3.0f, 30.0f, 300.0f});
+  const Tensor nonpad_kv_seqlen = Tensor::FromInt64({1}, {3});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2525,10 +2517,10 @@ TEST(KernelClass, AttentionCausalExternalCacheContinuedPrefillIsOffsetAware) {
   // Continued/chunked prefill: q_seq=2 against a 4-key cache with
   // ``nonpad_kv_seqlen=[4]`` and no ``past_key``. offset = 4 - 2 = 2, so query 0
   // attends keys {0,1,2} and query 1 attends keys {0,1,2,3}.
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 2, 1}, {0.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 4, 1}, {0.0f, 0.0f, 0.0f, 0.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 4, 1}, {1.0f, 2.0f, 4.0f, 8.0f});
-  const Tensor nonpad_kv_seqlen = Tensor::FromInt64("", {1}, {4});
+  const Tensor Q = Tensor::FromFloat({1, 1, 2, 1}, {0.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 4, 1}, {0.0f, 0.0f, 0.0f, 0.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 4, 1}, {1.0f, 2.0f, 4.0f, 8.0f});
+  const Tensor nonpad_kv_seqlen = Tensor::FromInt64({1}, {4});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2546,10 +2538,10 @@ TEST(KernelClass, AttentionCausalExternalCacheContinuedPrefillIsOffsetAware) {
 TEST(KernelClass, AttentionBoolMaskExcludesFalsePositions) {
   // mask=[true, false] forces softmax to put all weight on position 0,
   // so the output must equal V[0] exactly.
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {5.0f, 7.0f, 11.0f, 13.0f});
-  const Tensor mask = Tensor::FromBool("", {1, 1, 1, 2}, {1, 0});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {5.0f, 7.0f, 11.0f, 13.0f});
+  const Tensor mask = Tensor::FromBool({1, 1, 1, 2}, {1, 0});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2563,10 +2555,10 @@ TEST(KernelClass, AttentionBoolMaskExcludesFalsePositions) {
 TEST(KernelClass, AttentionFloatMaskAddsBias) {
   // A large negative bias on position 1 effectively excludes it, mirroring
   // the BOOL-false case.
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {5.0f, 7.0f, 11.0f, 13.0f});
-  const Tensor mask = Tensor::FromFloat("", {1, 1, 1, 2}, {0.0f, -1e9f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {5.0f, 7.0f, 11.0f, 13.0f});
+  const Tensor mask = Tensor::FromFloat({1, 1, 1, 2}, {0.0f, -1e9f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2581,9 +2573,9 @@ TEST(KernelClass, AttentionSoftcapSaturatesExtremeScores) {
   // saturates them to ±softcap. The two key positions become
   // [+softcap, -softcap] which is far enough apart for softmax to put
   // ~all weight on position 0, hence Y ≈ V[0].
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 1}, {1.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 1}, {1.0f, -1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 1}, {2.0f, -3.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 1}, {1.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 1}, {1.0f, -1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 1}, {2.0f, -3.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2602,11 +2594,11 @@ TEST(KernelClass, AttentionSoftcapSaturatesExtremeScores) {
 TEST(KernelClass, AttentionPastKVConcatenatesIntoPresent) {
   // present_key/present_value are the concatenation along axis 2 of past_*
   // and the current K/V.
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 1, 2}, {3.0f, 4.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 1, 2}, {30.0f, 40.0f});
-  const Tensor past_key = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor past_value = Tensor::FromFloat("", {1, 1, 2, 2}, {10.0f, 11.0f, 12.0f, 13.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 1, 2}, {3.0f, 4.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 1, 2}, {30.0f, 40.0f});
+  const Tensor past_key = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor past_value = Tensor::FromFloat({1, 1, 2, 2}, {10.0f, 11.0f, 12.0f, 13.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2631,8 +2623,8 @@ TEST(KernelClass, AttentionPastKVConcatenatesIntoPresent) {
 TEST(KernelClass, AttentionCacheFunctionalConcatenationReportsEveryCopiedByte) {
   RuntimeContext rt(AttentionKernelContext(), {.events_enabled = true});
   const Attention attention{rt.kernel_ctx()};
-  const Tensor current = Tensor::FromFloat("", {1, 1, 1, 2}, {1, 2});
-  const Tensor past = Tensor::FromFloat("", {1, 1, 2, 2}, {3, 4, 5, 6});
+  const Tensor current = Tensor::FromFloat({1, 1, 1, 2}, {1, 2});
+  const Tensor past = Tensor::FromFloat({1, 1, 2, 2}, {3, 4, 5, 6});
   const auto result = attention(current, current, current, Attention::Attributes{}, nullptr, &past,
                                 &past, nullptr, &rt);
   const auto stats = rt.events();
@@ -2658,13 +2650,13 @@ TEST(KernelClass, AttentionEmptyBuffersPreserveShapesAndValues) {
     const auto make_tensor = [dtype](const Shape &shape, float value) {
       const size_t count = static_cast<size_t>(shape.product());
       if (count == 0)
-        return Tensor::Borrow("", dtype, shape, nullptr, 0);
+        return Tensor::Borrow(dtype, shape, nullptr, 0);
       const std::vector<float> values(count, value);
       if (dtype == TensorProto::FLOAT16)
-        return core::runtime::MakeFloat16Tensor("", shape, values);
+        return core::runtime::MakeFloat16Tensor(shape, values);
       if (dtype == TensorProto::BFLOAT16)
-        return core::runtime::MakeBfloat16Tensor("", shape, values);
-      return Tensor::FromFloat("", shape, values);
+        return core::runtime::MakeBfloat16Tensor(shape, values);
+      return Tensor::FromFloat(shape, values);
     };
     for (int rank : {3, 4}) {
       SCOPED_TRACE(rank);
@@ -2742,8 +2734,8 @@ TEST(KernelClass, AttentionEmptyBuffersPreserveShapesAndValues) {
 
 TEST(KernelClass, AttentionCacheRejectsLengthByteOverflowAndInvalidExtent) {
   const Attention attention{AttentionKernelContext()};
-  const Tensor current = Tensor::FromFloat("", {1, 1, 1, 2}, {1, 2});
-  Tensor invalid = Tensor::FromFloat("", {1, 1, 0, 2}, {});
+  const Tensor current = Tensor::FromFloat({1, 1, 1, 2}, {1, 2});
+  Tensor invalid = Tensor::FromFloat({1, 1, 0, 2}, {});
   invalid.shape[2] = std::numeric_limits<int64_t>::max();
   EXPECT_THROW(
       attention(current, current, current, Attention::Attributes{}, nullptr, &invalid, &invalid),
@@ -2763,8 +2755,8 @@ TEST(KernelClass, AttentionCacheStatisticsAggregateConcurrentIndependentChildren
   const auto run = [&parent] {
     RuntimeContext child = parent.MakeFunctionContext();
     const Attention attention{child.kernel_ctx()};
-    const Tensor current = Tensor::FromFloat("", {1, 1, 1, 2}, {1, 2});
-    const Tensor past = Tensor::FromFloat("", {1, 1, 2, 2}, {3, 4, 5, 6});
+    const Tensor current = Tensor::FromFloat({1, 1, 1, 2}, {1, 2});
+    const Tensor past = Tensor::FromFloat({1, 1, 2, 2}, {3, 4, 5, 6});
     for (int i = 0; i < 100; ++i)
       attention(current, current, current, Attention::Attributes{}, nullptr, &past, &past, nullptr,
                 &child);
@@ -2789,10 +2781,10 @@ TEST(KernelClass, AttentionCacheStatisticsAggregateConcurrentIndependentChildren
 TEST(KernelClass, AttentionQkMatmulOutputModes) {
   // (B=1, H=1, Lq=1, Lk=2, D=Dv=2). scale=2.0 makes the raw scores
   // easy to verify by hand.
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor mask = Tensor::FromFloat("", {1, 1, 1, 2}, {0.0f, -0.5f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor mask = Tensor::FromFloat({1, 1, 1, 2}, {0.0f, -0.5f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2844,10 +2836,10 @@ TEST(KernelClass, AttentionQkMatmulOutputModes) {
 }
 
 TEST(KernelClass, AttentionFullyMaskedRowYieldsZeroOutput) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {5.0f, 7.0f, 11.0f, 13.0f});
-  const Tensor mask = Tensor::FromBool("", {1, 1, 2, 2}, {1, 1, 0, 0});
+  const Tensor Q = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {5.0f, 7.0f, 11.0f, 13.0f});
+  const Tensor mask = Tensor::FromBool({1, 1, 2, 2}, {1, 1, 0, 0});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2874,12 +2866,12 @@ TEST(KernelClass, AttentionRank3FusedLayoutRoundTripMatchesRank4) {
   // Same numerical data as the rank-4 case but expressed in the
   // ``(batch, seq, num_heads * head_size)`` fused layout, with
   // ``q_num_heads`` and ``kv_num_heads`` set on the attributes.
-  const Tensor Q4 = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K4 = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V4 = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  const Tensor Q3 = Tensor::FromFloat("", {1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K3 = Tensor::FromFloat("", {1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V3 = Tensor::FromFloat("", {1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q4 = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K4 = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V4 = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q3 = Tensor::FromFloat({1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K3 = Tensor::FromFloat({1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V3 = Tensor::FromFloat({1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -2897,27 +2889,26 @@ TEST(KernelClass, AttentionRank3FusedLayoutRoundTripMatchesRank4) {
 }
 
 TEST(KernelClass, AttentionInPlaceOverloadWritesIntoOutput) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
   const Tensor expected = attention(Q, K, V, 1.0f / std::sqrt(2.0f));
-  Tensor out("", core::runtime::DataType::FLOAT, {1, 1, 1, 2},
-             std::vector<uint8_t>(2 * sizeof(float)));
+  Tensor out(core::runtime::DataType::FLOAT, {1, 1, 1, 2}, std::vector<uint8_t>(2 * sizeof(float)));
   attention(Q, K, V, 1.0f / std::sqrt(2.0f), /*attn_mask=*/nullptr, out);
   for (int64_t i = 0; i < expected.element_count(); ++i) {
     EXPECT_FLOAT_EQ(out.AsFloat()[i], expected.AsFloat()[i]);
   }
 
   // Mismatched output shape is rejected.
-  Tensor bad_shape("", core::runtime::DataType::FLOAT, {1, 1, 1, 1},
+  Tensor bad_shape(core::runtime::DataType::FLOAT, {1, 1, 1, 1},
                    std::vector<uint8_t>(sizeof(float)));
   EXPECT_THROW(attention(Q, K, V, 1.0f / std::sqrt(2.0f), /*attn_mask=*/nullptr, bad_shape),
                std::invalid_argument);
   // Non-FLOAT output buffer is rejected.
-  Tensor bad_type("", core::runtime::DataType::INT32, {1, 1, 1, 2},
+  Tensor bad_type(core::runtime::DataType::INT32, {1, 1, 1, 2},
                   std::vector<uint8_t>(2 * sizeof(int32_t)));
   EXPECT_THROW(attention(Q, K, V, 1.0f / std::sqrt(2.0f), /*attn_mask=*/nullptr, bad_type),
                std::invalid_argument);
@@ -2929,9 +2920,9 @@ TEST(KernelClass, AttentionRejectsInvalidInputs) {
 
   // Mixed ranks across Q/K/V are rejected.
   {
-    const Tensor Q3 = Tensor::FromFloat("", {1, 1, 2}, {1.0f, 0.0f});
-    const Tensor K4 = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-    const Tensor V4 = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
+    const Tensor Q3 = Tensor::FromFloat({1, 1, 2}, {1.0f, 0.0f});
+    const Tensor K4 = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+    const Tensor V4 = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
     Attention::Attributes attrs;
     attrs.q_num_heads = 1;
     attrs.kv_num_heads = 1;
@@ -2939,46 +2930,46 @@ TEST(KernelClass, AttentionRejectsInvalidInputs) {
   }
   // Non rank-3/4 inputs are rejected.
   {
-    const Tensor bad = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+    const Tensor bad = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
     Attention::Attributes attrs;
     EXPECT_THROW(attention(bad, bad, bad, attrs), std::invalid_argument);
   }
   // Non-FLOAT input is rejected.
   {
-    Tensor int_Q("", core::runtime::DataType::INT32, {1, 1, 1, 2},
+    Tensor int_Q(core::runtime::DataType::INT32, {1, 1, 1, 2},
                  std::vector<uint8_t>(2 * sizeof(int32_t)));
-    const Tensor K = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-    const Tensor V = Tensor::FromFloat("", {1, 1, 1, 1}, {1.0f});
+    const Tensor K = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+    const Tensor V = Tensor::FromFloat({1, 1, 1, 1}, {1.0f});
     EXPECT_THROW(attention(int_Q, K, V), std::invalid_argument);
   }
   // q_num_heads not a multiple of kv_num_heads is rejected.
   {
-    const Tensor Q3h = Tensor::FromFloat("", {1, 3, 1, 2}, {1, 0, 0, 1, 1, 1});
-    const Tensor K2h = Tensor::FromFloat("", {1, 2, 1, 2}, {1, 0, 0, 1});
-    const Tensor V2h = Tensor::FromFloat("", {1, 2, 1, 1}, {1, 1});
+    const Tensor Q3h = Tensor::FromFloat({1, 3, 1, 2}, {1, 0, 0, 1, 1, 1});
+    const Tensor K2h = Tensor::FromFloat({1, 2, 1, 2}, {1, 0, 0, 1});
+    const Tensor V2h = Tensor::FromFloat({1, 2, 1, 1}, {1, 1});
     EXPECT_THROW(attention(Q3h, K2h, V2h), std::invalid_argument);
   }
   // Mismatched batch is rejected.
   {
-    const Tensor Q1b = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-    const Tensor K2b = Tensor::FromFloat("", {2, 1, 1, 2}, {1, 0, 0, 1});
-    const Tensor V2b = Tensor::FromFloat("", {2, 1, 1, 1}, {1, 1});
+    const Tensor Q1b = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+    const Tensor K2b = Tensor::FromFloat({2, 1, 1, 2}, {1, 0, 0, 1});
+    const Tensor V2b = Tensor::FromFloat({2, 1, 1, 1}, {1, 1});
     EXPECT_THROW(attention(Q1b, K2b, V2b), std::invalid_argument);
   }
   // Mismatched head_size between Q and K is rejected.
   {
-    const Tensor Qh2 = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-    const Tensor Kh3 = Tensor::FromFloat("", {1, 1, 1, 3}, {1.0f, 0.0f, 0.0f});
-    const Tensor Vh1 = Tensor::FromFloat("", {1, 1, 1, 1}, {1.0f});
+    const Tensor Qh2 = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+    const Tensor Kh3 = Tensor::FromFloat({1, 1, 1, 3}, {1.0f, 0.0f, 0.0f});
+    const Tensor Vh1 = Tensor::FromFloat({1, 1, 1, 1}, {1.0f});
     EXPECT_THROW(attention(Qh2, Kh3, Vh1), std::invalid_argument);
   }
   // attn_mask that is not broadcastable is rejected.
   {
-    const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-    const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1, 0, 0, 1});
-    const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1, 2, 3, 4});
+    const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+    const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1, 0, 0, 1});
+    const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1, 2, 3, 4});
     // mask q_seq dim = 2 but actual q_seq_len = 1 and 2 != 1.
-    const Tensor bad_mask = Tensor::FromFloat("", {2, 2}, {0.0f, 0.0f, 0.0f, 0.0f});
+    const Tensor bad_mask = Tensor::FromFloat({2, 2}, {0.0f, 0.0f, 0.0f, 0.0f});
     Attention::Attributes attrs;
     EXPECT_THROW(attention(Q, K, V, attrs, &bad_mask), std::invalid_argument);
   }
@@ -2988,10 +2979,10 @@ TEST(KernelClass, AttentionRejectsInvalidMaskBeforeForcedParallelDispatch) {
   Attention attention{AttentionKernelContext()};
   attention.Configure(
       {attention.TuningKey(DataType::FLOAT), {{"parallel.minimum_elements", int64_t{1}}}});
-  const Tensor Q = Tensor::FromFloat("", {1, 2, 1, 1}, {0.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 1}, {0.0f, 0.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 1}, {1.0f, 2.0f});
-  const Tensor bad_mask = Tensor::FromInt32("", {1, 1, 1, 2}, std::vector<int32_t>{0, 0});
+  const Tensor Q = Tensor::FromFloat({1, 2, 1, 1}, {0.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 1}, {0.0f, 0.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 1}, {1.0f, 2.0f});
+  const Tensor bad_mask = Tensor::FromInt32({1, 1, 1, 2}, std::vector<int32_t>{0, 0});
 
   EXPECT_THROW(
       attention(Q, K, V, Attention::Attributes{}, &bad_mask, nullptr, nullptr, nullptr, nullptr),
@@ -3001,9 +2992,8 @@ TEST(KernelClass, AttentionRejectsInvalidMaskBeforeForcedParallelDispatch) {
 TEST(KernelClass, MaxPool2DDefault) {
   const KernelContext ctx{DefaultOpset(22)};
   MaxPool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   Tensor y = pool(x, /*kernel_shape=*/{2, 2});
   const std::vector<int64_t> expected_shape = {1, 1, 3, 3};
   EXPECT_EQ(y.shape, expected_shape);
@@ -3023,9 +3013,8 @@ TEST(KernelClass, MaxPool2DCeil) {
   // mirrors test_maxpool_2d_ceil: kernel (3, 3), stride (2, 2), ceil_mode=1.
   const KernelContext ctx{DefaultOpset(22)};
   MaxPool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   Tensor y = pool(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2}, /*pads=*/{},
                   /*ceil_mode=*/true);
   const std::vector<int64_t> expected_shape = {1, 1, 2, 2};
@@ -3041,9 +3030,8 @@ TEST(KernelClass, MaxPool2DDilations) {
   // mirrors test_maxpool_2d_dilations: kernel (2, 2), dilations (2, 2).
   const KernelContext ctx{DefaultOpset(22)};
   MaxPool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                               {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
-                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                              10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
   Tensor y = pool(x, /*kernel_shape=*/{2, 2}, /*strides=*/{1, 1}, /*pads=*/{},
                   /*ceil_mode=*/false, /*dilations=*/{2, 2});
   const std::vector<int64_t> expected_shape = {1, 1, 2, 2};
@@ -3059,7 +3047,7 @@ TEST(KernelClass, MaxPoolWithIndices) {
   // mirrors test_maxpool_with_argmax_2d_precomputed_pads.
   const KernelContext ctx{DefaultOpset(22)};
   MaxPool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 5, 5},
+  Tensor x = Tensor::FromFloat({1, 1, 5, 5},
                                {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
                                 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
                                 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
@@ -3085,7 +3073,7 @@ TEST(KernelClass, MaxPoolWithIndicesColumnMajorStorageOrder) {
   // mirrors test_maxpool_with_argmax_2d_precomputed_strides (storage_order=1).
   const KernelContext ctx{DefaultOpset(22)};
   MaxPool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 5, 5},
+  Tensor x = Tensor::FromFloat({1, 1, 5, 5},
                                {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
                                 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
                                 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
@@ -3111,7 +3099,7 @@ TEST(KernelClass, MaxPoolWithIndicesColumnMajorStorageOrder) {
 TEST(KernelClass, MaxPoolRejectsInvalidStorageOrder) {
   const KernelContext ctx{DefaultOpset(22)};
   MaxPool pool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor x = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
   EXPECT_THROW(pool(x, /*kernel_shape=*/{2, 2}, /*strides=*/{}, /*pads=*/{},
                     /*ceil_mode=*/false, /*dilations=*/{}, /*storage_order=*/2),
                std::invalid_argument);
@@ -3121,8 +3109,8 @@ TEST(KernelClass, MaxUnpoolWithoutOutputShape) {
   // mirrors test_maxunpool_export_without_output_shape.
   const KernelContext ctx{DefaultOpset(22)};
   MaxUnpool unpool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor indices = Tensor::FromInt64("", {1, 1, 2, 2}, {5, 7, 13, 15});
+  Tensor x = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor indices = Tensor::FromInt64({1, 1, 2, 2}, {5, 7, 13, 15});
   Tensor y = unpool(x, indices, /*kernel_shape=*/{2, 2}, /*strides=*/{2, 2});
   const std::vector<int64_t> expected_shape = {1, 1, 4, 4};
   EXPECT_EQ(y.shape, expected_shape);
@@ -3142,9 +3130,9 @@ TEST(KernelClass, MaxUnpoolWithOutputShape) {
   // mirrors test_maxunpool_export_with_output_shape.
   const KernelContext ctx{DefaultOpset(22)};
   MaxUnpool unpool{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
-  Tensor indices = Tensor::FromInt64("", {1, 1, 2, 2}, {6, 8, 16, 18});
-  Tensor output_shape = Tensor::FromInt64("", {4}, {1, 1, 5, 5});
+  Tensor x = Tensor::FromFloat({1, 1, 2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
+  Tensor indices = Tensor::FromInt64({1, 1, 2, 2}, {6, 8, 16, 18});
+  Tensor output_shape = Tensor::FromInt64({4}, {1, 1, 5, 5});
   Tensor y = unpool(x, indices, output_shape, /*kernel_shape=*/{2, 2}, /*strides=*/{2, 2});
   const std::vector<int64_t> expected_shape = {1, 1, 5, 5};
   EXPECT_EQ(y.shape, expected_shape);
@@ -3178,9 +3166,9 @@ std::vector<float> DecodeHalf(const Tensor &t) {
 // returns a half-precision output whose values match the FLOAT path rounded
 // through the same dtype.
 TEST(KernelClass, AttentionHalfPrecisionMatchesFloatReference) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = AttentionKernelContext();
   const Attention attention{ctx};
@@ -3204,8 +3192,8 @@ TEST(KernelClass, AttentionHalfPrecisionMatchesFloatReference) {
 }
 
 TEST(KernelClass, AttentionHalfPrecisionCacheConcatenationIsMeasured) {
-  const Tensor current = Tensor::FromFloat("", {1, 1, 1, 2}, {1, 2});
-  const Tensor past = Tensor::FromFloat("", {1, 1, 2, 2}, {3, 4, 5, 6});
+  const Tensor current = Tensor::FromFloat({1, 1, 1, 2}, {1, 2});
+  const Tensor past = Tensor::FromFloat({1, 1, 2, 2}, {3, 4, 5, 6});
   for (bool enabled : {false, true}) {
     SCOPED_TRACE(enabled);
     for (int32_t dtype : {core::runtime::DataType::FLOAT16, core::runtime::DataType::BFLOAT16}) {
@@ -3249,9 +3237,9 @@ TEST(KernelClass, AttentionHalfPrecisionCacheConcatenationIsMeasured) {
 TEST(KernelClass, RotaryEmbeddingHalfPrecisionMatchesFloatReference) {
   // batch=1, num_heads=1, seq=2, head_size=4, no position_ids, interleaved=false.
   const Tensor X =
-      Tensor::FromFloat("", {1, 1, 2, 4}, {1.0f, 0.5f, -0.5f, 0.25f, 0.0f, -1.0f, 2.0f, -2.0f});
-  const Tensor cos_cache = Tensor::FromFloat("", {1, 2, 2}, {1.0f, 1.0f, 0.0f, 1.0f});
-  const Tensor sin_cache = Tensor::FromFloat("", {1, 2, 2}, {0.0f, 0.0f, 1.0f, 0.0f});
+      Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 0.5f, -0.5f, 0.25f, 0.0f, -1.0f, 2.0f, -2.0f});
+  const Tensor cos_cache = Tensor::FromFloat({1, 2, 2}, {1.0f, 1.0f, 0.0f, 1.0f});
+  const Tensor sin_cache = Tensor::FromFloat({1, 2, 2}, {0.0f, 0.0f, 1.0f, 0.0f});
 
   const KernelContext ctx{DefaultOpset(23)};
   RotaryEmbedding rope{ctx};

@@ -69,8 +69,8 @@ void RegisterLRNCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int count : {3, 4, 5, 4, 3}) {
                y.push_back(300.0f / std::pow(1.0f + (0.0001f / 5) * count * 90000.0f, 0.75f));
              }
-             return IoData{{make("", {1, 5, 1, 1}, std::vector<float>(5, 300.0f), nullptr)},
-                           {make("", {1, 5, 1, 1}, y, nullptr)}};
+             return IoData{{make({1, 5, 1, 1}, std::vector<float>(5, 300.0f), nullptr)},
+                           {make({1, 5, 1, 1}, y, nullptr)}};
            });
   }
 
@@ -83,7 +83,7 @@ void RegisterLRNCases(std::vector<TestCase> &registry, TestMode mode) {
     // Map indices to a varied but reproducible signed float in [-1, 1).
     x_data[i] = static_cast<float>((static_cast<int64_t>(i) % 13) - 6) / 6.0f;
   }
-  Tensor x = Tensor::FromFloat("", {2, 4, 5, 5}, x_data);
+  Tensor x = Tensor::FromFloat({2, 4, 5, 5}, x_data);
 
   // Explicit attributes — alpha=0.0002, beta=0.5, bias=2.0, size=3.
   {
@@ -96,7 +96,7 @@ void RegisterLRNCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<float>(node, "bias", 2.0f);
     AddAttribute<int64_t>(node, "size", 3);
     Expect(registry, std::move(node), "test_cc_lrn", {opset}, [x_data]() -> IoData {
-      Tensor x = Tensor::FromFloat("", {2, 4, 5, 5}, x_data);
+      Tensor x = Tensor::FromFloat({2, 4, 5, 5}, x_data);
 
       const OpsetId opset = DefaultOpset(13);
 
@@ -116,7 +116,7 @@ void RegisterLRNCases(std::vector<TestCase> &registry, TestMode mode) {
     node.add_output("y");
     AddAttribute<int64_t>(node, "size", 3);
     Expect(registry, std::move(node), "test_cc_lrn_default", {opset}, [x_data]() -> IoData {
-      Tensor x = Tensor::FromFloat("", {2, 4, 5, 5}, x_data);
+      Tensor x = Tensor::FromFloat({2, 4, 5, 5}, x_data);
 
       const OpsetId opset = DefaultOpset(13);
 

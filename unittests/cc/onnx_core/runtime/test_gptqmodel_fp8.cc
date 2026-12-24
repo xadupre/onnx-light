@@ -21,7 +21,7 @@ Tensor Scales(Shape shape, const std::vector<float> &values) {
     for (size_t j = 0; j < sizeof(float); ++j)
       bytes[i * sizeof(float) + j] = static_cast<uint8_t>(bits >> (8 * j));
   }
-  return Tensor("weight_scale_inv", TensorProto::FLOAT, std::move(shape), std::move(bytes));
+  return Tensor(TensorProto::FLOAT, std::move(shape), std::move(bytes));
 }
 
 float At(const Tensor &tensor, size_t index) {
@@ -49,8 +49,7 @@ GptqModelFp8Weights Fixture(std::string method = "row", Shape block = {}) {
   std::vector<uint8_t> codes;
   for (int i = 0; i < 4; ++i)
     codes.insert(codes.end(), row.begin(), row.end());
-  result.tensors.emplace("weight",
-                         Tensor("weight", TensorProto::FLOAT8E4M3FN, {4, 4}, std::move(codes)));
+  result.tensors.emplace("weight", Tensor(TensorProto::FLOAT8E4M3FN, {4, 4}, std::move(codes)));
   if (method == "tensor")
     result.tensors.emplace("weight_scale_inv", Scales({}, {0.3f}));
   else if (method == "row")
@@ -142,7 +141,7 @@ TEST(GptqModelFp8, PreservesSubtypesAndSignedZero) {
     checkpoint.in_features = 4;
     checkpoint.out_features = 1;
     checkpoint.format = test.format;
-    checkpoint.tensors.at("weight") = Tensor("weight", test.type, {1, 4}, test.codes);
+    checkpoint.tensors.at("weight") = Tensor(test.type, {1, 4}, test.codes);
     const auto encoded = ImportGptqModelFp8Weights(checkpoint);
     const auto exported = ExportGptqModelFp8Weights(encoded);
     EXPECT_EQ(exported.format, test.format);
@@ -233,8 +232,7 @@ TEST(GptqModelFp8, RejectsInvalidCheckpointGeometryDtypesExtentsAndLimits) {
   bad.tensors.at("weight").shape = {2, 8};
   rejects(bad);
   bad = good;
-  bad.tensors.at("weight") =
-      Tensor("weight", TensorProto::FLOAT8E4M3FN, {4, 4}, std::vector<uint8_t>(15));
+  bad.tensors.at("weight") = Tensor(TensorProto::FLOAT8E4M3FN, {4, 4}, std::vector<uint8_t>(15));
   rejects(bad);
   bad = good;
   bad.tensors.at("weight_scale_inv").data_type = TensorProto::FLOAT16;

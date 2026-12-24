@@ -64,7 +64,7 @@ void RegisterSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sum_kernel_ctx{opset};
       const onnx_kernels::kernel::Sum sum_kernel{sum_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
+      Tensor x0 = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
       Tensor z = sum_kernel({x0});
 
       return IoData{{std::move(x0)}, {std::move(z)}};
@@ -84,8 +84,8 @@ void RegisterSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sum_kernel_ctx{opset};
       const onnx_kernels::kernel::Sum sum_kernel{sum_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor x1 = Tensor::FromFloat("", {2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
+      Tensor x0 = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor x1 = Tensor::FromFloat({2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
       Tensor z = sum_kernel({x0, x1});
 
       return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
@@ -106,9 +106,9 @@ void RegisterSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sum_kernel_ctx{opset};
       const onnx_kernels::kernel::Sum sum_kernel{sum_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {3}, {1.0f, 0.0f, 1.0f});
-      Tensor x1 = Tensor::FromFloat("", {3}, {3.0f, 4.0f, 5.0f});
-      Tensor x2 = Tensor::FromFloat("", {3}, {6.0f, 0.0f, 5.0f});
+      Tensor x0 = Tensor::FromFloat({3}, {1.0f, 0.0f, 1.0f});
+      Tensor x1 = Tensor::FromFloat({3}, {3.0f, 4.0f, 5.0f});
+      Tensor x2 = Tensor::FromFloat({3}, {6.0f, 0.0f, 5.0f});
       Tensor z = sum_kernel({x0, x1, x2});
 
       return IoData{{std::move(x0), std::move(x1), std::move(x2)}, {std::move(z)}};
@@ -130,8 +130,7 @@ void RegisterSumCases(std::vector<TestCase> &registry, TestMode mode) {
       std::vector<Tensor> inputs;
       for (int i = 0; i < 5; ++i) {
         inputs.push_back(Tensor::FromFloat(
-            "", {3},
-            {static_cast<float>(i + 1), static_cast<float>(2 * i), static_cast<float>(-i)}));
+            {3}, {static_cast<float>(i + 1), static_cast<float>(2 * i), static_cast<float>(-i)}));
       }
       Tensor output = kernel(inputs);
       return IoData{std::move(inputs), {std::move(output)}};
@@ -151,8 +150,8 @@ void RegisterSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sum_kernel_ctx{opset};
       const onnx_kernels::kernel::Sum sum_kernel{sum_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor x1 = Tensor::FromFloat("", {}, {10.0f});
+      Tensor x0 = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor x1 = Tensor::FromFloat({}, {10.0f});
       Tensor z = sum_kernel({x0, x1});
 
       return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};

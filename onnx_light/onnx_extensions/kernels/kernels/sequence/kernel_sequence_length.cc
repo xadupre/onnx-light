@@ -18,7 +18,7 @@ Tensor SequenceLength::operator()(const Sequence &input_sequence, RuntimeContext
                       "kernel::SequenceLength: input sequence length exceeds int64_t range.");
   const int64_t size = static_cast<int64_t>(input_sequence.size());
   if (rt == nullptr) {
-    return Tensor::FromInt64("", {}, {size}, ctx_.allocator);
+    return Tensor::FromInt64({}, {size}, ctx_.allocator);
   }
   Tensor output = rt->MakeOutputTensor(0, DataType::INT64, {}, sizeof(int64_t));
   output.AsInt64()[0] = size;

@@ -67,8 +67,8 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext less_kernel_ctx{opset};
       const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor y = Tensor::FromFloat("", {2, 2}, {2.0f, 2.0f, 2.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor y = Tensor::FromFloat({2, 2}, {2.0f, 2.0f, 2.0f, 2.0f});
       Tensor z = less_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -88,8 +88,8 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext less_kernel_ctx{opset};
       const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor y = Tensor::FromFloat("", {}, {2.5f});
+      Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor y = Tensor::FromFloat({}, {2.5f});
       Tensor z = less_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -159,9 +159,9 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/55));
+             Tensor::FromUint8({3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/55));
          auto inputs_1 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/56));
+             Tensor::FromUint8({3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/56));
          Tensor z = less_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -173,9 +173,9 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/57));
+             Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/57));
          auto inputs_1 =
-             Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/58));
+             Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/58));
          Tensor z = less_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -187,9 +187,9 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint32("", {3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/59));
+             Tensor::FromUint32({3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/59));
          auto inputs_1 =
-             Tensor::FromUint32("", {3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/60));
+             Tensor::FromUint32({3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/60));
          Tensor z = less_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -201,9 +201,9 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint64("", {3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/61));
+             Tensor::FromUint64({3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/61));
          auto inputs_1 =
-             Tensor::FromUint64("", {3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/62));
+             Tensor::FromUint64({3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/62));
          Tensor z = less_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -239,8 +239,8 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext less_kernel_ctx{opset};
       const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
-      Tensor y = MakeFloat16Tensor("", {2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
+      Tensor y = MakeFloat16Tensor({2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
       Tensor z = less_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -259,8 +259,8 @@ void RegisterLessCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext less_kernel_ctx{opset};
       const onnx_kernels::kernel::Less less_kernel{less_kernel_ctx};
 
-      Tensor x = MakeBfloat16Tensor("", {2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
-      Tensor y = MakeBfloat16Tensor("", {2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
+      Tensor x = MakeBfloat16Tensor({2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
+      Tensor y = MakeBfloat16Tensor({2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
       Tensor z = less_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });

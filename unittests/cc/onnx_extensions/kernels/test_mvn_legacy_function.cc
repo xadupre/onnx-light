@@ -50,7 +50,7 @@ TEST(MeanVarianceNormalizationFunctionExecution, PreservesLegacyVarianceBeforeVe
       ASSERT_NO_THROW(checker::check_model(model, true));
 
       const auto outputs =
-          core::runtime::RunModel(model, {core::runtime::Tensor::FromFloat("X", {2}, values)});
+          core::runtime::RunModel(model, {{"X", core::runtime::Tensor::FromFloat({2}, values)}});
       ASSERT_EQ(outputs.size(), 1u);
       ASSERT_EQ(outputs[0].data_type, TensorProto::FLOAT);
       const float mean = (values[0] + values[1]) / 2;

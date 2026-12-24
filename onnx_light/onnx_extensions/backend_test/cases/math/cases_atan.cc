@@ -50,7 +50,7 @@ void RegisterAtanCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext atan_kernel_ctx{opset};
       const onnx_kernels::kernel::Atan atan_kernel{atan_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-2.0f, -0.5f, 0.0f, 0.5f, 1.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-2.0f, -0.5f, 0.0f, 0.5f, 1.0f, 3.0f});
       Tensor y = atan_kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -72,7 +72,7 @@ void RegisterAtanCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext atan_kernel_ctx{opset};
       const onnx_kernels::kernel::Atan atan_kernel{atan_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = atan_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

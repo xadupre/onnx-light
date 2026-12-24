@@ -327,7 +327,6 @@ Tensor DequantizeGgufTensorPayload(const EncodedValueProto &payload, size_t max_
   const auto validated = Validate(payload, max_bytes, catalogue);
   Tensor output =
       MakeOutputTensor(TensorProto::FLOAT, validated.shape, validated.decoded_bytes, allocator);
-  output.name = payload.name().value();
   std::array<float, 256> block{};
   const auto *bytes = reinterpret_cast<const uint8_t *>(payload.raw_data().data());
   for (size_t i = 0; i < validated.blocks; ++i) {
@@ -364,7 +363,7 @@ EncodedValueProto ImportGptqModelGgufWeights(const GptqModelGgufWeights &weights
                               weights.qweight.size_bytes());
   ValidateBlocks(data, validated);
   auto value = MakeValue(data, validated);
-  value.set_name(weights.qweight.name);
+  value.set_name("qweight");
   return value;
 }
 
@@ -383,7 +382,6 @@ GptqModelGgufWeights ExportGptqModelGgufWeights(const EncodedValueProto &payload
   ValidateBlocks(Bytes(payload), validated);
   Tensor qweight =
       MakeOutputTensor(TensorProto::UINT8, packed_shape, payload.raw_data().size(), nullptr);
-  qweight.name = "qweight";
   std::memcpy(qweight.mutable_bytes(), payload.raw_data().data(), payload.raw_data().size());
   return {std::move(qweight), validated.shape, validated.layout.subtype, kGgufLayoutVersion,
           kGgufUpstreamRevision};

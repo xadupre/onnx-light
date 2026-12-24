@@ -30,7 +30,7 @@ void RegisterBlackmanWindowCases(std::vector<TestCase> &registry, TestMode mode)
              const KernelContext blackman_kernel_ctx{opset};
              const onnx_kernels::kernel::BlackmanWindow blackman_kernel{blackman_kernel_ctx};
 
-             Tensor x = Tensor::FromInt32("", {}, {size});
+             Tensor x = Tensor::FromInt32({}, {size});
              Tensor y = blackman_kernel(x, /*periodic=*/true);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -49,7 +49,7 @@ void RegisterBlackmanWindowCases(std::vector<TestCase> &registry, TestMode mode)
       const KernelContext blackman_kernel_ctx{opset};
       const onnx_kernels::kernel::BlackmanWindow blackman_kernel{blackman_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {}, {kSize});
+      Tensor x = Tensor::FromInt32({}, {kSize});
       Tensor y = blackman_kernel(x, /*periodic=*/true);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -73,7 +73,7 @@ void RegisterBlackmanWindowCases(std::vector<TestCase> &registry, TestMode mode)
       const KernelContext blackman_kernel_ctx{opset};
       const onnx_kernels::kernel::BlackmanWindow blackman_kernel{blackman_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {}, {kSize});
+      Tensor x = Tensor::FromInt32({}, {kSize});
       Tensor y = blackman_kernel(x, /*periodic=*/false);
 
       return IoData{{std::move(x)}, {std::move(y)}};

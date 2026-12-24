@@ -23,13 +23,6 @@ NodeProto MakeSizeNode() {
   return node;
 }
 
-// Renames a tensor (copy with a new ``name``) — used so kernel-produced
-// expected outputs match the ``y`` output name in :func:`MakeSizeNode`.
-Tensor Rename(Tensor t, const std::string &name) {
-  t.name = name;
-  return t;
-}
-
 } // namespace
 
 void RegisterSizeCases(std::vector<TestCase> &registry, TestMode mode) {
@@ -48,7 +41,7 @@ void RegisterSizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Size size_kernel{size_kernel_ctx};
 
              Tensor x = RandnTensor(DataType::FLOAT, shape, 2001);
-             Tensor y = Rename(size_kernel(x), "y");
+             Tensor y = size_kernel(x);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
     return;
@@ -63,8 +56,8 @@ void RegisterSizeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext size_kernel_ctx{opset};
       const onnx_kernels::kernel::Size size_kernel{size_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("x", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      const Tensor y = Rename(size_kernel(x), "y");
+      const Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      const Tensor y = size_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }
@@ -79,8 +72,8 @@ void RegisterSizeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext size_kernel_ctx{opset};
       const onnx_kernels::kernel::Size size_kernel{size_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
-      const Tensor y = Rename(size_kernel(x), "y");
+      const Tensor x = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+      const Tensor y = size_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }
@@ -93,8 +86,8 @@ void RegisterSizeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext size_kernel_ctx{opset};
       const onnx_kernels::kernel::Size size_kernel{size_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("x", {}, {42.0f});
-      const Tensor y = Rename(size_kernel(x), "y");
+      const Tensor x = Tensor::FromFloat({}, {42.0f});
+      const Tensor y = size_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }
@@ -107,8 +100,8 @@ void RegisterSizeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext size_kernel_ctx{opset};
       const onnx_kernels::kernel::Size size_kernel{size_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("x", {2, 0, 3}, {});
-      const Tensor y = Rename(size_kernel(x), "y");
+      const Tensor x = Tensor::FromFloat({2, 0, 3}, {});
+      const Tensor y = size_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }

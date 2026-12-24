@@ -56,8 +56,7 @@ public:
             out[static_cast<std::size_t>(i)] =
                 pa[static_cast<std::size_t>(i)] + pb[static_cast<std::size_t>(i)];
           }
-          rt.Put(std::string(node.output(0)),
-                 Tensor::FromFloat(std::string(node.output(0)), a.shape, out));
+          rt.Put(std::string(node.output(0)), Tensor::FromFloat(a.shape, out));
         });
     core::runtime::RegisterGlobalCustomKernel(
         "", "Neg", [](const NodeProto &node, RuntimeContext &rt) {
@@ -68,16 +67,14 @@ public:
           for (int64_t i = 0; i < n; ++i) {
             out[static_cast<std::size_t>(i)] = -pa[static_cast<std::size_t>(i)];
           }
-          rt.Put(std::string(node.output(0)),
-                 Tensor::FromFloat(std::string(node.output(0)), a.shape, out));
+          rt.Put(std::string(node.output(0)), Tensor::FromFloat(a.shape, out));
         });
     core::runtime::RegisterGlobalCustomKernel(
         "", "Shape", [](const NodeProto &node, RuntimeContext &rt) {
           const Tensor &a = rt.Get(std::string(node.input(0)));
           std::vector<int64_t> dims(a.shape.begin(), a.shape.end());
           rt.Put(std::string(node.output(0)),
-                 Tensor::FromInt64(std::string(node.output(0)), {static_cast<int64_t>(dims.size())},
-                                   dims));
+                 Tensor::FromInt64({static_cast<int64_t>(dims.size())}, dims));
         });
   }
 

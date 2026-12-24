@@ -96,14 +96,14 @@ void RegisterFunctionCallsFunctionAcrossDomainsCase(std::vector<TestCase> &regis
   call->add_output("z");
 
   const std::vector<int64_t> shape = {3};
-  Tensor x = Tensor::FromFloat("x", shape, {1.0f, 2.0f, 3.0f});
-  Tensor y = Tensor::FromFloat("y", shape, {10.0f, 20.0f, 30.0f});
-  Tensor z = Tensor::FromFloat("z", shape,
-                               {1.0f * 1.0f + 10.0f, 2.0f * 2.0f + 20.0f, 3.0f * 3.0f + 30.0f});
+  Tensor x = Tensor::FromFloat(shape, {1.0f, 2.0f, 3.0f});
+  Tensor y = Tensor::FromFloat(shape, {10.0f, 20.0f, 30.0f});
+  Tensor z =
+      Tensor::FromFloat(shape, {1.0f * 1.0f + 10.0f, 2.0f * 2.0f + 20.0f, 3.0f * 3.0f + 30.0f});
 
-  FillValueInfo(x, *g->add_input());
-  FillValueInfo(y, *g->add_input());
-  FillValueInfo(z, *g->add_output());
+  FillValueInfo("x", x, *g->add_input());
+  FillValueInfo("y", y, *g->add_input());
+  FillValueInfo("z", z, *g->add_output());
 
   AppendDataSet(tc, {x, y}, {z});
   registry.emplace_back(std::move(tc));
@@ -167,11 +167,11 @@ void RegisterFunctionThreeLevelNestedCallsCase(std::vector<TestCase> &registry, 
   call->add_output("y");
 
   const std::vector<int64_t> shape = {3};
-  Tensor x = Tensor::FromFloat("x", shape, {1.0f, 2.5f, -3.0f});
-  Tensor y = Tensor::FromFloat("y", shape, {8.0f, 20.0f, -24.0f});
+  Tensor x = Tensor::FromFloat(shape, {1.0f, 2.5f, -3.0f});
+  Tensor y = Tensor::FromFloat(shape, {8.0f, 20.0f, -24.0f});
 
-  FillValueInfo(x, *g->add_input());
-  FillValueInfo(y, *g->add_output());
+  FillValueInfo("x", x, *g->add_input());
+  FillValueInfo("y", y, *g->add_output());
 
   AppendDataSet(tc, {x}, {y});
   registry.emplace_back(std::move(tc));
@@ -258,13 +258,13 @@ void RegisterFunctionLinkedAttributeCase(std::vector<TestCase> &registry, TestMo
   eattr->set_type(AttributeProto::AttributeType::GRAPH);
   fill_branch(*eattr->add_g(), "else_g", "e", 1.0f);
 
-  Tensor cond_true = Tensor::FromBool("cond", {}, {1});
-  Tensor cond_false = Tensor::FromBool("cond", {}, {0});
-  Tensor out_true = Tensor::FromFloat("out", {}, {20.0f});
-  Tensor out_false = Tensor::FromFloat("out", {}, {2.0f});
+  Tensor cond_true = Tensor::FromBool({}, {1});
+  Tensor cond_false = Tensor::FromBool({}, {0});
+  Tensor out_true = Tensor::FromFloat({}, {20.0f});
+  Tensor out_false = Tensor::FromFloat({}, {2.0f});
 
-  FillValueInfo(cond_true, *g->add_input());
-  FillValueInfo(out_true, *g->add_output());
+  FillValueInfo("cond", cond_true, *g->add_input());
+  FillValueInfo("out", out_true, *g->add_output());
 
   AppendDataSet(tc, {cond_true}, {out_true});
   AppendDataSet(tc, {cond_false}, {out_false});

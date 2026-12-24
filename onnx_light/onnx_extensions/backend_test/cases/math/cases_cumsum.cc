@@ -54,8 +54,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext cumsum_kernel_ctx{opset};
              const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-             Tensor x = Tensor::FromDouble("", shape, std::vector<double>(count, 1.0));
-             Tensor axis = Tensor::FromInt32("", {}, {0});
+             Tensor x = Tensor::FromDouble(shape, std::vector<double>(count, 1.0));
+             Tensor axis = Tensor::FromInt32({}, {0});
              Tensor y = cumsum_kernel(x, axis);
              return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
            });
@@ -71,8 +71,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {5}, {1.0, 2.0, 3.0, 4.0, 5.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({5}, {1.0, 2.0, 3.0, 4.0, 5.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumsum_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -87,8 +87,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {5}, {1.0, 2.0, 3.0, 4.0, 5.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({5}, {1.0, 2.0, 3.0, 4.0, 5.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumsum_kernel(x, axis, /*exclusive=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -103,8 +103,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {5}, {1.0, 2.0, 3.0, 4.0, 5.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({5}, {1.0, 2.0, 3.0, 4.0, 5.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumsum_kernel(x, axis, /*exclusive=*/false, /*reverse=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -119,8 +119,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {5}, {1.0, 2.0, 3.0, 4.0, 5.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({5}, {1.0, 2.0, 3.0, 4.0, 5.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumsum_kernel(x, axis, /*exclusive=*/true, /*reverse=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -135,8 +135,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumsum_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -151,8 +151,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
-      Tensor axis = Tensor::FromInt32("", {}, {1});
+      Tensor x = Tensor::FromDouble({2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+      Tensor axis = Tensor::FromInt32({}, {1});
       Tensor y = cumsum_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -167,8 +167,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
-      Tensor axis = Tensor::FromInt64("", {}, {static_cast<int64_t>(-1)});
+      Tensor x = Tensor::FromDouble({2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+      Tensor axis = Tensor::FromInt64({}, {static_cast<int64_t>(-1)});
       Tensor y = cumsum_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -183,8 +183,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {2, 3}, {1, 2, 3, 4, 5, 6});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromInt32({2, 3}, {1, 2, 3, 4, 5, 6});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumsum_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -199,8 +199,8 @@ void RegisterCumSumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumsum_kernel_ctx{opset};
       const onnx_kernels::kernel::CumSum cumsum_kernel{cumsum_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {5}, {1, 2, 3, 4, 5});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromInt32({5}, {1, 2, 3, 4, 5});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumsum_kernel(x, axis, /*exclusive=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });

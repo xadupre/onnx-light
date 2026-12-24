@@ -924,13 +924,13 @@ namespace {
 Tensor GenerateCalibrationInput(const CalibrationInputSpec &spec) {
   switch (static_cast<DataType>(spec.element_type)) {
   case DataType::UINT8:
-    return Tensor::From("", spec.shape, RandUint<uint8_t>(16, spec.shape, spec.seed));
+    return Tensor::From(spec.shape, RandUint<uint8_t>(16, spec.shape, spec.seed));
   case DataType::UINT16:
-    return Tensor::From("", spec.shape, RandUint<uint16_t>(16, spec.shape, spec.seed));
+    return Tensor::From(spec.shape, RandUint<uint16_t>(16, spec.shape, spec.seed));
   case DataType::UINT32:
-    return Tensor::From("", spec.shape, RandUint<uint32_t>(16, spec.shape, spec.seed));
+    return Tensor::From(spec.shape, RandUint<uint32_t>(16, spec.shape, spec.seed));
   case DataType::UINT64:
-    return Tensor::From("", spec.shape, RandUint<uint64_t>(16, spec.shape, spec.seed));
+    return Tensor::From(spec.shape, RandUint<uint64_t>(16, spec.shape, spec.seed));
   default:
     return RandnTensor(spec.element_type, spec.shape, spec.seed);
   }

@@ -54,7 +54,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
              onnx_kernels::kernel::ConvTranspose::Attributes attrs;
              attrs.kernel_shape = {3, 3};
              Tensor Y = ct(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
     return;
@@ -67,16 +66,16 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     for (int i = 0; i < 9; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+    Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     attrs.kernel_shape = {3, 3};
     NodeProto node = MakeConvTransposeNode({"X", "W"}, {"Y"});
     AddAttribute<std::vector<int64_t>>(node, "kernel_shape", {3, 3});
     Expect(registry, std::move(node), "test_cc_convtranspose", {opset}, [attrs, Xv]() -> IoData {
-      Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-      Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+      Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+      Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
       Tensor B;
 
       const OpsetId opset = DefaultOpset(22);
@@ -85,7 +84,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
       const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
       Tensor Y = ct(X, W, B, attrs);
-      Y.name = "Y";
       return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
     });
   }
@@ -97,8 +95,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     for (int i = 0; i < 9; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+    Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     attrs.kernel_shape = {3, 3};
@@ -110,8 +108,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     AddAttribute<std::vector<int64_t>>(node, "strides", {3, 2});
     Expect(registry, std::move(node), "test_cc_convtranspose_pads", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+             Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -120,7 +118,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
              Tensor Y = ct(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -132,18 +129,18 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     for (int i = 0; i < 9; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
-    Tensor B = Tensor::FromFloat("B", {1}, {0.5f});
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor B = Tensor::FromFloat({1}, {0.5f});
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     attrs.kernel_shape = {3, 3};
     NodeProto node = MakeConvTransposeNode({"X", "W", "B"}, {"Y"});
     AddAttribute<std::vector<int64_t>>(node, "kernel_shape", {3, 3});
     Expect(registry, std::move(node), "test_cc_convtranspose_with_kernel", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
-             Tensor B = Tensor::FromFloat("B", {1}, {0.5f});
+             Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor B = Tensor::FromFloat({1}, {0.5f});
 
              const OpsetId opset = DefaultOpset(22);
 
@@ -151,7 +148,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
              Tensor Y = ct(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W), std::move(B)}, {std::move(Y)}};
            });
   }
@@ -159,14 +155,14 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
   // -------------------------------------------------------------------
   // Case 4: 1D ConvTranspose (mirrors ``test_convtranspose_1d``).
   {
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3}, {0.0f, 1.0f, 2.0f});
-    Tensor W = Tensor::FromFloat("W", {1, 2, 3}, std::vector<float>(6, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 3}, {0.0f, 1.0f, 2.0f});
+    Tensor W = Tensor::FromFloat({1, 2, 3}, std::vector<float>(6, 1.0f));
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     NodeProto node = MakeConvTransposeNode({"X", "W"}, {"Y"});
     Expect(registry, std::move(node), "test_cc_convtranspose_1d", {opset}, [attrs]() -> IoData {
-      Tensor X = Tensor::FromFloat("X", {1, 1, 3}, {0.0f, 1.0f, 2.0f});
-      Tensor W = Tensor::FromFloat("W", {1, 2, 3}, std::vector<float>(6, 1.0f));
+      Tensor X = Tensor::FromFloat({1, 1, 3}, {0.0f, 1.0f, 2.0f});
+      Tensor W = Tensor::FromFloat({1, 2, 3}, std::vector<float>(6, 1.0f));
       Tensor B;
 
       const OpsetId opset = DefaultOpset(22);
@@ -175,7 +171,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
       const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
       Tensor Y = ct(X, W, B, attrs);
-      Y.name = "Y";
       return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
     });
   }
@@ -187,14 +182,14 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     for (int i = 0; i < 60; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 4, 5}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3, 3}, std::vector<float>(54, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 3, 4, 5}, Xv);
+    Tensor W = Tensor::FromFloat({1, 2, 3, 3, 3}, std::vector<float>(54, 1.0f));
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     NodeProto node = MakeConvTransposeNode({"X", "W"}, {"Y"});
     Expect(registry, std::move(node), "test_cc_convtranspose_3d", {opset}, [attrs, Xv]() -> IoData {
-      Tensor X = Tensor::FromFloat("X", {1, 1, 3, 4, 5}, Xv);
-      Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3, 3}, std::vector<float>(54, 1.0f));
+      Tensor X = Tensor::FromFloat({1, 1, 3, 4, 5}, Xv);
+      Tensor W = Tensor::FromFloat({1, 2, 3, 3, 3}, std::vector<float>(54, 1.0f));
       Tensor B;
 
       const OpsetId opset = DefaultOpset(22);
@@ -203,7 +198,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
       const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
       Tensor Y = ct(X, W, B, attrs);
-      Y.name = "Y";
       return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
     });
   }
@@ -216,8 +210,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     for (int i = 0; i < 9; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+    Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     attrs.auto_pad = AutoPad::kSameUpper;
@@ -227,8 +221,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2});
     Expect(registry, std::move(node), "test_cc_convtranspose_autopad_same", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+             Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -237,7 +231,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
              Tensor Y = ct(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -245,9 +238,9 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
   // -------------------------------------------------------------------
   // Case 7: ConvTranspose with dilations (mirrors ``test_convtranspose_dilations``).
   {
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3},
-                                 {3.0f, 8.0f, 1.0f, 9.0f, 5.0f, 7.0f, 3.0f, 2.0f, 6.0f});
-    Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {7.0f, 2.0f, 1.0f, 9.0f});
+    Tensor X =
+        Tensor::FromFloat({1, 1, 3, 3}, {3.0f, 8.0f, 1.0f, 9.0f, 5.0f, 7.0f, 3.0f, 2.0f, 6.0f});
+    Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {7.0f, 2.0f, 1.0f, 9.0f});
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     attrs.dilations = {2, 2};
@@ -255,9 +248,9 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     AddAttribute<std::vector<int64_t>>(node, "dilations", {2, 2});
     Expect(registry, std::move(node), "test_cc_convtranspose_dilations", {opset},
            [attrs]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3},
+             Tensor X = Tensor::FromFloat({1, 1, 3, 3},
                                           {3.0f, 8.0f, 1.0f, 9.0f, 5.0f, 7.0f, 3.0f, 2.0f, 6.0f});
-             Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {7.0f, 2.0f, 1.0f, 9.0f});
+             Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {7.0f, 2.0f, 1.0f, 9.0f});
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -266,7 +259,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
              Tensor Y = ct(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -278,8 +270,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     for (int i = 0; i < 18; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 2, 3, 3}, Xv);
-    Tensor W = Tensor::FromFloat("W", {2, 1, 3, 3}, std::vector<float>(18, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 2, 3, 3}, Xv);
+    Tensor W = Tensor::FromFloat({2, 1, 3, 3}, std::vector<float>(18, 1.0f));
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     attrs.group = 2;
@@ -287,8 +279,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     AddAttribute<int64_t>(node, "group", 2);
     Expect(registry, std::move(node), "test_cc_convtranspose_group_2", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 2, 3, 3}, Xv);
-             Tensor W = Tensor::FromFloat("W", {2, 1, 3, 3}, std::vector<float>(18, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 2, 3, 3}, Xv);
+             Tensor W = Tensor::FromFloat({2, 1, 3, 3}, std::vector<float>(18, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -297,7 +289,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
              Tensor Y = ct(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -308,15 +299,15 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     AddAttribute<int64_t>(node, "group", 2);
     Expect(registry, std::move(node), "test_cc_convtranspose_group_2_distinct_bias", {opset},
            []() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {2, 2, 2},
-                                          {1.0f, 2.0f, -1.0f, 3.0f, 3.0f, -1.0f, 2.0f, 1.0f});
-             Tensor W = Tensor::FromFloat("W", {2, 2, 2},
-                                          {2.0f, -1.0f, -1.0f, 3.0f, 1.0f, 2.0f, 4.0f, -2.0f});
-             Tensor B = Tensor::FromFloat("B", {4}, {10.0f, -20.0f, 30.0f, -40.0f});
-             Tensor Y = Tensor::FromFloat(
-                 "Y", {2, 4, 3}, {12.0f,  13.0f,  8.0f,   -21.0f, -19.0f, -14.0f, 29.0f,  31.0f,
-                                  36.0f,  -44.0f, -26.0f, -46.0f, 16.0f,  5.0f,   11.0f,  -23.0f,
-                                  -10.0f, -23.0f, 32.0f,  35.0f,  32.0f,  -32.0f, -40.0f, -42.0f});
+             Tensor X =
+                 Tensor::FromFloat({2, 2, 2}, {1.0f, 2.0f, -1.0f, 3.0f, 3.0f, -1.0f, 2.0f, 1.0f});
+             Tensor W =
+                 Tensor::FromFloat({2, 2, 2}, {2.0f, -1.0f, -1.0f, 3.0f, 1.0f, 2.0f, 4.0f, -2.0f});
+             Tensor B = Tensor::FromFloat({4}, {10.0f, -20.0f, 30.0f, -40.0f});
+             Tensor Y = Tensor::FromFloat({2, 4, 3}, {12.0f, 13.0f, 8.0f,  -21.0f, -19.0f, -14.0f,
+                                                      29.0f, 31.0f, 36.0f, -44.0f, -26.0f, -46.0f,
+                                                      16.0f, 5.0f,  11.0f, -23.0f, -10.0f, -23.0f,
+                                                      32.0f, 35.0f, 32.0f, -32.0f, -40.0f, -42.0f});
              return IoData{{std::move(X), std::move(W), std::move(B)}, {std::move(Y)}};
            });
   }
@@ -325,14 +316,13 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
   // Case 9: ConvTranspose with group=2 and batch=3
   // (mirrors ``test_convtranspose_group_2_image_3``).
   {
-    Tensor X = Tensor::FromFloat("X", {3, 2, 3, 3},
-                                 {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,
-                                  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f,
-                                  18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f, 26.0f,
-                                  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f,
-                                  0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,
-                                  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f});
-    Tensor W = Tensor::FromFloat("W", {2, 1, 3, 3}, std::vector<float>(18, 1.0f));
+    Tensor X = Tensor::FromFloat(
+        {3, 2, 3, 3}, {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,  10.0f,
+                       11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f,
+                       22.0f, 23.0f, 24.0f, 25.0f, 26.0f, 9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f,
+                       15.0f, 16.0f, 17.0f, 0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,
+                       8.0f,  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f});
+    Tensor W = Tensor::FromFloat({2, 1, 3, 3}, std::vector<float>(18, 1.0f));
     Tensor B;
     onnx_kernels::kernel::ConvTranspose::Attributes attrs;
     attrs.group = 2;
@@ -341,13 +331,13 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     Expect(registry, std::move(node), "test_cc_convtranspose_group_2_image_3", {opset},
            [attrs]() -> IoData {
              Tensor X = Tensor::FromFloat(
-                 "X", {3, 2, 3, 3},
+                 {3, 2, 3, 3},
                  {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,  10.0f,
                   11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f,
                   22.0f, 23.0f, 24.0f, 25.0f, 26.0f, 9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f,
                   15.0f, 16.0f, 17.0f, 0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,
                   8.0f,  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f});
-             Tensor W = Tensor::FromFloat("W", {2, 1, 3, 3}, std::vector<float>(18, 1.0f));
+             Tensor W = Tensor::FromFloat({2, 1, 3, 3}, std::vector<float>(18, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -356,7 +346,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
              Tensor Y = ct(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -368,14 +357,13 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     AddAttribute<int64_t>(node, "group", 2);
     Expect(registry, std::move(node), "test_cc_convtranspose_group_2_multiple_output_channels",
            {opset}, []() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {2, 4, 1, 2},
+             Tensor X = Tensor::FromFloat({2, 4, 1, 2},
                                           {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, -1.0f,
                                            -2.0f, -3.0f, -4.0f, -5.0f, -6.0f, -7.0f, -8.0f});
-             Tensor W = Tensor::FromFloat(
-                 "W", {4, 3, 1, 1},
-                 {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+             Tensor W = Tensor::FromFloat({4, 3, 1, 1}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f,
+                                                         8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
              // Each output plane is the weighted sum of its group's two input planes.
-             Tensor Y = Tensor::FromFloat("Y", {2, 6, 1, 2},
+             Tensor Y = Tensor::FromFloat({2, 6, 1, 2},
                                           {13.0f,   18.0f,   17.0f,   24.0f,   21.0f,   30.0f,
                                            105.0f,  122.0f,  117.0f,  136.0f,  129.0f,  150.0f,
                                            -13.0f,  -18.0f,  -17.0f,  -24.0f,  -21.0f,  -30.0f,
@@ -393,8 +381,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
     for (int i = 0; i < 9; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+    Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
     Tensor B;
 
     {
@@ -406,8 +394,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
       AddAttribute<std::vector<int64_t>>(node, "output_shape", {10, 8});
       Expect(registry, std::move(node), "test_cc_convtranspose_output_shape", {opset},
              [attrs, Xv]() -> IoData {
-               Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-               Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+               Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+               Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
                Tensor B;
 
                const OpsetId opset = DefaultOpset(22);
@@ -416,7 +404,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
                const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
                Tensor Y = ct(X, W, B, attrs);
-               Y.name = "Y";
                return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
              });
     }
@@ -434,8 +421,8 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
       AddAttribute<std::vector<int64_t>>(node, "output_padding", {1, 1});
       Expect(registry, std::move(node), "test_cc_convtranspose_kernel_shape", {opset},
              [attrs, Xv]() -> IoData {
-               Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, Xv);
-               Tensor W = Tensor::FromFloat("W", {1, 2, 3, 3}, std::vector<float>(18, 1.0f));
+               Tensor X = Tensor::FromFloat({1, 1, 3, 3}, Xv);
+               Tensor W = Tensor::FromFloat({1, 2, 3, 3}, std::vector<float>(18, 1.0f));
                Tensor B;
 
                const OpsetId opset = DefaultOpset(22);
@@ -444,7 +431,6 @@ void RegisterConvTransposeCases(std::vector<TestCase> &registry, TestMode mode) 
                const onnx_kernels::kernel::ConvTranspose ct{ct_ctx};
 
                Tensor Y = ct(X, W, B, attrs);
-               Y.name = "Y";
                return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
              });
     }

@@ -60,9 +60,9 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext min_kernel_ctx{opset};
       const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {3}, {3.0f, 2.0f, 1.0f});
-      Tensor x1 = Tensor::FromFloat("", {3}, {1.0f, 4.0f, 4.0f});
-      Tensor x2 = Tensor::FromFloat("", {3}, {2.0f, 5.0f, 0.0f});
+      Tensor x0 = Tensor::FromFloat({3}, {3.0f, 2.0f, 1.0f});
+      Tensor x1 = Tensor::FromFloat({3}, {1.0f, 4.0f, 4.0f});
+      Tensor x2 = Tensor::FromFloat({3}, {2.0f, 5.0f, 0.0f});
       Tensor z = min_kernel({x0, x1, x2});
 
       return IoData{{std::move(x0), std::move(x1), std::move(x2)}, {std::move(z)}};
@@ -81,7 +81,7 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext min_kernel_ctx{opset};
       const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {3}, {3.0f, 2.0f, 1.0f});
+      Tensor x0 = Tensor::FromFloat({3}, {3.0f, 2.0f, 1.0f});
       Tensor z = min_kernel({x0});
 
       return IoData{{std::move(x0)}, {std::move(z)}};
@@ -101,8 +101,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext min_kernel_ctx{opset};
       const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {3}, {3.0f, 2.0f, 1.0f});
-      Tensor x1 = Tensor::FromFloat("", {3}, {1.0f, 4.0f, 4.0f});
+      Tensor x0 = Tensor::FromFloat({3}, {3.0f, 2.0f, 1.0f});
+      Tensor x1 = Tensor::FromFloat({3}, {1.0f, 4.0f, 4.0f});
       Tensor z = min_kernel({x0, x1});
 
       return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
@@ -119,8 +119,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromFloat("", {3}, {3.0f, 2.0f, 1.0f});
-         auto x1 = Tensor::FromFloat("", {3}, {1.0f, 4.0f, 4.0f});
+         auto x0 = Tensor::FromFloat({3}, {3.0f, 2.0f, 1.0f});
+         auto x1 = Tensor::FromFloat({3}, {1.0f, 4.0f, 4.0f});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -131,8 +131,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromDouble("", {3}, {3.0, 2.0, 1.0});
-         auto x1 = Tensor::FromDouble("", {3}, {1.0, 4.0, 4.0});
+         auto x0 = Tensor::FromDouble({3}, {3.0, 2.0, 1.0});
+         auto x1 = Tensor::FromDouble({3}, {1.0, 4.0, 4.0});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -143,8 +143,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromInt8("", {3}, {int8_t{3}, int8_t{2}, int8_t{1}});
-         auto x1 = Tensor::FromInt8("", {3}, {int8_t{1}, int8_t{4}, int8_t{4}});
+         auto x0 = Tensor::FromInt8({3}, {int8_t{3}, int8_t{2}, int8_t{1}});
+         auto x1 = Tensor::FromInt8({3}, {int8_t{1}, int8_t{4}, int8_t{4}});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -155,8 +155,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromInt16("", {3}, {int16_t{3}, int16_t{2}, int16_t{1}});
-         auto x1 = Tensor::FromInt16("", {3}, {int16_t{1}, int16_t{4}, int16_t{4}});
+         auto x0 = Tensor::FromInt16({3}, {int16_t{3}, int16_t{2}, int16_t{1}});
+         auto x1 = Tensor::FromInt16({3}, {int16_t{1}, int16_t{4}, int16_t{4}});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -167,8 +167,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromInt32("", {3}, {3, 2, 1});
-         auto x1 = Tensor::FromInt32("", {3}, {1, 4, 4});
+         auto x0 = Tensor::FromInt32({3}, {3, 2, 1});
+         auto x1 = Tensor::FromInt32({3}, {1, 4, 4});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -179,8 +179,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromInt64("", {3}, {int64_t{3}, int64_t{2}, int64_t{1}});
-         auto x1 = Tensor::FromInt64("", {3}, {int64_t{1}, int64_t{4}, int64_t{4}});
+         auto x0 = Tensor::FromInt64({3}, {int64_t{3}, int64_t{2}, int64_t{1}});
+         auto x1 = Tensor::FromInt64({3}, {int64_t{1}, int64_t{4}, int64_t{4}});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -191,8 +191,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromUint8("", {3}, {uint8_t{3}, uint8_t{2}, uint8_t{1}});
-         auto x1 = Tensor::FromUint8("", {3}, {uint8_t{1}, uint8_t{4}, uint8_t{4}});
+         auto x0 = Tensor::FromUint8({3}, {uint8_t{3}, uint8_t{2}, uint8_t{1}});
+         auto x1 = Tensor::FromUint8({3}, {uint8_t{1}, uint8_t{4}, uint8_t{4}});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -203,8 +203,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromUint16("", {3}, {uint16_t{3}, uint16_t{2}, uint16_t{1}});
-         auto x1 = Tensor::FromUint16("", {3}, {uint16_t{1}, uint16_t{4}, uint16_t{4}});
+         auto x0 = Tensor::FromUint16({3}, {uint16_t{3}, uint16_t{2}, uint16_t{1}});
+         auto x1 = Tensor::FromUint16({3}, {uint16_t{1}, uint16_t{4}, uint16_t{4}});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -215,8 +215,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromUint32("", {3}, {uint32_t{3}, uint32_t{2}, uint32_t{1}});
-         auto x1 = Tensor::FromUint32("", {3}, {uint32_t{1}, uint32_t{4}, uint32_t{4}});
+         auto x0 = Tensor::FromUint32({3}, {uint32_t{3}, uint32_t{2}, uint32_t{1}});
+         auto x1 = Tensor::FromUint32({3}, {uint32_t{1}, uint32_t{4}, uint32_t{4}});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -227,8 +227,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext min_kernel_ctx{opset};
          const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-         auto x0 = Tensor::FromUint64("", {3}, {uint64_t{3}, uint64_t{2}, uint64_t{1}});
-         auto x1 = Tensor::FromUint64("", {3}, {uint64_t{1}, uint64_t{4}, uint64_t{4}});
+         auto x0 = Tensor::FromUint64({3}, {uint64_t{3}, uint64_t{2}, uint64_t{1}});
+         auto x1 = Tensor::FromUint64({3}, {uint64_t{1}, uint64_t{4}, uint64_t{4}});
          Tensor z = min_kernel({x0, x1});
          return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
        }},
@@ -257,8 +257,8 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext min_kernel_ctx{opset};
       const onnx_kernels::kernel::Min min_kernel{min_kernel_ctx};
 
-      Tensor x0 = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor x1 = Tensor::FromFloat("", {}, {2.5f});
+      Tensor x0 = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor x1 = Tensor::FromFloat({}, {2.5f});
       Tensor z = min_kernel({x0, x1});
 
       return IoData{{std::move(x0), std::move(x1)}, {std::move(z)}};
@@ -278,11 +278,11 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Min kernel{ctx};
 
       std::vector<Tensor> inputs;
-      inputs.push_back(Tensor::FromFloat("", {3}, {1.0f, 9.0f, -5.0f}));
-      inputs.push_back(Tensor::FromFloat("", {3}, {2.0f, 8.0f, -4.0f}));
-      inputs.push_back(Tensor::FromFloat("", {3}, {3.0f, 7.0f, -3.0f}));
-      inputs.push_back(Tensor::FromFloat("", {3}, {4.0f, 6.0f, -2.0f}));
-      inputs.push_back(Tensor::FromFloat("", {3}, {5.0f, 5.0f, -1.0f}));
+      inputs.push_back(Tensor::FromFloat({3}, {1.0f, 9.0f, -5.0f}));
+      inputs.push_back(Tensor::FromFloat({3}, {2.0f, 8.0f, -4.0f}));
+      inputs.push_back(Tensor::FromFloat({3}, {3.0f, 7.0f, -3.0f}));
+      inputs.push_back(Tensor::FromFloat({3}, {4.0f, 6.0f, -2.0f}));
+      inputs.push_back(Tensor::FromFloat({3}, {5.0f, 5.0f, -1.0f}));
       Tensor output = kernel(inputs);
       return IoData{std::move(inputs), {std::move(output)}};
     });
@@ -296,9 +296,9 @@ void RegisterMinCases(std::vector<TestCase> &registry, TestMode mode) {
     node.add_input("data_1");
     node.add_output("result");
     Expect(registry, std::move(node), "test_min_float16", {opset}, []() -> IoData {
-      Tensor x0 = MakeFloat16Tensor("", {3}, {1.0f, 4.0f, 3.0f});
-      Tensor x1 = MakeFloat16Tensor("", {3}, {3.0f, 2.0f, 5.0f});
-      Tensor expected = MakeFloat16Tensor("", {3}, {1.0f, 2.0f, 3.0f});
+      Tensor x0 = MakeFloat16Tensor({3}, {1.0f, 4.0f, 3.0f});
+      Tensor x1 = MakeFloat16Tensor({3}, {3.0f, 2.0f, 5.0f});
+      Tensor expected = MakeFloat16Tensor({3}, {1.0f, 2.0f, 3.0f});
       return IoData{{std::move(x0), std::move(x1)}, {std::move(expected)}};
     });
   }

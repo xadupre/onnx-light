@@ -13,7 +13,7 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 Tensor Size::operator()(const Tensor &data, RuntimeContext *rt) const {
   const int64_t n = data.shape.product();
   if (rt == nullptr) {
-    return Tensor::FromInt64("", {}, {n}, ctx_.allocator);
+    return Tensor::FromInt64({}, {n}, ctx_.allocator);
   }
   Tensor out = rt->MakeHostOutputTensor(0, DataType::INT64, {}, sizeof(int64_t));
   out.AsInt64()[0] = n;

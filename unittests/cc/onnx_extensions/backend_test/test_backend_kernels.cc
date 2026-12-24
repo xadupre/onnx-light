@@ -186,12 +186,12 @@ TEST(BackendKernels, ScatterKernelsRunOnBackendTestCases) {
         }
         if (tc.name.find("mean") != std::string::npos) {
           core::runtime::RuntimeContext runtime;
-          for (const Tensor &input : ds.inputs) {
-            runtime.Put(input.name, input);
+          for (size_t i = 0; i < ds.inputs.size(); ++i) {
+            runtime.Put(ds.input_names[i], ds.inputs[i]);
           }
           core::runtime::RuntimeSession session(tc.model());
           session.Run(runtime);
-          const Tensor &actual = runtime.Get(ds.outputs[0].name);
+          const Tensor &actual = runtime.Get(ds.output_names[0]);
           EXPECT_EQ(actual.data_type, output.data_type);
           EXPECT_EQ(actual.shape, output.shape);
           ASSERT_EQ(actual.size_bytes(), output.size_bytes());

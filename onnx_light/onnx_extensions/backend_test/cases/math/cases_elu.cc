@@ -37,7 +37,7 @@ void RegisterEluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext elu_kernel_ctx{opset};
       const onnx_kernels::kernel::Elu elu_kernel{elu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = elu_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -60,7 +60,7 @@ void RegisterEluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext elu_kernel_ctx{opset};
       const onnx_kernels::kernel::Elu elu_kernel{elu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-2.0f, -1.0f, -0.5f, 0.5f, 1.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-2.0f, -1.0f, -0.5f, 0.5f, 1.0f, 2.0f});
       Tensor y = elu_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -78,7 +78,7 @@ void RegisterEluCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Elu elu_kernel{elu_kernel_ctx};
 
       // No alpha attribute: defaults to 1.0.
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-2.0f, -1.0f, -0.5f, 0.5f, 1.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-2.0f, -1.0f, -0.5f, 0.5f, 1.0f, 2.0f});
       Tensor y = elu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -102,7 +102,7 @@ void RegisterEluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext elu_kernel_ctx{opset};
       const onnx_kernels::kernel::Elu elu_kernel{elu_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {-2.0f, -1.0f, -0.5f, 0.5f, 1.0f, 2.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {-2.0f, -1.0f, -0.5f, 0.5f, 1.0f, 2.0f});
       Tensor y = elu_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -132,7 +132,7 @@ void RegisterEluCases(std::vector<TestCase> &registry, TestMode mode) {
       for (size_t i = 0; i < vals.size(); ++i) {
         dst[i] = FloatToBfloat16Bits(vals[i]);
       }
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
       Tensor y = elu_kernel(x, 1.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

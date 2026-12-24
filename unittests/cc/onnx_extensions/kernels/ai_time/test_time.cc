@@ -24,7 +24,7 @@ using namespace ONNX_LIGHT_NAMESPACE::core::runtime;
 
 namespace {
 Tensor Temporal(int type, Shape shape, std::vector<int64_t> values) {
-  Tensor t = Tensor::FromInt64("", shape, values);
+  Tensor t = Tensor::FromInt64(shape, values);
   t.data_type = type;
   return t;
 }
@@ -95,11 +95,11 @@ void RunAliasedGraph(const char *op, const Shape &a_shape, const Shape &b_shape,
   onnx_kernels::RegisterKernelFunctions();
   const bool integer_b = std::string(op) == "Mul" || (std::string(op) == "Div" && !ratio);
   rt.RegisterCustomKernel("test", "Produce", [&](const NodeProto &, RuntimeContext &ctx) {
-    ctx.Set("a", Tensor::Borrow("", DataType::DURATION, a_shape,
+    ctx.Set("a", Tensor::Borrow(DataType::DURATION, a_shape,
                                 allocator.buffer_.data() + a_offset * sizeof(int64_t),
                                 static_cast<size_t>(a_shape.product()) * sizeof(int64_t)));
     if (binary)
-      ctx.Set("b", Tensor::Borrow("", integer_b ? DataType::INT64 : DataType::DURATION, b_shape,
+      ctx.Set("b", Tensor::Borrow(integer_b ? DataType::INT64 : DataType::DURATION, b_shape,
                                   allocator.buffer_.data() + b_offset * sizeof(int64_t),
                                   static_cast<size_t>(b_shape.product()) * sizeof(int64_t)));
   });
@@ -194,13 +194,13 @@ TEST(TimeKernel, RegisteredBackendCases) {
       for (const auto &data : test_case.data_sets()) {
         SCOPED_TRACE(test_case.name);
         RuntimeContext rt;
-        for (const auto &input : data.inputs)
-          rt.Set(input.name, input);
+        for (size_t i = 0; i < data.inputs.size(); ++i)
+          rt.Set(data.input_names[i], data.inputs[i]);
         RuntimeSession session(test_case.model());
         session.Run(rt);
         ASSERT_EQ(data.outputs.size(), 1u);
         const auto &expected = data.outputs[0];
-        const auto &actual = rt.Get(expected.name);
+        const auto &actual = rt.Get(data.output_names[0]);
         EXPECT_EQ(actual.data_type, expected.data_type);
         EXPECT_EQ(actual.shape, expected.shape);
         ASSERT_EQ(actual.size_bytes(), expected.size_bytes());
@@ -249,11 +249,11 @@ TEST(TimeKernel, CompleteBinaryTypeMatrix) {
         const auto a_type = DataTypeToTensorType(static_cast<TensorProto::DataType>(types[left]));
         const auto b_type = DataTypeToTensorType(static_cast<TensorProto::DataType>(types[right]));
         auto rt = Context();
-        rt.Set("a", types[left] == F                  ? Tensor::FromFloat("", {2, 1}, {9, -9})
-                    : types[left] == DataType::DOUBLE ? Tensor::FromDouble("", {2, 1}, {9, -9})
+        rt.Set("a", types[left] == F                  ? Tensor::FromFloat({2, 1}, {9, -9})
+                    : types[left] == DataType::DOUBLE ? Tensor::FromDouble({2, 1}, {9, -9})
                                                       : Temporal(types[left], {2, 1}, {9, -9}));
-        rt.Set("b", types[right] == F                  ? Tensor::FromFloat("", {2}, {2, -2})
-                    : types[right] == DataType::DOUBLE ? Tensor::FromDouble("", {2}, {2, -2})
+        rt.Set("b", types[right] == F                  ? Tensor::FromFloat({2}, {2, -2})
+                    : types[right] == DataType::DOUBLE ? Tensor::FromDouble({2}, {2, -2})
                                                        : Temporal(types[right], {2}, {2, -2}));
         const SymTensor a(nullptr, a_type, SymbolicShape({2, 1}));
         const SymTensor b(nullptr, b_type, SymbolicShape({2}));
@@ -348,12 +348,12 @@ TEST(TimeKernel, FloatingScaleBroadcastAndTruncation) {
     auto rt = Context();
     const auto factor = [type](const Shape &shape, const std::vector<double> &values) {
       if (type == DataType::DOUBLE)
-        return Tensor::FromDouble("", shape, values);
+        return Tensor::FromDouble(shape, values);
       std::vector<float> converted;
       converted.reserve(values.size());
       for (double value : values)
         converted.push_back(static_cast<float>(value));
-      return Tensor::FromFloat("", shape, converted);
+      return Tensor::FromFloat(shape, converted);
     };
     const auto check = [&](const std::vector<int64_t> &expected) {
       const auto &out = rt.Get("out");
@@ -393,8 +393,8 @@ TEST(TimeKernel, FloatingScaleRejectsInvalidValuesAndPreservesUnitFactors) {
     SCOPED_TRACE(type);
     auto rt = Context();
     const auto factor = [type](double value) {
-      return type == DataType::FLOAT ? Tensor::FromFloat("", {}, {static_cast<float>(value)})
-                                     : Tensor::FromDouble("", {}, {value});
+      return type == DataType::FLOAT ? Tensor::FromFloat({}, {static_cast<float>(value)})
+                                     : Tensor::FromDouble({}, {value});
     };
     const int64_t low = std::numeric_limits<int64_t>::min();
     const int64_t high = std::numeric_limits<int64_t>::max();
@@ -450,7 +450,7 @@ TEST(TimeKernel, FloatingScaleRejectsInvalidValuesAndPreservesUnitFactors) {
 
     std::array<uint8_t, sizeof(double)> raw{};
     rt.Get("a") = Temporal(DataType::DURATION, {2}, {1, 2});
-    rt.Get("b") = Tensor::Borrow("", type, {2}, raw.data(),
+    rt.Get("b") = Tensor::Borrow(type, {2}, raw.data(),
                                  type == DataType::FLOAT ? sizeof(float) : sizeof(double));
     EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
   }
@@ -474,13 +474,13 @@ TEST(TimeKernel, FloatingScaleHandlesOverlappingBuffers) {
           else
             std::memcpy(allocator.buffer_.data(), &factor, sizeof(factor));
           rt.PutView("a", Temporal(DataType::DURATION, {2}, {9, -9}));
-          rt.PutView("b", Tensor::Borrow("", type, {}, allocator.buffer_.data(),
+          rt.PutView("b", Tensor::Borrow(type, {}, allocator.buffer_.data(),
                                          type == DataType::FLOAT ? sizeof(float) : sizeof(double)));
         } else {
-          rt.PutView("a", Tensor::Borrow("", DataType::DURATION, {2}, allocator.buffer_.data(),
+          rt.PutView("a", Tensor::Borrow(DataType::DURATION, {2}, allocator.buffer_.data(),
                                          2 * sizeof(int64_t)));
-          rt.PutView("b", type == DataType::FLOAT ? Tensor::FromFloat("", {}, {float_factor})
-                                                  : Tensor::FromDouble("", {}, {factor}));
+          rt.PutView("b", type == DataType::FLOAT ? Tensor::FromFloat({}, {float_factor})
+                                                  : Tensor::FromDouble({}, {factor}));
         }
         RunNode(Node(op), rt);
         const auto &out = rt.Get("out");
@@ -579,8 +579,8 @@ TEST(TimeKernel, CompleteUnaryTypeMatrix) {
           to->set_i(target);
         }
         auto rt = Context();
-        rt.Set("a", input == DataType::FLOAT    ? Tensor::FromFloat("", {2}, {8, -4})
-                    : input == DataType::DOUBLE ? Tensor::FromDouble("", {2}, {8, -4})
+        rt.Set("a", input == DataType::FLOAT    ? Tensor::FromFloat({2}, {8, -4})
+                    : input == DataType::DOUBLE ? Tensor::FromDouble({2}, {8, -4})
                                                 : Temporal(input, {2}, {8, -4}));
         const SymTensor a(nullptr, DataTypeToTensorType(static_cast<TensorProto::DataType>(input)),
                           SymbolicShape({2}));
@@ -633,10 +633,10 @@ TEST(TimeKernel, ArithmeticAndBoundaries) {
   EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[0], 13);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[1], -2);
   rt.Put("a", Temporal(DataType::DURATION, {}, {std::numeric_limits<int64_t>::min()}));
-  rt.Put("b", Tensor::FromInt64("", {}, {-1}));
+  rt.Put("b", Tensor::FromInt64({}, {-1}));
   EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
   EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
-  rt.Put("b", Tensor::FromInt64("", {}, {0}));
+  rt.Put("b", Tensor::FromInt64({}, {0}));
   EXPECT_THROW(RunNode(Node("Div"), rt), std::invalid_argument);
 }
 
@@ -692,10 +692,9 @@ TEST(TimeKernel, WorkspaceEstimatesAndAllocatorTracking) {
     ReuseAllocator binary_allocator({2, 3, 4});
     RuntimeContext binary_rt(KernelContext(DefaultOpset(18)),
                              RuntimeContextOptions{.allocator = &binary_allocator});
-    binary_rt.Set("a", Tensor::Borrow("", DataType::DURATION, {3}, binary_allocator.buffer_.data(),
+    binary_rt.Set("a", Tensor::Borrow(DataType::DURATION, {3}, binary_allocator.buffer_.data(),
                                       3 * sizeof(int64_t)));
-    binary_rt.PutView("b",
-                      floating ? Tensor::FromFloat("", {}, {2}) : Tensor::FromInt64("", {}, {2}));
+    binary_rt.PutView("b", floating ? Tensor::FromFloat({}, {2}) : Tensor::FromInt64({}, {2}));
     RunNode(Node("Mul"), binary_rt);
     EXPECT_EQ(binary_allocator.extra_.PeakAllocatedSize(), 24u);
     EXPECT_EQ(binary_allocator.extra_.TotalAllocatedSize(), 0u);
@@ -708,8 +707,8 @@ TEST(TimeKernel, WorkspaceEstimatesAndAllocatorTracking) {
   ReuseAllocator allocator({1, 2, 3});
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     RuntimeContextOptions{.allocator = &allocator});
-  rt.Set("a", Tensor::Borrow("", DataType::DURATION, {3}, allocator.buffer_.data(),
-                             3 * sizeof(int64_t)));
+  rt.Set("a",
+         Tensor::Borrow(DataType::DURATION, {3}, allocator.buffer_.data(), 3 * sizeof(int64_t)));
   auto node = Node("ReduceMean", false);
   auto *noop = node.add_attribute();
   noop->set_name("noop_with_empty_axes");
@@ -773,12 +772,12 @@ TEST(TimeKernel, AllOperatorsAndAxes) {
   rt.Put("b", Temporal(DataType::DURATION, {}, {2}));
   RunNode(Node("Sub"), rt);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.Get("out").bytes())[0], 6);
-  rt.Put("b", Tensor::FromInt64("", {}, {2}));
+  rt.Put("b", Tensor::FromInt64({}, {2}));
   RunNode(Node("Mul"), rt);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.Get("out").bytes())[1], -8);
   RunNode(Node("Div"), rt);
   EXPECT_EQ(reinterpret_cast<const int64_t *>(rt.Get("out").bytes())[1], -2);
-  rt.Put("b", Tensor::FromInt64("", {1}, {-1}));
+  rt.Put("b", Tensor::FromInt64({1}, {-1}));
   for (const auto *op : {"ReduceMin", "ReduceMax", "ReduceSum", "ReduceMean"}) {
     auto node = Node(op);
     auto *keep = node.add_attribute();
@@ -794,9 +793,9 @@ TEST(TimeKernel, AllOperatorsAndAxes) {
                                                               : 2;
     EXPECT_EQ(reinterpret_cast<const int64_t *>(out.bytes())[0], expected);
   }
-  rt.Put("b", Tensor::FromInt64("", {2}, {0, 0}));
+  rt.Put("b", Tensor::FromInt64({2}, {0, 0}));
   EXPECT_THROW(RunNode(Node("ReduceSum"), rt), std::invalid_argument);
-  rt.Put("b", Tensor::FromInt64("", {1}, {2}));
+  rt.Put("b", Tensor::FromInt64({1}, {2}));
   EXPECT_THROW(RunNode(Node("ReduceSum"), rt), std::invalid_argument);
 }
 
@@ -820,7 +819,7 @@ TEST(TimeKernel, EmptyAndInvalidInputs) {
   rt.Put("b", Temporal(DataType::DURATION, {}, {1}));
   RunNode(Node("Add"), rt);
   EXPECT_EQ(rt.Get("out").element_count(), 0);
-  rt.Put("b", Tensor::FromInt64("", {}, {1}));
+  rt.Put("b", Tensor::FromInt64({}, {1}));
   EXPECT_THROW(RunNode(Node("Add"), rt), std::invalid_argument);
   EXPECT_THROW(RunNode(Node("ReduceMean", false), rt), std::invalid_argument);
   RunNode(Node("ReduceSum", false), rt);
@@ -830,14 +829,14 @@ TEST(TimeKernel, EmptyAndInvalidInputs) {
   rt.Put("a", Temporal(DataType::DURATION, {2}, {1, 2}));
   rt.Put("b", Temporal(DataType::DURATION, {1}, {0}));
   EXPECT_THROW(RunNode(Node("ReduceMin"), rt), std::invalid_argument);
-  rt.Put("b", Tensor::FromInt64("", {1, 1}, {0}));
+  rt.Put("b", Tensor::FromInt64({1, 1}, {0}));
   EXPECT_THROW(RunNode(Node("ReduceMin"), rt), std::invalid_argument);
   rt.Put("a", Temporal(DataType::DURATION, {0, 2}, {}));
-  rt.Put("b", Tensor::FromInt64("", {1}, {1}));
+  rt.Put("b", Tensor::FromInt64({1}, {1}));
   RunNode(Node("ReduceMean"), rt);
   EXPECT_EQ(rt.Get("out").element_count(), 0);
   rt.Put("a", Temporal(DataType::DURATION, {2}, {7, -3}));
-  rt.Put("b", Tensor::FromInt64("", {0}, {}));
+  rt.Put("b", Tensor::FromInt64({0}, {}));
   auto noop = Node("ReduceSum");
   auto *attribute = noop.add_attribute();
   attribute->set_name("noop_with_empty_axes");
@@ -860,7 +859,7 @@ TEST(TimeKernel, RejectsOverflow) {
   rt.Put("a", Temporal(DataType::DURATION, {}, {low}));
   EXPECT_THROW(RunNode(Node("Sub"), rt), std::invalid_argument);
   rt.Put("a", Temporal(DataType::DURATION, {}, {high}));
-  rt.Put("b", Tensor::FromInt64("", {}, {2}));
+  rt.Put("b", Tensor::FromInt64({}, {2}));
   EXPECT_THROW(RunNode(Node("Mul"), rt), std::invalid_argument);
 }
 

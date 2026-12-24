@@ -61,7 +61,7 @@ public:
   void Run(RuntimeContext &rt) override {
     if (!ready_)
       throw std::logic_error("Preparation consumer ran before publication.");
-    rt.Put(node_->output(0), node_->input_size() == 0 ? Tensor::FromFloat("Y0", {}, {1})
+    rt.Put(node_->output(0), node_->input_size() == 0 ? Tensor::FromFloat({}, {1})
                                                       : rt.Get(node_->input(0)).BorrowView());
   }
 
@@ -116,8 +116,7 @@ public:
   void Run(RuntimeContext &rt) override {
     const auto &packed = rt.value_store().Get(slot_).tensor;
     const std::vector<float> values(packed.AsFloat(), packed.AsFloat() + packed.element_count());
-    rt.Put(node_->output(0),
-           Tensor::FromFloat(node_->output(0), packed.shape, values, rt.allocator()));
+    rt.Put(node_->output(0), Tensor::FromFloat(packed.shape, values, rt.allocator()));
   }
 
 private:
@@ -188,7 +187,7 @@ protected:
   }
 
   std::vector<float> Run(RuntimeSession &session, RuntimeContext &rt) {
-    rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+    rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
     session.Run(rt);
     const float *first = rt.Get("Y0").AsFloat();
     const float *second = rt.Get("Y1").AsFloat();
@@ -315,7 +314,7 @@ TEST_F(RuntimeSessionLoading, PipelineSerialAndOverlapGenerateFromOwnedStages) {
   LoadedRuntimePipeline overlap(PipelinePath(), overlap_rt, {}, overlap_options);
   EXPECT_EQ(completions, 1u);
   RuntimeValueMap feeds;
-  feeds.emplace("input_ids", Tensor::From<int64_t>("input_ids", {1, 1}, {1}));
+  feeds.emplace("input_ids", Tensor::From<int64_t>({1, 1}, {1}));
   LoadExternalDataForModel(*pipeline.mutable_embedding(), directory.string());
   LoadExternalDataForModel(*pipeline.mutable_prefill(), directory.string());
   RuntimeSession explicit_session(pipeline.prefill());
@@ -389,7 +388,7 @@ TEST_F(RuntimeSessionLoading, PipelineInfersExternalLengthsBeforeReadingEitherSt
     EXPECT_EQ(reads, 3u);
     EXPECT_EQ(loaded.statistics().source_bytes, 68u);
     RuntimeValueMap feeds;
-    feeds.emplace("input_ids", Tensor::From<int64_t>("input_ids", {1, 1}, {1}));
+    feeds.emplace("input_ids", Tensor::From<int64_t>({1, 1}, {1}));
     const auto actual = Generate(loaded, rt, feeds);
     EXPECT_EQ((std::vector<int64_t>{actual.AsInt64(), actual.AsInt64() + actual.element_count()}),
               (std::vector<int64_t>{1, 1, 1}));
@@ -427,7 +426,7 @@ TEST_F(RuntimeSessionLoading, SeparateDecodeReusesRealPackedWeightsAcrossRequest
     const size_t prepared = store.prepared_bytes(), slots = store.slot_count();
     EXPECT_GT(prepared, 0u);
     EXPECT_GT(slots, 0u);
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {1, 1}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {1, 1}))}};
     for (size_t request = 0; request < 2; ++request) {
       const auto output = Generate(loaded, context, feeds);
       EXPECT_EQ((std::vector<int64_t>{output.AsInt64(), output.AsInt64() + output.element_count()}),
@@ -454,7 +453,7 @@ TEST_F(RuntimeSessionLoading, PipelineGenerationHonorsCpuPolicyAndRestoresCaller
     }
     LoadedRuntimePipeline loaded(PipelinePath(), rt, session_options);
     RuntimeValueMap feeds;
-    feeds.emplace("input_ids", Tensor::From<int64_t>("input_ids", {1, 1}, {1}));
+    feeds.emplace("input_ids", Tensor::From<int64_t>({1, 1}, {1}));
     auto *selected =
         explicit_policy ? loaded.prefill_session().cpu_executor().get() : executor.get();
     if (explicit_policy) {
@@ -485,7 +484,7 @@ TEST_F(RuntimeSessionLoading, PipelinePrefillOnlyUsesStoredAndExplicitOptions) {
   RuntimeContext rt;
   LoadedRuntimePipeline loaded(PipelinePath(), rt);
   RuntimeValueMap feeds;
-  feeds.emplace("input_ids", Tensor::From<int64_t>("input_ids", {1, 1}, {1}));
+  feeds.emplace("input_ids", Tensor::From<int64_t>({1, 1}, {1}));
   const auto stored_tokens = Generate(loaded, rt, feeds);
   EXPECT_EQ((std::vector<int64_t>{stored_tokens.AsInt64(),
                                   stored_tokens.AsInt64() + stored_tokens.element_count()}),
@@ -511,8 +510,9 @@ TEST_F(RuntimeSessionLoading, PipelineRequestsHaveIndependentPersistentState) {
   RuntimeContext rt;
   LoadedRuntimePipeline loaded(PipelinePath(), rt);
   RuntimeValueMap feeds;
-  for (const auto &input : cases[0].data_sets()[0].inputs)
-    feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+  const auto &data = cases[0].data_sets()[0];
+  for (size_t i = 0; i < data.inputs.size(); ++i)
+    feeds.emplace(data.input_names[i], RuntimeValue(data.inputs[i].ToOwned()));
   for (size_t request = 0; request < 2; ++request) {
     const auto tokens = Generate(loaded, rt, feeds);
     EXPECT_EQ((std::vector<int64_t>{tokens.AsInt64(), tokens.AsInt64() + tokens.element_count()}),
@@ -630,7 +630,7 @@ TEST_F(RuntimeSessionLoading, PipelineValidatesEveryStageBeforePayloadReads) {
 TEST_F(RuntimeSessionLoading, PipelineReaderFailureCleansUpEveryStageAndPreservesOverrides) {
   SavePipeline(MakePipeline());
   RuntimeContext rt;
-  rt.Put("B0", Tensor::FromFloat("B0", {3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("B0", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
   std::atomic<size_t> reads{0};
   RuntimeLoadOptions options;
   options.external_reader = [&](TensorProto &tensor, const std::string &base) {
@@ -762,7 +762,7 @@ TEST_F(RuntimeSessionLoading, SerialBaselineLoadsAllPayloadsBeforePreparation) {
 
 TEST_F(RuntimeSessionLoading, LoadsSharedQuantizationSourcesBeforeSessionConstruction) {
   auto model = ReadModel();
-  const auto encoded = QuantizeTensor(Tensor::FromFloat("X", {3}, {-2, 0, 2}),
+  const auto encoded = QuantizeTensor(Tensor::FromFloat({3}, {-2, 0, 2}),
                                       MakeQuantizationPlan(QuantizationFormat::kInt4, 3));
   auto *annotation = model.ref_graph().add_quantization_annotation();
   annotation->set_tensor_name("onnx_light.quantization.parameters:shared");
@@ -870,9 +870,8 @@ TEST_F(RuntimeSessionLoading, AdmitsExpandedSharedQuantizationBeforeReads) {
       const bool ort = format == QuantizationFormat::kOrtMatmulnbitsInt4;
       StructTypeProto storage;
       if (ort) {
-        const auto encoded =
-            QuantizeTensor(Tensor::FromFloat("", {16, 1}, std::vector<float>(16, 0)),
-                           MakeMatMulNBitsPlan(format, 16, 1, 16));
+        const auto encoded = QuantizeTensor(Tensor::FromFloat({16, 1}, std::vector<float>(16, 0)),
+                                            MakeMatMulNBitsPlan(format, 16, 1, 16));
         storage = encoded.Encoded().struct_type();
         for (int field : {1, 2})
           storage.mutable_structure()
@@ -1113,7 +1112,7 @@ TEST_F(RuntimeSessionLoading, RetiredSourcesAdmitAllPackingAtTheExactBudget) {
           EXPECT_TRUE(weight.raw_data().empty());
           EXPECT_FALSE(rt.HasValue(weight.name()));
         }
-        rt.Put("A", Tensor::FromFloat("A", {1, 3}, {1, 2, 3}));
+        rt.Put("A", Tensor::FromFloat({1, 3}, {1, 2, 3}));
         for (size_t run = 0; run < 2; ++run) {
           loaded.session().Run(rt);
           for (size_t index = 0; index < count; ++index) {
@@ -1131,7 +1130,7 @@ TEST_F(RuntimeSessionLoading, RetiredSourcesAdmitAllPackingAtTheExactBudget) {
 
 TEST_F(RuntimeSessionLoading, PreservesCallerInitializerOverrides) {
   RuntimeContext rt;
-  rt.Put("B0", Tensor::FromFloat("B0", {3, 2}, {2, 2, 2, 2, 2, 2}));
+  rt.Put("B0", Tensor::FromFloat({3, 2}, {2, 2, 2, 2, 2, 2}));
   LoadedRuntimeSession loaded(Path(), rt);
   EXPECT_TRUE(rt.Has("B0"));
   EXPECT_FALSE(rt.Has("B1"));
@@ -1146,7 +1145,7 @@ TEST_F(RuntimeSessionLoading, DefaultedGraphInputsRemainMutableAfterLoading) {
   LoadedRuntimeSession loaded(Path(), rt);
   EXPECT_EQ(loaded.session().prepared_bytes(), 24u);
   EXPECT_EQ(Run(loaded.session(), rt), (std::vector<float>{22, 28, 22, 28}));
-  rt.Put("B0", Tensor::FromFloat("B0", {3, 2}, {2, 2, 2, 2, 2, 2}));
+  rt.Put("B0", Tensor::FromFloat({3, 2}, {2, 2, 2, 2, 2, 2}));
   EXPECT_EQ(Run(loaded.session(), rt), (std::vector<float>{12, 12, 22, 28}));
   EXPECT_EQ(loaded.session().prepared_bytes(), 24u);
 }
@@ -1281,7 +1280,7 @@ TEST_F(RuntimeSessionLoading, LoadsGatherWithoutExternalLength) {
   std::filesystem::create_directory(directory / "weights");
   const std::vector<float> values{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
   const auto gather = [](RuntimeSession &session, RuntimeContext &rt) {
-    rt.Put("indices", Tensor::FromInt64("indices", {2}, {3, 1}));
+    rt.Put("indices", Tensor::FromInt64({2}, {3, 1}));
     session.Run(rt);
     const auto &output = rt.Get("Y");
     EXPECT_EQ(output.element_count(), 8);

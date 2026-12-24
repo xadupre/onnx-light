@@ -128,7 +128,7 @@ TEST(FrameKernels, ShapeCountsRowsColumnsBlocks) {
 TEST(FrameKernels, GatherRowsKeepsValidityAndDictionary) {
   RuntimeContext rt;
   rt.PutValue("V", RuntimeValue(MakeView()));
-  rt.Put("I", Tensor::FromInt64("I", {3}, {2, -3, 1}));
+  rt.Put("I", Tensor::FromInt64({3}, {2, -3, 1}));
   const ViewProto out = RunKernel<frame::FrameGather>(rt, Node("FrameGather", {"V", "I"}));
   EXPECT_EQ(out.known_num_rows(), 3);
   ASSERT_EQ(out.blocks().size(), 3);
@@ -140,7 +140,7 @@ TEST(FrameKernels, GatherRowsKeepsValidityAndDictionary) {
   EXPECT_EQ(Strings(out.blocks()[2].dictionary()), (std::vector<std::string>{"x", "y"}));
   EXPECT_FALSE(out.blocks()[0].type().tensor_type().has_shape());
 
-  rt.Put("I", Tensor::FromInt64("I", {1}, {3}));
+  rt.Put("I", Tensor::FromInt64({1}, {3}));
   EXPECT_THROW(RunKernel<frame::FrameGather>(rt, Node("FrameGather", {"V", "I"})),
                std::invalid_argument);
 }
@@ -148,7 +148,7 @@ TEST(FrameKernels, GatherRowsKeepsValidityAndDictionary) {
 TEST(FrameKernels, GatherColumnsSplitsBlocksAndRecordsOrder) {
   RuntimeContext rt;
   rt.PutValue("V", RuntimeValue(MakeView()));
-  rt.Put("I", Tensor::FromInt64("I", {2}, {3, 1}));
+  rt.Put("I", Tensor::FromInt64({2}, {3, 1}));
   NodeProto node = Node("FrameGather", {"V", "I"});
   AddAttribute<int64_t>(node, "axis", 1);
   const ViewProto out = RunKernel<frame::FrameGather>(rt, node);
@@ -159,16 +159,16 @@ TEST(FrameKernels, GatherColumnsSplitsBlocksAndRecordsOrder) {
   EXPECT_TRUE(out.blocks()[1].has_dictionary());
   EXPECT_EQ(Order(out), (std::vector<std::string>{"d", "b"}));
 
-  rt.Put("I", Tensor::FromInt64("I", {2}, {0, -4}));
+  rt.Put("I", Tensor::FromInt64({2}, {0, -4}));
   EXPECT_THROW(RunKernel<frame::FrameGather>(rt, node), std::invalid_argument);
 }
 
 TEST(FrameKernels, SliceColumnsBackwards) {
   RuntimeContext rt;
   rt.PutValue("V", RuntimeValue(MakeView()));
-  rt.Put("starts", Tensor::FromInt64("starts", {1}, {-1}));
-  rt.Put("ends", Tensor::FromInt64("ends", {1}, {-4}));
-  rt.Put("steps", Tensor::FromInt64("steps", {1}, {-1}));
+  rt.Put("starts", Tensor::FromInt64({1}, {-1}));
+  rt.Put("ends", Tensor::FromInt64({1}, {-4}));
+  rt.Put("steps", Tensor::FromInt64({1}, {-1}));
   NodeProto node = Node("FrameSlice", {"V", "starts", "ends", "steps"});
   AddAttribute<int64_t>(node, "axis", 1);
   const ViewProto out = RunKernel<frame::FrameSlice>(rt, node);
@@ -208,7 +208,7 @@ TEST(FrameKernels, ConcatRowsFillsMissingValidity) {
 TEST(FrameKernels, ConcatColumnsAppendsTensors) {
   RuntimeContext rt;
   rt.PutValue("V", RuntimeValue(MakeView()));
-  rt.Put("T", Tensor::FromInt64("T", {3}, {10, 11, 12}));
+  rt.Put("T", Tensor::FromInt64({3}, {10, 11, 12}));
   NodeProto node = Node("FrameConcat", {"V", "T"});
   AddAttribute(node, "names", std::vector<std::string>{"e"});
   const ViewProto out = RunKernel<frame::FrameConcat>(rt, node);
@@ -219,7 +219,7 @@ TEST(FrameKernels, ConcatColumnsAppendsTensors) {
   NodeProto duplicate = Node("FrameConcat", {"V", "T"});
   AddAttribute(duplicate, "names", std::vector<std::string>{"a"});
   EXPECT_THROW(RunKernel<frame::FrameConcat>(rt, duplicate), std::invalid_argument);
-  rt.Put("T", Tensor::FromInt64("T", {2}, {10, 11}));
+  rt.Put("T", Tensor::FromInt64({2}, {10, 11}));
   EXPECT_THROW(RunKernel<frame::FrameConcat>(rt, node), std::invalid_argument);
 }
 

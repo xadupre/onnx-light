@@ -94,8 +94,8 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<int64_t>(node, "default_int64", -7);
     Expect(registry, std::move(node), "test_cc_label_encoder_string_int_shape_inference",
            {default_opset, opset}, []() -> IoData {
-             return IoData{{Tensor::FromStrings("", {2, 2}, {"c", "a", "missing", "b"})},
-                           {Tensor::FromInt64("", {2, 2}, {30, 10, -7, 20})}};
+             return IoData{{Tensor::FromStrings({2, 2}, {"c", "a", "missing", "b"})},
+                           {Tensor::FromInt64({2, 2}, {30, 10, -7, 20})}};
            });
   }
 
@@ -134,7 +134,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromInt64("", {4}, {0, 1, 2, 7});
+             Tensor x = Tensor::FromInt64({4}, {0, 1, 2, 7});
              Tensor y =
                  label_encoder.template operator()<int64_t, float>(x, keys, values, default_value);
 
@@ -177,7 +177,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 9.0f});
+             Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 9.0f});
              Tensor y =
                  label_encoder.template operator()<float, int64_t>(x, keys, values, default_value);
 
@@ -221,7 +221,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromStrings("", {5}, {"a", "b", "d", "c", "g"});
+             Tensor x = Tensor::FromStrings({5}, {"a", "b", "d", "c", "g"});
              Tensor y = label_encoder.template operator()<std::string, int64_t>(x, keys, values,
                                                                                 default_value);
 
@@ -260,7 +260,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromStrings("", {5}, {"a", "b", "d", "c", "g"});
+             Tensor x = Tensor::FromStrings({5}, {"a", "b", "d", "c", "g"});
              Tensor y = label_encoder.template operator()<std::string, int64_t>(x, keys, values,
                                                                                 default_value);
 
@@ -318,7 +318,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromStrings("", {5}, {"a", "b", "d", "c", "g"});
+             Tensor x = Tensor::FromStrings({5}, {"a", "b", "d", "c", "g"});
              Tensor y = label_encoder.template operator()<std::string, int16_t>(x, keys, values,
                                                                                 default_value);
 
@@ -373,7 +373,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromStrings("", {5}, {"a", "b", "d", "c", "g"});
+             Tensor x = Tensor::FromStrings({5}, {"a", "b", "d", "c", "g"});
              Tensor y = label_encoder.template operator()<std::string, int16_t>(x, keys, values,
                                                                                 default_value);
 
@@ -417,7 +417,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromInt64("", {4}, {3, 1, 7, 2});
+             Tensor x = Tensor::FromInt64({4}, {3, 1, 7, 2});
              Tensor y = label_encoder.template operator()<int64_t, std::string>(x, keys, values,
                                                                                 default_value);
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -469,7 +469,7 @@ void RegisterLabelEncoderCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext label_encoder_ctx{opset};
              const onnx_kernels::kernel::LabelEncoder label_encoder{label_encoder_ctx};
 
-             Tensor x = Tensor::FromStrings("", {3}, {"b", "x", "a"});
+             Tensor x = Tensor::FromStrings({3}, {"b", "x", "a"});
              Tensor y = label_encoder.template operator()<std::string, std::string>(x, keys, values,
                                                                                     default_value);
              return IoData{{std::move(x)}, {std::move(y)}};

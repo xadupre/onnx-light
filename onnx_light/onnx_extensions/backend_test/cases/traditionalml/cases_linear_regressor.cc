@@ -86,7 +86,7 @@ void RegisterLinearRegressorCases(std::vector<TestCase> &registry, TestMode mode
            const KernelContext reg_ctx{opset};
            const onnx_kernels::kernel::LinearRegressor reg{reg_ctx};
 
-           Tensor x = Tensor::FromFloat("", {2, 2}, {2.0f, 1.0f, 0.0f, 3.0f});
+           Tensor x = Tensor::FromFloat({2, 2}, {2.0f, 1.0f, 0.0f, 3.0f});
            Tensor y = reg.template operator()<float>(x, {0.5f, -1.0f}, {0.25f}, 1, "NONE");
            return IoData{{std::move(x)}, {std::move(y)}};
          });

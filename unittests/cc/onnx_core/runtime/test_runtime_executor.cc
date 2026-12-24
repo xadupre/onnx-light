@@ -71,7 +71,7 @@ void RunBranches(bool fail_dispatch, bool fail_completion) {
 
   RuntimeContext rt(RuntimeContextOptions{.events_enabled = true});
   rt.set_release_intermediates(true);
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   bool asynchronous = false;
   size_t workspaces_per_branch = 1;
   std::function<void()> pending;
@@ -80,7 +80,7 @@ void RunBranches(bool fail_dispatch, bool fail_completion) {
   size_t joins = 0;
   rt.RegisterCustomKernel(domain, "Branch", [&](const NodeProto &node, RuntimeContext &ctx) {
     Tensor scratch = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
-    Tensor output = asynchronous ? Tensor::FromFloat("", {1}, {0})
+    Tensor output = asynchronous ? Tensor::FromFloat({1}, {0})
                                  : ctx.MakeOutputTensor(0, DataType::FLOAT, {1}, sizeof(float));
     const bool left = node.output(0) == "left";
     if (asynchronous) {
@@ -115,8 +115,8 @@ void RunBranches(bool fail_dispatch, bool fail_completion) {
     if (asynchronous) {
       EXPECT_EQ(completed, 2u);
     }
-    ctx.Put("y", Tensor::FromFloat("y", {1},
-                                   {ctx.Get("left").AsFloat()[0] + ctx.Get("right").AsFloat()[0]}));
+    ctx.Put("y",
+            Tensor::FromFloat({1}, {ctx.Get("left").AsFloat()[0] + ctx.Get("right").AsFloat()[0]}));
   });
 
   RuntimeSession sequential(graph, RuntimeSessionOptions{});
@@ -230,7 +230,7 @@ TEST(RuntimeExecutor, RetainsPublishedWorkspaceViewWithoutAllocatorVerification)
     Tensor scratch = ctx.MakeTemporaryTensor(DataType::FLOAT, {1}, sizeof(float));
     scratch.AsFloat()[0] = 9;
     EXPECT_NE(ctx.Get("x").bytes(), scratch.bytes());
-    ctx.Put("y", Tensor::FromFloat("y", {1}, {ctx.Get("x").AsFloat()[0]}));
+    ctx.Put("y", Tensor::FromFloat({1}, {ctx.Get("x").AsFloat()[0]}));
   });
   RuntimeSession session(graph,
                          {.allow_external_output_allocators = true,
@@ -258,7 +258,7 @@ TEST(RuntimeExecutor, ShrinksSubmittedWorkspacesWithAnExternalExecutionAllocator
   rt.RegisterCustomKernel(domain, "UseWorkspace", [](const NodeProto &, RuntimeContext &ctx) {
     Tensor scratch = ctx.MakeTemporaryTensor(DataType::FLOAT, {256}, 256 * sizeof(float));
     scratch.AsFloat()[0] = 5;
-    ctx.Put("y", Tensor::FromFloat("y", {1}, {scratch.AsFloat()[0]}));
+    ctx.Put("y", Tensor::FromFloat({1}, {scratch.AsFloat()[0]}));
   });
   RuntimeSession session(graph,
                          {.allow_external_output_allocators = true,
@@ -351,7 +351,7 @@ TEST(RuntimeExecutor, RetainsRepeatedWorkspacesWithSynchronousSubmitter) {
     }
     for (size_t i = 0; i < pointers.size(); ++i)
       EXPECT_FLOAT_EQ(*pointers[i], static_cast<float>(i));
-    ctx.Put("y", Tensor::FromFloat("y", {1}, {9}));
+    ctx.Put("y", Tensor::FromFloat({1}, {9}));
   });
   RuntimeSession session(
       graph, {.execution_executor = [&](const auto &plan, RuntimeDispatch &dispatch) {
@@ -381,7 +381,7 @@ TEST(RuntimeExecutor, ReusesPreparedKernelInstances) {
                         kernel->set_node(node);
                         return kernel;
                       });
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   RuntimeSession session(graph, {.execution_executor = [](const auto &, RuntimeDispatch &dispatch) {
                            dispatch.Dispatch(0);
                          }});
@@ -427,7 +427,7 @@ TEST(RuntimeExecutor, RejectsControlFlowAndModelLocalCalls) {
   auto &function = *model.add_functions();
   function.set_domain("test.runtime_executor");
   function.set_name("Local");
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   RuntimeSession local_call(model, options);
   try {
     local_call.Run(rt);
@@ -459,7 +459,7 @@ TEST(RuntimeExecutor, RegisteredKernelOverridesModelLocalFunction) {
                         kernel->set_node(node);
                         return kernel;
                       });
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   RuntimeSession session(model, {.execution_executor = [](const auto &, RuntimeDispatch &dispatch) {
                            dispatch.Dispatch(0);
                          }});

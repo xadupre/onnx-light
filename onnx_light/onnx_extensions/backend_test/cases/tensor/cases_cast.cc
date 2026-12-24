@@ -80,27 +80,27 @@ struct CastDtype {
 std::vector<CastDtype> SupportedCastDtypes() {
   return {
       {DataType::FLOAT, "FLOAT",
-       []() { return Tensor::FromFloat("", {4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
+       []() { return Tensor::FromFloat({4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
       {DataType::DOUBLE, "DOUBLE",
-       []() { return Tensor::FromDouble("", {4}, {-1.5, 0.0, 2.75, 4.0}); }},
-      {DataType::INT32, "INT32", []() { return Tensor::FromInt32("", {4}, {-3, 0, 7, 42}); }},
-      {DataType::INT64, "INT64", []() { return Tensor::FromInt64("", {4}, {-3, 0, 7, 42}); }},
-      {DataType::INT8, "INT8", []() { return Tensor::FromInt8("", {4}, {-3, 0, 7, 42}); }},
-      {DataType::UINT8, "UINT8", []() { return Tensor::FromUint8("", {4}, {0, 1, 7, 42}); }},
-      {DataType::INT16, "INT16", []() { return Tensor::FromInt16("", {4}, {-3, 0, 7, 42}); }},
-      {DataType::UINT16, "UINT16", []() { return Tensor::FromUint16("", {4}, {0, 1, 7, 42}); }},
-      {DataType::BOOL, "BOOL", []() { return Tensor::FromBool("", {4}, {0, 1, 1, 0}); }},
+       []() { return Tensor::FromDouble({4}, {-1.5, 0.0, 2.75, 4.0}); }},
+      {DataType::INT32, "INT32", []() { return Tensor::FromInt32({4}, {-3, 0, 7, 42}); }},
+      {DataType::INT64, "INT64", []() { return Tensor::FromInt64({4}, {-3, 0, 7, 42}); }},
+      {DataType::INT8, "INT8", []() { return Tensor::FromInt8({4}, {-3, 0, 7, 42}); }},
+      {DataType::UINT8, "UINT8", []() { return Tensor::FromUint8({4}, {0, 1, 7, 42}); }},
+      {DataType::INT16, "INT16", []() { return Tensor::FromInt16({4}, {-3, 0, 7, 42}); }},
+      {DataType::UINT16, "UINT16", []() { return Tensor::FromUint16({4}, {0, 1, 7, 42}); }},
+      {DataType::BOOL, "BOOL", []() { return Tensor::FromBool({4}, {0, 1, 1, 0}); }},
       {DataType::STRING, "STRING",
-       []() { return Tensor::FromStrings("", {4}, {"-3", "0", "7", "42"}); }},
+       []() { return Tensor::FromStrings({4}, {"-3", "0", "7", "42"}); }},
       // FLOAT16 inputs use a vector that is exactly representable in
       // IEEE-754 binary16 so cross-casts to integer / boolean dtypes do
       // not depend on the round-half-to-even path.
       {DataType::FLOAT16, "FLOAT16",
-       []() { return MakeFloat16Tensor("", {4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
+       []() { return MakeFloat16Tensor({4}, {-1.5f, 0.0f, 2.75f, 4.0f}); }},
       // BFLOAT16 inputs use ``np.arange``-style integer-valued floats so
       // the round-to-nearest-even encoder lands on an exact value.
       {DataType::BFLOAT16, "BFLOAT16",
-       []() { return MakeBfloat16Tensor("", {4}, {-3.0f, 0.0f, 7.0f, 42.0f}); }},
+       []() { return MakeBfloat16Tensor({4}, {-3.0f, 0.0f, 7.0f, 42.0f}); }},
   };
 }
 
@@ -108,7 +108,7 @@ template <typename T>
 Tensor MakeComplexCastTensor(DataType dtype, const std::vector<T> &components) {
   std::vector<uint8_t> bytes(components.size() * sizeof(T));
   std::memcpy(bytes.data(), components.data(), bytes.size());
-  return Tensor("", dtype, {static_cast<int64_t>(components.size() / 2)}, std::move(bytes));
+  return Tensor(dtype, {static_cast<int64_t>(components.size() / 2)}, std::move(bytes));
 }
 
 } // namespace
@@ -163,8 +163,8 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
   // Native complex casts are runtime extensions, not upstream ONNX Cast cases.
   // Expected components are fixed independently of the Cast kernel.
   const std::vector<CastDtype> complex_sources = {
-      {DataType::FLOAT, "FLOAT", []() { return Tensor::FromFloat("", {3}, {-1.5f, 0.0f, 2.25f}); }},
-      {DataType::DOUBLE, "DOUBLE", []() { return Tensor::FromDouble("", {3}, {-1.5, 0.0, 2.25}); }},
+      {DataType::FLOAT, "FLOAT", []() { return Tensor::FromFloat({3}, {-1.5f, 0.0f, 2.25f}); }},
+      {DataType::DOUBLE, "DOUBLE", []() { return Tensor::FromDouble({3}, {-1.5, 0.0, 2.25}); }},
       {DataType::COMPLEX64, "COMPLEX64",
        []() {
          return MakeComplexCastTensor<float>(DataType::COMPLEX64,
@@ -254,7 +254,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor input = Tensor::FromFloat("", f8_shape, f8_fp32_values);
+               Tensor input = Tensor::FromFloat(f8_shape, f8_fp32_values);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -273,9 +273,9 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor encoded = cast_kernel(Tensor::FromFloat("", f8_shape, f8_fp32_values),
+               Tensor encoded = cast_kernel(Tensor::FromFloat(f8_shape, f8_fp32_values),
                                             static_cast<int32_t>(v.dtype));
-               Tensor input("", static_cast<int32_t>(v.dtype), f8_shape, encoded.data);
+               Tensor input(static_cast<int32_t>(v.dtype), f8_shape, encoded.data);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -291,7 +291,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor input = MakeFloat16Tensor("", f8_shape, f8_fp32_values);
+               Tensor input = MakeFloat16Tensor(f8_shape, f8_fp32_values);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -308,9 +308,9 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor encoded = cast_kernel(Tensor::FromFloat("", f8_shape, f8_fp32_values),
+               Tensor encoded = cast_kernel(Tensor::FromFloat(f8_shape, f8_fp32_values),
                                             static_cast<int32_t>(v.dtype));
-               Tensor input("", static_cast<int32_t>(v.dtype), f8_shape, encoded.data);
+               Tensor input(static_cast<int32_t>(v.dtype), f8_shape, encoded.data);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -338,7 +338,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                  const KernelContext cast_kernel_ctx{opset};
                  const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-                 Tensor input = Tensor::FromFloat("", f8_shape, f8_fp32_values);
+                 Tensor input = Tensor::FromFloat(f8_shape, f8_fp32_values);
                  Tensor output =
                      cast_kernel(input, static_cast<int32_t>(to_attr), /*saturate=*/false);
                  return IoData{{std::move(input)}, {std::move(output)}};
@@ -355,7 +355,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                  const KernelContext cast_kernel_ctx{opset};
                  const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-                 Tensor input = MakeFloat16Tensor("", f8_shape, f8_fp32_values);
+                 Tensor input = MakeFloat16Tensor(f8_shape, f8_fp32_values);
                  Tensor output =
                      cast_kernel(input, static_cast<int32_t>(to_attr), /*saturate=*/false);
                  return IoData{{std::move(input)}, {std::move(output)}};
@@ -412,7 +412,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor input = Tensor::FromFloat("", int4_shape, int4_fp32_values);
+               Tensor input = Tensor::FromFloat(int4_shape, int4_fp32_values);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -424,9 +424,9 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cast_kernel_ctx{opset};
       const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-      Tensor encoded = cast_kernel(Tensor::FromFloat("", int4_shape, int4_fp32_values),
+      Tensor encoded = cast_kernel(Tensor::FromFloat(int4_shape, int4_fp32_values),
                                    static_cast<int32_t>(v.dtype));
-      return Tensor("", static_cast<int32_t>(v.dtype), int4_shape, std::move(encoded.data));
+      return Tensor(static_cast<int32_t>(v.dtype), int4_shape, std::move(encoded.data));
     };
     {
       const int64_t to_attr = static_cast<int64_t>(DataType::FLOAT);
@@ -471,7 +471,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor input = MakeFloat16Tensor("", int4_shape, int4_fp32_values);
+               Tensor input = MakeFloat16Tensor(int4_shape, int4_fp32_values);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -512,7 +512,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor input = Tensor::FromFloat("", int2_shape, int2_fp32_values);
+               Tensor input = Tensor::FromFloat(int2_shape, int2_fp32_values);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -521,9 +521,9 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cast_kernel_ctx{opset};
       const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-      Tensor encoded = cast_kernel(Tensor::FromFloat("", int2_shape, int2_fp32_values),
+      Tensor encoded = cast_kernel(Tensor::FromFloat(int2_shape, int2_fp32_values),
                                    static_cast<int32_t>(v.dtype));
-      return Tensor("", static_cast<int32_t>(v.dtype), int2_shape, std::move(encoded.data));
+      return Tensor(static_cast<int32_t>(v.dtype), int2_shape, std::move(encoded.data));
     };
     {
       const int64_t to_attr = static_cast<int64_t>(DataType::FLOAT);
@@ -567,7 +567,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext cast_kernel_ctx{opset};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-               Tensor input = MakeFloat16Tensor("", int2_shape, int2_fp32_values);
+               Tensor input = MakeFloat16Tensor(int2_shape, int2_fp32_values);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -601,7 +601,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
              [f6_shape, f6_values, to_attr]() -> IoData {
                const KernelContext cast_kernel_ctx{DefaultOpset(28)};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
-               Tensor input = Tensor::FromFloat("", f6_shape, f6_values);
+               Tensor input = Tensor::FromFloat(f6_shape, f6_values);
                Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
                return IoData{{std::move(input)}, {std::move(output)}};
              });
@@ -612,7 +612,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
              {opset_v28}, [f6_shape, f6_values, dtype]() -> IoData {
                const KernelContext cast_kernel_ctx{DefaultOpset(28)};
                const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
-               Tensor source = Tensor::FromFloat("", f6_shape, f6_values);
+               Tensor source = Tensor::FromFloat(f6_shape, f6_values);
                Tensor input = cast_kernel(source, static_cast<int32_t>(dtype));
                Tensor output = cast_kernel(input, static_cast<int32_t>(DataType::FLOAT));
                return IoData{{std::move(input)}, {std::move(output)}};
@@ -661,7 +661,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext cast_kernel_ctx{opset};
              const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-             Tensor input = Tensor::FromFloat("", f4_shape, f4_fp32_values);
+             Tensor input = Tensor::FromFloat(f4_shape, f4_fp32_values);
              Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
              return IoData{{std::move(input)}, {std::move(output)}};
            });
@@ -670,10 +670,9 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
     const KernelContext cast_kernel_ctx{opset};
     const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-    Tensor encoded = cast_kernel(Tensor::FromFloat("", f4_shape, f4_fp32_values),
+    Tensor encoded = cast_kernel(Tensor::FromFloat(f4_shape, f4_fp32_values),
                                  static_cast<int32_t>(DataType::FLOAT4E2M1));
-    return Tensor("", static_cast<int32_t>(DataType::FLOAT4E2M1), f4_shape,
-                  std::move(encoded.data));
+    return Tensor(static_cast<int32_t>(DataType::FLOAT4E2M1), f4_shape, std::move(encoded.data));
   };
   {
     // FLOAT4E2M1 -> FLOAT — input bytes are the saturated FLOAT4E2M1
@@ -703,7 +702,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext cast_kernel_ctx{opset};
              const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-             Tensor input = MakeFloat16Tensor("", f4_shape, f4_fp32_values);
+             Tensor input = MakeFloat16Tensor(f4_shape, f4_fp32_values);
              Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
              return IoData{{std::move(input)}, {std::move(output)}};
            });
@@ -749,7 +748,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext cast_kernel_ctx{opset};
              const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-             Tensor input = Tensor::FromFloat("", e8m0_shape, e8m0_fp32_values);
+             Tensor input = Tensor::FromFloat(e8m0_shape, e8m0_fp32_values);
              Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
              return IoData{{std::move(input)}, {std::move(output)}};
            });
@@ -758,10 +757,9 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
     const KernelContext cast_kernel_ctx{opset};
     const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-    Tensor encoded = cast_kernel(Tensor::FromFloat("", e8m0_shape, e8m0_fp32_values),
+    Tensor encoded = cast_kernel(Tensor::FromFloat(e8m0_shape, e8m0_fp32_values),
                                  static_cast<int32_t>(DataType::FLOAT8E8M0));
-    return Tensor("", static_cast<int32_t>(DataType::FLOAT8E8M0), e8m0_shape,
-                  std::move(encoded.data));
+    return Tensor(static_cast<int32_t>(DataType::FLOAT8E8M0), e8m0_shape, std::move(encoded.data));
   };
   {
     // FLOAT8E8M0 -> FLOAT — input bytes are the FLOAT8E8M0 encoding of
@@ -791,7 +789,7 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext cast_kernel_ctx{opset};
              const onnx_kernels::kernel::Cast cast_kernel{cast_kernel_ctx};
 
-             Tensor input = MakeFloat16Tensor("", e8m0_shape, e8m0_fp32_values);
+             Tensor input = MakeFloat16Tensor(e8m0_shape, e8m0_fp32_values);
              Tensor output = cast_kernel(input, static_cast<int32_t>(to_attr));
              return IoData{{std::move(input)}, {std::move(output)}};
            });
@@ -817,11 +815,10 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
     Expect(registry, MakeCastNode(to_attr), "test_cc_cast_e8m0_FLOAT_subnormal", {opset_v21},
            []() -> IoData {
              const auto from_bits = [](uint32_t bits) { return std::bit_cast<float>(bits); };
-             Tensor input = Tensor::FromFloat("", {5},
-                                              {from_bits(0x00400000u), from_bits(0x00080000u),
-                                               from_bits(0x00400001u), from_bits(0x00800000u),
-                                               std::ldexp(1.5f, 127)});
-             Tensor output("", static_cast<int32_t>(DataType::FLOAT8E8M0), {5},
+             Tensor input = Tensor::FromFloat({5}, {from_bits(0x00400000u), from_bits(0x00080000u),
+                                                    from_bits(0x00400001u), from_bits(0x00800000u),
+                                                    std::ldexp(1.5f, 127)});
+             Tensor output(static_cast<int32_t>(DataType::FLOAT8E8M0), {5},
                            std::vector<uint8_t>{0x00, 0x00, 0x01, 0x01, 0xFE});
              return IoData{{std::move(input)}, {std::move(output)}};
            });
@@ -829,10 +826,9 @@ void RegisterCastCases(std::vector<TestCase> &registry, TestMode mode) {
            []() -> IoData {
              const double boundary = std::ldexp(1.0, -126);
              Tensor input = Tensor::FromDouble(
-                 "", {3},
-                 {std::nextafter(boundary, 0.0),
-                  std::nextafter(boundary, std::numeric_limits<double>::infinity()), 1e39});
-             Tensor output("", static_cast<int32_t>(DataType::FLOAT8E8M0), {3},
+                 {3}, {std::nextafter(boundary, 0.0),
+                       std::nextafter(boundary, std::numeric_limits<double>::infinity()), 1e39});
+             Tensor output(static_cast<int32_t>(DataType::FLOAT8E8M0), {3},
                            std::vector<uint8_t>{0x01, 0x02, 0xFE});
              return IoData{{std::move(input)}, {std::move(output)}};
            });

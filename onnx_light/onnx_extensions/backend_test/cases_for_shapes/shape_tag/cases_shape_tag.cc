@@ -96,11 +96,9 @@ void RegisterShapeTagCases(std::vector<TestCase> &registry, TestMode /*mode*/) {
     }
 
     // Build the reference DataSet so the case is executable end-to-end.
-    const Tensor x = Tensor::FromFloat("X", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+    const Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
     Tensor s = kernel_1(x, onnx_kernels::kernel::Shape::Attributes{});
-    s.name = "S";
     Tensor y = kernel_2(x, s);
-    y.name = "Y";
 
     AppendDataSet(tc, {x}, {y});
 
@@ -150,7 +148,7 @@ void RegisterShapeTagAmbiguousCases(std::vector<TestCase> &registry, TestMode /*
     // Constant node: produces S (INT64 [2] = {2, 3}) from a tensor attribute.
     NodeProto &const_node = AddNode(*graph, "Constant", {}, {"S"});
     {
-      const Tensor s_value = Tensor::FromInt64("", {2}, {2, 3});
+      const Tensor s_value = Tensor::FromInt64({2}, {2, 3});
       AttributeProto *attr = const_node.add_attribute();
       attr->set_name("value");
       attr->set_type(AttributeProto::AttributeType::TENSOR);
@@ -201,10 +199,9 @@ void RegisterShapeTagAmbiguousCases(std::vector<TestCase> &registry, TestMode /*
     // Build the reference DataSet so the case is executable end-to-end.
     // S is not a graph input (it is produced by the Constant node at runtime),
     // so only X appears in the DataSet inputs.
-    const Tensor x = Tensor::FromFloat("X", {6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-    const Tensor s = Tensor::FromInt64("S", {2}, {2, 3});
+    const Tensor x = Tensor::FromFloat({6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+    const Tensor s = Tensor::FromInt64({2}, {2, 3});
     Tensor y = kernel_3(x, s);
-    y.name = "Y";
 
     AppendDataSet(tc, {x}, {y});
 
@@ -265,7 +262,7 @@ void RegisterShapeTagConstantMulConcatReshapeCases(std::vector<TestCase> &regist
     // node[0]: Constant → S1 (INT64 [1] = {3})
     NodeProto &const_s1_node = AddNode(*graph, "Constant", {}, {"S1"});
     {
-      const Tensor s1_value = Tensor::FromInt64("", {1}, {3});
+      const Tensor s1_value = Tensor::FromInt64({1}, {3});
       AttributeProto *attr = const_s1_node.add_attribute();
       attr->set_name("value");
       attr->set_type(AttributeProto::AttributeType::TENSOR);
@@ -280,7 +277,7 @@ void RegisterShapeTagConstantMulConcatReshapeCases(std::vector<TestCase> &regist
     // node[1]: Constant → two (INT64 [1] = {2})
     NodeProto &const_two_node = AddNode(*graph, "Constant", {}, {"two"});
     {
-      const Tensor two_value = Tensor::FromInt64("", {1}, {2});
+      const Tensor two_value = Tensor::FromInt64({1}, {2});
       AttributeProto *attr = const_two_node.add_attribute();
       attr->set_name("value");
       attr->set_type(AttributeProto::AttributeType::TENSOR);
@@ -380,19 +377,16 @@ void RegisterShapeTagConstantMulConcatReshapeCases(std::vector<TestCase> &regist
     // Build the reference DataSet so the case is executable end-to-end.
     // S1, two, S2, S_full are not graph inputs (produced by Constant/Mul/Concat),
     // so only X appears in the DataSet inputs.
-    const Tensor s1 = Tensor::FromInt64("S1", {1}, {3});
-    const Tensor two = Tensor::FromInt64("two", {1}, {2});
+    const Tensor s1 = Tensor::FromInt64({1}, {3});
+    const Tensor two = Tensor::FromInt64({1}, {2});
     Tensor s2 = kernel_4(s1, two);
-    s2.name = "S2";
     Tensor s_full = kernel_5({s1, s2}, 0);
-    s_full.name = "S_full";
 
     const std::vector<float> x_data = {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,
                                        7.0f,  8.0f,  9.0f,  10.0f, 11.0f, 12.0f,
                                        13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f};
-    const Tensor x = Tensor::FromFloat("X", {18}, x_data);
+    const Tensor x = Tensor::FromFloat({18}, x_data);
     Tensor y = kernel_6(x, s_full);
-    y.name = "Y";
 
     AppendDataSet(tc, {x}, {y});
 
@@ -461,9 +455,8 @@ void RegisterShapeTagOutputAsShapeCases(std::vector<TestCase> &registry, TestMod
 
     // Build the reference DataSet so the case is executable end-to-end.
     // Y = Shape(X) = [2, 3].
-    const Tensor x = Tensor::FromFloat("X", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+    const Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
     Tensor y = kernel_7(x, onnx_kernels::kernel::Shape::Attributes{});
-    y.name = "Y";
 
     AppendDataSet(tc, {x}, {y});
 
@@ -548,10 +541,9 @@ void RegisterShapeTagConcatWeightWinsCases(std::vector<TestCase> &registry, Test
 
     // Build the reference DataSet so the case is executable end-to-end.
     const Tensor past =
-        Tensor::FromFloat("PAST", {1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
-    const Tensor kh = Tensor::FromFloat("KH", {1, 3, 4}, kh_data);
+        Tensor::FromFloat({1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+    const Tensor kh = Tensor::FromFloat({1, 3, 4}, kh_data);
     Tensor c = kernel_8({past, kh}, /*axis=*/1);
-    c.name = "C";
 
     AppendDataSet(tc, {past}, {c});
 
@@ -649,12 +641,10 @@ void RegisterShapeTagCastBackwardCases(std::vector<TestCase> &registry, TestMode
     }
 
     // Build the reference DataSet so the case is executable end-to-end.
-    const Tensor x = Tensor::FromInt64("X", {4}, {1, 2, 3, 4});
-    const Tensor w = Tensor::FromFloat("W", {4}, {1.0f, 2.0f, 3.0f, 4.0f});
+    const Tensor x = Tensor::FromInt64({4}, {1, 2, 3, 4});
+    const Tensor w = Tensor::FromFloat({4}, {1.0f, 2.0f, 3.0f, 4.0f});
     Tensor y = kernel_9(x, static_cast<int32_t>(DataType::FLOAT));
-    y.name = "Y";
     Tensor z = kernel_10(w, y);
-    z.name = "Z";
 
     AppendDataSet(tc, {x}, {z});
 
@@ -762,13 +752,11 @@ void RegisterShapeTagReshapeBackwardCases(std::vector<TestCase> &registry, TestM
     }
 
     // Build the reference DataSet so the case is executable end-to-end.
-    const Tensor x = Tensor::FromFloat("X", {6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-    const Tensor s = Tensor::FromInt64("S", {2}, {2, 3});
-    const Tensor w = Tensor::FromFloat("W", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+    const Tensor x = Tensor::FromFloat({6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+    const Tensor s = Tensor::FromInt64({2}, {2, 3});
+    const Tensor w = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
     Tensor y = kernel_11(x, s);
-    y.name = "Y";
     Tensor z = kernel_12(w, y);
-    z.name = "Z";
 
     AppendDataSet(tc, {x}, {z});
 

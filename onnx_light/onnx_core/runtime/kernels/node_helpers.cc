@@ -80,7 +80,7 @@ void SetViewOutput(const NodeProto &node, int index, const Tensor &input, Shape 
   }
   if (is_string || (!input.is_device_resident() && ReplacesViewSource(slot, input, rt))) {
     Tensor owned = is_string
-                       ? Tensor::MakeString(rt.ValueName(slot), shape, input.AsStrings())
+                       ? Tensor::MakeString(shape, input.AsStrings())
                        : rt.MakeHostOutputTensor(index, input.data_type, shape, input.size_bytes());
     if (!is_string && input.size_bytes() != 0)
       std::memcpy(owned.mutable_bytes(), input.bytes(), input.size_bytes());
@@ -136,9 +136,7 @@ void SetOutputSequence(const NodeProto &node, int index, Sequence result, Runtim
     if (element.is_device_resident() || !element.is_borrowed() || element.is_initializer_view() ||
         element.borrowed_owner().use_count() != 0 || element.data_type == DataType::STRING)
       continue;
-    std::string element_name = element.name;
     element = element.ToOwned();
-    element.name = std::move(element_name);
   }
   rt.PutSequence(slot, std::move(result));
 }

@@ -19,7 +19,6 @@ Tensor OptionalGetElement::operator()(const Tensor &input, RuntimeContext *rt) c
         input.data_type != 0,
         "kernel::OptionalGetElement: input element type must be a defined DataType.");
     Tensor output = input.BorrowView();
-    output.name.clear();
     return output;
   }
   const size_t out_n_bytes = input.size_bytes();

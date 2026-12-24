@@ -32,8 +32,6 @@ Tensor PromoteToFloat32(const Tensor &src, RuntimeContext *rt, int64_t parallel_
                                                static_cast<size_t>(n) * sizeof(float))
                      : MakeOutputTensor(static_cast<int32_t>(DataType::FLOAT), src.shape,
                                         static_cast<size_t>(n) * sizeof(float), nullptr);
-  if (rt == nullptr)
-    result.name = src.name;
   float *dst = reinterpret_cast<float *>(result.mutable_bytes());
 
   if (dt == static_cast<int32_t>(DataType::FLOAT16)) {
@@ -72,8 +70,6 @@ Tensor DemoteFromFloat32(const Tensor &src, int32_t target_dtype, RuntimeContext
                                             static_cast<size_t>(n) * sizeof(uint16_t))
                      : MakeOutputTensor(target_dtype, src.shape,
                                         static_cast<size_t>(n) * sizeof(uint16_t), nullptr);
-  if (rt == nullptr)
-    result.name = src.name;
   uint16_t *dst = reinterpret_cast<uint16_t *>(result.mutable_bytes());
 
   if (target_dtype == static_cast<int32_t>(DataType::FLOAT16)) {

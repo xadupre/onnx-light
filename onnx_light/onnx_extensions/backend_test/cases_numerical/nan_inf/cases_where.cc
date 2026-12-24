@@ -26,15 +26,15 @@ void RegisterWhereNanInfCases(std::vector<TestCase> &registry, TestMode /*mode*/
   {
     NodeProto node = MakeNode("Where", {"condition", "x", "y"}, {"output"});
 
-    Tensor condition = Tensor::FromBool("condition", {6}, {1, 0, 1, 0, 1, 0});
-    Tensor x = Tensor::FromFloat("x", {6}, {kNan, 1.0f, kPosInf, 2.0f, kNegInf, 3.0f});
-    Tensor y = Tensor::FromFloat("y", {6}, {0.0f, kNan, 0.0f, kPosInf, 0.0f, kNegInf});
+    Tensor condition = Tensor::FromBool({6}, {1, 0, 1, 0, 1, 0});
+    Tensor x = Tensor::FromFloat({6}, {kNan, 1.0f, kPosInf, 2.0f, kNegInf, 3.0f});
+    Tensor y = Tensor::FromFloat({6}, {0.0f, kNan, 0.0f, kPosInf, 0.0f, kNegInf});
     Expect(
         registry, std::move(node), "test_cc_where_nan_inf", {opset},
         []() -> IoData {
-          Tensor condition = Tensor::FromBool("condition", {6}, {1, 0, 1, 0, 1, 0});
-          Tensor x = Tensor::FromFloat("x", {6}, {kNan, 1.0f, kPosInf, 2.0f, kNegInf, 3.0f});
-          Tensor y = Tensor::FromFloat("y", {6}, {0.0f, kNan, 0.0f, kPosInf, 0.0f, kNegInf});
+          Tensor condition = Tensor::FromBool({6}, {1, 0, 1, 0, 1, 0});
+          Tensor x = Tensor::FromFloat({6}, {kNan, 1.0f, kPosInf, 2.0f, kNegInf, 3.0f});
+          Tensor y = Tensor::FromFloat({6}, {0.0f, kNan, 0.0f, kPosInf, 0.0f, kNegInf});
 
           const OpsetId opset = DefaultOpset(16);
 
@@ -53,15 +53,15 @@ void RegisterWhereNanInfCases(std::vector<TestCase> &registry, TestMode /*mode*/
   {
     NodeProto node = MakeNode("Where", {"condition", "x", "y"}, {"output"});
 
-    Tensor condition = Tensor::FromBool("condition", {2, 1}, {1, 0});
-    Tensor x = Tensor::FromFloat("x", {2, 3}, {kPosInf, 1.0f, kPosInf, 2.0f, kPosInf, 3.0f});
-    Tensor y = Tensor::FromFloat("y", {1, 3}, {kNegInf, kNan, 0.0f});
+    Tensor condition = Tensor::FromBool({2, 1}, {1, 0});
+    Tensor x = Tensor::FromFloat({2, 3}, {kPosInf, 1.0f, kPosInf, 2.0f, kPosInf, 3.0f});
+    Tensor y = Tensor::FromFloat({1, 3}, {kNegInf, kNan, 0.0f});
     Expect(
         registry, std::move(node), "test_cc_where_nan_inf_bcast", {opset},
         []() -> IoData {
-          Tensor condition = Tensor::FromBool("condition", {2, 1}, {1, 0});
-          Tensor x = Tensor::FromFloat("x", {2, 3}, {kPosInf, 1.0f, kPosInf, 2.0f, kPosInf, 3.0f});
-          Tensor y = Tensor::FromFloat("y", {1, 3}, {kNegInf, kNan, 0.0f});
+          Tensor condition = Tensor::FromBool({2, 1}, {1, 0});
+          Tensor x = Tensor::FromFloat({2, 3}, {kPosInf, 1.0f, kPosInf, 2.0f, kPosInf, 3.0f});
+          Tensor y = Tensor::FromFloat({1, 3}, {kNegInf, kNan, 0.0f});
 
           const OpsetId opset = DefaultOpset(16);
 

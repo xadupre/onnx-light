@@ -15,10 +15,9 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 Tensor Constant::operator()(const Tensor &value, RuntimeContext *rt) const {
   static_cast<void>(rt);
   if (value.data_type == static_cast<int32_t>(DataType::STRING)) {
-    return Tensor::BorrowStrings(value.name, value.shape, value.AsStrings());
+    return Tensor::BorrowStrings(value.shape, value.AsStrings());
   }
-  return Tensor::Borrow(value.name, value.data_type, value.shape, value.bytes(),
-                        value.size_bytes());
+  return Tensor::Borrow(value.data_type, value.shape, value.bytes(), value.size_bytes());
 }
 
 Tensor Constant::operator()(Tensor &&value, RuntimeContext *rt) const {
@@ -48,22 +47,22 @@ void Constant::Run(RuntimeContext &rt) {
     y = k(GetRequiredAttributeTensor(node, "value"));
   } else if (FindAttribute(node, "value_float") != nullptr) {
     const float v = GetAttributeFloatOrDefault(node, "value_float", 0.0f);
-    y = Tensor::FromFloat("", /*shape=*/{}, {v});
+    y = Tensor::FromFloat(/*shape=*/{}, {v});
   } else if (FindAttribute(node, "value_floats") != nullptr) {
     const std::vector<float> vs = GetAttributeFloatsOrDefault(node, "value_floats", {});
-    y = Tensor::FromFloat("", {static_cast<int64_t>(vs.size())}, vs);
+    y = Tensor::FromFloat({static_cast<int64_t>(vs.size())}, vs);
   } else if (FindAttribute(node, "value_int") != nullptr) {
     const int64_t v = GetAttributeIntOrDefault(node, "value_int", 0);
-    y = Tensor::FromInt64("", /*shape=*/{}, {v});
+    y = Tensor::FromInt64(/*shape=*/{}, {v});
   } else if (FindAttribute(node, "value_ints") != nullptr) {
     const std::vector<int64_t> vs = GetAttributeIntsOrDefault(node, "value_ints", {});
-    y = Tensor::FromInt64("", {static_cast<int64_t>(vs.size())}, vs);
+    y = Tensor::FromInt64({static_cast<int64_t>(vs.size())}, vs);
   } else if (FindAttribute(node, "value_string") != nullptr) {
     const std::string v = GetAttributeStringOrDefault(node, "value_string", "");
-    y = Tensor::FromStrings("", /*shape=*/{}, {v});
+    y = Tensor::FromStrings(/*shape=*/{}, {v});
   } else if (FindAttribute(node, "value_strings") != nullptr) {
     const std::vector<std::string> vs = GetAttributeStringsOrDefault(node, "value_strings", {});
-    y = Tensor::FromStrings("", {static_cast<int64_t>(vs.size())}, vs);
+    y = Tensor::FromStrings({static_cast<int64_t>(vs.size())}, vs);
   } else {
     EXT_THROW_INVALID("RunNode: op 'Constant' requires one of: value, value_float, "
                       "value_floats, value_int, value_ints, value_string, value_strings.");
@@ -73,7 +72,6 @@ void Constant::Run(RuntimeContext &rt) {
     return;
   }
   Tensor output = rt.MakeOutputTensor(0, y.data_type, y.shape, y.size_bytes());
-  output.name = y.name;
   if (y.data_type == static_cast<int32_t>(DataType::STRING)) {
     output.string_data = std::move(y.string_data);
   } else if (y.size_bytes() > 0) {

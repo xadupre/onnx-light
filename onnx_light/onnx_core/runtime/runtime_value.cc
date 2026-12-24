@@ -397,7 +397,7 @@ RuntimeValue::FromPagedCache(PagedCacheProto value, const StructTypeCatalogue &c
     if (!has_raw && dense->data_type() != DataType::FLOAT)
       return RuntimeValue(TensorFromProto(*dense));
     return RuntimeValue(Tensor::Borrow(
-        dense->name(), dense->data_type(), shape,
+        dense->data_type(), shape,
         has_raw ? raw.data() : reinterpret_cast<const uint8_t *>(dense->float_data().data()),
         has_raw ? raw.size() : dense->float_data().size() * sizeof(float),
         has_raw && raw.is_borrowed() ? raw.owner() : owner));
@@ -406,8 +406,8 @@ RuntimeValue::FromPagedCache(PagedCacheProto value, const StructTypeCatalogue &c
   blocks.reserve(owner->blocks().size());
   for (const auto &block : owner->blocks()) {
     RuntimeValue page;
-    page.fields.emplace("start", RuntimeValue(Tensor::FromInt64("", {}, {block.start()})));
-    page.fields.emplace("length", RuntimeValue(Tensor::FromInt64("", {}, {block.length()})));
+    page.fields.emplace("start", RuntimeValue(Tensor::FromInt64({}, {block.start()})));
+    page.fields.emplace("length", RuntimeValue(Tensor::FromInt64({}, {block.length()})));
     page.fields.emplace("key", payload(block.has_key() ? &block.key() : nullptr,
                                        block.has_encoded_key() ? &block.encoded_key() : nullptr));
     page.fields.emplace("value",

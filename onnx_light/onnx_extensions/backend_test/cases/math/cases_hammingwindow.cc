@@ -33,7 +33,7 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
              const KernelContext hamming_kernel_ctx{opset};
              const onnx_kernels::kernel::HammingWindow hamming_kernel{hamming_kernel_ctx};
 
-             Tensor x = Tensor::FromInt32("", {}, {size});
+             Tensor x = Tensor::FromInt32({}, {size});
              Tensor y = hamming_kernel(x, /*periodic=*/true);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -62,7 +62,7 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
           "test_cc_hammingwindow_" + type_name + (periodic ? "" : "_symmetric"), {opset},
           [dtype, periodic]() -> IoData {
             const int32_t size = dtype == DataType::INT8 ? 64 : 16384;
-            Tensor x = Tensor::FromInt32("", {}, {size});
+            Tensor x = Tensor::FromInt32({}, {size});
             std::vector<float> values(static_cast<size_t>(size));
             constexpr double pi = 3.14159265358979323846;
             for (int32_t i = 0; i < size; ++i) {
@@ -78,11 +78,10 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
               for (float value : values) {
                 integers.push_back(static_cast<int8_t>(value));
               }
-              y = Tensor::FromInt8("", {size}, integers);
+              y = Tensor::FromInt8({size}, integers);
             } else {
-              y = dtype == DataType::FLOAT16
-                      ? core::runtime::MakeFloat16Tensor("", {size}, values)
-                      : core::runtime::MakeBfloat16Tensor("", {size}, values);
+              y = dtype == DataType::FLOAT16 ? core::runtime::MakeFloat16Tensor({size}, values)
+                                             : core::runtime::MakeBfloat16Tensor({size}, values);
             }
             return IoData{{std::move(x)}, {std::move(y)}};
           });
@@ -113,8 +112,8 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
                  static_cast<float>(static_cast<double>(alpha) - static_cast<double>(beta));
              const float middle =
                  static_cast<float>(static_cast<double>(alpha) + static_cast<double>(beta));
-             return IoData{{Tensor::FromInt32("", {}, {4})},
-                           {Tensor::FromFloat("", {4}, {first, alpha, middle, alpha})}};
+             return IoData{{Tensor::FromInt32({}, {4})},
+                           {Tensor::FromFloat({4}, {first, alpha, middle, alpha})}};
            });
   }
 
@@ -139,8 +138,7 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
                        : std::vector<float>{0.0869565234f, 0.193762317f, 0.464204103f, 0.771739125f,
                                             0.972468376f,  0.972468376f, 0.771739125f, 0.464204103f,
                                             0.193762317f,  0.0869565234f};
-          return IoData{{Tensor::FromInt32("", {}, {kSize})},
-                        {Tensor::FromFloat("", {kSize}, values)}};
+          return IoData{{Tensor::FromInt32({}, {kSize})}, {Tensor::FromFloat({kSize}, values)}};
         });
   }
 
@@ -157,11 +155,11 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
     }
     Expect(registry, std::move(node), "test_cc_hammingwindow_alpha_beta", {DefaultOpset(29)},
            []() -> IoData {
-             return IoData{{Tensor::FromInt32("", {}, {kSize})},
-                           {Tensor::FromFloat("", {kSize},
-                                              {0.0f, 0.0954915062f, 0.345491499f, 0.654508471f,
-                                               0.904508471f, 1.0f, 0.904508471f, 0.654508471f,
-                                               0.345491499f, 0.0954915062f})}};
+             return IoData{
+                 {Tensor::FromInt32({}, {kSize})},
+                 {Tensor::FromFloat({kSize}, {0.0f, 0.0954915062f, 0.345491499f, 0.654508471f,
+                                              0.904508471f, 1.0f, 0.904508471f, 0.654508471f,
+                                              0.345491499f, 0.0954915062f})}};
            });
   }
 
@@ -177,7 +175,7 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
       const KernelContext hamming_kernel_ctx{opset};
       const onnx_kernels::kernel::HammingWindow hamming_kernel{hamming_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {}, {kSize});
+      Tensor x = Tensor::FromInt32({}, {kSize});
       Tensor y = hamming_kernel(x, /*periodic=*/true);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -201,7 +199,7 @@ void RegisterHammingWindowCases(std::vector<TestCase> &registry, TestMode mode) 
       const KernelContext hamming_kernel_ctx{opset};
       const onnx_kernels::kernel::HammingWindow hamming_kernel{hamming_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {}, {kSize});
+      Tensor x = Tensor::FromInt32({}, {kSize});
       Tensor y = hamming_kernel(x, /*periodic=*/false);
 
       return IoData{{std::move(x)}, {std::move(y)}};

@@ -77,12 +77,12 @@ TEST(KernelClass, AdamSingleVariableMatchesReferenceUncorrected) {
   const float norm_coefficient = 0.001f;
   const float norm_coefficient_post = 0.0f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {3}, {1.0f, 2.0f, -1.0f});
-  const Tensor G = Tensor::FromFloat("", {3}, {0.5f, -0.5f, 0.25f});
-  const Tensor V = Tensor::FromFloat("", {3}, {0.0f, 0.0f, 0.0f});
-  const Tensor H = Tensor::FromFloat("", {3}, {0.0f, 0.0f, 0.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({3}, {1.0f, 2.0f, -1.0f});
+  const Tensor G = Tensor::FromFloat({3}, {0.5f, -0.5f, 0.25f});
+  const Tensor V = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
+  const Tensor H = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
 
   const std::vector<Tensor> outs =
       adam(R, T, {X}, {G}, {V}, {H}, alpha, beta, epsilon, norm_coefficient, norm_coefficient_post);
@@ -112,16 +112,16 @@ TEST(KernelClass, AdamMultiVariableMatchesReferenceBiasCorrected) {
   const float norm_coefficient = 0.0f;
   const float norm_coefficient_post = 0.0f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.05f});
-  const Tensor T = Tensor::FromInt64("", {}, {5});
-  const Tensor X1 = Tensor::FromFloat("", {2}, {0.5f, -0.5f});
-  const Tensor X2 = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  const Tensor G1 = Tensor::FromFloat("", {2}, {0.1f, -0.2f});
-  const Tensor G2 = Tensor::FromFloat("", {2, 2}, {-0.5f, 0.25f, 0.75f, -1.0f});
-  const Tensor V1 = Tensor::FromFloat("", {2}, {0.01f, 0.02f});
-  const Tensor V2 = Tensor::FromFloat("", {2, 2}, {0.05f, 0.05f, -0.05f, 0.0f});
-  const Tensor H1 = Tensor::FromFloat("", {2}, {0.001f, 0.002f});
-  const Tensor H2 = Tensor::FromFloat("", {2, 2}, {0.01f, 0.02f, 0.03f, 0.04f});
+  const Tensor R = Tensor::FromFloat({}, {0.05f});
+  const Tensor T = Tensor::FromInt64({}, {5});
+  const Tensor X1 = Tensor::FromFloat({2}, {0.5f, -0.5f});
+  const Tensor X2 = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor G1 = Tensor::FromFloat({2}, {0.1f, -0.2f});
+  const Tensor G2 = Tensor::FromFloat({2, 2}, {-0.5f, 0.25f, 0.75f, -1.0f});
+  const Tensor V1 = Tensor::FromFloat({2}, {0.01f, 0.02f});
+  const Tensor V2 = Tensor::FromFloat({2, 2}, {0.05f, 0.05f, -0.05f, 0.0f});
+  const Tensor H1 = Tensor::FromFloat({2}, {0.001f, 0.002f});
+  const Tensor H2 = Tensor::FromFloat({2, 2}, {0.01f, 0.02f, 0.03f, 0.04f});
 
   const std::vector<Tensor> outs = adam(R, T, {X1, X2}, {G1, G2}, {V1, V2}, {H1, H2}, alpha, beta,
                                         epsilon, norm_coefficient, norm_coefficient_post);
@@ -162,12 +162,12 @@ TEST(KernelClass, AdamPostNormCoefficientScalesXNew) {
   const float norm_coefficient = 0.0f;
   const float norm_coefficient_post = 0.25f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.0f}); // R == 0 so X_new == X.
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {2}, {4.0f, -8.0f});
-  const Tensor G = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  const Tensor V = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  const Tensor H = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.0f}); // R == 0 so X_new == X.
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({2}, {4.0f, -8.0f});
+  const Tensor G = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  const Tensor V = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  const Tensor H = Tensor::FromFloat({2}, {0.0f, 0.0f});
 
   const std::vector<Tensor> outs =
       adam(R, T, {X}, {G}, {V}, {H}, alpha, beta, epsilon, norm_coefficient, norm_coefficient_post);
@@ -181,12 +181,12 @@ TEST(KernelClass, AdamRejectsInvalidInputs) {
   const KernelContext ctx = TrainingKernelContext();
   const Adam adam{ctx};
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Tensor G = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  const Tensor V = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  const Tensor H = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Tensor G = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  const Tensor V = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  const Tensor H = Tensor::FromFloat({2}, {0.0f, 0.0f});
 
   // Empty optimized-tensor list is rejected.
   EXPECT_THROW(adam(R, T, {}, {}, {}, {}), std::invalid_argument);
@@ -195,15 +195,15 @@ TEST(KernelClass, AdamRejectsInvalidInputs) {
   EXPECT_THROW(adam(R, T, {X}, {G, G}, {V}, {H}), std::invalid_argument);
 
   // Non-FLOAT 'R' is rejected.
-  Tensor bad_R("", core::runtime::DataType::INT64, {}, std::vector<uint8_t>(sizeof(int64_t)));
+  Tensor bad_R(core::runtime::DataType::INT64, {}, std::vector<uint8_t>(sizeof(int64_t)));
   EXPECT_THROW(adam(bad_R, T, {X}, {G}, {V}, {H}), std::invalid_argument);
 
   // Non-INT64 'T' is rejected.
-  const Tensor bad_T = Tensor::FromFloat("", {}, {0.0f});
+  const Tensor bad_T = Tensor::FromFloat({}, {0.0f});
   EXPECT_THROW(adam(R, bad_T, {X}, {G}, {V}, {H}), std::invalid_argument);
 
   // Mismatched shapes within a single optimized tensor are rejected.
-  const Tensor G_bad = Tensor::FromFloat("", {3}, {0.0f, 0.0f, 0.0f});
+  const Tensor G_bad = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
   EXPECT_THROW(adam(R, T, {X}, {G_bad}, {V}, {H}), std::invalid_argument);
 }
 
@@ -246,11 +246,11 @@ TEST(KernelClass, AdagradSingleVariableMatchesReference) {
   const float epsilon = 1e-5f;
   const float decay_factor = 0.1f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {1}, {1.0f});
-  const Tensor G = Tensor::FromFloat("", {1}, {-1.0f});
-  const Tensor H = Tensor::FromFloat("", {1}, {2.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({1}, {1.0f});
+  const Tensor G = Tensor::FromFloat({1}, {-1.0f});
+  const Tensor H = Tensor::FromFloat({1}, {2.0f});
 
   const std::vector<Tensor> outs =
       adagrad(R, T, {X}, {G}, {H}, epsilon, decay_factor, norm_coefficient);
@@ -274,14 +274,14 @@ TEST(KernelClass, AdagradMultiVariableMatchesReference) {
   const float epsilon = 1e-5f;
   const float decay_factor = 0.1f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X1 = Tensor::FromFloat("", {1}, {1.0f});
-  const Tensor X2 = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Tensor G1 = Tensor::FromFloat("", {1}, {-1.0f});
-  const Tensor G2 = Tensor::FromFloat("", {2}, {-1.0f, -3.0f});
-  const Tensor H1 = Tensor::FromFloat("", {1}, {2.0f});
-  const Tensor H2 = Tensor::FromFloat("", {2}, {4.0f, 1.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X1 = Tensor::FromFloat({1}, {1.0f});
+  const Tensor X2 = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Tensor G1 = Tensor::FromFloat({1}, {-1.0f});
+  const Tensor G2 = Tensor::FromFloat({2}, {-1.0f, -3.0f});
+  const Tensor H1 = Tensor::FromFloat({1}, {2.0f});
+  const Tensor H2 = Tensor::FromFloat({2}, {4.0f, 1.0f});
 
   const std::vector<Tensor> outs =
       adagrad(R, T, {X1, X2}, {G1, G2}, {H1, H2}, epsilon, decay_factor, norm_coefficient);
@@ -316,11 +316,11 @@ TEST(KernelClass, AdagradAppliesDecayFactorAfterFirstIteration) {
   const float epsilon = 0.0f;
   const float decay_factor = 0.5f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {1.0f});
-  const Tensor T = Tensor::FromInt64("", {}, {3});
-  const Tensor X = Tensor::FromFloat("", {1}, {0.0f});
-  const Tensor G = Tensor::FromFloat("", {1}, {1.0f});
-  const Tensor H = Tensor::FromFloat("", {1}, {0.0f});
+  const Tensor R = Tensor::FromFloat({}, {1.0f});
+  const Tensor T = Tensor::FromInt64({}, {3});
+  const Tensor X = Tensor::FromFloat({1}, {0.0f});
+  const Tensor G = Tensor::FromFloat({1}, {1.0f});
+  const Tensor H = Tensor::FromFloat({1}, {0.0f});
 
   const std::vector<Tensor> outs =
       adagrad(R, T, {X}, {G}, {H}, epsilon, decay_factor, norm_coefficient);
@@ -334,11 +334,11 @@ TEST(KernelClass, AdagradRejectsInvalidInputs) {
   const KernelContext ctx = TrainingKernelContext();
   const Adagrad adagrad{ctx};
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Tensor G = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  const Tensor H = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Tensor G = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  const Tensor H = Tensor::FromFloat({2}, {0.0f, 0.0f});
 
   // Empty optimized-tensor list is rejected.
   EXPECT_THROW(adagrad(R, T, {}, {}, {}), std::invalid_argument);
@@ -347,15 +347,15 @@ TEST(KernelClass, AdagradRejectsInvalidInputs) {
   EXPECT_THROW(adagrad(R, T, {X}, {G, G}, {H}), std::invalid_argument);
 
   // Non-FLOAT 'R' is rejected.
-  Tensor bad_R("", core::runtime::DataType::INT64, {}, std::vector<uint8_t>(sizeof(int64_t)));
+  Tensor bad_R(core::runtime::DataType::INT64, {}, std::vector<uint8_t>(sizeof(int64_t)));
   EXPECT_THROW(adagrad(bad_R, T, {X}, {G}, {H}), std::invalid_argument);
 
   // Non-INT64 'T' is rejected.
-  const Tensor bad_T = Tensor::FromFloat("", {}, {0.0f});
+  const Tensor bad_T = Tensor::FromFloat({}, {0.0f});
   EXPECT_THROW(adagrad(R, bad_T, {X}, {G}, {H}), std::invalid_argument);
 
   // Mismatched shapes within a single optimized tensor are rejected.
-  const Tensor G_bad = Tensor::FromFloat("", {3}, {0.0f, 0.0f, 0.0f});
+  const Tensor G_bad = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
   EXPECT_THROW(adagrad(R, T, {X}, {G_bad}, {H}), std::invalid_argument);
 }
 
@@ -398,11 +398,11 @@ TEST(KernelClass, MomentumStandardMatchesReference) {
   const float alpha = 0.95f;
   const float beta = 0.1f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {2}, {1.2f, 2.8f});
-  const Tensor G = Tensor::FromFloat("", {2}, {-0.94f, -2.5f});
-  const Tensor V = Tensor::FromFloat("", {2}, {1.7f, 3.6f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({2}, {1.2f, 2.8f});
+  const Tensor G = Tensor::FromFloat({2}, {-0.94f, -2.5f});
+  const Tensor V = Tensor::FromFloat({2}, {1.7f, 3.6f});
 
   const std::vector<Tensor> outs =
       momentum(R, T, {X}, {G}, {V}, alpha, beta, norm_coefficient, Momentum::Mode::kStandard);
@@ -426,11 +426,11 @@ TEST(KernelClass, MomentumNesterovMatchesReference) {
   const float alpha = 0.95f;
   const float beta = 1.0f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {2}, {1.2f, 2.8f});
-  const Tensor G = Tensor::FromFloat("", {2}, {-0.94f, -2.5f});
-  const Tensor V = Tensor::FromFloat("", {2}, {1.7f, 3.6f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({2}, {1.2f, 2.8f});
+  const Tensor G = Tensor::FromFloat({2}, {-0.94f, -2.5f});
+  const Tensor V = Tensor::FromFloat({2}, {1.7f, 3.6f});
 
   const std::vector<Tensor> outs =
       momentum(R, T, {X}, {G}, {V}, alpha, beta, norm_coefficient, Momentum::Mode::kNesterov);
@@ -452,14 +452,14 @@ TEST(KernelClass, MomentumMultiVariableMatchesReference) {
   const float alpha = 0.95f;
   const float beta = 0.85f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X1 = Tensor::FromFloat("", {1}, {1.0f});
-  const Tensor X2 = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Tensor G1 = Tensor::FromFloat("", {1}, {-1.0f});
-  const Tensor G2 = Tensor::FromFloat("", {2}, {-1.0f, -3.0f});
-  const Tensor V1 = Tensor::FromFloat("", {1}, {2.0f});
-  const Tensor V2 = Tensor::FromFloat("", {2}, {4.0f, 1.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X1 = Tensor::FromFloat({1}, {1.0f});
+  const Tensor X2 = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Tensor G1 = Tensor::FromFloat({1}, {-1.0f});
+  const Tensor G2 = Tensor::FromFloat({2}, {-1.0f, -3.0f});
+  const Tensor V1 = Tensor::FromFloat({1}, {2.0f});
+  const Tensor V2 = Tensor::FromFloat({2}, {4.0f, 1.0f});
 
   const std::vector<Tensor> outs = momentum(R, T, {X1, X2}, {G1, G2}, {V1, V2}, alpha, beta,
                                             norm_coefficient, Momentum::Mode::kStandard);
@@ -490,12 +490,12 @@ TEST(KernelClass, MomentumUsesBetaAfterFirstIteration) {
   const float alpha = 0.0f; // disable momentum contribution.
   const float beta = 0.25f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {1.0f});
-  const Tensor T_first = Tensor::FromInt64("", {}, {0});
-  const Tensor T_later = Tensor::FromInt64("", {}, {1});
-  const Tensor X = Tensor::FromFloat("", {1}, {0.0f});
-  const Tensor G = Tensor::FromFloat("", {1}, {1.0f});
-  const Tensor V = Tensor::FromFloat("", {1}, {0.0f});
+  const Tensor R = Tensor::FromFloat({}, {1.0f});
+  const Tensor T_first = Tensor::FromInt64({}, {0});
+  const Tensor T_later = Tensor::FromInt64({}, {1});
+  const Tensor X = Tensor::FromFloat({1}, {0.0f});
+  const Tensor G = Tensor::FromFloat({1}, {1.0f});
+  const Tensor V = Tensor::FromFloat({1}, {0.0f});
 
   const std::vector<Tensor> first =
       momentum(R, T_first, {X}, {G}, {V}, alpha, beta, norm_coefficient, Momentum::Mode::kStandard);
@@ -514,22 +514,22 @@ TEST(KernelClass, MomentumRejectsInvalidInputs) {
   const KernelContext ctx = TrainingKernelContext();
   const Momentum momentum{ctx};
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Tensor G = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
-  const Tensor V = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Tensor G = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  const Tensor V = Tensor::FromFloat({2}, {0.0f, 0.0f});
 
   EXPECT_THROW(momentum(R, T, {}, {}, {}, 0.9f, 0.1f, 0.0f), std::invalid_argument);
   EXPECT_THROW(momentum(R, T, {X}, {G, G}, {V}, 0.9f, 0.1f, 0.0f), std::invalid_argument);
 
-  Tensor bad_R("", core::runtime::DataType::INT64, {}, std::vector<uint8_t>(sizeof(int64_t)));
+  Tensor bad_R(core::runtime::DataType::INT64, {}, std::vector<uint8_t>(sizeof(int64_t)));
   EXPECT_THROW(momentum(bad_R, T, {X}, {G}, {V}, 0.9f, 0.1f, 0.0f), std::invalid_argument);
 
-  const Tensor bad_T = Tensor::FromFloat("", {}, {0.0f});
+  const Tensor bad_T = Tensor::FromFloat({}, {0.0f});
   EXPECT_THROW(momentum(R, bad_T, {X}, {G}, {V}, 0.9f, 0.1f, 0.0f), std::invalid_argument);
 
-  const Tensor G_bad = Tensor::FromFloat("", {3}, {0.0f, 0.0f, 0.0f});
+  const Tensor G_bad = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
   EXPECT_THROW(momentum(R, T, {X}, {G_bad}, {V}, 0.9f, 0.1f, 0.0f), std::invalid_argument);
 }
 
@@ -543,11 +543,11 @@ TEST(KernelClass, MomentumUsesAllocatorWhenContextHasOne) {
   const float alpha = 0.95f;
   const float beta = 0.1f;
 
-  const Tensor R = Tensor::FromFloat("", {}, {0.1f});
-  const Tensor T = Tensor::FromInt64("", {}, {0});
-  const Tensor X = Tensor::FromFloat("", {2}, {1.2f, 2.8f});
-  const Tensor G = Tensor::FromFloat("", {2}, {-0.94f, -2.5f});
-  const Tensor V = Tensor::FromFloat("", {2}, {1.7f, 3.6f});
+  const Tensor R = Tensor::FromFloat({}, {0.1f});
+  const Tensor T = Tensor::FromInt64({}, {0});
+  const Tensor X = Tensor::FromFloat({2}, {1.2f, 2.8f});
+  const Tensor G = Tensor::FromFloat({2}, {-0.94f, -2.5f});
+  const Tensor V = Tensor::FromFloat({2}, {1.7f, 3.6f});
 
   const std::vector<Tensor> outs =
       momentum(R, T, {X}, {G}, {V}, alpha, beta, norm_coefficient, Momentum::Mode::kStandard);

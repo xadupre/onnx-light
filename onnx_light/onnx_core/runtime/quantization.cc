@@ -1019,7 +1019,6 @@ double PackedFloat(std::span<const uint8_t> bytes, int32_t type, size_t index) {
 }
 
 void SetLogicalTensor(EncodedValueProto &result, const Tensor &tensor) {
-  result.set_name(tensor.name);
   auto *logical = result.mutable_logical_type()->mutable_tensor_type();
   logical->set_elem_type(tensor.data_type);
   logical->mutable_shape();
@@ -2123,17 +2122,14 @@ EncodedValueProto ImportNvfp4Weights(const Nvfp4Weights &weights) {
 Nvfp4Weights ExportNvfp4Weights(const EncodedValueProto &value,
                                 const StructTypeCatalogue &catalogue) {
   const auto packed = ParseNvfp4Value(value, catalogue);
-  auto copy = [](const char *name, int32_t dtype, const Shape &shape,
-                 std::span<const uint8_t> bytes) {
+  auto copy = [](int32_t dtype, const Shape &shape, std::span<const uint8_t> bytes) {
     Tensor tensor = MakeOutputTensor(dtype, shape, bytes.size(), nullptr);
-    tensor.name = name;
     std::memcpy(tensor.mutable_bytes(), bytes.data(), bytes.size());
     return tensor;
   };
-  return {copy("weight_packed", TensorProto::UINT8,
-               {packed.geometry.rows, packed.geometry.cols / 2}, packed.packed),
-          copy("weight_scale", TensorProto::FLOAT8E4M3FN,
-               {packed.geometry.rows, packed.geometry.cols / 16}, packed.scales),
+  return {copy(TensorProto::UINT8, {packed.geometry.rows, packed.geometry.cols / 2}, packed.packed),
+          copy(TensorProto::FLOAT8E4M3FN, {packed.geometry.rows, packed.geometry.cols / 16},
+               packed.scales),
           packed.global};
 }
 
@@ -2188,7 +2184,6 @@ EncodedValueProto QuantizeNvfp4Weights(const Tensor &tensor, const Tensor &local
       packed[group * 8 + j] = low_code | (high_code << 4);
     }
   }
-  result.set_name(tensor.name);
   return result;
 }
 
@@ -2233,17 +2228,14 @@ EncodedValueProto ImportMxfp8Weights(const Mxfp8Weights &weights) {
 Mxfp8Weights ExportMxfp8Weights(const EncodedValueProto &value,
                                 const StructTypeCatalogue &catalogue) {
   const auto packed = ParseMxfp8Value(value, catalogue);
-  auto copy = [](const char *name, int32_t dtype, const Shape &shape,
-                 std::span<const uint8_t> bytes) {
+  auto copy = [](int32_t dtype, const Shape &shape, std::span<const uint8_t> bytes) {
     Tensor tensor = MakeOutputTensor(dtype, shape, bytes.size(), nullptr);
-    tensor.name = name;
     std::memcpy(tensor.mutable_bytes(), bytes.data(), bytes.size());
     return tensor;
   };
-  return {copy("weight", TensorProto::FLOAT8E4M3FN, {packed.geometry.rows, packed.geometry.cols},
-               packed.weights),
-          copy("weight_scale", TensorProto::UINT8,
-               {packed.geometry.rows, packed.geometry.cols / 32}, packed.scales)};
+  return {
+      copy(TensorProto::FLOAT8E4M3FN, {packed.geometry.rows, packed.geometry.cols}, packed.weights),
+      copy(TensorProto::UINT8, {packed.geometry.rows, packed.geometry.cols / 32}, packed.scales)};
 }
 
 EncodedValueProto QuantizeMxfp8Weights(const Tensor &tensor) {
@@ -2274,7 +2266,6 @@ EncodedValueProto QuantizeMxfp8Weights(const Tensor &tensor) {
       bytes[index] = FloatToFloat8E4M3FNBits(normalized);
     }
   }
-  result.set_name(tensor.name);
   return result;
 }
 
@@ -2304,15 +2295,13 @@ EncodedValueProto ImportMxfp6E2m3Weights(const Mxfp6E2m3Weights &weights) {
 Mxfp6E2m3Weights ExportMxfp6E2m3Weights(const EncodedValueProto &value,
                                         const StructTypeCatalogue &catalogue) {
   const auto packed = ParseMxfp6E2m3Value(value, catalogue);
-  auto copy = [](const char *name, const Shape &shape, std::span<const uint8_t> bytes) {
+  auto copy = [](const Shape &shape, std::span<const uint8_t> bytes) {
     Tensor tensor = MakeOutputTensor(TensorProto::UINT8, shape, bytes.size(), nullptr);
-    tensor.name = name;
     std::memcpy(tensor.mutable_bytes(), bytes.data(), bytes.size());
     return tensor;
   };
-  return {
-      copy("weight_packed", {packed.geometry.rows, packed.geometry.cols / 4 * 3}, packed.weights),
-      copy("weight_scale", {packed.geometry.rows, packed.geometry.cols / 32}, packed.scales)};
+  return {copy({packed.geometry.rows, packed.geometry.cols / 4 * 3}, packed.weights),
+          copy({packed.geometry.rows, packed.geometry.cols / 32}, packed.scales)};
 }
 
 EncodedValueProto QuantizeMxfp6E2m3Weights(const Tensor &tensor) {
@@ -2341,21 +2330,19 @@ EncodedValueProto QuantizeMxfp6E2m3Weights(const Tensor &tensor) {
       Write6BitElement(bytes + group * 24, j, FloatToFloat6Bits(normalized, DataType::FLOAT6E2M3));
     }
   }
-  result.set_name(tensor.name);
   return result;
 }
 
 Mxfp4Weights ExportMxfp4Weights(const EncodedValueProto &value,
                                 const StructTypeCatalogue &catalogue) {
   const auto packed = ParseMxfp4Value(value, catalogue);
-  auto copy = [](const char *name, const Shape &shape, std::span<const uint8_t> bytes) {
+  auto copy = [](const Shape &shape, std::span<const uint8_t> bytes) {
     Tensor tensor = MakeOutputTensor(TensorProto::UINT8, shape, bytes.size(), nullptr);
-    tensor.name = name;
     std::memcpy(tensor.mutable_bytes(), bytes.data(), bytes.size());
     return tensor;
   };
-  return {copy("weight_packed", {packed.geometry.rows, packed.geometry.cols / 2}, packed.packed),
-          copy("weight_scale", {packed.geometry.rows, packed.geometry.cols / 32}, packed.scales)};
+  return {copy({packed.geometry.rows, packed.geometry.cols / 2}, packed.packed),
+          copy({packed.geometry.rows, packed.geometry.cols / 32}, packed.scales)};
 }
 
 static int Mxfp4ScaleExponent(float maximum) {
@@ -2397,7 +2384,6 @@ EncodedValueProto QuantizeMxfp4Weights(const Tensor &tensor) {
       packed[group * 16 + j] = low_code | (high_code << 4);
     }
   }
-  result.set_name(tensor.name);
   return result;
 }
 
@@ -3040,7 +3026,6 @@ RuntimeValue QuantizeTensorShared(const Tensor &tensor, const StructTypeProto &t
                         "Quantize shape is incompatible with shared parameters.");
   auto full = EncodeTensor(tensor, entry.plan);
   EncodedValueProto compact;
-  compact.set_name(tensor.name);
   compact.set_parameter_ref(parameter_ref);
   *compact.mutable_logical_type() = entry.logical_type;
   *compact.mutable_struct_type() = entry.local_type;
@@ -3135,7 +3120,6 @@ Tensor DequantizeTensor(const EncodedValueProto &value, const StructTypeCatalogu
       type, decoded.shape,
       Product(std::visit([](const auto &values) { return values.size(); }, decoded.values), width),
       allocator);
-  result.name = value.name().value();
   std::visit(
       [&](const auto &values) {
         for (size_t i = 0; i < values.size(); ++i) {
@@ -3162,8 +3146,8 @@ EncodedValueProto QuantizeTensorProto(const TensorProto &tensor, const Quantizat
   EXT_ENFORCE_INVALID(tensor.data_location() != TensorProto::EXTERNAL || tensor.is_raw_data(),
                       "Load external TensorProto data before quantization.");
   EncodedValueProto result = EncodeTensor(TensorFromProto(tensor), plan);
-  if (!tensor.has_name())
-    result.clear_name();
+  if (tensor.has_name())
+    result.set_name(tensor.name().value());
   if (tensor.has_doc_string())
     result.set_doc_string(tensor.doc_string().value());
   return result;

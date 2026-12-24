@@ -30,7 +30,7 @@ void RegisterMishCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mish_kernel_ctx{opset};
       const onnx_kernels::kernel::Mish mish_kernel{mish_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-4.0f, -1.0f, 0.0f, 1.0f, 2.0f, 4.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-4.0f, -1.0f, 0.0f, 1.0f, 2.0f, 4.0f});
       Tensor y = mish_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

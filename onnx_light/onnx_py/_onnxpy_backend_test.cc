@@ -88,7 +88,6 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
                      "A runtime tensor used by C++ backend test cases. Distinct from "
                      "TensorProto: stores raw little-endian row-major bytes.")
       .def(nb::init<>())
-      .def_rw("name", &Tensor::name)
       .def_rw("data_type", &Tensor::data_type)
       .def_prop_rw(
           "shape", [](const Tensor &t) -> std::vector<int64_t> { return t.shape; },
@@ -105,12 +104,12 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
           "``data_type == TensorProto::DataType::STRING``).")
       .def_static(
           "from_dlpack",
-          [](nb::handle array, const std::string &name) {
+          [](nb::handle array) {
             ImportedCudaTensor imported = ImportCudaDLPack(array, "Tensor.from_dlpack");
-            return Tensor::FromDeviceStorage(name, imported.data_type, std::move(imported.shape),
+            return Tensor::FromDeviceStorage(imported.data_type, std::move(imported.shape),
                                              std::move(imported.storage));
           },
-          nb::arg("array"), nb::arg("name") = "",
+          nb::arg("array"),
           "Wraps a dense, C-contiguous CUDA DLPack tensor, such as a PyTorch CUDA tensor, "
           "without copying it. The tensor keeps the producer alive and stays in device memory; "
           "host accessors such as :meth:`raw_data` raise. Host arrays are rejected.")
@@ -175,9 +174,7 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
           "rather than owning its bytes inline. Borrowed tensors keep no ownership of "
           "their backing storage, which must outlive the tensor.")
       .def("__repr__", [](const Tensor &t) {
-        std::string r = "Tensor(name='";
-        r += t.name;
-        r += "', data_type=";
+        std::string r = "Tensor(data_type=";
         r += TensorProto::DataType_Name(static_cast<TensorProto::DataType>(t.data_type));
         r += ", shape=[";
         for (size_t i = 0; i < t.shape.size(); ++i) {
@@ -193,14 +190,11 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
       });
 
   nb::class_<Map>(bt_mod, "Map", "A map-typed value: parallel keys + values tensors.")
-      .def_rw("name", &Map::name)
       .def_rw("key_type", &Map::key_type)
       .def_rw("value_type", &Map::value_type)
       .def_rw("keys", &Map::keys)
       .def_rw("values", &Map::values)
-      .def("__repr__", [](const Map &m) {
-        return "Map(name='" + m.name + "', size=" + std::to_string(m.size()) + ")";
-      });
+      .def("__repr__", [](const Map &m) { return "Map(size=" + std::to_string(m.size()) + ")"; });
 
   nb::class_<DataSet>(bt_mod, "DataSet",
                       "A single (inputs, expected outputs) data set of a TestCase.")
@@ -216,9 +210,15 @@ void AddOnnxPyBackendTest(nb::module_ &m) {
             ds.outputs = CopyTensorList(v, "DataSet.outputs");
           },
           nb::rv_policy::reference_internal)
+      .def_rw("input_names", &DataSet::input_names,
+              "Graph input name fed by each tensor of ``inputs``, in the same order.")
+      .def_rw("output_names", &DataSet::output_names,
+              "Graph output name of each tensor of ``outputs``, in the same order.")
       .def_ro("expected_outputs_generated", &DataSet::expected_outputs_generated,
               "Whether expected outputs were generated for this data set.")
       .def_rw("maps", &DataSet::maps)
+      .def_rw("map_names", &DataSet::map_names,
+              "Graph input name of each map of ``maps``, in the same order.")
       .def("__repr__", [](const DataSet &ds) {
         return "DataSet(inputs=" + std::to_string(ds.inputs.size()) +
                ", outputs=" + std::to_string(ds.outputs.size()) + ")";

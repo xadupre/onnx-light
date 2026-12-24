@@ -115,7 +115,7 @@ TEST(GraphBuilder, InlineLocalFunctionsRetainsRangedFunctions) {
         ctx.Put(node.output(0), ctx.Get(node.input(0)));
       });
       for (const int64_t n : {4, 5}) {
-        context.Put("X", core::runtime::Tensor::FromFloat("X", {n}, std::vector<float>(n, 1)));
+        context.Put("X", core::runtime::Tensor::FromFloat({n}, std::vector<float>(n, 1)));
         if (n == 5 && !hint_only) {
           EXPECT_THROW(session.Run(context), std::invalid_argument);
         } else {

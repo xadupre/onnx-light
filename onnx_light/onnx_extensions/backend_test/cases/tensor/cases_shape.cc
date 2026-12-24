@@ -37,13 +37,6 @@ NodeProto MakeShapeNode(std::optional<int64_t> start, std::optional<int64_t> end
   return node;
 }
 
-// Renames a tensor (copy with a new ``name``) — used so kernel-produced
-// expected outputs match the ``y`` output name in :func:`MakeShapeNode`.
-Tensor Rename(Tensor t, const std::string &name) {
-  t.name = name;
-  return t;
-}
-
 } // namespace
 
 void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
@@ -63,24 +56,23 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
 
              Tensor x = RandnTensor(DataType::FLOAT, shape, 2001);
              onnx_kernels::kernel::Shape::Attributes attrs;
-             Tensor y = Rename(shape_kernel(x, attrs), "y");
+             Tensor y = shape_kernel(x, attrs);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
     return;
   }
 
   // 2-D example: mirrors ``test_shape_example`` upstream.
-  const Tensor x2d = Tensor::FromFloat("x", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  const Tensor x2d = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
   // 3-D example used by the remaining slicing cases (matches upstream
   // ``np.random.randn(3, 4, 5)`` shape; only the shape is observed by the op).
-  const Tensor x3d = Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+  const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
   // test_cc_shape_example
   {
     Expect(registry, MakeShapeNode(/*start=*/std::nullopt, /*end=*/std::nullopt),
            "test_cc_shape_example", {opset}, []() -> IoData {
-             const Tensor x2d =
-                 Tensor::FromFloat("x", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+             const Tensor x2d = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -88,7 +80,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Shape shape_kernel{shape_kernel_ctx};
 
              onnx_kernels::kernel::Shape::Attributes attrs;
-             const Tensor y = Rename(shape_kernel(x2d, attrs), "y");
+             const Tensor y = shape_kernel(x2d, attrs);
              return IoData{{std::move(x2d)}, {std::move(y)}};
            });
   }
@@ -97,8 +89,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/std::nullopt, /*end=*/std::nullopt), "test_cc_shape",
            {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -106,7 +97,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Shape shape_kernel{shape_kernel_ctx};
 
              onnx_kernels::kernel::Shape::Attributes attrs;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -115,8 +106,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/1, /*end=*/std::nullopt), "test_cc_shape_start_1",
            {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -125,7 +115,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
 
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.start = 1;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -134,8 +124,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/std::nullopt, /*end=*/1), "test_cc_shape_end_1",
            {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -144,7 +133,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
 
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.end = 1;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -153,8 +142,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/-1, /*end=*/std::nullopt),
            "test_cc_shape_start_negative_1", {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -163,7 +151,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
 
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.start = -1;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -172,8 +160,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/std::nullopt, /*end=*/-1),
            "test_cc_shape_end_negative_1", {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -182,7 +169,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
 
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.end = -1;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -191,8 +178,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/1, /*end=*/-1), "test_cc_shape_start_1_end_negative_1",
            {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -202,7 +188,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.start = 1;
              attrs.end = -1;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -211,8 +197,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/1, /*end=*/2), "test_cc_shape_start_1_end_2", {opset},
            []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -222,7 +207,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.start = 1;
              attrs.end = 2;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -231,8 +216,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/-10, /*end=*/std::nullopt), "test_cc_shape_clip_start",
            {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -241,7 +225,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
 
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.start = -10;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -250,8 +234,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/std::nullopt, /*end=*/10), "test_cc_shape_clip_end",
            {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -260,7 +243,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
 
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.end = 10;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -269,8 +252,8 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/std::nullopt, /*end=*/-4),
            "test_cc_shape_clip_end_negative", {opset}, []() -> IoData {
-             Tensor x3d = Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
-             Tensor y = Tensor::FromInt64("y", {0}, {});
+             Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             Tensor y = Tensor::FromInt64({0}, {});
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }
@@ -279,8 +262,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeShapeNode(/*start=*/2, /*end=*/1), "test_cc_shape_start_greater_than_end",
            {opset}, []() -> IoData {
-             const Tensor x3d =
-                 Tensor::FromFloat("x", {3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
+             const Tensor x3d = Tensor::FromFloat({3, 4, 5}, std::vector<float>(3 * 4 * 5, 0.0f));
 
              const OpsetId opset = DefaultOpset(15);
 
@@ -290,7 +272,7 @@ void RegisterShapeCases(std::vector<TestCase> &registry, TestMode mode) {
              onnx_kernels::kernel::Shape::Attributes attrs;
              attrs.start = 2;
              attrs.end = 1;
-             const Tensor y = Rename(shape_kernel(x3d, attrs), "y");
+             const Tensor y = shape_kernel(x3d, attrs);
              return IoData{{std::move(x3d)}, {std::move(y)}};
            });
   }

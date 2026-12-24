@@ -69,7 +69,7 @@ void RegisterZipMapCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext zipmap_ctx{opset};
              const onnx_kernels::kernel::ZipMap zipmap{zipmap_ctx};
 
-             Tensor x = Tensor::FromFloat("", {2, 3}, {0.1f, 0.7f, 0.2f, 0.3f, 0.4f, 0.3f});
+             Tensor x = Tensor::FromFloat({2, 3}, {0.1f, 0.7f, 0.2f, 0.3f, 0.4f, 0.3f});
              Tensor z = zipmap(x, class_labels);
 
              return IoData{{std::move(x)}, {std::move(z)}};
@@ -98,7 +98,7 @@ void RegisterZipMapCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext zipmap_ctx{opset};
              const onnx_kernels::kernel::ZipMap zipmap{zipmap_ctx};
 
-             Tensor x = Tensor::FromFloat("", {3}, {0.1f, 0.7f, 0.2f});
+             Tensor x = Tensor::FromFloat({3}, {0.1f, 0.7f, 0.2f});
              Tensor z = zipmap(x, class_labels);
 
              return IoData{{std::move(x)}, {std::move(z)}};

@@ -29,9 +29,7 @@ TypeProto FloatType(int64_t size = 1) {
   return type;
 }
 
-RuntimeValue Number(float value) {
-  return RuntimeValue(Tensor::FromFloat("", {1}, {value})).Retain();
-}
+RuntimeValue Number(float value) { return RuntimeValue(Tensor::FromFloat({1}, {value})).Retain(); }
 
 float Number(const RuntimeValue &value) { return value.tensor.AsFloat()[0]; }
 
@@ -88,7 +86,7 @@ void RegisterStep(RuntimeContext &context) {
   context.RegisterCustomKernel(
       "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
         const float next = rt.Get("past").AsFloat()[0] + rt.Get("tokens").AsFloat()[0];
-        rt.Put(node.output(0), Tensor::FromFloat("", {1}, {next}, rt.allocator()));
+        rt.Put(node.output(0), Tensor::FromFloat({1}, {next}, rt.allocator()));
       });
 }
 
@@ -177,7 +175,7 @@ TEST(PersistentValueState, SessionRejectsPersistentOperationsWithoutInitializedS
 TEST(PersistentValueState, SessionUsesSuppliedContextAndClearsPersistentPermissions) {
   ModelProto model = Model();
   RuntimeContext context;
-  context.Put("sentinel", Tensor::FromFloat("", {1}, {42}));
+  context.Put("sentinel", Tensor::FromFloat({1}, {42}));
   RuntimeSession session(model, RuntimeValueMap{{"past", Number(2)}});
   const auto &state = session.persistent_state();
   bool persistent = true;
@@ -192,7 +190,7 @@ TEST(PersistentValueState, SessionUsesSuppliedContextAndClearsPersistentPermissi
         }
         if (fail)
           throw std::invalid_argument("failed persistent execution");
-        rt.Put(node.output(0), Tensor::FromFloat("", {1}, {rt.Get("past").AsFloat()[0] + 1}));
+        rt.Put(node.output(0), Tensor::FromFloat({1}, {rt.Get("past").AsFloat()[0] + 1}));
       });
   EXPECT_EQ(Number(session.Run(context, {{"tokens", Number(0)}}).at("present")), 3);
   EXPECT_TRUE(context.Has("sentinel"));
@@ -300,7 +298,7 @@ TEST(PersistentValueState, GenericProducerComputesDirectlyIntoPersistentTail) {
     options.persistent_tensor_initial_capacity = 4;
     options.check_shapes = true;
     auto state_session = std::make_unique<RuntimeSession>(
-        model, RuntimeValueMap{{"past", RuntimeValue(Tensor::FromFloat("", {0}, {}))}}, options);
+        model, RuntimeValueMap{{"past", RuntimeValue(Tensor::FromFloat({0}, {}))}}, options);
     PersistentValueState &state = state_session->persistent_state();
     const uint8_t *previous = nullptr;
     for (int64_t step = 1; step <= 5; ++step) {
@@ -369,7 +367,7 @@ TEST(PersistentValueState, ReorderedProducerReservesPersistentTail) {
   RuntimeSessionOptions options;
   options.execution_planner = [](auto) { return std::vector<size_t>{1, 0}; };
   options.persistent_tensor_initial_capacity = 4;
-  RuntimeSession session(model, {{"past", RuntimeValue(Tensor::FromFloat("", {0}, {}))}}, options);
+  RuntimeSession session(model, {{"past", RuntimeValue(Tensor::FromFloat({0}, {}))}}, options);
   for (int64_t step = 1; step <= 2; ++step) {
     const auto output = session.Run(context, {{"tokens", Number(static_cast<float>(step))}});
     const Tensor &present = output.at("present").tensor;
@@ -442,7 +440,7 @@ TEST(PersistentValueState, StorageEventUsesExistingActivationMetadataAndClearing
   SimpleRawBufferAllocator allocator(4);
   RuntimeContext context(KernelContext(DefaultOpset(18)),
                          RuntimeContextOptions{.allocator = &allocator, .events_enabled = true});
-  const Tensor value = Tensor::FromFloat("", {1}, {1}, &allocator);
+  const Tensor value = Tensor::FromFloat({1}, {1}, &allocator);
   context.set_current_node_index(7);
   context.set_current_subgraph(3, "body");
   context.RecordEvent({.action = RuntimeEventAction::kPersistentStorage,
@@ -666,7 +664,7 @@ TEST(PersistentValueState, LayoutlessOrdinaryStructuresCannotHideUnsupportedLeav
   *model.mutable_graph()->mutable_output(0)->mutable_type() = untyped;
   for (bool nested : {false, true}) {
     RuntimeValue value(
-        RuntimeValueMap{{"text", RuntimeValue(Tensor::FromStrings("", {1}, {"unsupported"}))}});
+        RuntimeValueMap{{"text", RuntimeValue(Tensor::FromStrings({1}, {"unsupported"}))}});
     if (nested)
       value = RuntimeValue(
           RuntimeValueMap{{"items", RuntimeValue(std::vector<RuntimeValue>{std::move(value)})}});
@@ -691,7 +689,7 @@ TEST(PersistentValueState, RetainsWholeStructureAndRequiresSeparateFreshTokens) 
     RuntimeValue response(RuntimeValueMap{
         {"cache", Cache(Number(cache.fields.at("keys")) + token,
                         Number(cache.fields.at("values")) + 2 * token)},
-        {"logits", RuntimeValue(Tensor::Borrow("", DataType::FLOAT, {1},
+        {"logits", RuntimeValue(Tensor::Borrow(DataType::FLOAT, {1},
                                                reinterpret_cast<const uint8_t *>(logits->data()),
                                                sizeof(float), logits))}});
     rt.PutValue("response", std::move(response));
@@ -734,7 +732,7 @@ TEST(PersistentValueState, TransfersOwnedTensorOutputsWithoutCopying) {
   const uint8_t *expected_input = initial.at("past").tensor.bytes();
   context.RegisterCustomKernel("test.feedback", "Step", [&](const NodeProto &, RuntimeContext &rt) {
     EXPECT_EQ(rt.Get("past").bytes(), expected_input);
-    Tensor output = Tensor::FromFloat("present", {1}, {rt.Get("past").AsFloat()[0] + 1});
+    Tensor output = Tensor::FromFloat({1}, {rt.Get("past").AsFloat()[0] + 1});
     produced = output.bytes();
     expected_input = produced;
     rt.Put("present", std::move(output));
@@ -770,9 +768,9 @@ TEST(PersistentValueState, TransfersBetweenModelsWithReorderedBindings) {
   context.RegisterCustomKernel("test.feedback", "Step", [](const NodeProto &, RuntimeContext &rt) {
     const float token = rt.Get("tokens").AsFloat()[0];
     rt.Put("present",
-           Tensor::FromFloat("", {1}, {rt.Get("past").AsFloat()[0] + token}, rt.allocator()));
+           Tensor::FromFloat({1}, {rt.Get("past").AsFloat()[0] + token}, rt.allocator()));
     rt.Put("other_present",
-           Tensor::FromFloat("", {1}, {rt.Get("other").AsFloat()[0] + 2 * token}, rt.allocator()));
+           Tensor::FromFloat({1}, {rt.Get("other").AsFloat()[0] + 2 * token}, rt.allocator()));
   });
   RuntimeSession source(model, RuntimeValueMap{{"past", Number(2)}, {"other", Number(7)}});
   RuntimeSession target(reordered, RuntimeValueMap{{"past", Number(0)}, {"other", Number(0)}});
@@ -821,11 +819,11 @@ TEST(PersistentValueState, IncompatibleTransferLeavesBothStatesUsable) {
           TensorProto::DOUBLE);
       graph.mutable_output(0)->mutable_type()->mutable_tensor_type()->set_elem_type(
           TensorProto::DOUBLE);
-      initial = RuntimeValue(Tensor::From<double>("", {1}, {99}));
+      initial = RuntimeValue(Tensor::From<double>({1}, {99}));
     } else {
       *graph.mutable_input(0)->mutable_type() = FloatType(2);
       *graph.mutable_output(0)->mutable_type() = FloatType(2);
-      initial = RuntimeValue(Tensor::FromFloat("", {2}, {99, 100}));
+      initial = RuntimeValue(Tensor::FromFloat({2}, {99, 100}));
     }
     RuntimeContext context;
     RegisterStep(context);
@@ -866,7 +864,7 @@ TEST(PersistentValueState, RejectsTransferBetweenDifferentCapturedAllocators) {
 TEST(PersistentValueState, MovesOwnedInitialMapsWithoutMutatingConstViews) {
   ModelProto model = Model();
   RuntimeValueMap initial;
-  initial.emplace("past", RuntimeValue(Tensor::FromFloat("", {1}, {2})));
+  initial.emplace("past", RuntimeValue(Tensor::FromFloat({1}, {2})));
   const Tensor &source = initial.at("past").tensor;
   const uint8_t *payload = source.bytes();
   auto view = source.BorrowView();
@@ -878,7 +876,7 @@ TEST(PersistentValueState, MovesOwnedInitialMapsWithoutMutatingConstViews) {
   EXPECT_EQ(state.Values().at("past").tensor.bytes(), payload);
   EXPECT_TRUE(state.Values().at("past").tensor.borrowed_owner());
   RuntimeValueMap reset;
-  reset.emplace("past", RuntimeValue(Tensor::FromFloat("", {1}, {4})));
+  reset.emplace("past", RuntimeValue(Tensor::FromFloat({1}, {4})));
   const uint8_t *next = reset.at("past").tensor.bytes();
   state.Reset(std::move(reset));
   EXPECT_EQ(state.Values().at("past").tensor.bytes(), next);
@@ -899,7 +897,7 @@ TEST(PersistentValueState, OnlySelectedOutputsBypassOrdinaryAllocationAndMateria
     EXPECT_TRUE(rt.retains_output("present"));
     EXPECT_FALSE(rt.retains_output("ordinary"));
     EXPECT_FALSE(rt.MakeFunctionContext().retains_output("present"));
-    Tensor result = Tensor::FromFloat("", {1}, {rt.Get("past").AsFloat()[0] + 1});
+    Tensor result = Tensor::FromFloat({1}, {rt.Get("past").AsFloat()[0] + 1});
     selected = result.bytes();
     rt.Put("present", std::move(result), RuntimeEventKind::kOutput);
     ordinary_source = rt.Get("tokens").bytes();
@@ -911,7 +909,7 @@ TEST(PersistentValueState, OnlySelectedOutputsBypassOrdinaryAllocationAndMateria
   PersistentValueState &state = state_session.persistent_state();
   float token = 7;
   RuntimeValueMap feeds;
-  feeds.emplace("tokens", RuntimeValue(Tensor::Borrow("", DataType::FLOAT, {1},
+  feeds.emplace("tokens", RuntimeValue(Tensor::Borrow(DataType::FLOAT, {1},
                                                       reinterpret_cast<const uint8_t *>(&token),
                                                       sizeof(float))));
   auto output = state_session.Run(context, feeds);
@@ -936,11 +934,11 @@ TEST(PersistentValueState, OrdinaryOwnerlessOutputIsMaterializedButSelectedBorro
   bool invalid_selected = false;
   context.RegisterCustomKernel("test.feedback", "Step", [&](const NodeProto &, RuntimeContext &rt) {
     auto borrow = [&] {
-      return Tensor::Borrow("", DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(&external),
+      return Tensor::Borrow(DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(&external),
                             sizeof(float));
     };
     rt.Put("ordinary", borrow());
-    rt.Put("present", invalid_selected ? borrow() : Tensor::FromFloat("", {1}, {2}));
+    rt.Put("present", invalid_selected ? borrow() : Tensor::FromFloat({1}, {2}));
   });
   RuntimeSession state_session(model, {{"past", Number(1)}});
   PersistentValueState &state = state_session.persistent_state();
@@ -989,7 +987,7 @@ TEST(PersistentValueState, FunctionAttributesUseOrdinaryBinding) {
         EXPECT_EQ(node.attribute(0).name(), "alpha");
         EXPECT_EQ(node.attribute(0).f(), 0.25f);
         const float result = rt.Get(node.input(0)).AsFloat()[0] * node.attribute(0).f();
-        rt.Put(node.output(0), Tensor::FromFloat("", {1}, {result}));
+        rt.Put(node.output(0), Tensor::FromFloat({1}, {result}));
       });
   RuntimeSession state_session(model, {{"past", Number(-4)}});
   PersistentValueState &state = state_session.persistent_state();
@@ -1038,9 +1036,9 @@ TEST(PersistentValueState, ValidatesDestinationBeforeRetainingOutput) {
   bool invalid = true;
   context.RegisterCustomKernel("test.feedback", "Step", [&](const NodeProto &, RuntimeContext &rt) {
     if (invalid)
-      rt.Put("present", Tensor::FromFloat("", {2}, {3, 4}));
+      rt.Put("present", Tensor::FromFloat({2}, {3, 4}));
     else
-      rt.Put("present", Tensor::FromFloat("", {1}, {rt.Get("past").AsFloat()[0] + 1}));
+      rt.Put("present", Tensor::FromFloat({1}, {rt.Get("past").AsFloat()[0] + 1}));
   });
   RuntimeSession state_session(model, {{"past", Number(1)}});
   PersistentValueState &state = state_session.persistent_state();
@@ -1061,11 +1059,10 @@ TEST(PersistentValueState, RejectsInvalidDeclarationsAndInitialValues) {
   EXPECT_THROW((PersistentValueState(model, {})), std::invalid_argument);
   model = Model();
   EXPECT_THROW((PersistentValueState(model, {})), std::invalid_argument);
+  EXPECT_THROW((PersistentValueState(model, {{"past", RuntimeValue(Tensor::FromInt64({1}, {1}))}})),
+               std::invalid_argument);
   EXPECT_THROW(
-      (PersistentValueState(model, {{"past", RuntimeValue(Tensor::FromInt64("", {1}, {1}))}})),
-      std::invalid_argument);
-  EXPECT_THROW(
-      (PersistentValueState(model, {{"past", RuntimeValue(Tensor::FromFloat("", {2}, {1, 2}))}})),
+      (PersistentValueState(model, {{"past", RuntimeValue(Tensor::FromFloat({2}, {1, 2}))}})),
       std::invalid_argument);
   ModelProto wrong = Model();
   wrong.mutable_graph()->mutable_output(0)->mutable_type()->mutable_tensor_type()->set_elem_type(
@@ -1112,11 +1109,11 @@ TEST(PersistentValueState, FailsTransactionallyAndKeepsRequestsIndependent) {
     if (mode == 1)
       throw std::runtime_error("kernel failure before publishing output");
     if (mode == 2)
-      rt.Set("present", Tensor::FromInt64("", {1}, {1}));
+      rt.Set("present", Tensor::FromInt64({1}, {1}));
     else if (mode == 3)
-      rt.Set("present", Tensor::FromFloat("", {2}, {1, 2}));
+      rt.Set("present", Tensor::FromFloat({2}, {1, 2}));
     else if (mode != 4)
-      rt.Set("present", Tensor::FromFloat("", {1}, {next}));
+      rt.Set("present", Tensor::FromFloat({1}, {next}));
   });
   RuntimeSession a_session(model, {{"past", Number(0)}});
   PersistentValueState &a = a_session.persistent_state();
@@ -1207,7 +1204,7 @@ TEST(PersistentValueState, MultipleWholeInputsCommitTogether) {
   context.RegisterCustomKernel("test.feedback", "Step", [&](const NodeProto &, RuntimeContext &rt) {
     rt.Put("present", Number(30).tensor);
     if (invalid)
-      rt.Put("next_tokens", Tensor::FromInt64("", {1}, {40}));
+      rt.Put("next_tokens", Tensor::FromInt64({1}, {40}));
     else
       rt.Put("next_tokens", Number(40).tensor);
   });
@@ -1230,12 +1227,12 @@ TEST(PersistentValueState, RetainsInitialOwnerAndRejectsUnleasedExecutionArena) 
   context.RegisterCustomKernel(
       "test.feedback", "Step", [](const NodeProto &node, RuntimeContext &rt) {
         const float next = rt.Get("past").AsFloat()[0] + rt.Get("tokens").AsFloat()[0];
-        rt.Put(node.output(0), Tensor::FromFloat("", {1}, {next}, rt.execution_allocator()));
+        rt.Put(node.output(0), Tensor::FromFloat({1}, {next}, rt.execution_allocator()));
       });
   auto data = std::make_shared<std::vector<float>>(1, 5.0f);
   std::weak_ptr<std::vector<float>> owner = data;
   RuntimeValueMap initial{
-      {"past", RuntimeValue(Tensor::Borrow("", DataType::FLOAT, {1},
+      {"past", RuntimeValue(Tensor::Borrow(DataType::FLOAT, {1},
                                            reinterpret_cast<const uint8_t *>(data->data()),
                                            sizeof(float), data))}};
   const uint8_t *original = initial.at("past").tensor.bytes();
@@ -1276,7 +1273,7 @@ TEST(PersistentValueState, ValidatesSharedSymbolsAndMalformedTensorStorage) {
   RuntimeSession state_session(model, {{"past", Number(1)}});
   PersistentValueState &state = state_session.persistent_state();
   EXPECT_THROW(
-      state_session.Run(context, {{"tokens", RuntimeValue(Tensor::FromFloat("", {2}, {1, 2}))}}),
+      state_session.Run(context, {{"tokens", RuntimeValue(Tensor::FromFloat({2}, {1, 2}))}}),
       std::invalid_argument);
   RuntimeValue malformed = Number(1);
   malformed.tensor.shape = {2};
@@ -1396,7 +1393,7 @@ TEST(PersistentValueState, StructuredValuesCrossIfBranches) {
   PersistentValueState &state = state_session.persistent_state();
   for (uint8_t condition : {1, 0})
     state_session.Run(context, {{"tokens", Number(3)},
-                                {"cond", RuntimeValue(Tensor::FromBool("", {}, {condition}))}});
+                                {"cond", RuntimeValue(Tensor::FromBool({}, {condition}))}});
   EXPECT_EQ(Number(state.Values().at("request").fields.at("cache").fields.at("keys")), 7);
   EXPECT_EQ(Number(state.Values().at("request").fields.at("cache").fields.at("values")), 8);
   EXPECT_EQ(state.Values().at("request").fields.at("cache").fields.at("keys").tensor.bytes(),
@@ -1439,7 +1436,7 @@ TEST(PersistentValueState, SelectedIfInitializerRetainsItsModelStorage) {
   auto state_session =
       std::make_unique<RuntimeSession>(model, RuntimeValueMap{{"past", Number(0)}});
   RuntimeValueMap feeds{{"tokens", Number(0)},
-                        {"condition", RuntimeValue(Tensor::FromBool("", {}, {1}))}};
+                        {"condition", RuntimeValue(Tensor::FromBool({}, {1}))}};
   auto first = state_session->Run(context, feeds);
   auto second = state_session->Run(context, feeds);
   EXPECT_EQ(first.at("present").tensor.bytes(), second.at("present").tensor.bytes());
@@ -1524,7 +1521,7 @@ TEST(PersistentValueState, SharedSequencesAppendReplaceAndMemoizeWithoutOwningSn
 }
 
 TEST(PersistentValueState, EncodedPersistentValuesRequireConcreteDimensions) {
-  const auto source = Tensor::FromFloat("value", {1}, {1.f});
+  const auto source = Tensor::FromFloat({1}, {1.f});
   const auto encoded = QuantizeTensor(source, MakeQuantizationPlan(QuantizationFormat::kInt8, 1));
   for (int mode = 0; mode < 5; ++mode) {
     SCOPED_TRACE(mode);
@@ -1584,12 +1581,12 @@ TypeProto BlockSequenceType() {
 
 RuntimeValue Block(bool encoded, int64_t length = 2) {
   auto leaf = [=]() {
-    return encoded ? RuntimeValue(AffineBlock(length))
-                   : RuntimeValue(
-                         Tensor::FromFloat("", {1, 1, length, 1}, std::vector<float>(length, 1)));
+    return encoded
+               ? RuntimeValue(AffineBlock(length))
+               : RuntimeValue(Tensor::FromFloat({1, 1, length, 1}, std::vector<float>(length, 1)));
   };
-  return RuntimeValue(RuntimeValueMap{{"start", RuntimeValue(Tensor::FromInt64("", {}, {0}))},
-                                      {"length", RuntimeValue(Tensor::FromInt64("", {}, {length}))},
+  return RuntimeValue(RuntimeValueMap{{"start", RuntimeValue(Tensor::FromInt64({}, {0}))},
+                                      {"length", RuntimeValue(Tensor::FromInt64({}, {length}))},
                                       {"key", leaf()},
                                       {"value", leaf()}});
 }
@@ -1661,7 +1658,7 @@ TEST(PersistentValueState, TypedSequencesRetainPortableAndSharedQuantizationOwne
     auto model = Model();
     *model.mutable_graph()->mutable_input(0)->mutable_type() = BlockSequenceType();
     *model.mutable_graph()->mutable_output(0)->mutable_type() = BlockSequenceType();
-    const auto source = Tensor::FromFloat("", {1, 1, 2, 1}, {1, -2});
+    const auto source = Tensor::FromFloat({1, 1, 2, 1}, {1, -2});
     const auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 2, 2);
     auto full = QuantizeTensor(source, plan);
     auto shared = SharedQuantizedValue(model, source);
@@ -1710,7 +1707,7 @@ TEST(PersistentValueState, ValidatesSharedCurrentFeedsBeforeExecutionWithoutRete
       SCOPED_TRACE(structured);
       SCOPED_TRACE(nested);
       auto model = Model();
-      auto shared = SharedQuantizedValue(model, Tensor::FromFloat("", {2}, {1, -2}));
+      auto shared = SharedQuantizedValue(model, Tensor::FromFloat({2}, {1, -2}));
       TypeProto type = shared.Encoded().logical_type();
       if (structured)
         *type.mutable_struct_type() = shared.Encoded().struct_type();
@@ -1864,7 +1861,7 @@ TEST(PersistentValueState, OrdinarySequenceOutputsMigrateAndDetachNestedPayloads
         "test.feedback", "Step", [&](const NodeProto &node, RuntimeContext &rt) {
           RuntimeValue block = Block(false);
           block.fields.at("key") =
-              RuntimeValue(Tensor::Borrow("", DataType::FLOAT, {1, 1, 2, 1},
+              RuntimeValue(Tensor::Borrow(DataType::FLOAT, {1, 1, 2, 1},
                                           reinterpret_cast<const uint8_t *>(dense), sizeof(dense)));
           auto encoded = AffineBlock();
           encoded.mutable_raw_data()->assign_borrowed(codes, sizeof(codes));
@@ -1965,17 +1962,16 @@ TEST(PersistentValueState, OrdinarySessionReleasesTypedSequenceAfterLastUse) {
         "test.feedback", "Step", [&](const NodeProto &node, RuntimeContext &rt) {
           auto owner = std::make_shared<std::vector<float>>(1, 7.0f);
           weak = owner;
-          rt.PutValue(
-              node.output(0),
-              RuntimeValue(std::vector<RuntimeValue>{RuntimeValue(Tensor::Borrow(
-                  "", DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(owner->data()),
-                  sizeof(float), owner))}));
+          rt.PutValue(node.output(0),
+                      RuntimeValue(std::vector<RuntimeValue>{RuntimeValue(Tensor::Borrow(
+                          DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(owner->data()),
+                          sizeof(float), owner))}));
         });
     context.RegisterCustomKernel(
         "test.feedback", "Consume", [&](const NodeProto &node, RuntimeContext &rt) {
           EXPECT_FALSE(weak.expired());
           const auto &sequence = rt.GetValue(node.input(0));
-          rt.Put(node.output(0), Tensor::FromFloat("", {1}, {Number(sequence.elements.at(0))}));
+          rt.Put(node.output(0), Tensor::FromFloat({1}, {Number(sequence.elements.at(0))}));
         });
     context.RegisterCustomKernel("test.feedback", "Finish",
                                  [&](const NodeProto &node, RuntimeContext &rt) {
@@ -2133,7 +2129,7 @@ TEST(PersistentValueState, EmptyNumericTensorsShareRatherThanCopy) {
   *model.mutable_graph()->mutable_input(0)->mutable_type() = type;
   *model.mutable_graph()->mutable_output(0)->mutable_type() = type;
   RuntimeValueMap initial;
-  initial.emplace("past", RuntimeValue(Tensor::FromFloat("", {0}, {})));
+  initial.emplace("past", RuntimeValue(Tensor::FromFloat({0}, {})));
   const Tensor &source = initial.at("past").tensor;
   const void *payload = source.bytes();
   auto state_session = std::make_unique<RuntimeSession>(model, std::move(initial));
@@ -2169,8 +2165,8 @@ TEST(PersistentValueState, RejectsStringDeclarationsBeforeReadingInitialState) {
 
 TEST(PersistentValueState, RuntimeRetentionRejectsNestedStringsAndEncodedStringConstants) {
   RuntimeValue nested(RuntimeValueMap{
-      {"cache", RuntimeValue(RuntimeValueMap{
-                    {"text", RuntimeValue(Tensor::MakeString("", {1}, {"hello"}))}})}});
+      {"cache",
+       RuntimeValue(RuntimeValueMap{{"text", RuntimeValue(Tensor::MakeString({1}, {"hello"}))}})}});
   EXPECT_THROW(std::move(nested).Retain(), std::invalid_argument);
   EncodedValueProto encoded;
   auto *structure = encoded.mutable_struct_type()->mutable_structure();
@@ -2228,12 +2224,12 @@ TEST(PersistentValueState, OrdinaryStringFeedsAndOutputsAreNotRetained) {
   context.RegisterCustomKernel("test.feedback", "Step", [](const NodeProto &, RuntimeContext &rt) {
     EXPECT_TRUE(rt.retains_output("present"));
     EXPECT_FALSE(rt.retains_output("text_out"));
-    rt.Put("present", Tensor::FromFloat("", {1}, {rt.Get("past").AsFloat()[0] + 1.0f}));
+    rt.Put("present", Tensor::FromFloat({1}, {rt.Get("past").AsFloat()[0] + 1.0f}));
     rt.Put("text_out", rt.Get("text").ToOwned());
   });
   for (float expected : {1.0f, 2.0f}) {
     RuntimeValueMap feeds{{"tokens", Number(0)},
-                          {"text", RuntimeValue(Tensor::MakeString("", {1}, {"hello"}))}};
+                          {"text", RuntimeValue(Tensor::MakeString({1}, {"hello"}))}};
     auto outputs = state_session.Run(context, feeds);
     feeds.clear();
     EXPECT_EQ(outputs.at("text_out").tensor.AsStrings()[0], "hello");
@@ -2251,7 +2247,7 @@ TEST(PersistentValueState, CustomStringOutputCannotReplaceNumericState) {
   RuntimeContext context;
   context.RegisterCustomKernel("test.feedback", "Step",
                                [](const NodeProto &node, RuntimeContext &rt) {
-                                 rt.Put(node.output(0), Tensor::MakeString("", {1}, {"invalid"}));
+                                 rt.Put(node.output(0), Tensor::MakeString({1}, {"invalid"}));
                                });
   EXPECT_THROW(state_session.Run(context, {{"tokens", Number(1)}}), std::invalid_argument);
   EXPECT_EQ(Number(state.Values().at("past")), 3.0f);
@@ -2261,7 +2257,7 @@ TEST(PersistentValueState, RejectsOwnerlessInitialAndOutputBorrowsTransactionall
   ModelProto model = Model();
   float value = 3;
   const auto borrow = [&] {
-    return RuntimeValue(Tensor::Borrow("", DataType::FLOAT, {1},
+    return RuntimeValue(Tensor::Borrow(DataType::FLOAT, {1},
                                        reinterpret_cast<const uint8_t *>(&value), sizeof(float)));
   };
   EXPECT_THROW((PersistentValueState(model, {{"past", borrow()}})), std::invalid_argument);
@@ -2413,7 +2409,7 @@ TEST(PersistentValueState, InitializerArenaExemptionIsLimitedToHostExecution) {
     const float value = 4;
     const auto *original = reinterpret_cast<const uint8_t *>(&value);
     const auto borrow = [&] {
-      return Tensor::Borrow("constant", DataType::FLOAT, {1}, original, sizeof(value));
+      return Tensor::Borrow(DataType::FLOAT, {1}, original, sizeof(value));
     };
     context.Set("constant", borrow(), RuntimeEventKind::kInitializer);
     const bool host = device != static_cast<core::symbolic::Device>(0);

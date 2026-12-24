@@ -67,14 +67,14 @@ void RegisterBinaryEmptyShape(std::vector<TestCase> &registry, const char *op_ty
     std::vector<float> data_x = c.shape.empty() ? std::vector<float>{2.5f} : std::vector<float>{};
     std::vector<float> data_y = c.shape.empty() ? std::vector<float>{3.5f} : std::vector<float>{};
 
-    Tensor x = Tensor::FromFloat("", c.shape, data_x);
-    Tensor y = Tensor::FromFloat("", c.shape, data_y);
+    Tensor x = Tensor::FromFloat(c.shape, data_x);
+    Tensor y = Tensor::FromFloat(c.shape, data_y);
     const std::string name = "test_cc_" + test_name_stem + "_empty_shape_" + c.suffix;
     Expect(
         registry, std::move(node), name, {opset},
         [opset, c, data_x, data_y]() -> IoData {
-          Tensor x = Tensor::FromFloat("", c.shape, data_x);
-          Tensor y = Tensor::FromFloat("", c.shape, data_y);
+          Tensor x = Tensor::FromFloat(c.shape, data_x);
+          Tensor y = Tensor::FromFloat(c.shape, data_y);
 
           const KernelContext kk_ctx{opset};
           const Kernel kk{kk_ctx};

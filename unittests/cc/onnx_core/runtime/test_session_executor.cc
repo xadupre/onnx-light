@@ -112,7 +112,7 @@ void RunObserver(RuntimeSession &session, RuntimeContext &rt, ExecutorObservatio
                             });
                             ctx.Set(std::string(node.output(0)), ctx.Get(node.input(0)));
                           });
-  rt.Set("x", core::runtime::Tensor::FromFloat("x", {1}, {1.0f}));
+  rt.Set("x", core::runtime::Tensor::FromFloat({1}, {1.0f}));
   session.Run(rt);
 }
 
@@ -832,7 +832,7 @@ TEST(SessionExecutor, NestedSessionKeepsTheEnclosingExecutor) {
         nested.event_effective_threads = event->cpu_effective_threads;
         ctx.Set(std::string(node.output(0)), ctx.Get(node.input(0)));
       });
-  rt.Set("x", core::runtime::Tensor::FromFloat("x", {1}, {1.0f}));
+  rt.Set("x", core::runtime::Tensor::FromFloat({1}, {1.0f}));
   outer.Run(rt);
 
   EXPECT_EQ(nested.current, outer.cpu_executor().get());

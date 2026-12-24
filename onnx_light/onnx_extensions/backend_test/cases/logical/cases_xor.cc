@@ -73,8 +73,8 @@ void RegisterXorCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext xor_kernel_ctx{opset};
       const onnx_kernels::kernel::Xor xor_kernel{xor_kernel_ctx};
 
-      Tensor x("", DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-      Tensor y("", DataType::BOOL, {2, 2}, {1, 1, 0, 0});
+      Tensor x(DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+      Tensor y(DataType::BOOL, {2, 2}, {1, 1, 0, 0});
       Tensor z = xor_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -90,8 +90,8 @@ void RegisterXorCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext xor_kernel_ctx{opset};
       const onnx_kernels::kernel::Xor xor_kernel{xor_kernel_ctx};
 
-      Tensor x("", DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-      Tensor y("", DataType::BOOL, {}, {1});
+      Tensor x(DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+      Tensor y(DataType::BOOL, {}, {1});
       Tensor z = xor_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};

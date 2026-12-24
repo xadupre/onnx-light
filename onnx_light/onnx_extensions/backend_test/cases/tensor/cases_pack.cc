@@ -30,21 +30,20 @@ void RegisterPackingCases(std::vector<TestCase> &registry, TestMode mode, bool u
     Expect(registry, std::move(node), "test_" + std::string(unpack ? "unpack_" : "pack_") + suffix,
            {DefaultOpset(29)}, [digits, words, count, unpack]() -> IoData {
              if (unpack)
-               return IoData{{words, Tensor::FromInt64("", {}, {count})}, {digits}};
+               return IoData{{words, Tensor::FromInt64({}, {count})}, {digits}};
              return IoData{{digits}, {words}};
            });
   };
-  add("3bit", Tensor::FromUint8("", {8}, {0, 1, 2, 3, 4, 5, 6, 7}),
-      Tensor::FromUint8("", {3}, {0x88, 0xC6, 0xFA}), 3);
-  add("rows_5bit", Tensor::FromUint8("", {2, 3}, {1, 2, 3, 31, 0, 16}),
-      Tensor::FromUint8("", {2, 2}, {0x41, 0x0C, 0x1F, 0x40}), 5);
-  add("empty", Tensor::FromUint8("", {2, 0}, {}), Tensor::FromUint8("", {2, 0}, {}), 3);
-  add("ternary", Tensor::FromUint8("", {2, 5}, {0, 1, 2, 0, 1, 2, 2, 2, 2, 2}),
-      Tensor::FromUint8("", {2, 1}, {102, 242}), 0, true);
-  add("uint32_axis", Tensor::FromUint8("", {7, 2}, std::vector<uint8_t>(14, 31)),
+  add("3bit", Tensor::FromUint8({8}, {0, 1, 2, 3, 4, 5, 6, 7}),
+      Tensor::FromUint8({3}, {0x88, 0xC6, 0xFA}), 3);
+  add("rows_5bit", Tensor::FromUint8({2, 3}, {1, 2, 3, 31, 0, 16}),
+      Tensor::FromUint8({2, 2}, {0x41, 0x0C, 0x1F, 0x40}), 5);
+  add("empty", Tensor::FromUint8({2, 0}, {}), Tensor::FromUint8({2, 0}, {}), 3);
+  add("ternary", Tensor::FromUint8({2, 5}, {0, 1, 2, 0, 1, 2, 2, 2, 2, 2}),
+      Tensor::FromUint8({2, 1}, {102, 242}), 0, true);
+  add("uint32_axis", Tensor::FromUint8({7, 2}, std::vector<uint8_t>(14, 31)),
       Tensor::FromUint32(
-          "", {2, 2},
-          {0xFFFFFFFF, 0xFFFFFFFF, unpack ? 0xFFFFFFFFu : 7u, unpack ? 0xFFFFFFFFu : 7u}),
+          {2, 2}, {0xFFFFFFFF, 0xFFFFFFFF, unpack ? 0xFFFFFFFFu : 7u, unpack ? 0xFFFFFFFFu : 7u}),
       5, false, 0);
 }
 

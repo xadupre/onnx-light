@@ -110,9 +110,7 @@ class TestSharedQuantizationParameters(ExtTestCase):
             values = numpy.array(value, dtype=numpy.float32)
             context.set(
                 name,
-                runtime.tensor_from_numpy(
-                    name, onnx.TensorProto.FLOAT, [8], values.view(numpy.uint8)
-                ),
+                runtime.tensor_from_numpy(onnx.TensorProto.FLOAT, [8], values.view(numpy.uint8)),
             )
         session = runtime.RuntimeSession(model)
         session.run(context)
@@ -221,9 +219,7 @@ class TestSharedQuantizationParameters(ExtTestCase):
     def test_initializer_and_python_helper(self):
         model, _ = self.make_model()
         values = numpy.array([-8, -4, 0, 7, -16, -4, 8, 14], dtype=numpy.float32)
-        tensor = runtime.tensor_from_numpy(
-            "Q", onnx.TensorProto.FLOAT, [8], values.view(numpy.uint8)
-        )
+        tensor = runtime.tensor_from_numpy(onnx.TensorProto.FLOAT, [8], values.view(numpy.uint8))
         shared = runtime.quantize_tensor_shared(tensor, model, "common")
         encoded = onnx.EncodedValueProto()
         encoded.CopyFrom(shared.encoded)
@@ -378,7 +374,7 @@ class TestSharedQuantizationParameters(ExtTestCase):
                     dtype=numpy.float32 if dtype == onnx.TensorProto.FLOAT else numpy.float64,
                 )
                 tensor = runtime.tensor_from_numpy(
-                    "X", dtype, shape, values.view(numpy.uint8).reshape(-1)
+                    dtype, shape, values.view(numpy.uint8).reshape(-1)
                 )
                 with self.assertRaises(ValueError):
                     runtime.quantize_tensor_shared(tensor, model, "common")
@@ -424,7 +420,7 @@ class TestSharedQuantizationParameters(ExtTestCase):
 
         values = numpy.arange(6, dtype=numpy.float32).reshape(3, 2)
         tensor = runtime.tensor_from_numpy(
-            "Q", onnx.TensorProto.FLOAT, [3, 2], values.view(numpy.uint8).reshape(-1)
+            onnx.TensorProto.FLOAT, [3, 2], values.view(numpy.uint8).reshape(-1)
         )
         for fmt in (
             QuantizationFormat.ORT_MATMULNBITS_INT2,
@@ -515,9 +511,7 @@ class TestSharedQuantizationParameters(ExtTestCase):
         shadow = numpy.array([999, 999], dtype=numpy.float64)
         context.put_value(
             scales.name,
-            runtime.tensor_from_numpy(
-                scales.name, onnx.TensorProto.DOUBLE, [2], shadow.view(numpy.uint8)
-            ),
+            runtime.tensor_from_numpy(onnx.TensorProto.DOUBLE, [2], shadow.view(numpy.uint8)),
         )
         session.run(context)
         numpy.testing.assert_array_equal(
@@ -598,8 +592,7 @@ class TestQuantizedValues(ExtTestCase):
         )
         context = runtime.RuntimeContext()
         context.set(
-            "X",
-            runtime.tensor_from_numpy("X", onnx.TensorProto.FLOAT, [8], values.view(numpy.uint8)),
+            "X", runtime.tensor_from_numpy(onnx.TensorProto.FLOAT, [8], values.view(numpy.uint8))
         )
         runtime.RuntimeSession(model).run(context)
         actual = numpy.from_dlpack(context.get("Y"))
@@ -612,9 +605,7 @@ class TestQuantizedValues(ExtTestCase):
         scales = numpy.array([2, 4], dtype=numpy.float64)
         context.set(
             "scales",
-            runtime.tensor_from_numpy(
-                "scales", onnx.TensorProto.DOUBLE, [2], scales.view(numpy.uint8)
-            ),
+            runtime.tensor_from_numpy(onnx.TensorProto.DOUBLE, [2], scales.view(numpy.uint8)),
         )
         runtime.RuntimeSession(model).run(context)
         numpy.testing.assert_array_equal(
@@ -838,7 +829,7 @@ class TestQuantizedValues(ExtTestCase):
         plan = quantization.make_quantization_plan(QuantizationFormat.MXFP6_E2M3, source.size)
         encoded = quantization.quantize_tensor_proto(onh.from_array(source), plan)
         tensor = runtime.tensor_from_numpy(
-            "", onnx.TensorProto.FLOAT, list(source.shape), source.view(numpy.uint8).reshape(-1)
+            onnx.TensorProto.FLOAT, list(source.shape), source.view(numpy.uint8).reshape(-1)
         )
         direct = quantization.quantize_mxfp6_e2m3_weights(tensor)
         self.assertEqual(encoded.raw_data, direct.raw_data)
@@ -901,7 +892,7 @@ class TestQuantizedValues(ExtTestCase):
             with self.assertRaises(ValueError):
                 values = numpy.zeros(shape, dtype=numpy.float32)
                 tensor = runtime.tensor_from_numpy(
-                    "", onnx.TensorProto.FLOAT, list(shape), values.view(numpy.uint8).reshape(-1)
+                    onnx.TensorProto.FLOAT, list(shape), values.view(numpy.uint8).reshape(-1)
                 )
                 quantization.quantize_mxfp6_e2m3_weights(tensor)
         with self.assertRaises(ValueError):
@@ -925,7 +916,7 @@ class TestQuantizedValues(ExtTestCase):
         values = numpy.repeat(numpy.array([1, 2, 4, 8], dtype=numpy.float32), 32).reshape(2, 64)
         plan = quantization.make_quantization_plan(quantization.QuantizationFormat.MXFP8, 128)
         source = runtime.tensor_from_numpy(
-            "weight", onnx.TensorProto.FLOAT, [2, 64], values.view(numpy.uint8).reshape(-1)
+            onnx.TensorProto.FLOAT, [2, 64], values.view(numpy.uint8).reshape(-1)
         )
         direct = quantization.quantize_mxfp8_weights(source)
         encoded = quantization.quantize_tensor_proto(onh.from_array(values, name="weight"), plan)
@@ -1132,7 +1123,7 @@ class TestQuantizedValues(ExtTestCase):
     def test_tensor_runtime_value_bridge(self):
         source = numpy.array([1, 2, 3], dtype=numpy.float32)
         tensor = runtime.tensor_from_numpy(
-            "x", onnx.TensorProto.FLOAT, list(source.shape), source.view(numpy.uint8)
+            onnx.TensorProto.FLOAT, list(source.shape), source.view(numpy.uint8)
         )
         plan = runtime.make_quantization_plan(QuantizationFormat.INT8, source.size)
         encoded = runtime.quantize_tensor(tensor, plan)

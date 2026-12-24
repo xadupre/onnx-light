@@ -274,7 +274,7 @@ and calls ``allocate_block`` only when no retained block fits.
         c.put(str(node.output[0]), output)
 
     ctx.register_custom_kernel("", "Abs", cuda_abs)
-    ctx.set("x", Tensor.from_dlpack(torch.randn(8, device="cuda:0"), "x"))
+    ctx.set("x", Tensor.from_dlpack(torch.randn(8, device="cuda:0")))
     rt.RuntimeSession(model).run(ctx)
     y = torch.from_dlpack(ctx.get("y"))  # a CUDA tensor; nothing was copied
 

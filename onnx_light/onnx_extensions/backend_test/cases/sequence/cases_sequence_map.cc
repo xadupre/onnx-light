@@ -190,7 +190,7 @@ GraphProto BuildShapeBody(int32_t elem_type, const std::vector<int64_t> &in_elem
 // materialized as a ``Tensor<elem_type, [n, *elem_shape]>``. The graph
 // output type is then promoted to ``SequenceType<Tensor<elem_type,
 // elem_shape>>``.
-void RegisterSequenceMapIdentityCase(const std::string &name, const std::vector<Tensor> &inputs,
+void RegisterSequenceMapIdentityCase(const std::string &name, const NamedTensors &inputs,
                                      const std::vector<int64_t> &elem_shape, int32_t elem_type,
                                      const OpsetId &opset, std::vector<TestCase> &registry) {
   TestCase lazy_case(name, name);
@@ -200,14 +200,17 @@ void RegisterSequenceMapIdentityCase(const std::string &name, const std::vector<
     const onnx_kernels::kernel::SequenceMap sequence_map_kernel{ctx};
 
     // Build the input sequence and the body-output rows (identity → inputs).
-    const Sequence in_seq = sequence_construct_kernel.AsSequence(inputs);
-    std::vector<Tensors> body_outputs_per_iter = {inputs};
+    Tensors input_values;
+    for (const auto &[input_name, t] : inputs) {
+      input_values.push_back(t);
+    }
+    const Sequence in_seq = sequence_construct_kernel.AsSequence(input_values);
+    std::vector<Tensors> body_outputs_per_iter = {input_values};
     Sequences out_seqs = sequence_map_kernel(in_seq, body_outputs_per_iter);
 
     // Materialise the (single) output sequence as a stacked tensor.
     std::vector<Tensor> stacked_in(out_seqs[0].values.begin(), out_seqs[0].values.end());
     Tensor stacked = sequence_construct_kernel(stacked_in);
-    stacked.name = "output_sequence";
 
     TestCase tc(name, name);
     GraphProto *graph = InitSequenceMapModel(tc, name, opset);
@@ -215,8 +218,8 @@ void RegisterSequenceMapIdentityCase(const std::string &name, const std::vector<
     // Node 1: SequenceConstruct <inputs…> → input_seq.
     NodeProto *seq_node = graph->add_node();
     seq_node->set_op_type("SequenceConstruct");
-    for (const Tensor &t : inputs) {
-      seq_node->add_input(t.name);
+    for (const auto &[input_name, t] : inputs) {
+      seq_node->add_input(input_name);
     }
     seq_node->add_output("input_seq");
 
@@ -231,18 +234,19 @@ void RegisterSequenceMapIdentityCase(const std::string &name, const std::vector<
     *body_attr->add_g() = BuildIdentityMapBody(elem_type, elem_shape);
 
     // Graph inputs: the individual tensors.
-    for (const Tensor &t : inputs) {
-      FillValueInfo(t, *graph->add_input());
+    for (const auto &[input_name, t] : inputs) {
+      FillValueInfo(input_name, t, *graph->add_input());
     }
 
     // Graph output: ``output_sequence`` declared as a SequenceType.
-    AppendValueInfo(*graph->add_output(), stacked.name,
+    AppendValueInfo(*graph->add_output(), "output_sequence",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, elem_shape)));
 
     // DataSet: feed the original tensors, expect the stacked output.
     DataSet ds;
-    for (const Tensor &t : inputs) {
+    for (const auto &[input_name, t] : inputs) {
       ds.inputs.push_back(t);
+      ds.input_names.push_back(input_name);
     }
     ds.outputs.push_back(std::move(stacked));
     tc.data_sets().emplace_back(std::move(ds));
@@ -270,14 +274,14 @@ void RegisterSequenceMapIdentity2SequencesCase(const OpsetId &opset,
 
     // Per-iteration tensors of each input sequence.
     std::vector<Tensor> x0 = {
-        Tensor::FromFloat("x0_0", shape0, {0.0f, 1.0f, 2.0f}),
-        Tensor::FromFloat("x0_1", shape0, {-0.5f, 1.5f, 2.5f}),
-        Tensor::FromFloat("x0_2", shape0, {10.0f, 20.0f, 30.0f}),
+        Tensor::FromFloat(shape0, {0.0f, 1.0f, 2.0f}),
+        Tensor::FromFloat(shape0, {-0.5f, 1.5f, 2.5f}),
+        Tensor::FromFloat(shape0, {10.0f, 20.0f, 30.0f}),
     };
     std::vector<Tensor> x1 = {
-        Tensor::FromFloat("x1_0", shape1, {0.0f, 1.0f, 2.0f, 3.0f}),
-        Tensor::FromFloat("x1_1", shape1, {0.25f, 0.5f, 0.75f, 1.0f}),
-        Tensor::FromFloat("x1_2", shape1, {-1.0f, -2.0f, -3.0f, -4.0f}),
+        Tensor::FromFloat(shape1, {0.0f, 1.0f, 2.0f, 3.0f}),
+        Tensor::FromFloat(shape1, {0.25f, 0.5f, 0.75f, 1.0f}),
+        Tensor::FromFloat(shape1, {-1.0f, -2.0f, -3.0f, -4.0f}),
     };
     const int32_t elem_type = static_cast<int32_t>(DataType::FLOAT);
 
@@ -289,10 +293,8 @@ void RegisterSequenceMapIdentity2SequencesCase(const OpsetId &opset,
     // Materialise both output sequences as stacked tensors.
     Tensor stacked0 =
         sequence_construct_kernel({out_seqs[0].values.begin(), out_seqs[0].values.end()});
-    stacked0.name = "y0";
     Tensor stacked1 =
         sequence_construct_kernel({out_seqs[1].values.begin(), out_seqs[1].values.end()});
-    stacked1.name = "y1";
 
     TestCase tc(name, name);
     GraphProto *graph = InitSequenceMapModel(tc, name, opset);
@@ -300,14 +302,14 @@ void RegisterSequenceMapIdentity2SequencesCase(const OpsetId &opset,
     // Node 1+2: build the two input sequences.
     NodeProto *sc0 = graph->add_node();
     sc0->set_op_type("SequenceConstruct");
-    for (const Tensor &t : x0) {
-      sc0->add_input(t.name);
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      sc0->add_input("x0_" + std::to_string(i));
     }
     sc0->add_output("x0_seq");
     NodeProto *sc1 = graph->add_node();
     sc1->set_op_type("SequenceConstruct");
-    for (const Tensor &t : x1) {
-      sc1->add_input(t.name);
+    for (std::size_t i = 0; i < x1.size(); ++i) {
+      sc1->add_input("x1_" + std::to_string(i));
     }
     sc1->add_output("x1_seq");
 
@@ -324,16 +326,16 @@ void RegisterSequenceMapIdentity2SequencesCase(const OpsetId &opset,
     *body_attr->add_g() = BuildIdentity2InputsBody(elem_type, shape0, shape1);
 
     // Graph inputs: individual tensors of both sequences.
-    for (const Tensor &t : x0) {
-      FillValueInfo(t, *graph->add_input());
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      FillValueInfo("x0_" + std::to_string(i), x0[i], *graph->add_input());
     }
-    for (const Tensor &t : x1) {
-      FillValueInfo(t, *graph->add_input());
+    for (std::size_t i = 0; i < x1.size(); ++i) {
+      FillValueInfo("x1_" + std::to_string(i), x1[i], *graph->add_input());
     }
     // Graph outputs: y0 and y1 declared as SequenceTypes.
-    AppendValueInfo(*graph->add_output(), stacked0.name,
+    AppendValueInfo(*graph->add_output(), "y0",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, shape0)));
-    AppendValueInfo(*graph->add_output(), stacked1.name,
+    AppendValueInfo(*graph->add_output(), "y1",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, shape1)));
 
     DataSet ds;
@@ -367,14 +369,14 @@ void RegisterSequenceMapAdd2SequencesCase(const OpsetId &opset, std::vector<Test
     const int32_t elem_type = static_cast<int32_t>(DataType::FLOAT);
 
     std::vector<Tensor> x0 = {
-        Tensor::FromFloat("x0_0", elem_shape, {0.0f, 1.0f, 2.0f, 3.0f}),
-        Tensor::FromFloat("x0_1", elem_shape, {-1.0f, -2.0f, -3.0f, -4.0f}),
-        Tensor::FromFloat("x0_2", elem_shape, {0.5f, 1.5f, 2.5f, 3.5f}),
+        Tensor::FromFloat(elem_shape, {0.0f, 1.0f, 2.0f, 3.0f}),
+        Tensor::FromFloat(elem_shape, {-1.0f, -2.0f, -3.0f, -4.0f}),
+        Tensor::FromFloat(elem_shape, {0.5f, 1.5f, 2.5f, 3.5f}),
     };
     std::vector<Tensor> x1 = {
-        Tensor::FromFloat("x1_0", elem_shape, {10.0f, 10.0f, 10.0f, 10.0f}),
-        Tensor::FromFloat("x1_1", elem_shape, {0.25f, 0.5f, 0.75f, 1.0f}),
-        Tensor::FromFloat("x1_2", elem_shape, {-0.5f, -1.5f, -2.5f, -3.5f}),
+        Tensor::FromFloat(elem_shape, {10.0f, 10.0f, 10.0f, 10.0f}),
+        Tensor::FromFloat(elem_shape, {0.25f, 0.5f, 0.75f, 1.0f}),
+        Tensor::FromFloat(elem_shape, {-0.5f, -1.5f, -2.5f, -3.5f}),
     };
 
     // Compute expected per-iteration outputs (Add).
@@ -387,7 +389,7 @@ void RegisterSequenceMapAdd2SequencesCase(const OpsetId &opset, std::vector<Test
       for (std::size_t j = 0; j < out.size(); ++j) {
         out[j] = a[j] + b[j];
       }
-      y_per_iter.push_back(Tensor::FromFloat("y0_" + std::to_string(i), elem_shape, out));
+      y_per_iter.push_back(Tensor::FromFloat(elem_shape, out));
     }
 
     // Assemble through the reference kernel and stack into a single output.
@@ -396,21 +398,20 @@ void RegisterSequenceMapAdd2SequencesCase(const OpsetId &opset, std::vector<Test
         sequence_map_kernel(sequence_construct_kernel.AsSequence(x0), body_outputs_per_iter);
     Tensor stacked =
         sequence_construct_kernel({out_seqs[0].values.begin(), out_seqs[0].values.end()});
-    stacked.name = "y0";
 
     TestCase tc(name, name);
     GraphProto *graph = InitSequenceMapModel(tc, name, opset);
 
     NodeProto *sc0 = graph->add_node();
     sc0->set_op_type("SequenceConstruct");
-    for (const Tensor &t : x0) {
-      sc0->add_input(t.name);
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      sc0->add_input("x0_" + std::to_string(i));
     }
     sc0->add_output("x0_seq");
     NodeProto *sc1 = graph->add_node();
     sc1->set_op_type("SequenceConstruct");
-    for (const Tensor &t : x1) {
-      sc1->add_input(t.name);
+    for (std::size_t i = 0; i < x1.size(); ++i) {
+      sc1->add_input("x1_" + std::to_string(i));
     }
     sc1->add_output("x1_seq");
 
@@ -424,13 +425,13 @@ void RegisterSequenceMapAdd2SequencesCase(const OpsetId &opset, std::vector<Test
     body_attr->set_type(AttributeProto::AttributeType::GRAPH);
     *body_attr->add_g() = BuildAddBody(elem_type, elem_shape);
 
-    for (const Tensor &t : x0) {
-      FillValueInfo(t, *graph->add_input());
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      FillValueInfo("x0_" + std::to_string(i), x0[i], *graph->add_input());
     }
-    for (const Tensor &t : x1) {
-      FillValueInfo(t, *graph->add_input());
+    for (std::size_t i = 0; i < x1.size(); ++i) {
+      FillValueInfo("x1_" + std::to_string(i), x1[i], *graph->add_input());
     }
-    AppendValueInfo(*graph->add_output(), stacked.name,
+    AppendValueInfo(*graph->add_output(), "y0",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, elem_shape)));
 
     DataSet ds;
@@ -465,11 +466,11 @@ void RegisterSequenceMapAdd1Sequence1TensorCase(const OpsetId &opset,
     const int32_t elem_type = static_cast<int32_t>(DataType::FLOAT);
 
     std::vector<Tensor> x0 = {
-        Tensor::FromFloat("x0_0", elem_shape, {0.0f, 1.0f, 2.0f, 3.0f}),
-        Tensor::FromFloat("x0_1", elem_shape, {-1.0f, -2.0f, -3.0f, -4.0f}),
-        Tensor::FromFloat("x0_2", elem_shape, {0.5f, 1.5f, 2.5f, 3.5f}),
+        Tensor::FromFloat(elem_shape, {0.0f, 1.0f, 2.0f, 3.0f}),
+        Tensor::FromFloat(elem_shape, {-1.0f, -2.0f, -3.0f, -4.0f}),
+        Tensor::FromFloat(elem_shape, {0.5f, 1.5f, 2.5f, 3.5f}),
     };
-    Tensor x1 = Tensor::FromFloat("x1", elem_shape, {100.0f, 200.0f, 300.0f, 400.0f});
+    Tensor x1 = Tensor::FromFloat(elem_shape, {100.0f, 200.0f, 300.0f, 400.0f});
 
     // Compute expected per-iteration outputs (Add with broadcast x1).
     std::vector<Tensor> y_per_iter;
@@ -481,7 +482,7 @@ void RegisterSequenceMapAdd1Sequence1TensorCase(const OpsetId &opset,
       for (std::size_t j = 0; j < out.size(); ++j) {
         out[j] = a[j] + b[j];
       }
-      y_per_iter.push_back(Tensor::FromFloat("y0_" + std::to_string(i), elem_shape, out));
+      y_per_iter.push_back(Tensor::FromFloat(elem_shape, out));
     }
 
     std::vector<Tensors> body_outputs_per_iter = {y_per_iter};
@@ -489,15 +490,14 @@ void RegisterSequenceMapAdd1Sequence1TensorCase(const OpsetId &opset,
         sequence_map_kernel(sequence_construct_kernel.AsSequence(x0), body_outputs_per_iter);
     Tensor stacked =
         sequence_construct_kernel({out_seqs[0].values.begin(), out_seqs[0].values.end()});
-    stacked.name = "y0";
 
     TestCase tc(name, name);
     GraphProto *graph = InitSequenceMapModel(tc, name, opset);
 
     NodeProto *sc0 = graph->add_node();
     sc0->set_op_type("SequenceConstruct");
-    for (const Tensor &t : x0) {
-      sc0->add_input(t.name);
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      sc0->add_input("x0_" + std::to_string(i));
     }
     sc0->add_output("x0_seq");
 
@@ -512,11 +512,11 @@ void RegisterSequenceMapAdd1Sequence1TensorCase(const OpsetId &opset,
     body_attr->set_type(AttributeProto::AttributeType::GRAPH);
     *body_attr->add_g() = BuildAddBody(elem_type, elem_shape);
 
-    for (const Tensor &t : x0) {
-      FillValueInfo(t, *graph->add_input());
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      FillValueInfo("x0_" + std::to_string(i), x0[i], *graph->add_input());
     }
-    FillValueInfo(x1, *graph->add_input());
-    AppendValueInfo(*graph->add_output(), stacked.name,
+    FillValueInfo("x1", x1, *graph->add_input());
+    AppendValueInfo(*graph->add_output(), "y0",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, elem_shape)));
 
     DataSet ds;
@@ -559,15 +559,14 @@ void RegisterSequenceMapExtractShapesCase(const OpsetId &opset, std::vector<Test
     for (std::size_t i = 0; i < shapes.size(); ++i) {
       std::vector<float> values(
           static_cast<std::size_t>(shapes[i][0] * shapes[i][1] * shapes[i][2]), 0.0f);
-      x.push_back(Tensor::FromFloat("x_" + std::to_string(i), shapes[i], values));
+      x.push_back(Tensor::FromFloat(shapes[i], values));
     }
 
     // Per-iteration body outputs: shape vectors as INT64[3].
     std::vector<Tensor> y_per_iter;
     y_per_iter.reserve(shapes.size());
     for (std::size_t i = 0; i < shapes.size(); ++i) {
-      y_per_iter.push_back(
-          Tensor::FromInt64("shape_" + std::to_string(i), out_elem_shape, shapes[i]));
+      y_per_iter.push_back(Tensor::FromInt64(out_elem_shape, shapes[i]));
     }
 
     std::vector<Tensors> body_outputs_per_iter = {y_per_iter};
@@ -575,15 +574,14 @@ void RegisterSequenceMapExtractShapesCase(const OpsetId &opset, std::vector<Test
         sequence_map_kernel(sequence_construct_kernel.AsSequence(x), body_outputs_per_iter);
     Tensor stacked =
         sequence_construct_kernel({out_seqs[0].values.begin(), out_seqs[0].values.end()});
-    stacked.name = "shapes";
 
     TestCase tc(name, name);
     GraphProto *graph = InitSequenceMapModel(tc, name, opset);
 
     NodeProto *sc = graph->add_node();
     sc->set_op_type("SequenceConstruct");
-    for (const Tensor &t : x) {
-      sc->add_input(t.name);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      sc->add_input("x_" + std::to_string(i));
     }
     sc->add_output("in_seq");
 
@@ -599,10 +597,10 @@ void RegisterSequenceMapExtractShapesCase(const OpsetId &opset, std::vector<Test
     // upstream shape inference and never executed by the kernel).
     *body_attr->add_g() = BuildShapeBody(in_elem_type, shapes[0], 3);
 
-    for (const Tensor &t : x) {
-      FillValueInfo(t, *graph->add_input());
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      FillValueInfo("x_" + std::to_string(i), x[i], *graph->add_input());
     }
-    AppendValueInfo(*graph->add_output(), stacked.name,
+    AppendValueInfo(*graph->add_output(), "shapes",
                     SequenceTypeSpec(TensorTypeSpec(out_elem_type, out_elem_shape)));
 
     DataSet ds;
@@ -637,22 +635,16 @@ void RegisterSequenceMapIdentity1Sequence1TensorCase(const OpsetId &opset,
 
     // Three per-iteration tensors of the input sequence.
     std::vector<Tensor> x0 = {
-        Tensor::FromFloat("x0_0", seq_elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f}),
-        Tensor::FromFloat("x0_1", seq_elem_shape, {-0.5f, -1.0f, -1.5f, -2.0f, -2.5f}),
-        Tensor::FromFloat("x0_2", seq_elem_shape, {5.0f, 6.0f, 7.0f, 8.0f, 9.0f}),
+        Tensor::FromFloat(seq_elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f}),
+        Tensor::FromFloat(seq_elem_shape, {-0.5f, -1.0f, -1.5f, -2.0f, -2.5f}),
+        Tensor::FromFloat(seq_elem_shape, {5.0f, 6.0f, 7.0f, 8.0f, 9.0f}),
     };
     // The broadcast tensor (replicated once per iteration).
-    Tensor x1 = Tensor::FromFloat("x1", tensor_shape, {10.0f, 20.0f, 30.0f, 40.0f});
+    Tensor x1 = Tensor::FromFloat(tensor_shape, {10.0f, 20.0f, 30.0f, 40.0f});
 
     // Per-iteration body outputs: out0 = identity(x0[i]), out1 = identity(x1).
     std::vector<Tensor> y0_per_iter = x0;
     std::vector<Tensor> y1_per_iter = {x1, x1, x1};
-    for (std::size_t i = 0; i < y0_per_iter.size(); ++i) {
-      y0_per_iter[i].name = "y0_" + std::to_string(i);
-    }
-    for (std::size_t i = 0; i < y1_per_iter.size(); ++i) {
-      y1_per_iter[i].name = "y1_" + std::to_string(i);
-    }
 
     std::vector<Tensors> body_outputs_per_iter = {y0_per_iter, y1_per_iter};
     Sequences out_seqs =
@@ -661,10 +653,8 @@ void RegisterSequenceMapIdentity1Sequence1TensorCase(const OpsetId &opset,
     // Materialise both output sequences as stacked tensors.
     Tensor stacked0 =
         sequence_construct_kernel({out_seqs[0].values.begin(), out_seqs[0].values.end()});
-    stacked0.name = "y0";
     Tensor stacked1 =
         sequence_construct_kernel({out_seqs[1].values.begin(), out_seqs[1].values.end()});
-    stacked1.name = "y1";
 
     TestCase tc(name, name);
     GraphProto *graph = InitSequenceMapModel(tc, name, opset);
@@ -672,8 +662,8 @@ void RegisterSequenceMapIdentity1Sequence1TensorCase(const OpsetId &opset,
     // Node 1: SequenceConstruct the input sequence.
     NodeProto *sc0 = graph->add_node();
     sc0->set_op_type("SequenceConstruct");
-    for (const Tensor &t : x0) {
-      sc0->add_input(t.name);
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      sc0->add_input("x0_" + std::to_string(i));
     }
     sc0->add_output("x0_seq");
 
@@ -690,14 +680,14 @@ void RegisterSequenceMapIdentity1Sequence1TensorCase(const OpsetId &opset,
     *body_attr->add_g() = BuildIdentity2InputsBody(elem_type, seq_elem_shape, tensor_shape);
 
     // Graph inputs: individual tensors of x0 + the broadcast x1.
-    for (const Tensor &t : x0) {
-      FillValueInfo(t, *graph->add_input());
+    for (std::size_t i = 0; i < x0.size(); ++i) {
+      FillValueInfo("x0_" + std::to_string(i), x0[i], *graph->add_input());
     }
-    FillValueInfo(x1, *graph->add_input());
+    FillValueInfo("x1", x1, *graph->add_input());
     // Graph outputs: y0 and y1 declared as SequenceTypes.
-    AppendValueInfo(*graph->add_output(), stacked0.name,
+    AppendValueInfo(*graph->add_output(), "y0",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, seq_elem_shape)));
-    AppendValueInfo(*graph->add_output(), stacked1.name,
+    AppendValueInfo(*graph->add_output(), "y1",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, tensor_shape)));
 
     DataSet ds;
@@ -753,11 +743,11 @@ void RegisterSequenceMapCases(std::vector<TestCase> &registry, TestMode mode) {
 
   if (mode == TestMode::BENCHMARK) {
     const std::vector<int64_t> big_shape = {512, 512};
-    std::vector<Tensor> inputs;
+    NamedTensors inputs;
     inputs.reserve(8);
     for (int i = 0; i < 8; ++i) {
-      inputs.push_back(
-          Tensor::FromFloat("t" + std::to_string(i), big_shape, Randn<float>(big_shape, 2001 + i)));
+      inputs.emplace_back("t" + std::to_string(i),
+                          Tensor::FromFloat(big_shape, Randn<float>(big_shape, 2001 + i)));
     }
     RegisterSequenceMapIdentityCase("test_cc_sequence_map_benchmark", inputs, big_shape,
                                     static_cast<int32_t>(DataType::FLOAT), opset, registry);
@@ -767,37 +757,39 @@ void RegisterSequenceMapCases(std::vector<TestCase> &registry, TestMode mode) {
   // Case 1: three FLOAT tensors of shape [2, 3] (1 seq, Identity body).
   {
     const std::vector<int64_t> elem_shape = {2, 3};
-    Tensor a = Tensor::FromFloat("a", elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
-    Tensor b = Tensor::FromFloat("b", elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-    Tensor c = Tensor::FromFloat("c", elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
+    Tensor a = Tensor::FromFloat(elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+    Tensor b = Tensor::FromFloat(elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+    Tensor c = Tensor::FromFloat(elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
 
-    RegisterSequenceMapIdentityCase("test_cc_sequence_map_identity_float", {a, b, c}, elem_shape,
+    RegisterSequenceMapIdentityCase("test_cc_sequence_map_identity_float",
+                                    {{"a", a}, {"b", b}, {"c", c}}, elem_shape,
                                     static_cast<int32_t>(DataType::FLOAT), opset, registry);
   }
 
   // Case 2: two INT64 tensors of shape [4] (1 seq, Identity body).
   {
     const std::vector<int64_t> elem_shape = {4};
-    Tensor a = Tensor::FromInt64("a", elem_shape, {-1, 0, 1, 2});
-    Tensor b = Tensor::FromInt64("b", elem_shape, {3, 4, 5, 6});
+    Tensor a = Tensor::FromInt64(elem_shape, {-1, 0, 1, 2});
+    Tensor b = Tensor::FromInt64(elem_shape, {3, 4, 5, 6});
 
-    RegisterSequenceMapIdentityCase("test_cc_sequence_map_identity_int64", {a, b}, elem_shape,
-                                    static_cast<int32_t>(DataType::INT64), opset, registry);
+    RegisterSequenceMapIdentityCase("test_cc_sequence_map_identity_int64", {{"a", a}, {"b", b}},
+                                    elem_shape, static_cast<int32_t>(DataType::INT64), opset,
+                                    registry);
   }
 
   // Case 3: mirrors upstream test_sequence_map_identity_1_sequence.
   {
     const std::vector<int64_t> elem_shape = {10};
-    Tensor a = Tensor::FromFloat("a", elem_shape,
-                                 {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+    Tensor a =
+        Tensor::FromFloat(elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
     Tensor b = Tensor::FromFloat(
-        "b", elem_shape, {-0.5f, -1.0f, -1.5f, -2.0f, -2.5f, -3.0f, -3.5f, -4.0f, -4.5f, -5.0f});
-    Tensor c = Tensor::FromFloat("c", elem_shape,
-                                 {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f});
+        elem_shape, {-0.5f, -1.0f, -1.5f, -2.0f, -2.5f, -3.0f, -3.5f, -4.0f, -4.5f, -5.0f});
+    Tensor c =
+        Tensor::FromFloat(elem_shape, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f});
 
-    RegisterSequenceMapIdentityCase("test_cc_sequence_map_identity_1_sequence", {a, b, c},
-                                    elem_shape, static_cast<int32_t>(DataType::FLOAT), opset,
-                                    registry);
+    RegisterSequenceMapIdentityCase("test_cc_sequence_map_identity_1_sequence",
+                                    {{"a", a}, {"b", b}, {"c", c}}, elem_shape,
+                                    static_cast<int32_t>(DataType::FLOAT), opset, registry);
   }
 
   // Cases 4–7: upstream parity cases.

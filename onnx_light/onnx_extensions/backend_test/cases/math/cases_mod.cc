@@ -48,15 +48,15 @@ std::vector<int32_t> Arange30() {
 Tensor MakeModFloatTensor(int32_t dtype, const std::vector<double> &values) {
   const std::vector<int64_t> shape{static_cast<int64_t>(values.size())};
   if (dtype == DataType::DOUBLE) {
-    return Tensor::FromDouble("", shape, values);
+    return Tensor::FromDouble(shape, values);
   }
   std::vector<float> floats;
   floats.reserve(values.size());
   for (double value : values) {
     floats.push_back(static_cast<float>(value));
   }
-  return dtype == DataType::FLOAT16 ? MakeFloat16Tensor("", shape, floats)
-                                    : Tensor::FromFloat("", shape, floats);
+  return dtype == DataType::FLOAT16 ? MakeFloat16Tensor(shape, floats)
+                                    : Tensor::FromFloat(shape, floats);
 }
 
 // IEEE-754 binary16 encoder (round-to-nearest-even) and the FLOAT16 tensor
@@ -131,8 +131,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {6}, {-4.3f, 7.2f, 5.0f, 4.3f, -7.2f, 8.0f});
-      Tensor y = MakeFloat16Tensor("", {6}, {2.1f, -3.4f, 8.0f, -2.1f, 3.4f, 5.0f});
+      Tensor x = MakeFloat16Tensor({6}, {-4.3f, 7.2f, 5.0f, 4.3f, -7.2f, 8.0f});
+      Tensor y = MakeFloat16Tensor({6}, {2.1f, -3.4f, 8.0f, -2.1f, 3.4f, 5.0f});
       Tensor z = mod_kernel(x, y, /*fmod=*/1);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -145,8 +145,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = MakeBfloat16Tensor("", {6}, {-4.0f, 7.0f, 5.0f, 4.0f, -7.0f, 8.0f});
-      Tensor y = MakeBfloat16Tensor("", {6}, {2.0f, -3.0f, 8.0f, -2.0f, 3.0f, 5.0f});
+      Tensor x = MakeBfloat16Tensor({6}, {-4.0f, 7.0f, 5.0f, 4.0f, -7.0f, 8.0f});
+      Tensor y = MakeBfloat16Tensor({6}, {2.0f, -3.0f, 8.0f, -2.0f, 3.0f, 5.0f});
       Tensor z = mod_kernel(x, y, /*fmod=*/1);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -159,8 +159,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {6}, {-4.3f, 7.2f, 5.0f, 4.3f, -7.2f, 8.0f});
-      Tensor y = Tensor::FromFloat("", {6}, {2.1f, -3.4f, 8.0f, -2.1f, 3.4f, 5.0f});
+      Tensor x = Tensor::FromFloat({6}, {-4.3f, 7.2f, 5.0f, 4.3f, -7.2f, 8.0f});
+      Tensor y = Tensor::FromFloat({6}, {2.1f, -3.4f, 8.0f, -2.1f, 3.4f, 5.0f});
       Tensor z = mod_kernel(x, y, /*fmod=*/1);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -173,8 +173,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {6}, {-4.3, 7.2, 5.0, 4.3, -7.2, 8.0});
-      Tensor y = Tensor::FromDouble("", {6}, {2.1, -3.4, 8.0, -2.1, 3.4, 5.0});
+      Tensor x = Tensor::FromDouble({6}, {-4.3, 7.2, 5.0, 4.3, -7.2, 8.0});
+      Tensor y = Tensor::FromDouble({6}, {2.1, -3.4, 8.0, -2.1, 3.4, 5.0});
       Tensor z = mod_kernel(x, y, /*fmod=*/1);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -189,8 +189,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt8("", {6}, {-4, 7, 5, 4, -7, 8});
-      Tensor y = Tensor::FromInt8("", {6}, {2, -3, 8, -2, 3, 5});
+      Tensor x = Tensor::FromInt8({6}, {-4, 7, 5, 4, -7, 8});
+      Tensor y = Tensor::FromInt8({6}, {2, -3, 8, -2, 3, 5});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -203,8 +203,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt16("", {6}, {-4, 7, 5, 4, -7, 8});
-      Tensor y = Tensor::FromInt16("", {6}, {2, -3, 8, -2, 3, 5});
+      Tensor x = Tensor::FromInt16({6}, {-4, 7, 5, 4, -7, 8});
+      Tensor y = Tensor::FromInt16({6}, {2, -3, 8, -2, 3, 5});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -217,8 +217,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {6}, {-4, 7, 5, 4, -7, 8});
-      Tensor y = Tensor::FromInt32("", {6}, {2, -3, 8, -2, 3, 5});
+      Tensor x = Tensor::FromInt32({6}, {-4, 7, 5, 4, -7, 8});
+      Tensor y = Tensor::FromInt32({6}, {2, -3, 8, -2, 3, 5});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -231,8 +231,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt64("", {6}, {-4, 7, 5, 4, -7, 8});
-      Tensor y = Tensor::FromInt64("", {6}, {2, -3, 8, -2, 3, 5});
+      Tensor x = Tensor::FromInt64({6}, {-4, 7, 5, 4, -7, 8});
+      Tensor y = Tensor::FromInt64({6}, {2, -3, 8, -2, 3, 5});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -247,8 +247,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromUint8("", {3}, {4, 7, 5});
-      Tensor y = Tensor::FromUint8("", {3}, {2, 3, 8});
+      Tensor x = Tensor::FromUint8({3}, {4, 7, 5});
+      Tensor y = Tensor::FromUint8({3}, {2, 3, 8});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -261,8 +261,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromUint16("", {3}, {4, 7, 5});
-      Tensor y = Tensor::FromUint16("", {3}, {2, 3, 8});
+      Tensor x = Tensor::FromUint16({3}, {4, 7, 5});
+      Tensor y = Tensor::FromUint16({3}, {2, 3, 8});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -275,8 +275,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromUint32("", {3}, {4u, 7u, 5u});
-      Tensor y = Tensor::FromUint32("", {3}, {2u, 3u, 8u});
+      Tensor x = Tensor::FromUint32({3}, {4u, 7u, 5u});
+      Tensor y = Tensor::FromUint32({3}, {2u, 3u, 8u});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -289,8 +289,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromUint64("", {3}, {4ull, 7ull, 5ull});
-      Tensor y = Tensor::FromUint64("", {3}, {2ull, 3ull, 8ull});
+      Tensor x = Tensor::FromUint64({3}, {4ull, 7ull, 5ull});
+      Tensor y = Tensor::FromUint64({3}, {2ull, 3ull, 8ull});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -305,8 +305,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt64("", {6}, {-4, 7, 5, 4, -7, 8});
-      Tensor y = Tensor::FromInt64("", {6}, {2, -3, 8, -2, 3, 5});
+      Tensor x = Tensor::FromInt64({6}, {-4, 7, 5, 4, -7, 8});
+      Tensor y = Tensor::FromInt64({6}, {2, -3, 8, -2, 3, 5});
       Tensor z = mod_kernel(x, y, /*fmod=*/1);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -321,8 +321,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {3, 2, 5}, Arange30());
-      Tensor y = Tensor::FromInt32("", {1}, {7});
+      Tensor x = Tensor::FromInt32({3, 2, 5}, Arange30());
+      Tensor y = Tensor::FromInt32({1}, {7});
       Tensor z = mod_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -337,8 +337,8 @@ void RegisterModCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mod_kernel_ctx{opset};
       const onnx_kernels::kernel::Mod mod_kernel{mod_kernel_ctx};
 
-      Tensor x = MakeBfloat16Tensor("", {3}, {4.5f, -4.5f, 7.0f});
-      Tensor y = MakeBfloat16Tensor("", {3}, {3.0f, 3.0f, 2.5f});
+      Tensor x = MakeBfloat16Tensor({3}, {4.5f, -4.5f, 7.0f});
+      Tensor y = MakeBfloat16Tensor({3}, {3.0f, 3.0f, 2.5f});
       Tensor z = mod_kernel(x, y, /*fmod=*/1);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });

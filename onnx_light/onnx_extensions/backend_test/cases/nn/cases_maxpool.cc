@@ -174,7 +174,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext maxpool_kernel_ctx{opset};
       const onnx_kernels::kernel::MaxPool maxpool_kernel{maxpool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4}, Range1ToN(16));
+      Tensor x = Tensor::FromFloat({1, 1, 4, 4}, Range1ToN(16));
       Tensor y = maxpool_kernel(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2}, /*pads=*/{},
                                 /*ceil_mode=*/true);
 
@@ -200,7 +200,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext maxpool_kernel_ctx{opset};
              const onnx_kernels::kernel::MaxPool maxpool_kernel{maxpool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor x = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              Tensor y = maxpool_kernel(x, /*kernel_shape=*/{1, 1}, /*strides=*/{2, 2}, /*pads=*/{},
                                        /*ceil_mode=*/true);
 
@@ -223,7 +223,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext maxpool_kernel_ctx{opset};
       const onnx_kernels::kernel::MaxPool maxpool_kernel{maxpool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4}, Range1ToN(16));
+      Tensor x = Tensor::FromFloat({1, 1, 4, 4}, Range1ToN(16));
       Tensor y = maxpool_kernel(x, /*kernel_shape=*/{2, 2}, /*strides=*/{1, 1}, /*pads=*/{},
                                 /*ceil_mode=*/false, /*dilations=*/{2, 2});
 
@@ -268,7 +268,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext maxpool_kernel_ctx{opset};
              const onnx_kernels::kernel::MaxPool maxpool_kernel{maxpool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 5, 5}, Range1ToN(25));
+             Tensor x = Tensor::FromFloat({1, 1, 5, 5}, Range1ToN(25));
              Tensor y = maxpool_kernel(x, /*kernel_shape=*/{5, 5}, /*strides=*/{1, 1},
                                        /*pads=*/{2, 2, 2, 2});
 
@@ -292,7 +292,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext maxpool_kernel_ctx{opset};
              const onnx_kernels::kernel::MaxPool maxpool_kernel{maxpool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 5, 5}, Range1ToN(25));
+             Tensor x = Tensor::FromFloat({1, 1, 5, 5}, Range1ToN(25));
              Tensor y = maxpool_kernel(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2}, /*pads=*/{},
                                        /*ceil_mode=*/false, /*dilations=*/{}, /*storage_order=*/0,
                                        /*auto_pad=*/AutoPad::kSameUpper);
@@ -316,7 +316,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext maxpool_kernel_ctx{opset};
              const onnx_kernels::kernel::MaxPool maxpool_kernel{maxpool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 5, 5}, Range1ToN(25));
+             Tensor x = Tensor::FromFloat({1, 1, 5, 5}, Range1ToN(25));
              Tensor y = maxpool_kernel(x, /*kernel_shape=*/{2, 2}, /*strides=*/{2, 2});
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -405,7 +405,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext maxpool_kernel_ctx{opset};
              const onnx_kernels::kernel::MaxPool maxpool_kernel{maxpool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 5, 5}, Range1ToN(25));
+             Tensor x = Tensor::FromFloat({1, 1, 5, 5}, Range1ToN(25));
              auto yz = maxpool_kernel.WithIndices(x, /*kernel_shape=*/{5, 5}, /*strides=*/{1, 1},
                                                   /*pads=*/{2, 2, 2, 2});
 
@@ -437,7 +437,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
           data.push_back(static_cast<float>(v));
         }
       }
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4, 4}, data);
+      Tensor x = Tensor::FromFloat({1, 1, 4, 4, 4}, data);
       Tensor y = maxpool_kernel(x, /*kernel_shape=*/{2, 2, 2}, /*strides=*/{1, 1, 1},
                                 /*pads=*/{}, /*ceil_mode=*/false, /*dilations=*/{2, 2, 2});
 
@@ -472,7 +472,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
                  data.push_back(static_cast<float>(v));
                }
              }
-             Tensor x = Tensor::FromFloat("", {1, 1, 4, 4, 4}, data);
+             Tensor x = Tensor::FromFloat({1, 1, 4, 4, 4}, data);
              Tensor y = maxpool_kernel(x, /*kernel_shape=*/{2, 2, 2}, /*strides=*/{1, 1, 1},
                                        /*pads=*/{}, /*ceil_mode=*/false, /*dilations=*/{2, 2, 2});
 
@@ -529,7 +529,7 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       for (int v = 1; v <= 25; ++v) {
         xv.push_back(static_cast<uint8_t>(v));
       }
-      Tensor x = Tensor::FromUint8("", {1, 1, 5, 5}, xv);
+      Tensor x = Tensor::FromUint8({1, 1, 5, 5}, xv);
       Tensor y = maxpool_kernel(x, /*kernel_shape=*/{5, 5}, /*strides=*/{},
                                 /*pads=*/{2, 2, 2, 2});
 
@@ -550,9 +550,9 @@ void RegisterMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<int64_t>(node, "storage_order", 1);
     Expect(registry, std::move(node), "test_cc_maxpool_with_argmax_2d_precomputed_strides", {opset},
            []() -> IoData {
-             Tensor x = Tensor::FromFloat("", {1, 1, 5, 5}, Range1ToN(25));
-             Tensor y = Tensor::FromFloat("", {1, 1, 2, 2}, {7.0f, 9.0f, 17.0f, 19.0f});
-             Tensor z = Tensor::FromInt64("", {1, 1, 2, 2}, {6, 16, 8, 18});
+             Tensor x = Tensor::FromFloat({1, 1, 5, 5}, Range1ToN(25));
+             Tensor y = Tensor::FromFloat({1, 1, 2, 2}, {7.0f, 9.0f, 17.0f, 19.0f});
+             Tensor z = Tensor::FromInt64({1, 1, 2, 2}, {6, 16, 8, 18});
 
              return IoData{{std::move(x)}, {std::move(y), std::move(z)}};
            });

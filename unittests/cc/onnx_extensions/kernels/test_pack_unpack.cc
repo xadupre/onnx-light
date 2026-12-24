@@ -94,12 +94,12 @@ Tensor Oracle(const Tensor &x, int64_t radix, int64_t group_size, int64_t axis,
         }
       }
   if (output_type == TensorProto::UINT32)
-    return Tensor::FromUint32("", shape, words);
+    return Tensor::FromUint32(shape, words);
   std::vector<uint8_t> bytes;
   bytes.reserve(words.size());
   for (const uint32_t word : words)
     bytes.push_back(static_cast<uint8_t>(word));
-  return Tensor::FromUint8("", shape, bytes);
+  return Tensor::FromUint8(shape, bytes);
 }
 
 } // namespace
@@ -125,12 +125,12 @@ TEST(KernelPacking, BitsGroupsAxesWordsAndEmptyShapesMatchIndependentOracle) {
           std::vector<uint8_t> values(shape.product());
           for (size_t i = 0; i < values.size(); ++i)
             values[i] = (i * 17 + 3) % p.radix;
-          Tensor x = Tensor::FromUint8("", shape, values);
+          Tensor x = Tensor::FromUint8(shape, values);
           const std::optional<int64_t> radix = p.bits ? std::nullopt : std::optional{p.radix};
           const std::optional<int64_t> group = p.bits ? std::nullopt : std::optional{p.group_size};
           const Tensor packed = pack(x, p.bits, radix, group, axis, type);
           EqualTensor(packed, Oracle(x, p.radix, p.group_size, axis, type));
-          const auto count = Tensor::FromInt64("", {}, {shape[axis < 0 ? axis + 3 : axis]});
+          const auto count = Tensor::FromInt64({}, {shape[axis < 0 ? axis + 3 : axis]});
           EqualTensor(unpack(packed, count, p.bits, radix, group, axis), x);
         }
 }
@@ -141,30 +141,28 @@ TEST(KernelPacking, LongRowsRemainBoundedAndCrossWordGroupsRoundTrip) {
       std::vector<uint8_t> values(32 * group * 1001 + 1);
       for (size_t i = 0; i < values.size(); ++i)
         values[i] = i % 3;
-      const auto x = Tensor::FromUint8("", {1, static_cast<int64_t>(values.size())}, values);
+      const auto x = Tensor::FromUint8({1, static_cast<int64_t>(values.size())}, values);
       const auto packed = pack(x, std::nullopt, 3, group, -1, type);
       EqualTensor(packed, Oracle(x, 3, group, -1, type));
-      EqualTensor(
-          unpack(packed, Tensor::FromInt64("", {}, {x.shape.back()}), std::nullopt, 3, group), x);
+      EqualTensor(unpack(packed, Tensor::FromInt64({}, {x.shape.back()}), std::nullopt, 3, group),
+                  x);
     }
 }
 
 TEST(KernelPacking, IgnoresUnusedDigitsAndPaddingButRejectsInvalidGroupIndices) {
-  const auto two = Tensor::FromInt64("", {}, {2});
-  EqualTensor(unpack(Tensor::FromUint8("", {1}, {242}), two, std::nullopt, 3, 5),
-              Tensor::FromUint8("", {2}, {2, 2}));
-  EqualTensor(unpack(Tensor::FromUint8("", {1}, {0xF8}), two, std::nullopt, 3, 2),
-              Tensor::FromUint8("", {2}, {2, 2}));
-  EqualTensor(unpack(Tensor::FromUint8("", {1}, {0xFF}), two, 3),
-              Tensor::FromUint8("", {2}, {7, 7}));
-  const auto all_bits = Tensor::FromUint32("", {2}, {0xFFFFFFFF, 0xFFFFFFFF});
-  EqualTensor(unpack(all_bits, Tensor::FromInt64("", {}, {7}), 5),
-              Tensor::FromUint8("", {7}, std::vector<uint8_t>(7, 31)));
-  EXPECT_THROW(unpack(Tensor::FromUint8("", {1}, {243}), two, std::nullopt, 3, 5),
+  const auto two = Tensor::FromInt64({}, {2});
+  EqualTensor(unpack(Tensor::FromUint8({1}, {242}), two, std::nullopt, 3, 5),
+              Tensor::FromUint8({2}, {2, 2}));
+  EqualTensor(unpack(Tensor::FromUint8({1}, {0xF8}), two, std::nullopt, 3, 2),
+              Tensor::FromUint8({2}, {2, 2}));
+  EqualTensor(unpack(Tensor::FromUint8({1}, {0xFF}), two, 3), Tensor::FromUint8({2}, {7, 7}));
+  const auto all_bits = Tensor::FromUint32({2}, {0xFFFFFFFF, 0xFFFFFFFF});
+  EqualTensor(unpack(all_bits, Tensor::FromInt64({}, {7}), 5),
+              Tensor::FromUint8({7}, std::vector<uint8_t>(7, 31)));
+  EXPECT_THROW(unpack(Tensor::FromUint8({1}, {243}), two, std::nullopt, 3, 5),
                std::invalid_argument);
-  EXPECT_THROW(
-      unpack(Tensor::FromUint8("", {1}, {3}), Tensor::FromInt64("", {}, {1}), std::nullopt, 3, 1),
-      std::invalid_argument);
+  EXPECT_THROW(unpack(Tensor::FromUint8({1}, {3}), Tensor::FromInt64({}, {1}), std::nullopt, 3, 1),
+               std::invalid_argument);
 }
 
 TEST(KernelPacking, AcceptsUnalignedBorrowedCountAndPackedWords) {
@@ -174,16 +172,14 @@ TEST(KernelPacking, AcceptsUnalignedBorrowedCountAndPackedWords) {
   const uint32_t word_value = 0xFFFFFFFF;
   std::memcpy(count_bytes + 1, &count_value, sizeof(count_value));
   std::memcpy(word_bytes + 1, &word_value, sizeof(word_value));
-  const Tensor count =
-      Tensor::Borrow("", TensorProto::INT64, {}, count_bytes + 1, sizeof(count_value));
-  const Tensor words =
-      Tensor::Borrow("", TensorProto::UINT32, {1}, word_bytes + 1, sizeof(word_value));
-  EqualTensor(unpack(words, count, 3), Tensor::FromUint8("", {2}, {7, 7}));
+  const Tensor count = Tensor::Borrow(TensorProto::INT64, {}, count_bytes + 1, sizeof(count_value));
+  const Tensor words = Tensor::Borrow(TensorProto::UINT32, {1}, word_bytes + 1, sizeof(word_value));
+  EqualTensor(unpack(words, count, 3), Tensor::FromUint8({2}, {7, 7}));
 }
 
 TEST(KernelPacking, RejectsInvalidAttributesEvenForEmptyInputs) {
-  const auto x = Tensor::FromUint8("", {0}, {});
-  const auto count = Tensor::FromInt64("", {}, {0});
+  const auto x = Tensor::FromUint8({0}, {});
+  const auto count = Tensor::FromInt64({}, {0});
   struct Attributes {
     std::optional<int64_t> bits, radix, group;
   };
@@ -206,40 +202,40 @@ TEST(KernelPacking, RejectsInvalidAttributesEvenForEmptyInputs) {
 }
 
 TEST(KernelPacking, ValidatesTypesCountsShapesBuffersAndOverflowBeforeEmptyFastPath) {
-  const auto x = Tensor::FromUint8("", {1}, {0});
-  const auto count = Tensor::FromInt64("", {}, {1});
+  const auto x = Tensor::FromUint8({1}, {0});
+  const auto count = Tensor::FromInt64({}, {1});
   for (const auto &bad_count :
-       {Tensor::FromInt64("", {}, {-1}), Tensor::FromInt64("", {1}, {1}),
-        Tensor::FromInt32("", {}, {1}), Tensor("", TensorProto::INT64, {}, std::vector<uint8_t>{})})
+       {Tensor::FromInt64({}, {-1}), Tensor::FromInt64({1}, {1}), Tensor::FromInt32({}, {1}),
+        Tensor(TensorProto::INT64, {}, std::vector<uint8_t>{})})
     EXPECT_THROW(unpack(x, bad_count, 3), std::invalid_argument);
-  for (const auto &bad : {Tensor::FromUint8("", {}, {0}), Tensor::FromInt8("", {1}, {0}),
-                          Tensor("", TensorProto::UINT8, {2}, std::vector<uint8_t>{0}),
-                          Tensor("", TensorProto::UINT8, {-1}, std::vector<uint8_t>{})}) {
+  for (const auto &bad : {Tensor::FromUint8({}, {0}), Tensor::FromInt8({1}, {0}),
+                          Tensor(TensorProto::UINT8, {2}, std::vector<uint8_t>{0}),
+                          Tensor(TensorProto::UINT8, {-1}, std::vector<uint8_t>{})}) {
     EXPECT_THROW(pack(bad, 3), std::invalid_argument);
     EXPECT_THROW(unpack(bad, count, 3), std::invalid_argument);
   }
-  EXPECT_THROW(pack(Tensor::FromUint8("", {1}, {8}), 3), std::invalid_argument);
-  EXPECT_THROW(pack(Tensor::FromUint8("", {1}, {3}), {}, 3, 5), std::invalid_argument);
-  EXPECT_THROW(unpack(x, Tensor::FromInt64("", {}, {0}), 3), std::invalid_argument);
-  EXPECT_THROW(unpack(x, Tensor::FromInt64("", {}, {3}), 3), std::invalid_argument);
-  const auto empty_wrong_words = Tensor::FromUint8("", {0, 2}, {});
+  EXPECT_THROW(pack(Tensor::FromUint8({1}, {8}), 3), std::invalid_argument);
+  EXPECT_THROW(pack(Tensor::FromUint8({1}, {3}), {}, 3, 5), std::invalid_argument);
+  EXPECT_THROW(unpack(x, Tensor::FromInt64({}, {0}), 3), std::invalid_argument);
+  EXPECT_THROW(unpack(x, Tensor::FromInt64({}, {3}), 3), std::invalid_argument);
+  const auto empty_wrong_words = Tensor::FromUint8({0, 2}, {});
   EXPECT_THROW(unpack(empty_wrong_words, count, 3), std::invalid_argument);
   const int64_t maximum = std::numeric_limits<int64_t>::max();
-  const Tensor huge_empty("", TensorProto::UINT8, {0, maximum}, std::vector<uint8_t>{});
+  const Tensor huge_empty(TensorProto::UINT8, {0, maximum}, std::vector<uint8_t>{});
   EqualTensor(pack(huge_empty, 8), huge_empty);
-  EqualTensor(unpack(huge_empty, Tensor::FromInt64("", {}, {maximum}), 8), huge_empty);
+  EqualTensor(unpack(huge_empty, Tensor::FromInt64({}, {maximum}), 8), huge_empty);
   const Tensor huge_packed = pack(huge_empty, 7, {}, {}, -1, TensorProto::UINT32);
   const int64_t expected_words = maximum / 32 * 7 + ((maximum % 32) * 7 + 31) / 32;
   EXPECT_EQ(huge_packed.shape, (Shape{0, expected_words}));
-  EqualTensor(unpack(huge_packed, Tensor::FromInt64("", {}, {maximum}), 7), huge_empty);
+  EqualTensor(unpack(huge_packed, Tensor::FromInt64({}, {maximum}), 7), huge_empty);
   EXPECT_THROW(pack(huge_empty, {}, 256, 6), std::invalid_argument);
-  EXPECT_THROW(unpack(huge_empty, Tensor::FromInt64("", {}, {maximum}), {}, 256, 6),
+  EXPECT_THROW(unpack(huge_empty, Tensor::FromInt64({}, {maximum}), {}, 256, 6),
                std::invalid_argument);
-  EXPECT_THROW(unpack(x, Tensor::FromInt64("", {}, {maximum}), 8), std::invalid_argument);
-  const Tensor overflow("", TensorProto::UINT8, {maximum, 2}, std::vector<uint8_t>{});
+  EXPECT_THROW(unpack(x, Tensor::FromInt64({}, {maximum}), 8), std::invalid_argument);
+  const Tensor overflow(TensorProto::UINT8, {maximum, 2}, std::vector<uint8_t>{});
   EXPECT_THROW(pack(overflow, 3), std::invalid_argument);
   EXPECT_THROW(unpack(overflow, count, 3), std::invalid_argument);
-  const Tensor word_byte_overflow("", TensorProto::UINT32, {maximum}, std::vector<uint8_t>{});
+  const Tensor word_byte_overflow(TensorProto::UINT32, {maximum}, std::vector<uint8_t>{});
   EXPECT_THROW(unpack(word_byte_overflow, count, 3), std::invalid_argument);
 }
 
@@ -254,8 +250,8 @@ TEST(KernelPacking, RuntimeRejectsNonIntegerAttributesWithoutNarrowing) {
         AddAttribute<int64_t>(node, "bits", 3);
       AddAttribute<float>(node, attribute.c_str(), 3.0f);
       RuntimeContext context;
-      context.Set("X", Tensor::FromUint8("", {0}, {}));
-      context.Set("count", Tensor::FromInt64("", {}, {0}));
+      context.Set("X", Tensor::FromUint8({0}, {}));
+      context.Set("count", Tensor::FromInt64({}, {0}));
       if (op == "Pack") {
         onnx_kernels::kernel::Pack kernel{KernelContext{DefaultOpset(29)}};
         kernel.set_node(node);
@@ -269,34 +265,34 @@ TEST(KernelPacking, RuntimeRejectsNonIntegerAttributesWithoutNarrowing) {
 }
 
 TEST(KernelPacking, EncodedBitPackingAndRadixGroupsRespectDeclaredRows) {
-  const auto count = Tensor::FromInt64("", {}, {8});
+  const auto count = Tensor::FromInt64({}, {8});
   auto encoded = BitPacked();
-  const auto digits = Tensor::FromUint8("", {8}, {0, 1, 2, 3, 4, 5, 6, 7});
+  const auto digits = Tensor::FromUint8({8}, {0, 1, 2, 3, 4, 5, 6, 7});
   EqualTensor(unpack(encoded, count, 3), digits);
   LogicalShape(encoded, {8});
   EqualTensor(unpack(encoded, count, 3), digits);
   EXPECT_THROW(unpack(encoded, count, 2), std::invalid_argument);
-  EXPECT_THROW(unpack(encoded, Tensor::FromInt64("", {}, {7}), 3), std::invalid_argument);
+  EXPECT_THROW(unpack(encoded, Tensor::FromInt64({}, {7}), 3), std::invalid_argument);
   LogicalShape(encoded, {3});
   EXPECT_THROW(unpack(encoded, count, 3), std::invalid_argument);
   LogicalShape(encoded, {8}, TensorProto::UINT32);
   EXPECT_THROW(unpack(encoded, count, 3), std::invalid_argument);
 
   auto ternary = BitPacked(8, 2, {102, 242});
-  EqualTensor(unpack(ternary, Tensor::FromInt64("", {}, {7}), {}, 3, 5),
-              Tensor::FromUint8("", {7}, {0, 1, 2, 0, 1, 2, 2}));
-  EXPECT_THROW(unpack(ternary, Tensor::FromInt64("", {}, {5}), {}, 3, 5), std::invalid_argument);
-  EXPECT_THROW(unpack(ternary, Tensor::FromInt64("", {}, {7}), {}, 3, 4), std::invalid_argument);
+  EqualTensor(unpack(ternary, Tensor::FromInt64({}, {7}), {}, 3, 5),
+              Tensor::FromUint8({7}, {0, 1, 2, 0, 1, 2, 2}));
+  EXPECT_THROW(unpack(ternary, Tensor::FromInt64({}, {5}), {}, 3, 5), std::invalid_argument);
+  EXPECT_THROW(unpack(ternary, Tensor::FromInt64({}, {7}), {}, 3, 4), std::invalid_argument);
   ternary.set_raw_data("\xF3\x00", 2);
-  EXPECT_THROW(unpack(ternary, Tensor::FromInt64("", {}, {10}), {}, 3, 5), std::invalid_argument);
+  EXPECT_THROW(unpack(ternary, Tensor::FromInt64({}, {10}), {}, 3, 5), std::invalid_argument);
 
   auto rows = BitPacked();
   rows.set_raw_data("\x88\xC6\xFA\x88\xC6\xFA", 6);
   LogicalShape(rows, {2, 8});
   EqualTensor(unpack(rows, count, 3),
-              Tensor::FromUint8("", {2, 8}, {0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7}));
+              Tensor::FromUint8({2, 8}, {0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7}));
   EXPECT_THROW(unpack(rows, count, 3, {}, {}, 0), std::invalid_argument);
-  EXPECT_THROW(unpack(rows, Tensor::FromInt64("", {}, {16}), 3), std::invalid_argument);
+  EXPECT_THROW(unpack(rows, Tensor::FromInt64({}, {16}), 3), std::invalid_argument);
 }
 
 TEST(KernelPacking, OnlyUnpackLightweightSchemaAcceptsStructuredStorage) {
@@ -322,7 +318,7 @@ TEST(KernelPacking, OnlyUnpackLightweightSchemaAcceptsStructuredStorage) {
 }
 
 TEST(KernelPacking, EncodedLayoutsRejectMalformedAndUnsupportedMetadataEvenWhenEmpty) {
-  const auto count = Tensor::FromInt64("", {}, {8});
+  const auto count = Tensor::FromInt64({}, {8});
   std::vector<EncodedValueProto> invalid;
   auto add = [&](auto mutate) {
     auto encoded = BitPacked(3, 8, {});
@@ -389,18 +385,18 @@ TEST(KernelPacking, EncodedLayoutsRejectMalformedAndUnsupportedMetadataEvenWhenE
   }
   auto empty = BitPacked(3, 8, {});
   LogicalShape(empty, {0, 8});
-  EqualTensor(unpack(empty, count, 3), Tensor::FromUint8("", {0, 8}, {}));
+  EqualTensor(unpack(empty, count, 3), Tensor::FromUint8({0, 8}, {}));
   EXPECT_THROW(unpack(empty, count, 0), std::invalid_argument);
   EXPECT_THROW(unpack(empty, count, 3, 3, 5), std::invalid_argument);
   EXPECT_THROW(unpack(empty, count, 3, {}, {}, 2), std::invalid_argument);
-  EXPECT_THROW(unpack(empty, Tensor::FromInt64("", {}, {-1}), 3), std::invalid_argument);
-  EXPECT_THROW(unpack(empty, Tensor::FromInt32("", {}, {8}), 3), std::invalid_argument);
-  EXPECT_THROW(unpack(empty, Tensor::FromInt64("", {}, {std::numeric_limits<int64_t>::max()}), 3),
+  EXPECT_THROW(unpack(empty, Tensor::FromInt64({}, {-1}), 3), std::invalid_argument);
+  EXPECT_THROW(unpack(empty, Tensor::FromInt32({}, {8}), 3), std::invalid_argument);
+  EXPECT_THROW(unpack(empty, Tensor::FromInt64({}, {std::numeric_limits<int64_t>::max()}), 3),
                std::invalid_argument);
 }
 
 TEST(KernelPacking, EncodedArraysValidateNestedReferencesCodecsAlignmentAndPhysicalDtypes) {
-  const auto count = Tensor::FromInt64("", {}, {8});
+  const auto count = Tensor::FromInt64({}, {8});
   ModelProto model;
   auto *leaf = model.add_struct_types();
   *leaf = BitPacked().struct_type();
@@ -415,7 +411,7 @@ TEST(KernelPacking, EncodedArraysValidateNestedReferencesCodecsAlignmentAndPhysi
   encoded.mutable_struct_type()->set_type_ref(2);
   encoded.set_raw_data("\x88\xC6\xFA\x88\xC6\xFA", 6);
   EqualTensor(unpack(encoded, count, 3, {}, {}, -1, catalogue),
-              Tensor::FromUint8("", {2, 8}, {0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7}));
+              Tensor::FromUint8({2, 8}, {0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7}));
   EXPECT_THROW(unpack(encoded, count, 3), std::invalid_argument);
 
   model.mutable_struct_types(0)->mutable_decoder()->set_name("nested_codec");
@@ -425,7 +421,7 @@ TEST(KernelPacking, EncodedArraysValidateNestedReferencesCodecsAlignmentAndPhysi
   model.mutable_struct_types(0)->mutable_bit_packing()->set_dimension(4);
   catalogue.Build(model);
   encoded.set_raw_data("\0\0\0", 3);
-  EXPECT_THROW(unpack(encoded, Tensor::FromInt64("", {}, {4}), 3, {}, {}, -1, catalogue),
+  EXPECT_THROW(unpack(encoded, Tensor::FromInt64({}, {4}), 3, {}, {}, -1, catalogue),
                std::invalid_argument);
 
   for (int32_t dtype :
@@ -440,15 +436,15 @@ TEST(KernelPacking, EncodedArraysValidateNestedReferencesCodecsAlignmentAndPhysi
                              ? std::string("\xE4", 1)
                              : std::string("\xE4\x00\x00\x00", 4));
     if (dtype == TensorProto::UINT8 || dtype == TensorProto::UINT32) {
-      EqualTensor(unpack(storage, Tensor::FromInt64("", {}, {4}), 2),
-                  Tensor::FromUint8("", {4}, {0, 1, 2, 3}));
+      EqualTensor(unpack(storage, Tensor::FromInt64({}, {4}), 2),
+                  Tensor::FromUint8({4}, {0, 1, 2, 3}));
     } else {
-      EXPECT_THROW(unpack(storage, Tensor::FromInt64("", {}, {4}), 2), std::invalid_argument);
+      EXPECT_THROW(unpack(storage, Tensor::FromInt64({}, {4}), 2), std::invalid_argument);
     }
     tensor->mutable_shape()->add_dim()->set_dim_param("physical");
-    EXPECT_THROW(unpack(storage, Tensor::FromInt64("", {}, {4}), 2), std::invalid_argument);
+    EXPECT_THROW(unpack(storage, Tensor::FromInt64({}, {4}), 2), std::invalid_argument);
     tensor->mutable_shape()->mutable_dim(0)->set_dim_value(1);
-    EXPECT_THROW(unpack(storage, Tensor::FromInt64("", {}, {4}), 2), std::invalid_argument);
+    EXPECT_THROW(unpack(storage, Tensor::FromInt64({}, {4}), 2), std::invalid_argument);
   }
 }
 
@@ -463,9 +459,9 @@ TEST(KernelPacking, BackendCasesExecuteNativeAndExpandedFunctionsInRuntimeSessio
         std::min<int64_t>(int64_t{1} << 61, std::numeric_limits<std::ptrdiff_t>::max() - 1);
     for (int64_t bits = 1; bits <= 8; ++bits)
       for (int64_t n : {int64_t{0}, int64_t{9}, large_empty_row_dim, large_empty_row_dim + 1}) {
-        const Tensor digits = Tensor::FromUint8("", {0, n}, {});
+        const Tensor digits = Tensor::FromUint8({0, n}, {});
         const int64_t words = n / 8 * bits + ((n % 8) * bits + 7) / 8;
-        const Tensor packed = Tensor::FromUint8("", {0, words}, {});
+        const Tensor packed = Tensor::FromUint8({0, words}, {});
         NodeProto node = op == "Pack" ? MakeNode(op.c_str(), {"X"}, {"Y"})
                                       : MakeNode(op.c_str(), {"X", "count"}, {"Y"});
         AddAttribute<int64_t>(node, "bits", bits);
@@ -474,7 +470,7 @@ TEST(KernelPacking, BackendCasesExecuteNativeAndExpandedFunctionsInRuntimeSessio
             "test_" + op + "_empty_rows_" + std::to_string(bits) + "_" + std::to_string(n),
             {DefaultOpset(29)}, [digits, packed, n, op]() -> core::backend_test::IoData {
               if (op == "Unpack")
-                return {{packed, Tensor::FromInt64("", {}, {n})}, {digits}};
+                return {{packed, Tensor::FromInt64({}, {n})}, {digits}};
               return {{digits}, {packed}};
             });
       }
@@ -500,11 +496,11 @@ TEST(KernelPacking, BackendCasesExecuteNativeAndExpandedFunctionsInRuntimeSessio
         }
         for (const auto &data : test_case.data_sets()) {
           RuntimeContext context;
-          for (const auto &input : data.inputs)
-            context.Set(input.name, input);
+          for (std::size_t i = 0; i < data.inputs.size(); ++i)
+            context.Set(data.input_names[i], data.inputs[i]);
           RuntimeSession session(model);
           session.Run(context);
-          EqualTensor(context.Get(data.outputs[0].name), data.outputs[0]);
+          EqualTensor(context.Get(data.output_names[0]), data.outputs[0]);
         }
       }
     }
@@ -524,10 +520,9 @@ TEST(KernelPacking, ExpandedWideGroupsCrossWordsAndCaptureLoopValues) {
           std::vector<uint8_t> values(shape.product());
           for (size_t i = 0; i < values.size(); ++i)
             values[i] = radix == 5 ? 4 : (i + 2) % radix;
-          Tensor digits = Tensor::FromUint8("X", shape, values);
+          Tensor digits = Tensor::FromUint8(shape, values);
           Tensor packed = pack(digits, {}, radix, group, axis, storage);
           EqualTensor(packed, Oracle(digits, radix, group, axis, storage));
-          packed.name = "X";
           for (const std::string op : {"Pack", "Unpack"}) {
             const Tensor &input = op == "Pack" ? digits : packed;
             const Tensor &expected = op == "Pack" ? packed : digits;
@@ -573,7 +568,7 @@ TEST(KernelPacking, ExpandedWideGroupsCrossWordsAndCaptureLoopValues) {
             FunctionExpandHelper(node, function, *graph);
             RuntimeContext context;
             context.Set("X", input);
-            context.Set("count", Tensor::FromInt64("", {}, {shape[axis < 0 ? axis + 3 : axis]}));
+            context.Set("count", Tensor::FromInt64({}, {shape[axis < 0 ? axis + 3 : axis]}));
             RuntimeSession session(model);
             session.Run(context);
             EqualTensor(context.Get("Y"), expected);

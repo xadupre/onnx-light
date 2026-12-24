@@ -58,7 +58,7 @@ public:
 
   void Run(RuntimeContext &runtime) override {
     const int64_t value = runtime.Get(node_->input(0)).AsInt64()[0];
-    runtime.Put(node_->output(0), Tensor::FromInt64(node_->output(0), {1}, {value + increment_}));
+    runtime.Put(node_->output(0), Tensor::FromInt64({1}, {value + increment_}));
   }
 
 private:
@@ -136,7 +136,7 @@ int main(int argc, char **argv) {
   graph.add_output()->set_name("y");
   graph.add_node(MakeNode("TunedIncrement", {"x"}, {"y"}, kDomain));
   RuntimeContext runtime(KernelContext(DefaultOpset(18)));
-  runtime.Set("x", Tensor::FromInt64("x", {1}, {7}));
+  runtime.Set("x", Tensor::FromInt64({1}, {7}));
   RuntimeSession session(runtime.GetExecutionPlan(graph));
   session.Run(runtime);
 

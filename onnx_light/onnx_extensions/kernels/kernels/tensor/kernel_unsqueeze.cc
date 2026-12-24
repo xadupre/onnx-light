@@ -60,12 +60,10 @@ Tensor Unsqueeze::operator()(const Tensor &data, const onnx_kernels::Shape &axes
   if (data.is_device_resident()) {
     Tensor output = data.BorrowView();
     output.shape = std::move(out_shape);
-    output.name.clear();
     return output;
   }
   Tensor output = (rt ? rt->MakeHostOutputTensor(0, data.data_type, out_shape, data.size_bytes())
                       : MakeOutputTensor(data.data_type, out_shape, data.size_bytes(), nullptr));
-  output.name.clear();
   if (data.data_type == static_cast<int32_t>(DataType::STRING)) {
     output.string_data = data.string_data;
   } else if (data.size_bytes() != 0) {

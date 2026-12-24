@@ -66,7 +66,7 @@ void RegisterNormalizerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext normalizer_ctx{opset};
              const onnx_kernels::kernel::Normalizer normalizer{normalizer_ctx};
 
-             Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 2.0f, 0.0f, 3.0f, 4.0f});
+             Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 2.0f, 0.0f, 3.0f, 4.0f});
              Tensor y = normalizer.template operator()<float>(x, "L2");
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -87,7 +87,7 @@ void RegisterNormalizerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext normalizer_ctx{opset};
              const onnx_kernels::kernel::Normalizer normalizer{normalizer_ctx};
 
-             Tensor x = Tensor::FromInt64("", {4}, {1, -1, 2, -2});
+             Tensor x = Tensor::FromInt64({4}, {1, -1, 2, -2});
              Tensor y = normalizer.template operator()<int64_t>(x, "L1");
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -108,7 +108,7 @@ void RegisterNormalizerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext normalizer_ctx{opset};
              const onnx_kernels::kernel::Normalizer normalizer{normalizer_ctx};
 
-             Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, -3.0, 2.0, 0.0, 0.0, 0.0});
+             Tensor x = Tensor::FromDouble({2, 3}, {1.0, -3.0, 2.0, 0.0, 0.0, 0.0});
              Tensor y = normalizer.template operator()<double>(x, "MAX");
 
              return IoData{{std::move(x)}, {std::move(y)}};

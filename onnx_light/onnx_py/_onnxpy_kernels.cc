@@ -273,7 +273,7 @@ std::string StringFromNumpyElement(OnnxLightNumpyArray *array, char *pointer) {
   throw nb::type_error("String tensors require NumPy string, bytes, or object arrays of strings.");
 }
 
-Tensor TensorFromNumpy(const std::string &name, nb::handle value, std::vector<nb::object> &owners) {
+Tensor TensorFromNumpy(nb::handle value, std::vector<nb::object> &owners) {
   PyObject *array_pointer = OnnxLightNumpyFromAny(value.ptr());
   if (array_pointer == nullptr)
     throw nb::python_error();
@@ -301,7 +301,7 @@ Tensor TensorFromNumpy(const std::string &name, nb::handle value, std::vector<nb
     const std::ptrdiff_t stride = OnnxLightNumpyArrayItemSize(array);
     for (int64_t index = 0; index < element_count; ++index)
       values.push_back(StringFromNumpyElement(array, data + index * stride));
-    return Tensor::FromStrings(name, shape, values);
+    return Tensor::FromStrings(shape, values);
   }
 
   const auto *data = static_cast<const uint8_t *>(OnnxLightNumpyArrayData(array));
@@ -323,33 +323,31 @@ Tensor TensorFromNumpy(const std::string &name, nb::handle value, std::vector<nb
       else
         core::runtime::Write4BitElement(packed.data(), index, data[index]);
     }
-    return Tensor::FromRawBytes(name, data_type, std::move(shape), std::move(packed));
+    return Tensor::FromRawBytes(data_type, std::move(shape), std::move(packed));
   }
 
   const size_t byte_count = static_cast<size_t>(OnnxLightNumpyArrayByteSize(array));
   if (shape.empty()) {
     core::runtime::RawByteBuffer owned(data, data + byte_count);
-    return Tensor::FromRawBytes(name, data_type, std::move(shape), std::move(owned));
+    return Tensor::FromRawBytes(data_type, std::move(shape), std::move(owned));
   }
   owners.push_back(std::move(array_owner));
-  return Tensor::Borrow(name, data_type, std::move(shape), data, byte_count);
+  return Tensor::Borrow(data_type, std::move(shape), data, byte_count);
 }
 
 Tensor TensorFromPythonInput(const std::string &name, nb::handle value,
                              std::vector<nb::object> &owners, int32_t declared_type) {
   Tensor input;
   if (!nb::isinstance<Tensor>(value)) {
-    input = TensorFromNumpy(name, value, owners);
+    input = TensorFromNumpy(value, owners);
   } else {
     const Tensor &source = nb::cast<const Tensor &>(value);
     if (static_cast<TensorProto::DataType>(source.data_type) == TensorProto::STRING) {
-      input = Tensor::BorrowStrings(name, source.shape, source.AsStrings());
+      input = Tensor::BorrowStrings(source.shape, source.AsStrings());
     } else if (source.shape.empty()) {
       input = source.ToOwned();
-      input.name = name;
     } else {
-      input =
-          Tensor::Borrow(name, source.data_type, source.shape, source.bytes(), source.size_bytes());
+      input = Tensor::Borrow(source.data_type, source.shape, source.bytes(), source.size_bytes());
     }
     owners.emplace_back(nb::borrow<nb::object>(value));
   }
@@ -453,7 +451,7 @@ int32_t FeedbackDtype(nb::dlpack::dtype dtype) {
       "Feedback arrays have an unsupported DLPack dtype; no conversion is performed.");
 }
 
-Tensor FeedbackTensorFromArray(const std::string &name, nb::handle value) {
+Tensor FeedbackTensorFromArray(nb::handle value) {
   if (nb::isinstance(value, nb::module_::import_("numpy").attr("ndarray"))) {
     if (!nb::cast<bool>(value.attr("dtype").attr("isnative")))
       throw nb::value_error("Feedback arrays require native byte order; byte swapping would copy.");
@@ -471,7 +469,7 @@ Tensor FeedbackTensorFromArray(const std::string &name, nb::handle value) {
       EXT_ENFORCE_INVALID(bytes == 0 ||
                               (data != nullptr && reinterpret_cast<uintptr_t>(data) % 2 == 0),
                           "Feedback array storage is null or unaligned.");
-      return Tensor::Borrow(name, TensorProto::BFLOAT16, std::move(shape), data, bytes,
+      return Tensor::Borrow(TensorProto::BFLOAT16, std::move(shape), data, bytes,
                             RetainFeedbackOwner(value));
     }
   }
@@ -498,8 +496,8 @@ Tensor FeedbackTensorFromArray(const std::string &name, nb::handle value) {
                                      reinterpret_cast<uintptr_t>(array.data()) % alignment == 0),
                       "Feedback array storage is null or unaligned.");
   nb::object owner = nb::cast(array);
-  return Tensor::Borrow(name, dtype, std::move(shape), static_cast<const uint8_t *>(array.data()),
-                        bytes, RetainFeedbackOwner(owner));
+  return Tensor::Borrow(dtype, std::move(shape), static_cast<const uint8_t *>(array.data()), bytes,
+                        RetainFeedbackOwner(owner));
 }
 
 RuntimeValue FeedbackValueFromPython(
@@ -572,18 +570,17 @@ RuntimeValue FeedbackValueFromPython(
     const Tensor &source = nb::cast<const Tensor &>(value);
     if (source.data_type == TensorProto::STRING) {
       Tensor tensor = source.ToOwned();
-      tensor.name = name;
       return RuntimeValue(std::move(tensor));
     }
     auto owner = source.is_initializer_view() ? RetainFeedbackOwner(value)
                  : source.has_allocation()    ? std::shared_ptr<void>{}
                  : source.is_borrowed()       ? source.borrowed_owner()
                                               : RetainFeedbackOwner(value);
-    Tensor tensor = Tensor::Borrow(name, source.data_type, source.shape, source.bytes(),
+    Tensor tensor = Tensor::Borrow(source.data_type, source.shape, source.bytes(),
                                    source.size_bytes(), std::move(owner));
     return RuntimeValue(std::move(tensor));
   }
-  return RuntimeValue(FeedbackTensorFromArray(name, value));
+  return RuntimeValue(FeedbackTensorFromArray(value));
 }
 
 RuntimeValueMap FeedbackValuesFromPython(nb::dict values, const ModelProto *model = nullptr) {
@@ -650,9 +647,9 @@ nb::object FeedbackValueToPython(RuntimeValue value, const StructTypeCatalogue &
   if (value.kind == RuntimeValue::Kind::kTensor) {
     if (value.tensor.is_initializer_view()) {
       if (model.is_valid())
-        value.tensor = Tensor::Borrow(value.tensor.name, value.tensor.data_type, value.tensor.shape,
-                                      value.tensor.bytes(), value.tensor.size_bytes(),
-                                      RetainFeedbackOwner(model));
+        value.tensor =
+            Tensor::Borrow(value.tensor.data_type, value.tensor.shape, value.tensor.bytes(),
+                           value.tensor.size_bytes(), RetainFeedbackOwner(model));
       else
         value.tensor = value.tensor.ToOwned();
     }
@@ -714,11 +711,10 @@ auto WithQuantizedValue(nb::handle value, const ModelProto *model, Function func
                   StructTypeCatalogue{});
 }
 
-void PutMapFromDict(RuntimeContext &rt, uint32_t slot, const std::string &name,
-                    nb::dict dictionary) {
+void PutMapFromDict(RuntimeContext &rt, uint32_t slot, nb::dict dictionary) {
   int64_t size = static_cast<int64_t>(dictionary.size());
   if (size == 0) {
-    rt.PutMap(slot, Map(name, Tensor{}, Tensor{}));
+    rt.PutMap(slot, Map(Tensor{}, Tensor{}));
     return;
   }
   auto iterator = dictionary.begin();
@@ -767,12 +763,12 @@ void PutMapFromDict(RuntimeContext &rt, uint32_t slot, const std::string &name,
     else
       integer_value_buffer.push_back(nb::cast<int64_t>(value));
   }
-  Tensor keys = string_keys ? Tensor::FromStrings(name, {size}, string_key_buffer)
-                            : Tensor::FromInt64(name, {size}, integer_key_buffer);
-  Tensor values = string_values  ? Tensor::FromStrings(name, {size}, string_value_buffer)
-                  : float_values ? Tensor::FromFloat(name, {size}, float_value_buffer)
-                                 : Tensor::FromInt64(name, {size}, integer_value_buffer);
-  rt.PutMap(slot, Map(name, std::move(keys), std::move(values)));
+  Tensor keys = string_keys ? Tensor::FromStrings({size}, string_key_buffer)
+                            : Tensor::FromInt64({size}, integer_key_buffer);
+  Tensor values = string_values  ? Tensor::FromStrings({size}, string_value_buffer)
+                  : float_values ? Tensor::FromFloat({size}, float_value_buffer)
+                                 : Tensor::FromInt64({size}, integer_value_buffer);
+  rt.PutMap(slot, Map(std::move(keys), std::move(values)));
 }
 
 const char *NumpyDtypeName(int32_t data_type) {
@@ -1122,7 +1118,7 @@ public:
         }
         if (!nb::isinstance<nb::dict>(map_value))
           throw nb::type_error(("Map input '" + name + "' must be a Python dict.").c_str());
-        PutMapFromDict(rt, slot, name, nb::cast<nb::dict>(map_value));
+        PutMapFromDict(rt, slot, nb::cast<nb::dict>(map_value));
       } else if (sequence_inputs_.contains(name)) {
         if (!nb::isinstance<nb::list>(value) && !nb::isinstance<nb::tuple>(value))
           throw nb::type_error(("Sequence input '" + name + "' must be a list or tuple.").c_str());
@@ -1132,7 +1128,7 @@ public:
               TensorFromPythonInput(name, element, input_owners_, DeclaredTensorInputType(name)));
         int32_t element_type =
             tensors.empty() ? 0 : static_cast<int32_t>(tensors.front().data_type);
-        rt.PutSequence(slot, Sequence(name, element_type, std::move(tensors)));
+        rt.PutSequence(slot, Sequence(element_type, std::move(tensors)));
       } else if (nb::isinstance<ViewProto>(value)) {
         StructTypeCatalogue catalogue;
         if (model_ != nullptr)
@@ -1414,7 +1410,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                                                         quantiles, median, rectangle_shape,
                                                         max_output_bytes);
         std::vector<nb::object> owners;
-        return core::runtime::ComputeTensorStatistics(TensorFromNumpy("", value, owners), bins,
+        return core::runtime::ComputeTensorStatistics(TensorFromNumpy(value, owners), bins,
                                                       quantiles, median, rectangle_shape,
                                                       max_output_bytes);
       },
@@ -3341,7 +3337,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
             // from the first element and fall back to ``UNDEFINED`` (``0``) for an
             // empty sequence.
             int32_t elem_type = values.empty() ? 0 : static_cast<int32_t>(values.front().data_type);
-            rt.PutSequence(name, Sequence(name, elem_type, std::move(values)));
+            rt.PutSequence(name, Sequence(elem_type, std::move(values)));
           },
           nb::arg("name"), nb::arg("values"),
           "Inserts or overwrites the sequence stored under ``name`` from a list of "
@@ -3386,7 +3382,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
             int64_t n = static_cast<int64_t>(d.size());
             if (n == 0) {
               // Empty dict: store an empty map with default-constructed tensors.
-              rt.PutMap(name, Map(name, Tensor{}, Tensor{}));
+              rt.PutMap(name, Map(Tensor{}, Tensor{}));
               return;
             }
             auto it = d.begin();
@@ -3444,13 +3440,13 @@ void AddOnnxPyRuntime(nb::module_ &m) {
                 int_val_buf.push_back(nb::cast<int64_t>(v));
             }
 
-            Tensor keys_t = str_keys ? Tensor::FromStrings(name, {n}, str_key_buf)
-                                     : Tensor::FromInt64(name, {n}, int_key_buf);
-            Tensor vals_t = str_vals     ? Tensor::FromStrings(name, {n}, str_val_buf)
-                            : float_vals ? Tensor::FromFloat(name, {n}, float_val_buf)
-                                         : Tensor::FromInt64(name, {n}, int_val_buf);
+            Tensor keys_t = str_keys ? Tensor::FromStrings({n}, str_key_buf)
+                                     : Tensor::FromInt64({n}, int_key_buf);
+            Tensor vals_t = str_vals     ? Tensor::FromStrings({n}, str_val_buf)
+                            : float_vals ? Tensor::FromFloat({n}, float_val_buf)
+                                         : Tensor::FromInt64({n}, int_val_buf);
 
-            rt.PutMap(name, Map(name, std::move(keys_t), std::move(vals_t)));
+            rt.PutMap(name, Map(std::move(keys_t), std::move(vals_t)));
           },
           nb::arg("name"), nb::arg("d"),
           "Inserts or overwrites the map stored under ``name`` from a Python ``dict``. "
@@ -3602,12 +3598,18 @@ void AddOnnxPyRuntime(nb::module_ &m) {
 
   rt_mod.def(
       "run_model",
-      [](const ModelProto &model, std::vector<const Tensor *> inputs, int verbose) {
-        Tensors tensors;
-        tensors.reserve(inputs.size());
-        for (Tensor &t : CopyTensorList(inputs, "run_model"))
-          tensors.push_back(std::move(t));
-        Tensors outputs = core::runtime::RunModel(model, std::move(tensors), verbose);
+      [](const ModelProto &model, std::vector<std::pair<std::string, const Tensor *>> inputs,
+         int verbose) {
+        std::vector<const Tensor *> values;
+        values.reserve(inputs.size());
+        for (const auto &input : inputs)
+          values.push_back(input.second);
+        std::vector<Tensor> copies = CopyTensorList(values, "run_model");
+        core::runtime::NamedTensors named;
+        named.reserve(inputs.size());
+        for (size_t i = 0; i < inputs.size(); ++i)
+          named.emplace_back(inputs[i].first, std::move(copies[i]));
+        Tensors outputs = core::runtime::RunModel(model, std::move(named), verbose);
         std::vector<Tensor> results;
         results.reserve(outputs.size());
         for (Tensor &t : outputs)
@@ -3617,8 +3619,8 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       nb::arg("model"), nb::arg("inputs"), nb::arg("verbose") = 0,
       "Runs ``model``'s graph end-to-end and returns its outputs as :class:`Tensor` "
       "objects, in the graph's declared output order. ``inputs`` is a list of "
-      ":class:`Tensor` objects, each stored under its ``name``, so the caller must "
-      "set that name to the graph input the tensor feeds. This convenience helper "
+      "``(name, tensor)`` pairs, each binding a :class:`Tensor` to the graph input "
+      "``name`` it feeds. This convenience helper "
       "derives the default-domain opset from ``model.opset_import``, registers every "
       "model-local function, seeds the graph's initializers, builds a "
       ":class:`RuntimeSession` over ``model.graph`` and runs it once. The returned "
@@ -3634,7 +3636,7 @@ void AddOnnxPyRuntime(nb::module_ &m) {
         Tensor t = core::runtime::TensorFromProto(tp);
         if (t.data.empty() && t.size_bytes() > 0) {
           core::runtime::RawByteBuffer owned(t.bytes(), t.bytes() + t.size_bytes());
-          return Tensor::FromRawBytes(t.name, t.data_type, t.shape, std::move(owned));
+          return Tensor::FromRawBytes(t.data_type, t.shape, std::move(owned));
         }
         return t;
       },
@@ -3647,15 +3649,15 @@ void AddOnnxPyRuntime(nb::module_ &m) {
 
   rt_mod.def(
       "tensor_to_proto",
-      [](const Tensor &t) {
+      [](const Tensor &t, const std::string &name) {
         // Materializes a ``TensorProto`` from a runtime ``Tensor``. For the
         // raw-data path the proto's ``raw_data`` borrows the tensor's byte
         // buffer (zero-copy) instead of copying it; ``nb::keep_alive<0, 1>``
         // ties the source tensor's lifetime to the returned proto so the
         // borrowed view never dangles.
         TensorProto tp;
-        if (!t.name.empty())
-          tp.set_name(t.name);
+        if (!name.empty())
+          tp.set_name(name);
         tp.set_data_type(t.data_type);
         tp.ref_dims().reserve(t.shape.size());
         for (int64_t d : t.shape)
@@ -3672,11 +3674,12 @@ void AddOnnxPyRuntime(nb::module_ &m) {
         }
         return tp;
       },
-      nb::keep_alive<0, 1>(), nb::arg("t"),
+      nb::keep_alive<0, 1>(), nb::arg("t"), nb::arg("name") = "",
       "Converts a runtime :class:`Tensor` to a ``TensorProto``. For non-``STRING`` "
       "tensors the proto's ``raw_data`` borrows the tensor's byte buffer (zero-copy); "
       "the source tensor is kept alive for the lifetime of the returned proto so the "
-      "borrowed view never dangles. ``STRING`` tensors are written to ``string_data``.");
+      "borrowed view never dangles. ``STRING`` tensors are written to ``string_data``. ``name`` "
+      "sets the proto name when not empty.");
 
   rt_mod.def(
       "tensor_to_numpy",
@@ -3729,24 +3732,23 @@ void AddOnnxPyRuntime(nb::module_ &m) {
 
   rt_mod.def(
       "tensor_from_numpy",
-      [](const std::string &name, int32_t data_type, std::vector<int64_t> shape,
+      [](int32_t data_type, std::vector<int64_t> shape,
          nb::ndarray<const uint8_t, nb::ndim<1>, nb::c_contig> raw, bool copy) {
         // Converts a contiguous NumPy uint8 buffer into a runtime tensor.
         // ``copy=True`` preserves the existing behaviour: bytes are copied
         // into owned tensor storage. ``copy=False`` builds a borrowed tensor
-        // view over the NumPy memory (zero-copy); ``keep_alive<0, 4>`` below
+        // view over the NumPy memory (zero-copy); ``keep_alive<0, 3>`` below
         // guarantees the source array outlives the returned tensor.
         const uint8_t *ptr = raw.data();
         size_t n = raw.shape(0);
         if (!copy) {
-          return Tensor::Borrow(std::string(name), data_type, std::move(shape), ptr, n);
+          return Tensor::Borrow(data_type, std::move(shape), ptr, n);
         }
         core::runtime::RawByteBuffer owned(ptr, ptr + n);
-        return Tensor::FromRawBytes(std::string(name), data_type, std::move(shape),
-                                    std::move(owned));
+        return Tensor::FromRawBytes(data_type, std::move(shape), std::move(owned));
       },
-      nb::keep_alive<0, 4>(), nb::arg("name"), nb::arg("data_type"), nb::arg("shape"),
-      nb::arg("raw"), nb::arg("copy") = true,
+      nb::keep_alive<0, 3>(), nb::arg("data_type"), nb::arg("shape"), nb::arg("raw"),
+      nb::arg("copy") = true,
       "Constructs a :class:`Tensor` from raw element bytes in a contiguous 1-D "
       "``uint8`` NumPy array with an explicit ONNX data type. When ``copy=True`` "
       "(default), bytes are copied into owned tensor storage. When ``copy=False``, "

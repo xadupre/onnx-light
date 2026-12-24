@@ -41,11 +41,11 @@ void RegisterMelWeightMatrixCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext mel_kernel_ctx{opset};
              const onnx_kernels::kernel::MelWeightMatrix mel_kernel{mel_kernel_ctx};
 
-             Tensor b_num_mel_bins = Tensor::FromInt32("", {}, {2048});
-             Tensor b_dft_length = Tensor::FromInt32("", {}, {8192});
-             Tensor b_sample_rate = Tensor::FromInt32("", {}, {16000});
-             Tensor b_lower_edge_hertz = Tensor::FromFloat("", {}, {0.0f});
-             Tensor b_upper_edge_hertz = Tensor::FromFloat("", {}, {8000.0f});
+             Tensor b_num_mel_bins = Tensor::FromInt32({}, {2048});
+             Tensor b_dft_length = Tensor::FromInt32({}, {8192});
+             Tensor b_sample_rate = Tensor::FromInt32({}, {16000});
+             Tensor b_lower_edge_hertz = Tensor::FromFloat({}, {0.0f});
+             Tensor b_upper_edge_hertz = Tensor::FromFloat({}, {8000.0f});
              Tensor b_output = mel_kernel(b_num_mel_bins, b_dft_length, b_sample_rate,
                                           b_lower_edge_hertz, b_upper_edge_hertz, DataType::FLOAT);
              return IoData{{std::move(b_num_mel_bins), std::move(b_dft_length),
@@ -71,11 +71,11 @@ void RegisterMelWeightMatrixCases(std::vector<TestCase> &registry, TestMode mode
     const KernelContext mel_kernel_ctx{opset};
     const onnx_kernels::kernel::MelWeightMatrix mel_kernel{mel_kernel_ctx};
 
-    Tensor num_mel_bins = Tensor::FromInt32("", {}, {kNumMelBins});
-    Tensor dft_length = Tensor::FromInt32("", {}, {kDftLength});
-    Tensor sample_rate = Tensor::FromInt32("", {}, {kSampleRate});
-    Tensor lower_edge_hertz = Tensor::FromFloat("", {}, {kLowerEdgeHertz});
-    Tensor upper_edge_hertz = Tensor::FromFloat("", {}, {kUpperEdgeHertz});
+    Tensor num_mel_bins = Tensor::FromInt32({}, {kNumMelBins});
+    Tensor dft_length = Tensor::FromInt32({}, {kDftLength});
+    Tensor sample_rate = Tensor::FromInt32({}, {kSampleRate});
+    Tensor lower_edge_hertz = Tensor::FromFloat({}, {kLowerEdgeHertz});
+    Tensor upper_edge_hertz = Tensor::FromFloat({}, {kUpperEdgeHertz});
     Tensor output = mel_kernel(num_mel_bins, dft_length, sample_rate, lower_edge_hertz,
                                upper_edge_hertz, DataType::FLOAT);
     return IoData{{std::move(num_mel_bins), std::move(dft_length), std::move(sample_rate),

@@ -31,7 +31,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 4, 5}, std::vector<float>(60, -1.0f));
+      Tensor x = Tensor::FromFloat({3, 4, 5}, std::vector<float>(60, -1.0f));
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -48,7 +48,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -66,7 +66,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -91,7 +91,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       for (size_t i = 0; i < vals.size(); ++i) {
         dst[i] = FloatToBfloat16Bits(vals[i]);
       }
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -109,7 +109,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {-2.0, -0.5, 0.0, 0.5, 1.5, 3.0});
+      Tensor x = Tensor::FromDouble({2, 3}, {-2.0, -0.5, 0.0, 0.5, 1.5, 3.0});
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -127,7 +127,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = Tensor::FromInt8("", {2, 3}, {-5, -1, 0, 1, 3, 127});
+      Tensor x = Tensor::FromInt8({2, 3}, {-5, -1, 0, 1, 3, 127});
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -145,7 +145,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = Tensor::FromInt16("", {2, 3}, {-500, -1, 0, 1, 300, 1000});
+      Tensor x = Tensor::FromInt16({2, 3}, {-500, -1, 0, 1, 300, 1000});
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -163,7 +163,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {2, 3}, {-100000, -1, 0, 1, 42, 100000});
+      Tensor x = Tensor::FromInt32({2, 3}, {-100000, -1, 0, 1, 42, 100000});
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -181,7 +181,7 @@ void RegisterReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext relu_kernel_ctx{opset};
       const onnx_kernels::kernel::Relu relu_kernel{relu_kernel_ctx};
 
-      Tensor x = Tensor::FromInt64("", {2, 3}, {-1000000000000LL, -1, 0, 1, 42, 1000000000000LL});
+      Tensor x = Tensor::FromInt64({2, 3}, {-1000000000000LL, -1, 0, 1, 42, 1000000000000LL});
       Tensor y = relu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

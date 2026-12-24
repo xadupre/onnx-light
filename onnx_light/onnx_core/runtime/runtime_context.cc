@@ -560,7 +560,7 @@ Tensor RuntimeContext::MakeDeviceTensor(int32_t dtype, const Shape &shape, size_
   const int64_t count = shape.product(0, shape.size(), "device allocation");
   EXT_ENFORCE_INVALID(dtype != DataType::STRING && PackedByteSize(dtype, count) == bytes,
                       "RuntimeContext: device allocation byte size does not match the tensor.");
-  Tensor tensor = Tensor::FromDeviceStorage("", dtype, shape, device_arena_->Allocate(bytes));
+  Tensor tensor = Tensor::FromDeviceStorage(dtype, shape, device_arena_->Allocate(bytes));
   ValidateTensorDevice(tensor);
   return tensor;
 }
@@ -756,7 +756,6 @@ void RuntimeContext::PutTensor(uint32_t slot, Tensor tensor, RuntimeEventKind ki
         MakeAddOrReplaceEvent(action, kind, ValueName(slot), tensor, async_workspaces_ == nullptr));
   }
   // Stored values are identified by their slot; ValueName(slot) gives the graph name.
-  tensor.name.clear();
   tensor.slot = slot;
   slots_[slot].seed_owner = 0;
   slots_[slot].value = std::move(tensor);
@@ -783,7 +782,6 @@ void RuntimeContext::PutSequence(const std::string &name, Sequence sequence) {
 
 void RuntimeContext::PutSequence(uint32_t slot, Sequence sequence) {
   ValidateSequenceDevices(sequence);
-  sequence.name = ValueName(slot);
   Remove(slot);
   slots_[slot].value = std::move(sequence);
 }
@@ -814,7 +812,6 @@ void RuntimeContext::PutMap(std::string name, Map map) {
 }
 void RuntimeContext::PutMap(uint32_t slot, Map map) {
   ValidateMapDevices(map);
-  map.name = ValueName(slot);
   Remove(slot);
   slots_[slot].value = std::move(map);
 }

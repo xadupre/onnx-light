@@ -3147,8 +3147,7 @@ TEST(RepeatedLayerPattern, ExtractedLayersExecuteLikeTheOriginalGraphAcrossRepea
                   values[static_cast<std::size_t>(row * columns + column)] +=
                       left.AsFloat()[row * inner + index] *
                       right.AsFloat()[index * columns + column];
-            runtime.Put(node.output(0),
-                        core::runtime::Tensor::FromFloat(node.output(0), {rows, columns}, values));
+            runtime.Put(node.output(0), core::runtime::Tensor::FromFloat({rows, columns}, values));
           });
       context.RegisterCustomKernel(
           "", "Relu", [&](const NodeProto &node, core::runtime::RuntimeContext &runtime) {
@@ -3157,12 +3156,11 @@ TEST(RepeatedLayerPattern, ExtractedLayersExecuteLikeTheOriginalGraphAcrossRepea
             std::vector<float> values(input.AsFloat(), input.AsFloat() + input.element_count());
             for (auto &value : values)
               value = std::max(value, 0.0f);
-            runtime.Put(node.output(0),
-                        core::runtime::Tensor::FromFloat(node.output(0), input.shape, values));
+            runtime.Put(node.output(0), core::runtime::Tensor::FromFloat(input.shape, values));
           });
       std::vector<std::vector<float>> results;
       for (const std::vector<float> &feed : {std::vector<float>{-2, 3}, std::vector<float>{1, 2}}) {
-        context.Put("x", core::runtime::Tensor::FromFloat("x", {1, 2}, feed));
+        context.Put("x", core::runtime::Tensor::FromFloat({1, 2}, feed));
         session.Run(context);
         std::vector<float> values;
         for (const char *name : {"h0_mm", "h2"}) {

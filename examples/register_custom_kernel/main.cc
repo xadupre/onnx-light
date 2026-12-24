@@ -92,8 +92,7 @@ public:
       out[static_cast<size_t>(i)] = std::fabs(src[static_cast<size_t>(i)]);
     }
     abs_run_order.push_back(node.output(0));
-    rt::SetOutput(node, 0, rt::Tensor::FromFloat(node.output(0), x.shape, out, ctx.allocator()),
-                  ctx);
+    rt::SetOutput(node, 0, rt::Tensor::FromFloat(x.shape, out, ctx.allocator()), ctx);
   }
 };
 
@@ -178,7 +177,7 @@ int main() {
   rt::RuntimeSession executor_session(graph, executor_options);
 
   rt::RuntimeContext ctx(rt::KernelContext(rt::DefaultOpset(18)));
-  ctx.Set("x", rt::Tensor::FromFloat("x", {4}, {-1.0f, 2.0f, -3.5f, 0.0f}));
+  ctx.Set("x", rt::Tensor::FromFloat({4}, {-1.0f, 2.0f, -3.5f, 0.0f}));
 
   // 3) Verify the execution orders and outputs, including that the custom
   //    executor does not affect a subsequent run of the default session.

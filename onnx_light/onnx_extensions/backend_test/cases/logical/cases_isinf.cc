@@ -55,7 +55,7 @@ void RegisterIsInfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext isinf_kernel_ctx{opset};
       const onnx_kernels::kernel::IsInf isinf_kernel{isinf_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {1.0f, inf_v, -inf_v});
+      Tensor x = Tensor::FromFloat({3}, {1.0f, inf_v, -inf_v});
       Tensor y = isinf_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -72,7 +72,7 @@ void RegisterIsInfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext isinf_kernel_ctx{opset};
       const onnx_kernels::kernel::IsInf isinf_kernel{isinf_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
+      Tensor x = Tensor::FromFloat({6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
       Tensor y = isinf_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -90,7 +90,7 @@ void RegisterIsInfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext isinf_kernel_ctx{opset};
       const onnx_kernels::kernel::IsInf isinf_kernel{isinf_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {6}, {-1.7f, nan_v, inf_v, 3.6f, -inf_v, inf_v});
+      Tensor x = Tensor::FromFloat({6}, {-1.7f, nan_v, inf_v, 3.6f, -inf_v, inf_v});
       Tensor y = isinf_kernel(x, /*detect_positive=*/1, /*detect_negative=*/0);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -108,7 +108,7 @@ void RegisterIsInfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext isinf_kernel_ctx{opset};
       const onnx_kernels::kernel::IsInf isinf_kernel{isinf_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {6}, {-1.7f, nan_v, inf_v, -3.6f, -inf_v, inf_v});
+      Tensor x = Tensor::FromFloat({6}, {-1.7f, nan_v, inf_v, -3.6f, -inf_v, inf_v});
       Tensor y = isinf_kernel(x, /*detect_positive=*/0, /*detect_negative=*/1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -118,9 +118,9 @@ void RegisterIsInfCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     NodeProto node = MakeNode("IsInf", {"x"}, {"y"});
     Expect(registry, std::move(node), "test_isinf_float16", {opset}, [inf_v, nan_v]() -> IoData {
-      Tensor x = MakeFloat16Tensor("", {6}, {-inf_v, -1.0f, 0.0f, 1.0f, inf_v, nan_v});
+      Tensor x = MakeFloat16Tensor({6}, {-inf_v, -1.0f, 0.0f, 1.0f, inf_v, nan_v});
       // Expected: [True, False, False, False, True, False]
-      Tensor y = Tensor::FromBool("", {6}, {1, 0, 0, 0, 1, 0});
+      Tensor y = Tensor::FromBool({6}, {1, 0, 0, 0, 1, 0});
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }

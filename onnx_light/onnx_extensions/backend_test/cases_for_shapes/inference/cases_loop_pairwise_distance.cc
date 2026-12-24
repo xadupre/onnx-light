@@ -199,14 +199,12 @@ void RegisterLoopPairwiseDistanceShapeInferenceCases(std::vector<TestCase> &regi
   // of an integer right-triangle grid: (0,0,0,0), (3,0,0,0), (0,4,0,0).
   // Pairwise L2 distances form the 3-4-5 triple, giving the integer distance
   // matrix [[0,3,4],[3,0,5],[4,5,0]].
-  Tensor x = Tensor::FromFloat("X", {3, 4},
-                               {0.0f, 0.0f, 0.0f, 0.0f, //
-                                3.0f, 0.0f, 0.0f, 0.0f, //
-                                0.0f, 4.0f, 0.0f, 0.0f});
-  Tensor y = Tensor::FromFloat("Y", {3, 3},
-                               {0.0f, 3.0f, 4.0f, //
-                                3.0f, 0.0f, 5.0f, //
-                                4.0f, 5.0f, 0.0f});
+  Tensor x = Tensor::FromFloat({3, 4}, {0.0f, 0.0f, 0.0f, 0.0f, //
+                                        3.0f, 0.0f, 0.0f, 0.0f, //
+                                        0.0f, 4.0f, 0.0f, 0.0f});
+  Tensor y = Tensor::FromFloat({3, 3}, {0.0f, 3.0f, 4.0f, //
+                                        3.0f, 0.0f, 5.0f, //
+                                        4.0f, 5.0f, 0.0f});
   AppendDataSet(tc, {std::move(x)}, {std::move(y)});
 
   registry.emplace_back(std::move(tc));

@@ -272,15 +272,15 @@ std::pair<bool, std::string> RunOneCase(Ort::Env &env, const btest::TestCase &tc
     std::vector<const char *> input_names;
     input_values.reserve(ds.inputs.size());
     input_names.reserve(ds.inputs.size());
-    for (const auto &t : ds.inputs) {
-      input_values.emplace_back(MakeOrtInput(t, mem_info, allocator));
-      input_names.push_back(t.name.c_str());
+    for (size_t i = 0; i < ds.inputs.size(); ++i) {
+      input_values.emplace_back(MakeOrtInput(ds.inputs[i], mem_info, allocator));
+      input_names.push_back(ds.input_names[i].c_str());
     }
 
     std::vector<const char *> output_names;
     output_names.reserve(ds.outputs.size());
-    for (const auto &t : ds.outputs) {
-      output_names.push_back(t.name.c_str());
+    for (const auto &name : ds.output_names) {
+      output_names.push_back(name.c_str());
     }
 
     std::vector<Ort::Value> outputs =
@@ -296,7 +296,7 @@ std::pair<bool, std::string> RunOneCase(Ort::Env &env, const btest::TestCase &tc
       const std::string err = CompareOutputs(ds.outputs[i], outputs[i], tc.rtol, tc.atol);
       if (!err.empty()) {
         return {false, "data_set " + std::to_string(ds_idx) + " output[" + std::to_string(i) +
-                           "] (" + ds.outputs[i].name + "): " + err};
+                           "] (" + ds.output_names[i] + "): " + err};
       }
     }
   }

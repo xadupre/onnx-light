@@ -318,7 +318,7 @@ public:
           const core::runtime::Tensor &left = runtime.Get(node.input()[0].value());
           const core::runtime::Tensor &right = runtime.Get(node.input()[1].value());
           runtime.Put(node.output()[0].value(),
-                      core::runtime::Tensor::FromFloat(node.output()[0].value(), left.shape,
+                      core::runtime::Tensor::FromFloat(left.shape,
                                                        {left.AsFloat()[0] + right.AsFloat()[0]}));
         });
   }
@@ -705,7 +705,7 @@ TEST(PatternOptimization, NamedVariantsUseRuntimeFallbackDespiteShapeRegistratio
     builder.MakeNode("F", {"x"}, {"y"}, "variant.fallback");
     builder.MakeOutput("y", core::symbolic::TensorType::kFloat, Shape());
     builder.AddRewriting("variant", builder.CaptureRewritings(RewritingProto{}));
-    const core::runtime::Tensors feeds{core::runtime::Tensor::FromFloat("x", {2}, {2, 3})};
+    const core::runtime::NamedTensors feeds{{"x", core::runtime::Tensor::FromFloat({2}, {2, 3})}};
     EXPECT_FLOAT_EQ(core::runtime::RunModel(builder.ToModel(), feeds)[0].AsFloat()[0], 2);
     auto applied = builder.ApplyRewritings("variant").ToModel();
     EXPECT_FLOAT_EQ(core::runtime::RunModel(applied, feeds)[0].AsFloat()[0], 2);
@@ -834,17 +834,15 @@ TEST(PatternOptimization, NamedRewritingsRequireSequenceMapPackingCallback) {
                                                const core::runtime::Sequence &sequence,
                                                const std::vector<core::runtime::Tensors> &outputs) {
     ++pack_calls;
-    return core::runtime::Sequences{
-        core::runtime::Sequence("packed", sequence.elem_type, outputs.at(0))};
+    return core::runtime::Sequences{core::runtime::Sequence(sequence.elem_type, outputs.at(0))};
   });
   const auto selected = builder.ApplyRewritings("mapped").BuildGraph();
   EXPECT_EQ(pack_calls, 0);
   core::runtime::RuntimeContext runtime(
       core::runtime::KernelContext(core::runtime::DefaultOpset(18)));
-  runtime.PutSequence(
-      "xs", core::runtime::Sequence("xs", TensorProto::FLOAT,
-                                    {core::runtime::Tensor::FromFloat("first", {1}, {2}),
-                                     core::runtime::Tensor::FromFloat("second", {1}, {3})}));
+  runtime.PutSequence("xs", core::runtime::Sequence(TensorProto::FLOAT,
+                                                    {core::runtime::Tensor::FromFloat({1}, {2}),
+                                                     core::runtime::Tensor::FromFloat({1}, {3})}));
   core::runtime::RuntimeSession session(runtime.GetExecutionPlan(selected));
   session.Run(runtime);
   EXPECT_EQ(pack_calls, 1);
@@ -1046,7 +1044,7 @@ TEST(PatternOptimization, PreparationValidatesEffectiveKernelsInsteadOfIgnoredBo
   core::runtime::RegisterGlobalCustomKernel(
       "", "RandomNormalLike", [&](const NodeProto &node, core::runtime::RuntimeContext &runtime) {
         ++executions;
-        runtime.Put(node.output(0), core::runtime::Tensor::FromFloat(node.output(0), {1}, {42}));
+        runtime.Put(node.output(0), core::runtime::Tensor::FromFloat({1}, {42}));
       });
   for (bool random_native : {false, true}) {
     auto plan = PreparationPlan();
@@ -1621,8 +1619,8 @@ TEST(PatternOptimization, SameChildrenDoesNotAssumeCustomAddIsCommutative) {
   EXPECT_EQ(builder.Nodes()[1].input(0), "y");
   for (const auto &model : {original, builder.ToModel()}) {
     const auto outputs =
-        core::runtime::RunModel(model, {core::runtime::Tensor::FromFloat("x", {2}, {1, 2}),
-                                        core::runtime::Tensor::FromFloat("y", {2}, {3, 4})});
+        core::runtime::RunModel(model, {{"x", core::runtime::Tensor::FromFloat({2}, {1, 2})},
+                                        {"y", core::runtime::Tensor::FromFloat({2}, {3, 4})}});
     ASSERT_EQ(outputs.size(), 2u);
     EXPECT_FLOAT_EQ(outputs[0].AsFloat()[0], 1);
     EXPECT_FLOAT_EQ(outputs[1].AsFloat()[0], 3);
@@ -1899,8 +1897,8 @@ TEST(PatternOptimization, ScopedCustomKernelRestoresFactory) {
 
   const NodeProto node = MakeNode("Add", {"a", "b"}, {"y"});
   core::runtime::RuntimeContext runtime;
-  runtime.Set("a", core::runtime::Tensor::FromFloat("a", {1}, {1.0f}));
-  runtime.Set("b", core::runtime::Tensor::FromFloat("b", {1}, {2.0f}));
+  runtime.Set("a", core::runtime::Tensor::FromFloat({1}, {1.0f}));
+  runtime.Set("b", core::runtime::Tensor::FromFloat({1}, {2.0f}));
   core::runtime::RunNode(node, runtime);
 
   ASSERT_TRUE(runtime.Has("y"));

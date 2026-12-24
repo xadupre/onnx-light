@@ -249,7 +249,7 @@ TEST(ValueStore, UsesStableSlotsAndAllocatorBackedRuntimeValues) {
 
 TEST(RuntimeValue, FieldStorageCopiesIndependentlyAndMovesThroughVectorGrowth) {
   RuntimeValue original(std::unordered_map<std::string, RuntimeValue>{
-      {"value", RuntimeValue(Tensor::FromFloat("", {1}, {7.0f}))}});
+      {"value", RuntimeValue(Tensor::FromFloat({1}, {7.0f}))}});
   RuntimeValue copied(original);
 
   EXPECT_EQ(copied.fields.erase("value"), 1u);

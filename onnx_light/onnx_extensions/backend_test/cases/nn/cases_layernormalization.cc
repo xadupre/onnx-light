@@ -30,8 +30,7 @@ namespace {
 // ``i * scale + offset`` for the i-th element in row-major order. This avoids
 // relying on platform-dependent RNGs and makes the recorded expected output
 // stable.
-Tensor MakeFloatTensor(const std::string &name, const std::vector<int64_t> &shape, float scale,
-                       float offset) {
+Tensor MakeFloatTensor(const std::vector<int64_t> &shape, float scale, float offset) {
   int64_t total = 1;
   for (int64_t d : shape) {
     total *= d;
@@ -40,7 +39,7 @@ Tensor MakeFloatTensor(const std::string &name, const std::vector<int64_t> &shap
   for (int64_t i = 0; i < total; ++i) {
     data[static_cast<size_t>(i)] = static_cast<float>(i) * scale + offset;
   }
-  return Tensor::FromFloat(name, shape, data);
+  return Tensor::FromFloat(shape, data);
 }
 
 // Registers a single LayerNormalization case named ``test_cc_<base>`` with
@@ -72,9 +71,9 @@ void RegisterCase(std::vector<TestCase> &registry, const OpsetId &opset, const s
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::LayerNormalization kernel{ctx};
 
-           Tensor x = MakeFloatTensor("", x_shape, 0.05f, -0.5f);
-           Tensor w = MakeFloatTensor("", normalized_shape, 0.02f, 0.5f);
-           Tensor b = MakeFloatTensor("", normalized_shape, 0.01f, -0.25f);
+           Tensor x = MakeFloatTensor(x_shape, 0.05f, -0.5f);
+           Tensor w = MakeFloatTensor(normalized_shape, 0.02f, 0.5f);
+           Tensor b = MakeFloatTensor(normalized_shape, 0.01f, -0.25f);
            auto [y, mean, inv_std_dev] = kernel(x, w, b, axis, epsilon);
            return IoData{{std::move(x), std::move(w), std::move(b)},
                          {std::move(y), std::move(mean), std::move(inv_std_dev)}};
@@ -108,9 +107,9 @@ void RegisterLayerNormalizationCases(std::vector<TestCase> &registry, TestMode m
              const KernelContext layernorm_kernel_ctx{opset};
              const onnx_kernels::kernel::LayerNormalization layernorm_kernel{layernorm_kernel_ctx};
 
-             Tensor x = MakeFloatTensor("", x_shape, 0.05f, -0.5f);
-             Tensor w = MakeFloatTensor("", normalized_shape, 0.02f, 0.5f);
-             Tensor b = MakeFloatTensor("", normalized_shape, 0.01f, -0.25f);
+             Tensor x = MakeFloatTensor(x_shape, 0.05f, -0.5f);
+             Tensor w = MakeFloatTensor(normalized_shape, 0.02f, 0.5f);
+             Tensor b = MakeFloatTensor(normalized_shape, 0.01f, -0.25f);
              auto [y, mean, inv_std_dev] = layernorm_kernel(x, w, b, /*axis=*/0, kDefaultEpsilon);
              return IoData{{std::move(x), std::move(w), std::move(b)},
                            {std::move(y), std::move(mean), std::move(inv_std_dev)}};
@@ -134,12 +133,11 @@ void RegisterLayerNormalizationCases(std::vector<TestCase> &registry, TestMode m
     AddAttribute<int64_t>(node, "stash_type", 1);
     Expect(registry, std::move(node), "test_cc_layer_normalization_float16_float32_stash", {opset},
            []() -> IoData {
-             return IoData{{MakeFloat16Tensor("", {1, 2}, {256.0f, -256.0f}),
-                            MakeFloat16Tensor("", {2}, {1.0f, 1.0f}),
-                            MakeFloat16Tensor("", {2}, {0.0f, 0.0f})},
-                           {MakeFloat16Tensor("", {1, 2}, {1.0f, -1.0f}),
-                            Tensor::FromFloat("", {1, 1}, {0.0f}),
-                            Tensor::FromFloat("", {1, 1}, {1.0f / 256.0f})}};
+             return IoData{
+                 {MakeFloat16Tensor({1, 2}, {256.0f, -256.0f}),
+                  MakeFloat16Tensor({2}, {1.0f, 1.0f}), MakeFloat16Tensor({2}, {0.0f, 0.0f})},
+                 {MakeFloat16Tensor({1, 2}, {1.0f, -1.0f}), Tensor::FromFloat({1, 1}, {0.0f}),
+                  Tensor::FromFloat({1, 1}, {1.0f / 256.0f})}};
            });
   }
   {
@@ -152,8 +150,8 @@ void RegisterLayerNormalizationCases(std::vector<TestCase> &registry, TestMode m
     Expect(registry, std::move(node), "test_cc_layer_normalization_float16_affine_precision",
            {opset}, []() -> IoData {
              return IoData{
-                 {MakeFloat16Tensor("", {1, 3}, {1.0f, 2.0f, 4.0f}), MakeFloat16Scalar("", 1.3f)},
-                 {MakeFloat16Tensor("", {1, 3}, {-1.3896484375f, -0.347412109375f, 1.736328125f})}};
+                 {MakeFloat16Tensor({1, 3}, {1.0f, 2.0f, 4.0f}), MakeFloat16Scalar(1.3f)},
+                 {MakeFloat16Tensor({1, 3}, {-1.3896484375f, -0.347412109375f, 1.736328125f})}};
            });
   }
 

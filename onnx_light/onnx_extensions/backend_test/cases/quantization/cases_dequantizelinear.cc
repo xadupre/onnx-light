@@ -102,9 +102,9 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
              const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
              Tensor x =
-                 Tensor::FromUint8("", {kBenchmarkElementwiseSize},
+                 Tensor::FromUint8({kBenchmarkElementwiseSize},
                                    RandUint<uint8_t>(256, {kBenchmarkElementwiseSize}, 2511));
-             Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+             Tensor x_scale = Tensor::FromFloat({}, {2.0f});
              Tensor y = dequantize_kernel(x, x_scale);
              return IoData{{std::move(x), std::move(x_scale)}, {std::move(y)}};
            });
@@ -124,14 +124,13 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
       const std::vector<uint8_t> packed = dtype == DataType::FLOAT6E2M3
                                               ? std::vector<uint8_t>{0, 24, 32, 223, 7}
                                               : std::vector<uint8_t>{0, 40, 48, 216, 7};
-      Tensor x("", static_cast<int32_t>(dtype), {6}, packed);
-      Tensor scale = Tensor::FromFloat("", {}, {1.0f});
+      Tensor x(static_cast<int32_t>(dtype), {6}, packed);
+      Tensor scale = Tensor::FromFloat({}, {1.0f});
       // The final input saturates to each format's maximum finite value.
       Tensor y =
-          Tensor::FromFloat("", {6},
-                            dtype == DataType::FLOAT6E2M3
-                                ? std::vector<float>{0.0f, -0.0f, 0.125f, 1.0f, 7.5f, 7.5f}
-                                : std::vector<float>{0.0f, -0.0f, 0.125f, 1.0f, 8.0f, 28.0f});
+          Tensor::FromFloat({6}, dtype == DataType::FLOAT6E2M3
+                                     ? std::vector<float>{0.0f, -0.0f, 0.125f, 1.0f, 7.5f, 7.5f}
+                                     : std::vector<float>{0.0f, -0.0f, 0.125f, 1.0f, 8.0f, 28.0f});
       return IoData{{std::move(x), std::move(scale)}, {std::move(y)}};
     });
   }
@@ -149,8 +148,8 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
       const KernelContext dequantize_kernel_ctx{opset};
       const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
-      Tensor x = Tensor::FromUint8("", {4}, {0, 3, 128, 255});
-      Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor x = Tensor::FromUint8({4}, {0, 3, 128, 255});
+      Tensor x_scale = Tensor::FromFloat({}, {2.0f});
       Tensor y = dequantize_kernel(x, x_scale);
 
       return IoData{{std::move(x), std::move(x_scale)}, {std::move(y)}};
@@ -171,10 +170,10 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
       const KernelContext dequantize_kernel_ctx{opset};
       const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
-      Tensor x = Tensor::FromInt8("", {4}, {-10, -9, 0, 127});
-      Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor x = Tensor::FromInt8({4}, {-10, -9, 0, 127});
+      Tensor x_scale = Tensor::FromFloat({}, {2.0f});
       const Tensor x_zero_point(
-          "", static_cast<int32_t>(DataType::INT8), {},
+          static_cast<int32_t>(DataType::INT8), {},
           std::vector<uint8_t>(1, static_cast<uint8_t>(static_cast<int8_t>(-10))));
       Tensor y = dequantize_kernel(x, x_scale, x_zero_point);
 
@@ -198,10 +197,9 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext dequantize_kernel_ctx{opset};
              const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
-             Tensor x = Tensor::FromUint8(
-                 "", {1, 3, 3, 2},
-                 {3, 89, 34, 200, 74, 59, 5, 24, 24, 87, 32, 13, 245, 99, 4, 142, 121, 102});
-             Tensor x_scale = Tensor::FromFloat("", {3}, {2.0f, 4.0f, 5.0f});
+             Tensor x = Tensor::FromUint8({1, 3, 3, 2}, {3, 89, 34, 200, 74, 59, 5, 24, 24, 87, 32,
+                                                         13, 245, 99, 4, 142, 121, 102});
+             Tensor x_scale = Tensor::FromFloat({3}, {2.0f, 4.0f, 5.0f});
              Tensor y = dequantize_kernel(x, x_scale, /*axis=*/1);
 
              return IoData{{std::move(x), std::move(x_scale)}, {std::move(y)}};
@@ -226,9 +224,9 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
       const KernelContext dequantize_kernel_ctx{opset};
       const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
-      Tensor x = Tensor::FromUint8("", {4}, {0, 3, 128, 255});
-      Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
-      const Tensor x_zero_point("", static_cast<int32_t>(DataType::UINT8), {},
+      Tensor x = Tensor::FromUint8({4}, {0, 3, 128, 255});
+      Tensor x_scale = Tensor::FromFloat({}, {2.0f});
+      const Tensor x_zero_point(static_cast<int32_t>(DataType::UINT8), {},
                                 std::vector<uint8_t>(1, static_cast<uint8_t>(128)));
       Tensor y = dequantize_kernel(x, x_scale, x_zero_point);
       return IoData{{std::move(x), std::move(x_scale), std::move(x_zero_point)}, {std::move(y)}};
@@ -243,8 +241,8 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
       const KernelContext dequantize_kernel_ctx{opset};
       const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
-      Tensor x = Tensor::FromUint16("", {4}, {30000, 31000, 32768, 33000});
-      Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor x = Tensor::FromUint16({4}, {30000, 31000, 32768, 33000});
+      Tensor x_scale = Tensor::FromFloat({}, {2.0f});
       const Tensor x_zero_point = Uint16ZeroPoint(32767);
       Tensor y = dequantize_kernel(x, x_scale, x_zero_point);
       return IoData{{std::move(x), std::move(x_scale), std::move(x_zero_point)}, {std::move(y)}};
@@ -259,8 +257,8 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
       const KernelContext dequantize_kernel_ctx{opset};
       const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
-      Tensor x = Tensor::FromInt16("", {4}, {-300, -30, -1025, 1270});
-      Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor x = Tensor::FromInt16({4}, {-300, -30, -1025, 1270});
+      Tensor x_scale = Tensor::FromFloat({}, {2.0f});
       const Tensor x_zero_point = Int16ZeroPoint(-1024);
       Tensor y = dequantize_kernel(x, x_scale, x_zero_point);
       return IoData{{std::move(x), std::move(x_scale), std::move(x_zero_point)}, {std::move(y)}};
@@ -292,7 +290,7 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
 
              Tensor x = MakeFloat8Tensor(DataType::FLOAT8E4M3FN, f8_shape, f8_values,
                                          &FloatToFloat8E4M3FNBits);
-             Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+             Tensor x_scale = Tensor::FromFloat({}, {2.0f});
              Tensor y = dequantize_kernel(x, x_scale);
              return IoData{{std::move(x), std::move(x_scale)}, {std::move(y)}};
            });
@@ -316,7 +314,7 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
              const std::vector<float> e5m2_values = {0.0f, 0.5f, 1.0f, 49152.0f, -96.0f};
              Tensor x = MakeFloat8Tensor(DataType::FLOAT8E5M2, f8_shape, e5m2_values,
                                          &FloatToFloat8E5M2Bits);
-             Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+             Tensor x_scale = Tensor::FromFloat({}, {2.0f});
              Tensor y = dequantize_kernel(x, x_scale);
              return IoData{{std::move(x), std::move(x_scale)}, {std::move(y)}};
            });
@@ -341,10 +339,10 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
 
              Tensor x = MakeFloat8Tensor(DataType::FLOAT8E4M3FN, f8_shape, f8_values,
                                          &FloatToFloat8E4M3FNBits);
-             Tensor x_scale = Tensor::FromFloat("", {}, {2.0f});
+             Tensor x_scale = Tensor::FromFloat({}, {2.0f});
              // Upstream uses ``make_tensor("zero_point", FLOAT8E4M3FN, [1], [0])``
              // (a 1-D one-element tensor) for the zero point.
-             const Tensor zero_point("", static_cast<int32_t>(DataType::FLOAT8E4M3FN), {1},
+             const Tensor zero_point(static_cast<int32_t>(DataType::FLOAT8E4M3FN), {1},
                                      std::vector<uint8_t>{FloatToFloat8E4M3FNBits(0.0f)});
              Tensor y = dequantize_kernel(x, x_scale, zero_point);
              return IoData{{std::move(x), std::move(x_scale), std::move(zero_point)},
@@ -369,10 +367,9 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
       const onnx_kernels::kernel::DequantizeLinear dequantize_kernel{dequantize_kernel_ctx};
 
       Tensor x = Tensor::FromUint8(
-          "", {1, 3, 3, 2},
-          {3, 89, 34, 200, 74, 59, 5, 24, 24, 87, 32, 13, 245, 99, 4, 142, 121, 102});
-      Tensor x_scale = Tensor::FromFloat("", {3}, {2.0f, 4.0f, 5.0f});
-      Tensor x_zero_point = Tensor::FromUint8("", {3}, {84, 24, 196});
+          {1, 3, 3, 2}, {3, 89, 34, 200, 74, 59, 5, 24, 24, 87, 32, 13, 245, 99, 4, 142, 121, 102});
+      Tensor x_scale = Tensor::FromFloat({3}, {2.0f, 4.0f, 5.0f});
+      Tensor x_zero_point = Tensor::FromUint8({3}, {84, 24, 196});
       Tensor y = dequantize_kernel(x, x_scale, x_zero_point, /*axis=*/1);
       return IoData{{std::move(x), std::move(x_scale), std::move(x_zero_point)}, {std::move(y)}};
     });
@@ -392,19 +389,17 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
     AddAttribute<int64_t>(blocked_node, "block_size", 2);
     Expect(registry, std::move(blocked_node), "test_dequantizelinear_blocked", {opset_v21},
            []() -> IoData {
-             Tensor x = Tensor::FromUint8("", {1, 4, 3, 2},
+             Tensor x = Tensor::FromUint8({1, 4, 3, 2},
                                           {3, 89, 34, 200, 74, 59, 5,   24, 24, 87,  32,  13,
                                            5, 12, 12, 33,  65, 42, 245, 99, 4,  142, 121, 102});
-             Tensor x_scale = Tensor::FromFloat(
-                 "", {1, 2, 3, 2},
-                 {3.0f, 2.0f, 4.0f, 1.0f, 2.0f, 2.0f, 5.0f, 2.0f, 4.0f, 3.0f, 5.0f, 2.0f});
+             Tensor x_scale = Tensor::FromFloat({1, 2, 3, 2}, {3.0f, 2.0f, 4.0f, 1.0f, 2.0f, 2.0f,
+                                                               5.0f, 2.0f, 4.0f, 3.0f, 5.0f, 2.0f});
              Tensor x_zero_point =
-                 Tensor::FromUint8("", {1, 2, 3, 2}, {1, 0, 0, 1, 2, 20, 3, 2, 4, 3, 15, 2});
-             Tensor y = Tensor::FromFloat("", {1, 4, 3, 2},
-                                          {6.0f,    178.0f, 136.0f, 199.0f, 144.0f, 78.0f,
-                                           12.0f,   48.0f,  96.0f,  86.0f,  60.0f,  -14.0f,
-                                           10.0f,   20.0f,  32.0f,  90.0f,  250.0f, 80.0f,
-                                           1210.0f, 194.0f, 0.0f,   417.0f, 530.0f, 200.0f});
+                 Tensor::FromUint8({1, 2, 3, 2}, {1, 0, 0, 1, 2, 20, 3, 2, 4, 3, 15, 2});
+             Tensor y = Tensor::FromFloat(
+                 {1, 4, 3, 2}, {6.0f,   178.0f, 136.0f,  199.0f, 144.0f, 78.0f,  12.0f,  48.0f,
+                                96.0f,  86.0f,  60.0f,   -14.0f, 10.0f,  20.0f,  32.0f,  90.0f,
+                                250.0f, 80.0f,  1210.0f, 194.0f, 0.0f,   417.0f, 530.0f, 200.0f});
              return IoData{{std::move(x), std::move(x_scale), std::move(x_zero_point)},
                            {std::move(y)}};
            });
@@ -422,14 +417,14 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
     Expect(registry, std::move(node), "test_cc_dequantizelinear_blocked_partial_int4",
            {DefaultOpset(23)}, []() -> IoData {
              Tensor x = MakeSubByteTensor(DataType::INT4, {48, 2}, std::vector<int8_t>(96, 1), 4);
-             Tensor scale = Tensor::FromFloat("", {2, 2}, {1.f, 2.f, 3.f, 4.f});
+             Tensor scale = Tensor::FromFloat({2, 2}, {1.f, 2.f, 3.f, 4.f});
              std::vector<float> expected;
              for (int row = 0; row < 48; ++row) {
                expected.push_back(row < 32 ? 1.f : 3.f);
                expected.push_back(row < 32 ? 2.f : 4.f);
              }
              return IoData{{std::move(x), std::move(scale)},
-                           {Tensor::FromFloat("", {48, 2}, expected)}};
+                           {Tensor::FromFloat({48, 2}, expected)}};
            });
   }
 
@@ -445,10 +440,10 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
     AddAttribute<int64_t>(node, "block_size", 3);
     Expect(registry, std::move(node), "test_cc_dequantizelinear_blocked_partial_zero_point",
            {DefaultOpset(23)}, []() -> IoData {
-             Tensor x = Tensor::FromUint8("", {2, 5}, {5, 5, 5, 5, 5, 5, 5, 5, 5, 5});
-             Tensor scale = Tensor::FromFloat("", {2, 2}, {1.f, 2.f, 3.f, 4.f});
-             Tensor zero_point = Tensor::FromUint8("", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromFloat("", {2, 5}, {4, 4, 4, 6, 6, 6, 6, 6, 4, 4});
+             Tensor x = Tensor::FromUint8({2, 5}, {5, 5, 5, 5, 5, 5, 5, 5, 5, 5});
+             Tensor scale = Tensor::FromFloat({2, 2}, {1.f, 2.f, 3.f, 4.f});
+             Tensor zero_point = Tensor::FromUint8({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromFloat({2, 5}, {4, 4, 4, 6, 6, 6, 6, 6, 4, 4});
              return IoData{{std::move(x), std::move(scale), std::move(zero_point)}, {std::move(y)}};
            });
   }
@@ -464,10 +459,10 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
     AddAttribute<int64_t>(f16_axis_node, "axis", 1);
     Expect(registry, std::move(f16_axis_node), "test_cc_dequantizelinear_axis_float16", {opset},
            []() -> IoData {
-             Tensor x = Tensor::FromUint8("", {2, 3}, {1, 2, 3, 4, 5, 6});
-             Tensor x_scale = MakeFloat16Tensor("", {3}, {0.5f, 2.0f, 4.0f});
-             Tensor x_zero_point = Tensor::FromUint8("", {3}, {1, 1, 1});
-             Tensor y = MakeFloat16Tensor("", {2, 3}, {0.0f, 2.0f, 8.0f, 1.5f, 8.0f, 20.0f});
+             Tensor x = Tensor::FromUint8({2, 3}, {1, 2, 3, 4, 5, 6});
+             Tensor x_scale = MakeFloat16Tensor({3}, {0.5f, 2.0f, 4.0f});
+             Tensor x_zero_point = Tensor::FromUint8({3}, {1, 1, 1});
+             Tensor y = MakeFloat16Tensor({2, 3}, {0.0f, 2.0f, 8.0f, 1.5f, 8.0f, 20.0f});
              return IoData{{std::move(x), std::move(x_scale), std::move(x_zero_point)},
                            {std::move(y)}};
            });
@@ -485,10 +480,10 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
     AddAttribute<int64_t>(f16_blocked_node, "block_size", 2);
     Expect(registry, std::move(f16_blocked_node), "test_cc_dequantizelinear_blocked_float16",
            {opset_v21}, []() -> IoData {
-             Tensor x = Tensor::FromUint8("", {1, 4}, {1, 2, 3, 4});
-             Tensor x_scale = MakeFloat16Tensor("", {1, 2}, {0.5f, 2.0f});
-             Tensor x_zero_point = Tensor::FromUint8("", {1, 2}, {1, 1});
-             Tensor y = MakeFloat16Tensor("", {1, 4}, {0.0f, 0.5f, 4.0f, 6.0f});
+             Tensor x = Tensor::FromUint8({1, 4}, {1, 2, 3, 4});
+             Tensor x_scale = MakeFloat16Tensor({1, 2}, {0.5f, 2.0f});
+             Tensor x_zero_point = Tensor::FromUint8({1, 2}, {1, 1});
+             Tensor y = MakeFloat16Tensor({1, 4}, {0.0f, 0.5f, 4.0f, 6.0f});
              return IoData{{std::move(x), std::move(x_scale), std::move(x_zero_point)},
                            {std::move(y)}};
            });
@@ -507,8 +502,8 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
            [f8_shape, f8_values]() -> IoData {
              Tensor x = MakeFloat8Tensor(DataType::FLOAT8E4M3FN, f8_shape, f8_values,
                                          &FloatToFloat8E4M3FNBits);
-             Tensor x_scale = MakeFloat16Tensor("", {}, {2.0f});
-             Tensor y = MakeFloat16Tensor("", f8_shape, {0.0f, 1.0f, 2.0f, 896.0f, -208.0f});
+             Tensor x_scale = MakeFloat16Tensor({}, {2.0f});
+             Tensor y = MakeFloat16Tensor(f8_shape, {0.0f, 1.0f, 2.0f, 896.0f, -208.0f});
              return IoData{{std::move(x), std::move(x_scale)}, {std::move(y)}};
            });
   }
@@ -525,16 +520,16 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
   sub_byte_node.add_output("y");
   AddAttribute<int64_t>(sub_byte_node, "axis", 0);
 
-  Tensor sub_byte_scale = Tensor::FromFloat("", {}, {2.0f});
+  Tensor sub_byte_scale = Tensor::FromFloat({}, {2.0f});
 
   // From DequantizeLinear.export_uint4().
   {
     Expect(registry, sub_byte_node, "test_dequantizelinear_uint4", {opset_v21}, []() -> IoData {
-      Tensor sub_byte_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor sub_byte_scale = Tensor::FromFloat({}, {2.0f});
 
       Tensor x = MakeSubByteTensor(DataType::UINT4, {5}, {0, 1, 7, 10, 15}, /*bits=*/4);
       Tensor x_zero_point = MakeSubByteTensor(DataType::UINT4, {1}, {1}, /*bits=*/4);
-      Tensor y = Tensor::FromFloat("", {5}, {-2.0f, 0.0f, 12.0f, 18.0f, 28.0f});
+      Tensor y = Tensor::FromFloat({5}, {-2.0f, 0.0f, 12.0f, 18.0f, 28.0f});
       return IoData{{std::move(x), std::move(sub_byte_scale), std::move(x_zero_point)},
                     {std::move(y)}};
     });
@@ -543,11 +538,11 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
   // From DequantizeLinear.export_int4().
   {
     Expect(registry, sub_byte_node, "test_dequantizelinear_int4", {opset_v21}, []() -> IoData {
-      Tensor sub_byte_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor sub_byte_scale = Tensor::FromFloat({}, {2.0f});
 
       Tensor x = MakeSubByteTensor(DataType::INT4, {5}, {0, 1, 7, -4, -8}, /*bits=*/4);
       Tensor x_zero_point = MakeSubByteTensor(DataType::INT4, {1}, {1}, /*bits=*/4);
-      Tensor y = Tensor::FromFloat("", {5}, {-2.0f, 0.0f, 12.0f, -10.0f, -18.0f});
+      Tensor y = Tensor::FromFloat({5}, {-2.0f, 0.0f, 12.0f, -10.0f, -18.0f});
       return IoData{{std::move(x), std::move(sub_byte_scale), std::move(x_zero_point)},
                     {std::move(y)}};
     });
@@ -556,11 +551,11 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
   // From DequantizeLinear.export_uint2().
   {
     Expect(registry, sub_byte_node, "test_dequantizelinear_uint2", {opset_v25}, []() -> IoData {
-      Tensor sub_byte_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor sub_byte_scale = Tensor::FromFloat({}, {2.0f});
 
       Tensor x = MakeSubByteTensor(DataType::UINT2, {4}, {0, 1, 2, 3}, /*bits=*/2);
       Tensor x_zero_point = MakeSubByteTensor(DataType::UINT2, {1}, {1}, /*bits=*/2);
-      Tensor y = Tensor::FromFloat("", {4}, {-2.0f, 0.0f, 2.0f, 4.0f});
+      Tensor y = Tensor::FromFloat({4}, {-2.0f, 0.0f, 2.0f, 4.0f});
       return IoData{{std::move(x), std::move(sub_byte_scale), std::move(x_zero_point)},
                     {std::move(y)}};
     });
@@ -569,11 +564,11 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
   // From DequantizeLinear.export_int2().
   {
     Expect(registry, sub_byte_node, "test_dequantizelinear_int2", {opset_v25}, []() -> IoData {
-      Tensor sub_byte_scale = Tensor::FromFloat("", {}, {2.0f});
+      Tensor sub_byte_scale = Tensor::FromFloat({}, {2.0f});
 
       Tensor x = MakeSubByteTensor(DataType::INT2, {4}, {0, 1, -1, -2}, /*bits=*/2);
       Tensor x_zero_point = MakeSubByteTensor(DataType::INT2, {1}, {1}, /*bits=*/2);
-      Tensor y = Tensor::FromFloat("", {4}, {-2.0f, 0.0f, -4.0f, -6.0f});
+      Tensor y = Tensor::FromFloat({4}, {-2.0f, 0.0f, -4.0f, -6.0f});
       return IoData{{std::move(x), std::move(sub_byte_scale), std::move(x_zero_point)},
                     {std::move(y)}};
     });
@@ -583,11 +578,11 @@ void RegisterDequantizeLinearCases(std::vector<TestCase> &registry, TestMode mod
   {
     Expect(registry, sub_byte_node, "test_dequantizelinear_float4e2m1", {opset_v23},
            []() -> IoData {
-             Tensor sub_byte_scale = Tensor::FromFloat("", {}, {2.0f});
+             Tensor sub_byte_scale = Tensor::FromFloat({}, {2.0f});
 
              Tensor x = MakeFloat4E2M1Tensor({5}, {0.0f, 1.0f, -1.0f, 1.5f, -4.0f});
              Tensor x_zero_point = MakeFloat4E2M1Tensor({1}, {0.0f});
-             Tensor y = Tensor::FromFloat("", {5}, {0.0f, 2.0f, -2.0f, 3.0f, -8.0f});
+             Tensor y = Tensor::FromFloat({5}, {0.0f, 2.0f, -2.0f, 3.0f, -8.0f});
              return IoData{{std::move(x), std::move(sub_byte_scale), std::move(x_zero_point)},
                            {std::move(y)}};
            });

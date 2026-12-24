@@ -55,7 +55,7 @@ void RegisterShrinkCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext shrink_kernel_ctx{opset};
       const onnx_kernels::kernel::Shrink shrink_kernel{shrink_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {5}, {-2.0f, -1.0f, 0.0f, 1.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({5}, {-2.0f, -1.0f, 0.0f, 1.0f, 2.0f});
       Tensor y = shrink_kernel(x, /*bias=*/0.0f, /*lambd=*/1.5f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -84,7 +84,7 @@ void RegisterShrinkCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext shrink_kernel_ctx{opset};
       const onnx_kernels::kernel::Shrink shrink_kernel{shrink_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {5}, {-2.0f, -1.0f, 0.0f, 1.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({5}, {-2.0f, -1.0f, 0.0f, 1.0f, 2.0f});
       Tensor y = shrink_kernel(x, /*bias=*/1.5f, /*lambd=*/1.5f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -102,7 +102,7 @@ void RegisterShrinkCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext shrink_kernel_ctx{opset};
       const onnx_kernels::kernel::Shrink shrink_kernel{shrink_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-1.0f, -0.5f, -0.1f, 0.1f, 0.5f, 1.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-1.0f, -0.5f, -0.1f, 0.1f, 0.5f, 1.0f});
       Tensor y = shrink_kernel(x, /*bias=*/0.0f, /*lambd=*/0.5f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

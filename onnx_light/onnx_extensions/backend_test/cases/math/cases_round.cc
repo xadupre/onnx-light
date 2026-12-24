@@ -37,7 +37,7 @@ void RegisterRoundCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Round round_kernel{round_kernel_ctx};
 
       // Includes halves to exercise the round-half-to-even rule used by ONNX.
-      Tensor x = Tensor::FromFloat("", {2, 3}, {0.9f, 2.5f, 2.3f, 1.5f, -4.5f, -2.5f});
+      Tensor x = Tensor::FromFloat({2, 3}, {0.9f, 2.5f, 2.3f, 1.5f, -4.5f, -2.5f});
       Tensor y = round_kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -52,12 +52,10 @@ void RegisterRoundCases(std::vector<TestCase> &registry, TestMode mode) {
     node.add_input("x");
     node.add_output("y");
     Expect(registry, std::move(node), "test_round", {opset}, []() -> IoData {
-      Tensor x = Tensor::FromFloat("", {15},
-                                   {0.1f, 0.5f, 0.9f, 1.2f, 1.5f, 1.8f, 2.3f, 2.5f, 2.7f, -1.1f,
-                                    -1.5f, -1.9f, -2.2f, -2.5f, -2.8f});
-      Tensor y = Tensor::FromFloat("", {15},
-                                   {0.0f, 0.0f, 1.0f, 1.0f, 2.0f, 2.0f, 2.0f, 2.0f, 3.0f, -1.0f,
-                                    -2.0f, -2.0f, -2.0f, -2.0f, -3.0f});
+      Tensor x = Tensor::FromFloat({15}, {0.1f, 0.5f, 0.9f, 1.2f, 1.5f, 1.8f, 2.3f, 2.5f, 2.7f,
+                                          -1.1f, -1.5f, -1.9f, -2.2f, -2.5f, -2.8f});
+      Tensor y = Tensor::FromFloat({15}, {0.0f, 0.0f, 1.0f, 1.0f, 2.0f, 2.0f, 2.0f, 2.0f, 3.0f,
+                                          -1.0f, -2.0f, -2.0f, -2.0f, -2.0f, -3.0f});
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }

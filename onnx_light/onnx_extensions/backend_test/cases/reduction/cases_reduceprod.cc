@@ -39,9 +39,8 @@ void EmitReduceProdCase(std::vector<TestCase> &registry, const std::string &case
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::ReduceProd kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
-           Tensor axes =
-               Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
+           Tensor axes = Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
            Tensor reduced = kernel(data, axes, keepdims, noop_with_empty_axes);
 
            return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
@@ -68,7 +67,7 @@ void EmitReduceProdDefaultAxesCase(std::vector<TestCase> &registry, const std::s
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::ReduceProd kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
            Tensor reduced = kernel(data, keepdims, /*noop_with_empty_axes=*/false);
 
            return IoData{{std::move(data)}, {std::move(reduced)}};
@@ -122,13 +121,12 @@ void RegisterReduceProdCases(std::vector<TestCase> &registry, TestMode mode) {
              {DefaultOpset(18)}, [dtype, explicit_axes]() -> IoData {
                const auto make_tensor =
                    dtype == DataType::FLOAT16 ? MakeFloat16Tensor : MakeBfloat16Tensor;
-               Tensor data =
-                   make_tensor("", {2, 3}, {1.5f, -2.0f, 4.0f, -0.5f, 2.0f, 2.5f}, nullptr);
+               Tensor data = make_tensor({2, 3}, {1.5f, -2.0f, 4.0f, -0.5f, 2.0f, 2.5f}, nullptr);
                if (explicit_axes) {
-                 return IoData{{std::move(data), Tensor::FromInt64("", {1}, {-1})},
-                               {make_tensor("", {2}, {-12.0f, -2.5f}, nullptr)}};
+                 return IoData{{std::move(data), Tensor::FromInt64({1}, {-1})},
+                               {make_tensor({2}, {-12.0f, -2.5f}, nullptr)}};
                }
-               return IoData{{std::move(data)}, {make_tensor("", {}, {30.0f}, nullptr)}};
+               return IoData{{std::move(data)}, {make_tensor({}, {30.0f}, nullptr)}};
              });
     }
   }

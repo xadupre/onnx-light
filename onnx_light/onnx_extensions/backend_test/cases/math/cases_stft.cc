@@ -57,8 +57,8 @@ void RegisterSTFTCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::STFT stft_v17{stft_v17_ctx};
 
              Tensor signal_b = RandnTensor(DataType::FLOAT, shape, 446);
-             Tensor frame_step_b = Tensor::FromInt64("frame_step", {}, {512});
-             Tensor frame_length_b = Tensor::FromInt64("frame_length", {}, {1024});
+             Tensor frame_step_b = Tensor::FromInt64({}, {512});
+             Tensor frame_length_b = Tensor::FromInt64({}, {1024});
              Tensor y = stft_v17(signal_b, frame_step_b, /*window=*/nullptr, &frame_length_b,
                                  /*onesided=*/true);
              return IoData{
@@ -73,17 +73,17 @@ void RegisterSTFTCases(std::vector<TestCase> &registry, TestMode mode) {
       1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f,
       8.0f, 7.0f, 6.0f, 5.0f, 4.0f, 3.0f, 2.0f, 1.0f,
   };
-  Tensor signal = Tensor::FromFloat("signal", {1, 16, 1}, samples);
-  Tensor frame_step = Tensor::FromInt64("frame_step", {}, {4});
-  Tensor frame_length = Tensor::FromInt64("frame_length", {}, {8});
+  Tensor signal = Tensor::FromFloat({1, 16, 1}, samples);
+  Tensor frame_step = Tensor::FromInt64({}, {4});
+  Tensor frame_length = Tensor::FromInt64({}, {8});
 
   // --- STFT with frame_length defaulting to the signal length.
   {
     Expect(registry,
            MakeSTFTNode(/*with_window=*/false, /*with_frame_length=*/false, /*onesided=*/1),
            "test_cc_stft_default_frame_length", {opset_v17}, [samples]() -> IoData {
-             Tensor signal = Tensor::FromFloat("signal", {1, 16, 1}, samples);
-             Tensor frame_step = Tensor::FromInt64("frame_step", {}, {4});
+             Tensor signal = Tensor::FromFloat({1, 16, 1}, samples);
+             Tensor frame_step = Tensor::FromInt64({}, {4});
 
              const OpsetId opset_v17 = DefaultOpset(17);
              const KernelContext stft_v17_ctx{opset_v17};
@@ -101,9 +101,9 @@ void RegisterSTFTCases(std::vector<TestCase> &registry, TestMode mode) {
     Expect(registry,
            MakeSTFTNode(/*with_window=*/false, /*with_frame_length=*/true, /*onesided=*/1),
            "test_cc_stft", {opset_v17}, [samples]() -> IoData {
-             Tensor signal = Tensor::FromFloat("signal", {1, 16, 1}, samples);
-             Tensor frame_step = Tensor::FromInt64("frame_step", {}, {4});
-             Tensor frame_length = Tensor::FromInt64("frame_length", {}, {8});
+             Tensor signal = Tensor::FromFloat({1, 16, 1}, samples);
+             Tensor frame_step = Tensor::FromInt64({}, {4});
+             Tensor frame_length = Tensor::FromInt64({}, {8});
 
              const OpsetId opset_v17 = DefaultOpset(17);
 
@@ -122,9 +122,9 @@ void RegisterSTFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeSTFTNode(/*with_window=*/true, /*with_frame_length=*/true, /*onesided=*/1),
            "test_cc_stft_with_window", {opset_v17}, [samples]() -> IoData {
-             Tensor signal = Tensor::FromFloat("signal", {1, 16, 1}, samples);
-             Tensor frame_step = Tensor::FromInt64("frame_step", {}, {4});
-             Tensor frame_length = Tensor::FromInt64("frame_length", {}, {8});
+             Tensor signal = Tensor::FromFloat({1, 16, 1}, samples);
+             Tensor frame_step = Tensor::FromInt64({}, {4});
+             Tensor frame_length = Tensor::FromInt64({}, {8});
 
              const OpsetId opset_v17 = DefaultOpset(17);
 
@@ -132,7 +132,7 @@ void RegisterSTFTCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::STFT stft_v17{stft_v17_ctx};
 
              Tensor window = Tensor::FromFloat(
-                 "window", {8}, {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}); // rectangular
+                 {8}, {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}); // rectangular
              Tensor y = stft_v17(signal, frame_step, &window, &frame_length, /*onesided=*/true);
              return IoData{{std::move(signal), std::move(frame_step), std::move(window),
                             std::move(frame_length)},
@@ -146,9 +146,9 @@ void RegisterSTFTCases(std::vector<TestCase> &registry, TestMode mode) {
     Expect(registry,
            MakeSTFTNode(/*with_window=*/false, /*with_frame_length=*/true, /*onesided=*/0),
            "test_cc_stft_twosided", {opset_v17}, [samples]() -> IoData {
-             Tensor signal = Tensor::FromFloat("signal", {1, 16, 1}, samples);
-             Tensor frame_step = Tensor::FromInt64("frame_step", {}, {4});
-             Tensor frame_length = Tensor::FromInt64("frame_length", {}, {8});
+             Tensor signal = Tensor::FromFloat({1, 16, 1}, samples);
+             Tensor frame_step = Tensor::FromInt64({}, {4});
+             Tensor frame_length = Tensor::FromInt64({}, {8});
 
              const OpsetId opset_v17 = DefaultOpset(17);
 
@@ -199,10 +199,10 @@ void RegisterSTFTCases(std::vector<TestCase> &registry, TestMode mode) {
                                                       signal_components)] = signal_value;
                }
              }
-             Tensor signal_complex = Tensor::FromFloat(
-                 "signal", {batch_size, signal_size, signal_components}, signal_data);
-             Tensor frame_step_b = Tensor::FromInt64("frame_step", {}, {frame_step_v});
-             Tensor frame_length_b = Tensor::FromInt64("frame_length", {}, {frame_length_v});
+             Tensor signal_complex =
+                 Tensor::FromFloat({batch_size, signal_size, signal_components}, signal_data);
+             Tensor frame_step_b = Tensor::FromInt64({}, {frame_step_v});
+             Tensor frame_length_b = Tensor::FromInt64({}, {frame_length_v});
 
              Tensor y_expected =
                  stft_v17(signal_complex, frame_step_b, /*window=*/nullptr, &frame_length_b,

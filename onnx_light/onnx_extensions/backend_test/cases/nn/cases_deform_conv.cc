@@ -66,7 +66,6 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
              attrs.kernel_shape = {2, 2};
              attrs.pads = {0, 0, 0, 0};
              Tensor Y = dc(X, W, offset, B, mask, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W), std::move(offset)}, {std::move(Y)}};
            });
     return;
@@ -76,12 +75,12 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
   // Case 1: basic 2x2 kernel without padding (test vector from
   // ``test_basic_deform_conv_without_padding``).
   {
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
-    Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {1, 1, 1, 1});
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {1, 1, 1, 1});
     std::vector<float> off(1 * 8 * 2 * 2, 0.0f);
     off[(0 * 2 + 0) * 2 + 0] = 0.5f;
     off[(5 * 2 + 0) * 2 + 1] = -0.1f;
-    Tensor offset = Tensor::FromFloat("offset", {1, 8, 2, 2}, off);
+    Tensor offset = Tensor::FromFloat({1, 8, 2, 2}, off);
     Tensor B;
     Tensor mask;
     onnx_kernels::kernel::DeformConv::Attributes attrs;
@@ -92,9 +91,9 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "pads", {0, 0, 0, 0});
     Expect(registry, std::move(node), "test_cc_basic_deform_conv_without_padding", {opset},
            [attrs, off]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
-             Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {1, 1, 1, 1});
-             Tensor offset = Tensor::FromFloat("offset", {1, 8, 2, 2}, off);
+             Tensor X = Tensor::FromFloat({1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+             Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {1, 1, 1, 1});
+             Tensor offset = Tensor::FromFloat({1, 8, 2, 2}, off);
              Tensor B;
              Tensor mask;
 
@@ -104,7 +103,6 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::DeformConv dc{dc_ctx};
 
              Tensor Y = dc(X, W, offset, B, mask, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W), std::move(offset)}, {std::move(Y)}};
            });
   }
@@ -113,12 +111,12 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
   // Case 2: basic 2x2 kernel with padding (test vector from
   // ``test_basic_deform_conv_with_padding``).
   {
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
-    Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {1, 1, 1, 1});
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {1, 1, 1, 1});
     std::vector<float> off(1 * 8 * 4 * 4, 0.0f);
     off[(0 * 4 + 0) * 4 + 0] = 0.5f;
     off[(5 * 4 + 1) * 4 + 2] = -0.1f;
-    Tensor offset = Tensor::FromFloat("offset", {1, 8, 4, 4}, off);
+    Tensor offset = Tensor::FromFloat({1, 8, 4, 4}, off);
     Tensor B;
     Tensor mask;
     onnx_kernels::kernel::DeformConv::Attributes attrs;
@@ -129,9 +127,9 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "pads", {1, 1, 1, 1});
     Expect(registry, std::move(node), "test_cc_basic_deform_conv_with_padding", {opset},
            [attrs, off]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
-             Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {1, 1, 1, 1});
-             Tensor offset = Tensor::FromFloat("offset", {1, 8, 4, 4}, off);
+             Tensor X = Tensor::FromFloat({1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+             Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {1, 1, 1, 1});
+             Tensor offset = Tensor::FromFloat({1, 8, 4, 4}, off);
              Tensor B;
              Tensor mask;
 
@@ -141,7 +139,6 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::DeformConv dc{dc_ctx};
 
              Tensor Y = dc(X, W, offset, B, mask, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W), std::move(offset)}, {std::move(Y)}};
            });
   }
@@ -150,16 +147,16 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
   // Case 3: with explicit bias and mask inputs (test vector from
   // ``test_deform_conv_with_mask_bias``).
   {
-    Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
-    Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {1, 1, 1, 1});
+    Tensor X = Tensor::FromFloat({1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+    Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {1, 1, 1, 1});
     std::vector<float> off(1 * 8 * 2 * 2, 0.0f);
     off[(0 * 2 + 0) * 2 + 0] = 0.5f;
     off[(5 * 2 + 0) * 2 + 1] = -0.1f;
-    Tensor offset = Tensor::FromFloat("offset", {1, 8, 2, 2}, off);
-    Tensor B = Tensor::FromFloat("B", {1}, {1.0f});
+    Tensor offset = Tensor::FromFloat({1, 8, 2, 2}, off);
+    Tensor B = Tensor::FromFloat({1}, {1.0f});
     std::vector<float> mvec(1 * 4 * 2 * 2, 1.0f);
     mvec[(2 * 2 + 1) * 2 + 1] = 0.2f;
-    Tensor mask = Tensor::FromFloat("mask", {1, 4, 2, 2}, mvec);
+    Tensor mask = Tensor::FromFloat({1, 4, 2, 2}, mvec);
     onnx_kernels::kernel::DeformConv::Attributes attrs;
     attrs.kernel_shape = {2, 2};
     attrs.pads = {0, 0, 0, 0};
@@ -168,11 +165,11 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "pads", {0, 0, 0, 0});
     Expect(registry, std::move(node), "test_cc_deform_conv_with_mask_bias", {opset},
            [attrs, off, mvec]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
-             Tensor W = Tensor::FromFloat("W", {1, 1, 2, 2}, {1, 1, 1, 1});
-             Tensor offset = Tensor::FromFloat("offset", {1, 8, 2, 2}, off);
-             Tensor B = Tensor::FromFloat("B", {1}, {1.0f});
-             Tensor mask = Tensor::FromFloat("mask", {1, 4, 2, 2}, mvec);
+             Tensor X = Tensor::FromFloat({1, 1, 3, 3}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+             Tensor W = Tensor::FromFloat({1, 1, 2, 2}, {1, 1, 1, 1});
+             Tensor offset = Tensor::FromFloat({1, 8, 2, 2}, off);
+             Tensor B = Tensor::FromFloat({1}, {1.0f});
+             Tensor mask = Tensor::FromFloat({1, 4, 2, 2}, mvec);
 
              const OpsetId opset = DefaultOpset(22);
 
@@ -180,7 +177,6 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::DeformConv dc{dc_ctx};
 
              Tensor Y = dc(X, W, offset, B, mask, attrs);
-             Y.name = "Y";
              return IoData{
                  {std::move(X), std::move(W), std::move(offset), std::move(B), std::move(mask)},
                  {std::move(Y)}};
@@ -196,12 +192,12 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
       Xv[k] = static_cast<float>(k);
       Xv[9 + k] = static_cast<float>(8 - k);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 2, 3, 3}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 2, 2, 2}, std::vector<float>(8, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 2, 3, 3}, Xv);
+    Tensor W = Tensor::FromFloat({1, 2, 2, 2}, std::vector<float>(8, 1.0f));
     std::vector<float> off(1 * 16 * 2 * 2, 0.0f);
     off[(0 * 2 + 0) * 2 + 0] = 0.5f;
     off[(13 * 2 + 0) * 2 + 1] = -0.1f;
-    Tensor offset = Tensor::FromFloat("offset", {1, 16, 2, 2}, off);
+    Tensor offset = Tensor::FromFloat({1, 16, 2, 2}, off);
     Tensor B;
     Tensor mask;
     onnx_kernels::kernel::DeformConv::Attributes attrs;
@@ -214,9 +210,9 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<int64_t>(node, "offset_group", 2);
     Expect(registry, std::move(node), "test_cc_deform_conv_with_multiple_offset_groups", {opset},
            [attrs, Xv, off]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 2, 3, 3}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 2, 2, 2}, std::vector<float>(8, 1.0f));
-             Tensor offset = Tensor::FromFloat("offset", {1, 16, 2, 2}, off);
+             Tensor X = Tensor::FromFloat({1, 2, 3, 3}, Xv);
+             Tensor W = Tensor::FromFloat({1, 2, 2, 2}, std::vector<float>(8, 1.0f));
+             Tensor offset = Tensor::FromFloat({1, 16, 2, 2}, off);
              Tensor B;
              Tensor mask;
 
@@ -226,7 +222,6 @@ void RegisterDeformConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::DeformConv dc{dc_ctx};
 
              Tensor Y = dc(X, W, offset, B, mask, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W), std::move(offset)}, {std::move(Y)}};
            });
   }

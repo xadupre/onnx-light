@@ -205,8 +205,8 @@ Tensor WhereAllocString(const Tensor &condition, const Tensor &x, const Tensor &
   EXT_ENFORCE_INVALID(static_cast<int64_t>(y.string_data.size()) == y.element_count(),
                       "kernel::Where input ``y`` string_data size does not match its shape.");
 
-  Tensor out = Tensor::MakeString("", bi.shape,
-                                  std::vector<std::string>(static_cast<size_t>(bi.element_count)));
+  Tensor out =
+      Tensor::MakeString(bi.shape, std::vector<std::string>(static_cast<size_t>(bi.element_count)));
   const uint8_t *pc = condition.AsBool();
 
   const size_t rank = bi.shape.size();

@@ -87,7 +87,7 @@ Tensor LabelEncoder::operator()(const Tensor &x, std::span<const KeyT> keys,
   Tensor out;
   if constexpr (std::is_same_v<ValueT, std::string>) {
     out = rt ? rt->MakeOutputTensor(0, DataType::STRING, x.shape, 0)
-             : Tensor::MakeString("", x.shape, std::vector<std::string>(static_cast<size_t>(n)));
+             : Tensor::MakeString(x.shape, std::vector<std::string>(static_cast<size_t>(n)));
     if (rt != nullptr) {
       out.string_data.resize(static_cast<size_t>(n));
     }

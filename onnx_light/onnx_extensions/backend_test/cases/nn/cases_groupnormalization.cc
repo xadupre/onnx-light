@@ -79,9 +79,9 @@ void RegisterGroupNormalizationCases(std::vector<TestCase> &registry, TestMode m
              for (int64_t i = 0; i < total; ++i) {
                x_data[static_cast<size_t>(i)] = static_cast<float>(i) * 0.1f - 2.0f;
              }
-             Tensor x = Tensor::FromFloat("", {N, C, H, W}, x_data);
-             Tensor scale = Tensor::FromFloat("", {C}, {0.5f, 1.0f, 1.5f, 2.0f});
-             Tensor bias = Tensor::FromFloat("", {C}, {-0.25f, 0.0f, 0.25f, 0.5f});
+             Tensor x = Tensor::FromFloat({N, C, H, W}, x_data);
+             Tensor scale = Tensor::FromFloat({C}, {0.5f, 1.0f, 1.5f, 2.0f});
+             Tensor bias = Tensor::FromFloat({C}, {-0.25f, 0.0f, 0.25f, 0.5f});
 
              Tensor y = groupnorm_kernel(x, scale, bias, /*num_groups=*/2);
 
@@ -115,9 +115,9 @@ void RegisterGroupNormalizationCases(std::vector<TestCase> &registry, TestMode m
              for (int64_t i = 0; i < total; ++i) {
                x_data[static_cast<size_t>(i)] = static_cast<float>(i) * 0.1f - 2.0f;
              }
-             Tensor x = Tensor::FromFloat("", {N, C, H, W}, x_data);
-             Tensor scale = Tensor::FromFloat("", {C}, {0.5f, 1.0f, 1.5f, 2.0f});
-             Tensor bias = Tensor::FromFloat("", {C}, {-0.25f, 0.0f, 0.25f, 0.5f});
+             Tensor x = Tensor::FromFloat({N, C, H, W}, x_data);
+             Tensor scale = Tensor::FromFloat({C}, {0.5f, 1.0f, 1.5f, 2.0f});
+             Tensor bias = Tensor::FromFloat({C}, {-0.25f, 0.0f, 0.25f, 0.5f});
 
              Tensor y = groupnorm_kernel(x, scale, bias, /*num_groups=*/2, 1e-2f);
 

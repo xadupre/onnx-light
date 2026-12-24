@@ -30,10 +30,6 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
  * destroying the ``Sequence`` copies or destroys its elements too.
  */
 struct Sequence {
-  /// Optional name of the sequence (input/output name in the test
-  /// model). May be left empty for intermediate values.
-  std::string name;
-
   /// Element data type shared by every tensor stored in ``values``,
   /// expressed as a ``DataType`` integer value. Equals
   /// ``DataType::UNDEFINED`` (``0``) when ``values`` is
@@ -45,8 +41,7 @@ struct Sequence {
   Tensors values;
 
   Sequence() = default;
-  Sequence(std::string n, int32_t et, Tensors v)
-      : name(std::move(n)), elem_type(et), values(std::move(v)) {}
+  Sequence(int32_t et, Tensors v) : elem_type(et), values(std::move(v)) {}
 
   /// Number of tensors in the sequence.
   std::size_t size() const noexcept { return values.size(); }

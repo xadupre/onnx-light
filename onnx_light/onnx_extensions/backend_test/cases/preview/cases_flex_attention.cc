@@ -363,7 +363,7 @@ Tensor ComputeFlexAttentionExpected(const Tensor &Q, const Tensor &K, const Tens
   const int64_t y_batch_stride = q_num_heads * y_head_stride;
 
   const int64_t out_count = batch_size * q_num_heads * q_seq_len * v_head_size;
-  Tensor out("", DataType::FLOAT, {batch_size, q_num_heads, q_seq_len, v_head_size},
+  Tensor out(DataType::FLOAT, {batch_size, q_num_heads, q_seq_len, v_head_size},
              std::vector<uint8_t>(static_cast<size_t>(out_count) * sizeof(float)));
   float *pY = out.AsFloat();
 
@@ -520,79 +520,73 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // ----- Case 1: basic MHA, batch_size=1, q_num_heads=kv_num_heads=2,
   // q_seq_len=kv_seq_len=2, head_size=v_head_size=2.
   {
-    Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f, 0.0f, // q0
-                                     0.0f, 1.0f, // q1
-                                                 // head 1
-                                     0.5f, 0.5f, // q0
-                                     1.0f, -1.0f // q1
-                                 });
-    Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f,
-                                     0.0f, // k0
-                                     0.0f,
-                                     1.0f, // k1
-                                           // head 1
-                                     1.0f,
-                                     1.0f, // k0
-                                     -1.0f,
-                                     1.0f, // k1
-                                 });
-    Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f,
-                                     2.0f, // v0
-                                     3.0f,
-                                     4.0f, // v1
-                                           // head 1
-                                     -1.0f,
-                                     0.0f, // v0
-                                     0.0f,
-                                     1.0f, // v1
-                                 });
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f, 0.0f, // q0
+                                                   0.0f, 1.0f, // q1
+                                                               // head 1
+                                                   0.5f, 0.5f, // q0
+                                                   1.0f, -1.0f // q1
+                                               });
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f,
+                                                   0.0f, // k0
+                                                   0.0f,
+                                                   1.0f, // k1
+                                                         // head 1
+                                                   1.0f,
+                                                   1.0f, // k0
+                                                   -1.0f,
+                                                   1.0f, // k1
+                                               });
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f,
+                                                   2.0f, // v0
+                                                   3.0f,
+                                                   4.0f, // v1
+                                                         // head 1
+                                                   -1.0f,
+                                                   0.0f, // v0
+                                                   0.0f,
+                                                   1.0f, // v1
+                                               });
     NodeProto node = make_node();
     Expect(registry, std::move(node), "test_cc_flexattention_basic", {default_opset, opset},
            []() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f, 0.0f, // q0
-                                              0.0f, 1.0f, // q1
-                                                          // head 1
-                                              0.5f, 0.5f, // q0
-                                              1.0f, -1.0f // q1
-                                          });
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f,
-                                              0.0f, // k0
-                                              0.0f,
-                                              1.0f, // k1
-                                                    // head 1
-                                              1.0f,
-                                              1.0f, // k0
-                                              -1.0f,
-                                              1.0f, // k1
-                                          });
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f,
-                                              2.0f, // v0
-                                              3.0f,
-                                              4.0f, // v1
-                                                    // head 1
-                                              -1.0f,
-                                              0.0f, // v0
-                                              0.0f,
-                                              1.0f, // v1
-                                          });
+             Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f, 0.0f, // q0
+                                                            0.0f, 1.0f, // q1
+                                                                        // head 1
+                                                            0.5f, 0.5f, // q0
+                                                            1.0f, -1.0f // q1
+                                                        });
+             Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f,
+                                                            0.0f, // k0
+                                                            0.0f,
+                                                            1.0f, // k1
+                                                                  // head 1
+                                                            1.0f,
+                                                            1.0f, // k0
+                                                            -1.0f,
+                                                            1.0f, // k1
+                                                        });
+             Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f,
+                                                            2.0f, // v0
+                                                            3.0f,
+                                                            4.0f, // v1
+                                                                  // head 1
+                                                            -1.0f,
+                                                            0.0f, // v0
+                                                            0.0f,
+                                                            1.0f, // v1
+                                                        });
 
              const OpsetId opset = PreviewOpset(1);
 
@@ -608,125 +602,119 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // (group_size=2), q_seq_len=2, kv_seq_len=3, head_size=v_head_size=2.
   {
     // Q: (1, 4, 2, 2)
-    Tensor Q = Tensor::FromFloat("", {1, 4, 2, 2},
-                                 {
-                                     // head 0 (uses kv head 0)
-                                     0.1f,
-                                     0.2f,
-                                     0.3f,
-                                     0.4f,
-                                     // head 1 (uses kv head 0)
-                                     -0.1f,
-                                     0.05f,
-                                     0.2f,
-                                     -0.3f,
-                                     // head 2 (uses kv head 1)
-                                     0.5f,
-                                     0.5f,
-                                     0.0f,
-                                     1.0f,
-                                     // head 3 (uses kv head 1)
-                                     1.0f,
-                                     0.0f,
-                                     0.5f,
-                                     -0.5f,
-                                 });
+    Tensor Q = Tensor::FromFloat({1, 4, 2, 2}, {
+                                                   // head 0 (uses kv head 0)
+                                                   0.1f,
+                                                   0.2f,
+                                                   0.3f,
+                                                   0.4f,
+                                                   // head 1 (uses kv head 0)
+                                                   -0.1f,
+                                                   0.05f,
+                                                   0.2f,
+                                                   -0.3f,
+                                                   // head 2 (uses kv head 1)
+                                                   0.5f,
+                                                   0.5f,
+                                                   0.0f,
+                                                   1.0f,
+                                                   // head 3 (uses kv head 1)
+                                                   1.0f,
+                                                   0.0f,
+                                                   0.5f,
+                                                   -0.5f,
+                                               });
     // K: (1, 2, 3, 2)
-    Tensor K = Tensor::FromFloat("", {1, 2, 3, 2},
-                                 {
-                                     // kv head 0
-                                     1.0f,
-                                     0.0f,
-                                     0.5f,
-                                     0.5f,
-                                     0.0f,
-                                     1.0f,
-                                     // kv head 1
-                                     -1.0f,
-                                     1.0f,
-                                     1.0f,
-                                     1.0f,
-                                     0.25f,
-                                     -0.5f,
-                                 });
+    Tensor K = Tensor::FromFloat({1, 2, 3, 2}, {
+                                                   // kv head 0
+                                                   1.0f,
+                                                   0.0f,
+                                                   0.5f,
+                                                   0.5f,
+                                                   0.0f,
+                                                   1.0f,
+                                                   // kv head 1
+                                                   -1.0f,
+                                                   1.0f,
+                                                   1.0f,
+                                                   1.0f,
+                                                   0.25f,
+                                                   -0.5f,
+                                               });
     // V: (1, 2, 3, 2)
-    Tensor V = Tensor::FromFloat("", {1, 2, 3, 2},
-                                 {
-                                     // kv head 0
-                                     1.0f,
-                                     0.0f,
-                                     0.0f,
-                                     1.0f,
-                                     -1.0f,
-                                     1.0f,
-                                     // kv head 1
-                                     2.0f,
-                                     -2.0f,
-                                     0.5f,
-                                     0.25f,
-                                     -0.5f,
-                                     0.0f,
-                                 });
+    Tensor V = Tensor::FromFloat({1, 2, 3, 2}, {
+                                                   // kv head 0
+                                                   1.0f,
+                                                   0.0f,
+                                                   0.0f,
+                                                   1.0f,
+                                                   -1.0f,
+                                                   1.0f,
+                                                   // kv head 1
+                                                   2.0f,
+                                                   -2.0f,
+                                                   0.5f,
+                                                   0.25f,
+                                                   -0.5f,
+                                                   0.0f,
+                                               });
     NodeProto node = make_node();
     Expect(registry, std::move(node), "test_cc_flexattention_gqa", {default_opset, opset},
            []() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 4, 2, 2},
-                                          {
-                                              // head 0 (uses kv head 0)
-                                              0.1f,
-                                              0.2f,
-                                              0.3f,
-                                              0.4f,
-                                              // head 1 (uses kv head 0)
-                                              -0.1f,
-                                              0.05f,
-                                              0.2f,
-                                              -0.3f,
-                                              // head 2 (uses kv head 1)
-                                              0.5f,
-                                              0.5f,
-                                              0.0f,
-                                              1.0f,
-                                              // head 3 (uses kv head 1)
-                                              1.0f,
-                                              0.0f,
-                                              0.5f,
-                                              -0.5f,
-                                          });
-             Tensor K = Tensor::FromFloat("", {1, 2, 3, 2},
-                                          {
-                                              // kv head 0
-                                              1.0f,
-                                              0.0f,
-                                              0.5f,
-                                              0.5f,
-                                              0.0f,
-                                              1.0f,
-                                              // kv head 1
-                                              -1.0f,
-                                              1.0f,
-                                              1.0f,
-                                              1.0f,
-                                              0.25f,
-                                              -0.5f,
-                                          });
-             Tensor V = Tensor::FromFloat("", {1, 2, 3, 2},
-                                          {
-                                              // kv head 0
-                                              1.0f,
-                                              0.0f,
-                                              0.0f,
-                                              1.0f,
-                                              -1.0f,
-                                              1.0f,
-                                              // kv head 1
-                                              2.0f,
-                                              -2.0f,
-                                              0.5f,
-                                              0.25f,
-                                              -0.5f,
-                                              0.0f,
-                                          });
+             Tensor Q = Tensor::FromFloat({1, 4, 2, 2}, {
+                                                            // head 0 (uses kv head 0)
+                                                            0.1f,
+                                                            0.2f,
+                                                            0.3f,
+                                                            0.4f,
+                                                            // head 1 (uses kv head 0)
+                                                            -0.1f,
+                                                            0.05f,
+                                                            0.2f,
+                                                            -0.3f,
+                                                            // head 2 (uses kv head 1)
+                                                            0.5f,
+                                                            0.5f,
+                                                            0.0f,
+                                                            1.0f,
+                                                            // head 3 (uses kv head 1)
+                                                            1.0f,
+                                                            0.0f,
+                                                            0.5f,
+                                                            -0.5f,
+                                                        });
+             Tensor K = Tensor::FromFloat({1, 2, 3, 2}, {
+                                                            // kv head 0
+                                                            1.0f,
+                                                            0.0f,
+                                                            0.5f,
+                                                            0.5f,
+                                                            0.0f,
+                                                            1.0f,
+                                                            // kv head 1
+                                                            -1.0f,
+                                                            1.0f,
+                                                            1.0f,
+                                                            1.0f,
+                                                            0.25f,
+                                                            -0.5f,
+                                                        });
+             Tensor V = Tensor::FromFloat({1, 2, 3, 2}, {
+                                                            // kv head 0
+                                                            1.0f,
+                                                            0.0f,
+                                                            0.0f,
+                                                            1.0f,
+                                                            -1.0f,
+                                                            1.0f,
+                                                            // kv head 1
+                                                            2.0f,
+                                                            -2.0f,
+                                                            0.5f,
+                                                            0.25f,
+                                                            -0.5f,
+                                                            0.0f,
+                                                        });
 
              const OpsetId opset = PreviewOpset(1);
 
@@ -744,74 +732,68 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // builder inlines the call) but mathematically a no-op. The expected
   // output therefore matches the un-modified baseline.
   {
-    Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f, 0.0f, // q0
-                                     0.0f, 1.0f, // q1
-                                                 // head 1
-                                     0.5f, 0.5f, // q0
-                                     1.0f, -1.0f // q1
-                                 });
-    Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f, 0.0f, // k0
-                                     0.0f, 1.0f, // k1
-                                                 // head 1
-                                     1.0f, 1.0f, // k0
-                                     -1.0f, 1.0f // k1
-                                 });
-    Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f,
-                                     2.0f, // v0
-                                     3.0f,
-                                     4.0f, // v1
-                                           // head 1
-                                     -1.0f,
-                                     0.0f, // v0
-                                     0.0f,
-                                     1.0f, // v1
-                                 });
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f, 0.0f, // q0
+                                                   0.0f, 1.0f, // q1
+                                                               // head 1
+                                                   0.5f, 0.5f, // q0
+                                                   1.0f, -1.0f // q1
+                                               });
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f, 0.0f, // k0
+                                                   0.0f, 1.0f, // k1
+                                                               // head 1
+                                                   1.0f, 1.0f, // k0
+                                                   -1.0f, 1.0f // k1
+                                               });
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f,
+                                                   2.0f, // v0
+                                                   3.0f,
+                                                   4.0f, // v1
+                                                         // head 1
+                                                   -1.0f,
+                                                   0.0f, // v0
+                                                   0.0f,
+                                                   1.0f, // v1
+                                               });
     // Modifier shape: (B, Hq, Lq, Lkv) = (1, 2, 2, 2).
     const std::vector<int64_t> modifier_shape = {1, 2, 2, 2};
     NodeProto node = make_node();
     AddGraphAttribute(node, "prob_mod", BuildIdentityProbMod(modifier_shape));
     Expect(registry, std::move(node), "test_cc_flexattention_prob_mod_identity",
            {default_opset, opset}, []() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f, 0.0f, // q0
-                                              0.0f, 1.0f, // q1
-                                                          // head 1
-                                              0.5f, 0.5f, // q0
-                                              1.0f, -1.0f // q1
-                                          });
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f, 0.0f, // k0
-                                              0.0f, 1.0f, // k1
-                                                          // head 1
-                                              1.0f, 1.0f, // k0
-                                              -1.0f, 1.0f // k1
-                                          });
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f,
-                                              2.0f, // v0
-                                              3.0f,
-                                              4.0f, // v1
-                                                    // head 1
-                                              -1.0f,
-                                              0.0f, // v0
-                                              0.0f,
-                                              1.0f, // v1
-                                          });
+             Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f, 0.0f, // q0
+                                                            0.0f, 1.0f, // q1
+                                                                        // head 1
+                                                            0.5f, 0.5f, // q0
+                                                            1.0f, -1.0f // q1
+                                                        });
+             Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f, 0.0f, // k0
+                                                            0.0f, 1.0f, // k1
+                                                                        // head 1
+                                                            1.0f, 1.0f, // k0
+                                                            -1.0f, 1.0f // k1
+                                                        });
+             Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f,
+                                                            2.0f, // v0
+                                                            3.0f,
+                                                            4.0f, // v1
+                                                                  // head 1
+                                                            -1.0f,
+                                                            0.0f, // v0
+                                                            0.0f,
+                                                            1.0f, // v1
+                                                        });
 
              const OpsetId opset = PreviewOpset(1);
 
@@ -829,37 +811,34 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // in ``Probs``, the expected output is exactly ``0.5`` times the
   // un-modified baseline.
   {
-    Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f, 0.0f, // q0
-                                     0.0f, 1.0f, // q1
-                                                 // head 1
-                                     0.5f, 0.5f, // q0
-                                     1.0f, -1.0f // q1
-                                 });
-    Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f, 0.0f, // k0
-                                     0.0f, 1.0f, // k1
-                                                 // head 1
-                                     1.0f, 1.0f, // k0
-                                     -1.0f, 1.0f // k1
-                                 });
-    Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f,
-                                     2.0f, // v0
-                                     3.0f,
-                                     4.0f, // v1
-                                           // head 1
-                                     -1.0f,
-                                     0.0f, // v0
-                                     0.0f,
-                                     1.0f, // v1
-                                 });
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f, 0.0f, // q0
+                                                   0.0f, 1.0f, // q1
+                                                               // head 1
+                                                   0.5f, 0.5f, // q0
+                                                   1.0f, -1.0f // q1
+                                               });
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f, 0.0f, // k0
+                                                   0.0f, 1.0f, // k1
+                                                               // head 1
+                                                   1.0f, 1.0f, // k0
+                                                   -1.0f, 1.0f // k1
+                                               });
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f,
+                                                   2.0f, // v0
+                                                   3.0f,
+                                                   4.0f, // v1
+                                                         // head 1
+                                                   -1.0f,
+                                                   0.0f, // v0
+                                                   0.0f,
+                                                   1.0f, // v1
+                                               });
     const std::vector<int64_t> modifier_shape = {1, 2, 2, 2};
     constexpr float kScale = 0.5f;
 
@@ -868,37 +847,34 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
     AddGraphAttribute(node, "prob_mod", BuildScaleProbMod(modifier_shape, kScale));
     Expect(registry, std::move(node), "test_cc_flexattention_prob_mod_scale_half",
            {default_opset, opset}, []() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f, 0.0f, // q0
-                                              0.0f, 1.0f, // q1
-                                                          // head 1
-                                              0.5f, 0.5f, // q0
-                                              1.0f, -1.0f // q1
-                                          });
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f, 0.0f, // k0
-                                              0.0f, 1.0f, // k1
-                                                          // head 1
-                                              1.0f, 1.0f, // k0
-                                              -1.0f, 1.0f // k1
-                                          });
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f,
-                                              2.0f, // v0
-                                              3.0f,
-                                              4.0f, // v1
-                                                    // head 1
-                                              -1.0f,
-                                              0.0f, // v0
-                                              0.0f,
-                                              1.0f, // v1
-                                          });
+             Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f, 0.0f, // q0
+                                                            0.0f, 1.0f, // q1
+                                                                        // head 1
+                                                            0.5f, 0.5f, // q0
+                                                            1.0f, -1.0f // q1
+                                                        });
+             Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f, 0.0f, // k0
+                                                            0.0f, 1.0f, // k1
+                                                                        // head 1
+                                                            1.0f, 1.0f, // k0
+                                                            -1.0f, 1.0f // k1
+                                                        });
+             Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f,
+                                                            2.0f, // v0
+                                                            3.0f,
+                                                            4.0f, // v1
+                                                                  // head 1
+                                                            -1.0f,
+                                                            0.0f, // v0
+                                                            0.0f,
+                                                            1.0f, // v1
+                                                        });
 
              const OpsetId opset = PreviewOpset(1);
 
@@ -906,7 +882,7 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::FlexAttention kernel_5{ctx_5};
 
              Tensor Y_baseline = kernel_5(Q, K, V);
-             Tensor Y = Tensor::FromFloat("", Y_baseline.shape,
+             Tensor Y = Tensor::FromFloat(Y_baseline.shape,
                                           std::vector<float>(Y_baseline.element_count(), 0.0f));
              {
                const float *src = Y_baseline.AsFloat();
@@ -924,12 +900,9 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // ``test_flexattention_scaled``.
   {
     constexpr float kExplicitScale = 0.1f;
-    Tensor Q =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-    Tensor K =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-    Tensor V =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
     NodeProto node = make_node();
     AttributeProto *a = node.add_attribute();
     a->set_name("scale");
@@ -937,12 +910,12 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
     a->set_f(kExplicitScale);
     Expect(registry, std::move(node), "test_cc_flexattention_scaled", {default_opset, opset},
            []() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+             Tensor Q =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+             Tensor K =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+             Tensor V =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
 
              const OpsetId opset = PreviewOpset(1);
 
@@ -958,52 +931,48 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // query/key head size (v_head_size != head_size). Mirrors upstream
   // ``test_flexattention_diff_head_sizes``.
   {
-    Tensor Q =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-    Tensor K =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
     // V: (B, Hkv, S, Dv) with Dv = 3 (different from head_size = 2).
-    Tensor V = Tensor::FromFloat("", {1, 2, 2, 3},
-                                 {
-                                     // kv head 0
-                                     1.0f,
-                                     2.0f,
-                                     3.0f, // v0
-                                     4.0f,
-                                     5.0f,
-                                     6.0f, // v1
-                                           // kv head 1
-                                     -1.0f,
-                                     0.0f,
-                                     1.0f, // v0
-                                     0.0f,
-                                     1.0f,
-                                     -1.0f, // v1
-                                 });
+    Tensor V = Tensor::FromFloat({1, 2, 2, 3}, {
+                                                   // kv head 0
+                                                   1.0f,
+                                                   2.0f,
+                                                   3.0f, // v0
+                                                   4.0f,
+                                                   5.0f,
+                                                   6.0f, // v1
+                                                         // kv head 1
+                                                   -1.0f,
+                                                   0.0f,
+                                                   1.0f, // v0
+                                                   0.0f,
+                                                   1.0f,
+                                                   -1.0f, // v1
+                                               });
     NodeProto node = make_node();
     Expect(registry, std::move(node), "test_cc_flexattention_diff_head_sizes",
            {default_opset, opset}, []() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 3},
-                                          {
-                                              // kv head 0
-                                              1.0f,
-                                              2.0f,
-                                              3.0f, // v0
-                                              4.0f,
-                                              5.0f,
-                                              6.0f, // v1
-                                                    // kv head 1
-                                              -1.0f,
-                                              0.0f,
-                                              1.0f, // v0
-                                              0.0f,
-                                              1.0f,
-                                              -1.0f, // v1
-                                          });
+             Tensor Q =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+             Tensor K =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+             Tensor V = Tensor::FromFloat({1, 2, 2, 3}, {
+                                                            // kv head 0
+                                                            1.0f,
+                                                            2.0f,
+                                                            3.0f, // v0
+                                                            4.0f,
+                                                            5.0f,
+                                                            6.0f, // v1
+                                                                  // kv head 1
+                                                            -1.0f,
+                                                            0.0f,
+                                                            1.0f, // v0
+                                                            0.0f,
+                                                            1.0f,
+                                                            -1.0f, // v1
+                                                        });
 
              const OpsetId opset = PreviewOpset(1);
 
@@ -1025,12 +994,9 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // ``ComputeFlexAttentionExpected`` with the bias applied to keep the
   // helper in sync with the subgraph semantics.
   {
-    Tensor Q =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-    Tensor K =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-    Tensor V =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
     constexpr float kBias = 0.5f;
     const std::vector<int64_t> modifier_shape = {1, 2, 2, 2};
     const float default_scale = 1.0f / std::sqrt(static_cast<float>(Q.shape[3]));
@@ -1041,12 +1007,12 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
     AddGraphAttribute(node, "score_mod", BuildScoreModBias(modifier_shape, kBias));
     Expect(registry, std::move(node), "test_cc_flexattention_score_mod", {default_opset, opset},
            [default_scale]() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+             Tensor Q =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+             Tensor K =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+             Tensor V =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
              Tensor Y = ComputeFlexAttentionExpected(
                  Q, K, V, default_scale,
                  [](float s, int64_t, int64_t, int64_t, int64_t) { return s + kBias; });
@@ -1060,12 +1026,9 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // ``k_idx > q_idx`` to ``-inf`` (Qwen-3/Gemma-3/Llama-3 pattern).
   // Mirrors upstream ``test_flexattention_causal_mask``.
   {
-    Tensor Q =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-    Tensor K =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-    Tensor V =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
     const std::vector<int64_t> modifier_shape = {1, 2, 2, 2};
     const float default_scale = 1.0f / std::sqrt(static_cast<float>(Q.shape[3]));
     Tensor Y = ComputeFlexAttentionExpected(
@@ -1076,12 +1039,12 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
     AddGraphAttribute(node, "score_mod", BuildScoreModCausalMask(modifier_shape));
     Expect(registry, std::move(node), "test_cc_flexattention_causal_mask", {default_opset, opset},
            [default_scale]() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+             Tensor Q =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+             Tensor K =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+             Tensor V =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
              Tensor Y = ComputeFlexAttentionExpected(
                  Q, K, V, default_scale, [](float s, int64_t, int64_t, int64_t i, int64_t j) {
                    return j <= i ? s : -std::numeric_limits<float>::infinity();
@@ -1095,12 +1058,9 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // applies soft capping ``tanh(scores / cap) * cap`` (Gemma-2 pattern).
   // Mirrors upstream ``test_flexattention_soft_cap``.
   {
-    Tensor Q =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-    Tensor K =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-    Tensor V =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
     constexpr float kCap = 20.0f;
     const std::vector<int64_t> modifier_shape = {1, 2, 2, 2};
     const float default_scale = 1.0f / std::sqrt(static_cast<float>(Q.shape[3]));
@@ -1111,12 +1071,12 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
     AddGraphAttribute(node, "score_mod", BuildScoreModSoftCap(modifier_shape, kCap));
     Expect(registry, std::move(node), "test_cc_flexattention_soft_cap", {default_opset, opset},
            [default_scale]() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+             Tensor Q =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+             Tensor K =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+             Tensor V =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
              Tensor Y = ComputeFlexAttentionExpected(
                  Q, K, V, default_scale, [](float s, int64_t, int64_t, int64_t, int64_t) {
                    return std::tanh(s / kCap) * kCap;
@@ -1131,12 +1091,9 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // to the scores. Mirrors upstream
   // ``test_flexattention_relative_positional``.
   {
-    Tensor Q =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-    Tensor K =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-    Tensor V =
-        Tensor::FromFloat("", {1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+    Tensor Q = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+    Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+    Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
     const std::vector<int64_t> modifier_shape = {1, 2, 2, 2};
     const float default_scale = 1.0f / std::sqrt(static_cast<float>(Q.shape[3]));
     Tensor Y = ComputeFlexAttentionExpected(Q, K, V, default_scale,
@@ -1147,12 +1104,12 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
     AddGraphAttribute(node, "score_mod", BuildScoreModRelativePositional(modifier_shape));
     Expect(registry, std::move(node), "test_cc_flexattention_relative_positional",
            {default_opset, opset}, [default_scale]() -> IoData {
-             Tensor Q = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
-             Tensor K = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
-             Tensor V = Tensor::FromFloat("", {1, 2, 2, 2},
-                                          {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
+             Tensor Q =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f, 1.0f, -1.0f});
+             Tensor K =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, -1.0f, 1.0f});
+             Tensor V =
+                 Tensor::FromFloat({1, 2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, -1.0f, 0.0f, 0.0f, 1.0f});
              Tensor Y = ComputeFlexAttentionExpected(
                  Q, K, V, default_scale, [](float s, int64_t, int64_t, int64_t i, int64_t j) {
                    return s + static_cast<float>(i - j);
@@ -1167,79 +1124,73 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // ``double`` so the kernel's DOUBLE code path is exercised (upstream
   // ``test_flexattention_double``).
   {
-    Tensor Q = Tensor::FromDouble("", {1, 2, 2, 2},
-                                  {
-                                      // head 0
-                                      1.0, 0.0, // q0
-                                      0.0, 1.0, // q1
-                                                // head 1
-                                      0.5, 0.5, // q0
-                                      1.0, -1.0 // q1
-                                  });
-    Tensor K = Tensor::FromDouble("", {1, 2, 2, 2},
-                                  {
-                                      // head 0
-                                      1.0,
-                                      0.0, // k0
-                                      0.0,
-                                      1.0, // k1
-                                           // head 1
-                                      1.0,
-                                      1.0, // k0
-                                      -1.0,
-                                      1.0, // k1
-                                  });
-    Tensor V = Tensor::FromDouble("", {1, 2, 2, 2},
-                                  {
-                                      // head 0
-                                      1.0,
-                                      2.0, // v0
-                                      3.0,
-                                      4.0, // v1
-                                           // head 1
-                                      -1.0,
-                                      0.0, // v0
-                                      0.0,
-                                      1.0, // v1
-                                  });
+    Tensor Q = Tensor::FromDouble({1, 2, 2, 2}, {
+                                                    // head 0
+                                                    1.0, 0.0, // q0
+                                                    0.0, 1.0, // q1
+                                                              // head 1
+                                                    0.5, 0.5, // q0
+                                                    1.0, -1.0 // q1
+                                                });
+    Tensor K = Tensor::FromDouble({1, 2, 2, 2}, {
+                                                    // head 0
+                                                    1.0,
+                                                    0.0, // k0
+                                                    0.0,
+                                                    1.0, // k1
+                                                         // head 1
+                                                    1.0,
+                                                    1.0, // k0
+                                                    -1.0,
+                                                    1.0, // k1
+                                                });
+    Tensor V = Tensor::FromDouble({1, 2, 2, 2}, {
+                                                    // head 0
+                                                    1.0,
+                                                    2.0, // v0
+                                                    3.0,
+                                                    4.0, // v1
+                                                         // head 1
+                                                    -1.0,
+                                                    0.0, // v0
+                                                    0.0,
+                                                    1.0, // v1
+                                                });
     NodeProto node = make_node();
     Expect(registry, std::move(node), "test_cc_flexattention_double", {default_opset, opset},
            []() -> IoData {
-             Tensor Q = Tensor::FromDouble("", {1, 2, 2, 2},
-                                           {
-                                               // head 0
-                                               1.0, 0.0, // q0
-                                               0.0, 1.0, // q1
-                                                         // head 1
-                                               0.5, 0.5, // q0
-                                               1.0, -1.0 // q1
-                                           });
-             Tensor K = Tensor::FromDouble("", {1, 2, 2, 2},
-                                           {
-                                               // head 0
-                                               1.0,
-                                               0.0, // k0
-                                               0.0,
-                                               1.0, // k1
-                                                    // head 1
-                                               1.0,
-                                               1.0, // k0
-                                               -1.0,
-                                               1.0, // k1
-                                           });
-             Tensor V = Tensor::FromDouble("", {1, 2, 2, 2},
-                                           {
-                                               // head 0
-                                               1.0,
-                                               2.0, // v0
-                                               3.0,
-                                               4.0, // v1
-                                                    // head 1
-                                               -1.0,
-                                               0.0, // v0
-                                               0.0,
-                                               1.0, // v1
-                                           });
+             Tensor Q = Tensor::FromDouble({1, 2, 2, 2}, {
+                                                             // head 0
+                                                             1.0, 0.0, // q0
+                                                             0.0, 1.0, // q1
+                                                                       // head 1
+                                                             0.5, 0.5, // q0
+                                                             1.0, -1.0 // q1
+                                                         });
+             Tensor K = Tensor::FromDouble({1, 2, 2, 2}, {
+                                                             // head 0
+                                                             1.0,
+                                                             0.0, // k0
+                                                             0.0,
+                                                             1.0, // k1
+                                                                  // head 1
+                                                             1.0,
+                                                             1.0, // k0
+                                                             -1.0,
+                                                             1.0, // k1
+                                                         });
+             Tensor V = Tensor::FromDouble({1, 2, 2, 2}, {
+                                                             // head 0
+                                                             1.0,
+                                                             2.0, // v0
+                                                             3.0,
+                                                             4.0, // v1
+                                                                  // head 1
+                                                             -1.0,
+                                                             0.0, // v0
+                                                             0.0,
+                                                             1.0, // v1
+                                                         });
 
              const OpsetId opset = PreviewOpset(1);
 
@@ -1256,79 +1207,73 @@ void RegisterFlexAttentionCases(std::vector<TestCase> &registry, TestMode mode) 
   // FLOAT16 so the kernel's half-precision promote/compute/demote path is
   // exercised (upstream ``test_flexattention_fp16``).
   {
-    Tensor Q = MakeFloat16Tensor("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f, 0.0f, // q0
-                                     0.0f, 1.0f, // q1
-                                                 // head 1
-                                     0.5f, 0.5f, // q0
-                                     1.0f, -1.0f // q1
-                                 });
-    Tensor K = MakeFloat16Tensor("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f,
-                                     0.0f, // k0
-                                     0.0f,
-                                     1.0f, // k1
-                                           // head 1
-                                     1.0f,
-                                     1.0f, // k0
-                                     -1.0f,
-                                     1.0f, // k1
-                                 });
-    Tensor V = MakeFloat16Tensor("", {1, 2, 2, 2},
-                                 {
-                                     // head 0
-                                     1.0f,
-                                     2.0f, // v0
-                                     3.0f,
-                                     4.0f, // v1
-                                           // head 1
-                                     -1.0f,
-                                     0.0f, // v0
-                                     0.0f,
-                                     1.0f, // v1
-                                 });
+    Tensor Q = MakeFloat16Tensor({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f, 0.0f, // q0
+                                                   0.0f, 1.0f, // q1
+                                                               // head 1
+                                                   0.5f, 0.5f, // q0
+                                                   1.0f, -1.0f // q1
+                                               });
+    Tensor K = MakeFloat16Tensor({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f,
+                                                   0.0f, // k0
+                                                   0.0f,
+                                                   1.0f, // k1
+                                                         // head 1
+                                                   1.0f,
+                                                   1.0f, // k0
+                                                   -1.0f,
+                                                   1.0f, // k1
+                                               });
+    Tensor V = MakeFloat16Tensor({1, 2, 2, 2}, {
+                                                   // head 0
+                                                   1.0f,
+                                                   2.0f, // v0
+                                                   3.0f,
+                                                   4.0f, // v1
+                                                         // head 1
+                                                   -1.0f,
+                                                   0.0f, // v0
+                                                   0.0f,
+                                                   1.0f, // v1
+                                               });
     NodeProto node = make_node();
     Expect(registry, std::move(node), "test_cc_flexattention_fp16", {default_opset, opset},
            []() -> IoData {
-             Tensor Q = MakeFloat16Tensor("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f, 0.0f, // q0
-                                              0.0f, 1.0f, // q1
-                                                          // head 1
-                                              0.5f, 0.5f, // q0
-                                              1.0f, -1.0f // q1
-                                          });
-             Tensor K = MakeFloat16Tensor("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f,
-                                              0.0f, // k0
-                                              0.0f,
-                                              1.0f, // k1
-                                                    // head 1
-                                              1.0f,
-                                              1.0f, // k0
-                                              -1.0f,
-                                              1.0f, // k1
-                                          });
-             Tensor V = MakeFloat16Tensor("", {1, 2, 2, 2},
-                                          {
-                                              // head 0
-                                              1.0f,
-                                              2.0f, // v0
-                                              3.0f,
-                                              4.0f, // v1
-                                                    // head 1
-                                              -1.0f,
-                                              0.0f, // v0
-                                              0.0f,
-                                              1.0f, // v1
-                                          });
+             Tensor Q = MakeFloat16Tensor({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f, 0.0f, // q0
+                                                            0.0f, 1.0f, // q1
+                                                                        // head 1
+                                                            0.5f, 0.5f, // q0
+                                                            1.0f, -1.0f // q1
+                                                        });
+             Tensor K = MakeFloat16Tensor({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f,
+                                                            0.0f, // k0
+                                                            0.0f,
+                                                            1.0f, // k1
+                                                                  // head 1
+                                                            1.0f,
+                                                            1.0f, // k0
+                                                            -1.0f,
+                                                            1.0f, // k1
+                                                        });
+             Tensor V = MakeFloat16Tensor({1, 2, 2, 2}, {
+                                                            // head 0
+                                                            1.0f,
+                                                            2.0f, // v0
+                                                            3.0f,
+                                                            4.0f, // v1
+                                                                  // head 1
+                                                            -1.0f,
+                                                            0.0f, // v0
+                                                            0.0f,
+                                                            1.0f, // v1
+                                                        });
 
              const OpsetId opset = PreviewOpset(1);
 

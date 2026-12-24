@@ -53,21 +53,19 @@ void RegisterSliceSymbolicEndShapeInferenceCases(std::vector<TestCase> &registry
     AppendValueInfo(*graph->add_value_info(), "sliced", DataType::FLOAT, {"a", "b", "c-1"});
     AppendValueInfo(*graph->add_output(), "Y", DataType::FLOAT, {"a", "b", "c-1"});
 
-    const Tensor x = Tensor::FromFloat("X", {2, 3, 4},
-                                       {
-                                           1.0f,  2.0f,  3.0f,  4.0f,  //
-                                           5.0f,  6.0f,  7.0f,  8.0f,  //
-                                           9.0f,  10.0f, 11.0f, 12.0f, //
-                                           13.0f, 14.0f, 15.0f, 16.0f, //
-                                           17.0f, 18.0f, 19.0f, 20.0f, //
-                                           21.0f, 22.0f, 23.0f, 24.0f, //
-                                       });
-    const Tensor starts = Tensor::FromInt64("", {1}, {0});
-    const Tensor ends = Tensor::FromInt64("", {1}, {-1});
-    const Tensor axes = Tensor::FromInt64("", {1}, {2});
+    const Tensor x = Tensor::FromFloat({2, 3, 4}, {
+                                                      1.0f,  2.0f,  3.0f,  4.0f,  //
+                                                      5.0f,  6.0f,  7.0f,  8.0f,  //
+                                                      9.0f,  10.0f, 11.0f, 12.0f, //
+                                                      13.0f, 14.0f, 15.0f, 16.0f, //
+                                                      17.0f, 18.0f, 19.0f, 20.0f, //
+                                                      21.0f, 22.0f, 23.0f, 24.0f, //
+                                                  });
+    const Tensor starts = Tensor::FromInt64({1}, {0});
+    const Tensor ends = Tensor::FromInt64({1}, {-1});
+    const Tensor axes = Tensor::FromInt64({1}, {2});
     Tensor sliced = kernel_1(x, starts, ends, &axes, nullptr);
     Tensor y = kernel_2(sliced);
-    y.name = "Y";
     AppendDataSet(tc, {x}, {std::move(y)});
 
     return tc.take_materialized();
@@ -117,11 +115,10 @@ void RegisterSliceSymbolicEndShapeInferenceCases(std::vector<TestCase> &registry
       }
       AppendValueInfo(*graph->add_input(), "H", DataType::FLOAT, {1, width});
       AppendValueInfo(*graph->add_output(), "Y", DataType::FLOAT, {"batch", width});
-      AppendDataSet(
-          tc,
-          {Tensor::FromFloat("X", {2, input_width}, std::vector<float>(2 * input_width, 1.0f)),
-           Tensor::FromFloat("H", {1, width}, std::vector<float>(width, 2.0f))},
-          {Tensor::FromFloat("Y", {2, width}, std::vector<float>(2 * width, 3.0f))});
+      AppendDataSet(tc,
+                    {Tensor::FromFloat({2, input_width}, std::vector<float>(2 * input_width, 1.0f)),
+                     Tensor::FromFloat({1, width}, std::vector<float>(width, 2.0f))},
+                    {Tensor::FromFloat({2, width}, std::vector<float>(2 * width, 3.0f))});
       registry.emplace_back(std::move(tc));
     }
   }

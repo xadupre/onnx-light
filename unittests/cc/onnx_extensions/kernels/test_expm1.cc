@@ -31,9 +31,9 @@ TEST(KernelExpm1, FloatAndHalfPreserveSmallValuesAndSpecialValues) {
   const Expm1 kernel{KernelContext{DefaultOpset(29)}};
   for (DataType dtype : {DataType::FLOAT, DataType::FLOAT16, DataType::BFLOAT16}) {
     SCOPED_TRACE(static_cast<int32_t>(dtype));
-    Tensor x = dtype == DataType::FLOAT16    ? MakeFloat16Tensor("", {11}, values)
-               : dtype == DataType::BFLOAT16 ? MakeBfloat16Tensor("", {11}, values)
-                                             : Tensor::FromFloat("", {11}, values);
+    Tensor x = dtype == DataType::FLOAT16    ? MakeFloat16Tensor({11}, values)
+               : dtype == DataType::BFLOAT16 ? MakeBfloat16Tensor({11}, values)
+                                             : Tensor::FromFloat({11}, values);
     Tensor y = kernel(x);
     EXPECT_EQ(y.data_type, x.data_type);
     EXPECT_EQ(y.shape, x.shape);
@@ -66,9 +66,8 @@ TEST(KernelExpm1, FloatAndHalfPreserveSmallValuesAndSpecialValues) {
 TEST(KernelExpm1, DoublePreservesPrecisionAndOverflow) {
   const Expm1 kernel{KernelContext{DefaultOpset(29)}};
   const double infinity = std::numeric_limits<double>::infinity();
-  Tensor x = Tensor::FromDouble("", {11},
-                                {-0.0, 0.0, -1e-20, 1e-20, -1.0, 1.0, -infinity, infinity,
-                                 std::numeric_limits<double>::quiet_NaN(), 1000.0, -1000.0});
+  Tensor x = Tensor::FromDouble({11}, {-0.0, 0.0, -1e-20, 1e-20, -1.0, 1.0, -infinity, infinity,
+                                       std::numeric_limits<double>::quiet_NaN(), 1000.0, -1000.0});
   const Tensor y = kernel(x);
   const double *actual = y.AsDouble();
   EXPECT_EQ(actual[0], 0.0);
@@ -94,13 +93,12 @@ TEST(KernelExpm1, ScalarAndEmptyPreserveShapeAndType) {
       SCOPED_TRACE(static_cast<int32_t>(dtype));
       const std::vector<float> values =
           shape.empty() ? std::vector<float>{-0.0f} : std::vector<float>{};
-      const Tensor x =
-          dtype == DataType::DOUBLE
-              ? Tensor::FromDouble(
-                    "", shape, shape.empty() ? std::vector<double>{-0.0} : std::vector<double>{})
-          : dtype == DataType::FLOAT16  ? MakeFloat16Tensor("", shape, values)
-          : dtype == DataType::BFLOAT16 ? MakeBfloat16Tensor("", shape, values)
-                                        : Tensor::FromFloat("", shape, values);
+      const Tensor x = dtype == DataType::DOUBLE
+                           ? Tensor::FromDouble(shape, shape.empty() ? std::vector<double>{-0.0}
+                                                                     : std::vector<double>{})
+                       : dtype == DataType::FLOAT16  ? MakeFloat16Tensor(shape, values)
+                       : dtype == DataType::BFLOAT16 ? MakeBfloat16Tensor(shape, values)
+                                                     : Tensor::FromFloat(shape, values);
       const Tensor y = kernel(x);
       EXPECT_EQ(y.shape, shape);
       EXPECT_EQ(y.data_type, x.data_type);
@@ -118,20 +116,20 @@ TEST(KernelExpm1, ScalarAndEmptyPreserveShapeAndType) {
 
 TEST(KernelExpm1, ValidatesOutputAndUnsupportedTypes) {
   const Expm1 kernel{KernelContext{DefaultOpset(29)}};
-  const Tensor x = Tensor::FromFloat("", {2}, {0, 1});
-  Tensor wrong_type = Tensor::FromDouble("", {2}, {0, 0});
-  Tensor wrong_shape = Tensor::FromFloat("", {1, 2}, {0, 0});
-  Tensor wrong_size("", DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
-  Tensor malformed_input("", DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
+  const Tensor x = Tensor::FromFloat({2}, {0, 1});
+  Tensor wrong_type = Tensor::FromDouble({2}, {0, 0});
+  Tensor wrong_shape = Tensor::FromFloat({1, 2}, {0, 0});
+  Tensor wrong_size(DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
+  Tensor malformed_input(DataType::FLOAT, {2}, std::vector<uint8_t>(sizeof(float)));
   EXPECT_THROW(kernel(x, wrong_type), std::invalid_argument);
   EXPECT_THROW(kernel(x, wrong_shape), std::invalid_argument);
   EXPECT_THROW(kernel(x, wrong_size), std::invalid_argument);
   EXPECT_THROW(kernel(malformed_input), std::invalid_argument);
   EXPECT_THROW(kernel(malformed_input, wrong_size), std::invalid_argument);
-  const Tensor oversized("", DataType::FLOAT, {std::numeric_limits<int64_t>::max()}, {});
+  const Tensor oversized(DataType::FLOAT, {std::numeric_limits<int64_t>::max()}, {});
   EXPECT_THROW(kernel(oversized), std::invalid_argument);
-  EXPECT_THROW(kernel(Tensor::FromInt32("", {1}, {1})), std::invalid_argument);
-  EXPECT_THROW(kernel(Tensor::FromInt32("", {0}, {})), std::invalid_argument);
+  EXPECT_THROW(kernel(Tensor::FromInt32({1}, {1})), std::invalid_argument);
+  EXPECT_THROW(kernel(Tensor::FromInt32({0}, {})), std::invalid_argument);
 }
 
 TEST(KernelExpm1, RegistersTypedTuningAndInplaceCapability) {

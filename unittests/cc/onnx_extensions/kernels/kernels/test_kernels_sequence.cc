@@ -64,16 +64,16 @@ TEST(KernelClass, PersistentTensorSequenceUsesStandardSequenceStore) {
   binding->set_output_name("present");
 
   RuntimeValue initial(
-      std::vector<RuntimeValue>{RuntimeValue(Tensor::FromFloat("", {1}, {1.0f})).Retain()});
+      std::vector<RuntimeValue>{RuntimeValue(Tensor::FromFloat({1}, {1.0f})).Retain()});
   RuntimeSession state_session(model, {{"past", std::move(initial)}});
   RuntimeContext context;
-  auto first = state_session.Run(
-      context, {{"item", RuntimeValue(Tensor::FromFloat("", {1}, {2.0f})).Retain()}});
+  auto first =
+      state_session.Run(context, {{"item", RuntimeValue(Tensor::FromFloat({1}, {2.0f})).Retain()}});
   ASSERT_EQ(first.at("present").elements.size(), 2u);
   EXPECT_FLOAT_EQ(first.at("present").elements[0].tensor.AsFloat()[0], 1.0f);
   EXPECT_FLOAT_EQ(first.at("present").elements[1].tensor.AsFloat()[0], 2.0f);
-  auto second = state_session.Run(
-      context, {{"item", RuntimeValue(Tensor::FromFloat("", {1}, {3.0f})).Retain()}});
+  auto second =
+      state_session.Run(context, {{"item", RuntimeValue(Tensor::FromFloat({1}, {3.0f})).Retain()}});
   ASSERT_EQ(second.at("present").elements.size(), 3u);
   EXPECT_FLOAT_EQ(second.at("present").elements[2].tensor.AsFloat()[0], 3.0f);
 }
@@ -81,9 +81,9 @@ TEST(KernelClass, PersistentTensorSequenceUsesStandardSequenceStore) {
 TEST(KernelClass, SequenceConstructStacksInputsAlongNewAxis) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceConstruct seq{ctx};
-  Tensor a = Tensor::FromFloat("", {2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
-  Tensor b = Tensor::FromFloat("", {2, 3}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-  Tensor c = Tensor::FromFloat("", {2, 3}, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
+  Tensor a = Tensor::FromFloat({2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+  Tensor b = Tensor::FromFloat({2, 3}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+  Tensor c = Tensor::FromFloat({2, 3}, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
   Tensor out = seq({a, b, c});
 
   EXPECT_EQ(out.data_type, a.data_type);
@@ -101,7 +101,7 @@ TEST(KernelClass, SequenceConstructStacksInputsAlongNewAxis) {
 TEST(KernelClass, SequenceConstructSingleInputProducesUnitOuterDim) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceConstruct seq{ctx};
-  Tensor a = Tensor::FromInt64("", {4}, {-1, 0, 1, 2});
+  Tensor a = Tensor::FromInt64({4}, {-1, 0, 1, 2});
   Tensor out = seq({a});
   const std::vector<int64_t> expected_shape = {1, 4};
   EXPECT_EQ(out.shape, expected_shape);
@@ -123,15 +123,15 @@ TEST(KernelClass, SequenceConstructEmptyInputsProducesEmptySequence) {
 TEST(KernelClass, SequenceConstructRejectsBadInputsAndMismatchedOutput) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceConstruct seq{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
   // Mismatched data_type across inputs.
-  Tensor bad_dtype = Tensor::FromInt32("", {2}, {1, 2});
+  Tensor bad_dtype = Tensor::FromInt32({2}, {1, 2});
   EXPECT_THROW(seq({a, bad_dtype}), std::invalid_argument);
 
   // Mismatched shape across inputs.
-  Tensor bad_shape = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
+  Tensor bad_shape = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
   EXPECT_THROW(seq({a, bad_shape}), std::invalid_argument);
 
   // Undefined element type.
@@ -139,19 +139,19 @@ TEST(KernelClass, SequenceConstructRejectsBadInputsAndMismatchedOutput) {
   EXPECT_THROW(seq({bad_first}), std::invalid_argument);
 
   // In-place overload with a mismatched output buffer is rejected.
-  Tensor bad_out_dtype("", static_cast<int32_t>(core::runtime::DataType::INT32), {2, 2},
+  Tensor bad_out_dtype(static_cast<int32_t>(core::runtime::DataType::INT32), {2, 2},
                        std::vector<uint8_t>(4 * sizeof(int32_t)));
   EXPECT_THROW(seq({a, b}, bad_out_dtype), std::invalid_argument);
 
-  Tensor bad_out_shape("", a.data_type, {3, 2}, std::vector<uint8_t>(6 * sizeof(float)));
+  Tensor bad_out_shape(a.data_type, {3, 2}, std::vector<uint8_t>(6 * sizeof(float)));
   EXPECT_THROW(seq({a, b}, bad_out_shape), std::invalid_argument);
 }
 
 TEST(KernelClass, SequenceConstructAsSequenceBuildsSequenceValue) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceConstruct seq{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {3}, {3.0f, 4.0f, 5.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({3}, {3.0f, 4.0f, 5.0f});
 
   Sequence out = seq.AsSequence({a, b});
 
@@ -174,17 +174,17 @@ TEST(KernelClass, SequenceConstructAsSequenceEmptyIsUndefinedElemType) {
 TEST(KernelClass, SequenceConstructAsSequenceRejectsDtypeMismatch) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceConstruct seq{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor bad = Tensor::FromInt32("", {2}, {1, 2});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor bad = Tensor::FromInt32({2}, {1, 2});
   EXPECT_THROW(seq.AsSequence({a, bad}), std::invalid_argument);
 }
 
 TEST(KernelClass, SequenceLengthReturnsScalarInt64Count) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceLength op{ctx};
-  Sequence seq("", static_cast<int32_t>(core::runtime::DataType::FLOAT),
-               {Tensor::FromFloat("", {2}, {1.0f, 2.0f}), Tensor::FromFloat("", {1}, {3.0f}),
-                Tensor::FromFloat("", {3}, {4.0f, 5.0f, 6.0f})});
+  Sequence seq(static_cast<int32_t>(core::runtime::DataType::FLOAT),
+               {Tensor::FromFloat({2}, {1.0f, 2.0f}), Tensor::FromFloat({1}, {3.0f}),
+                Tensor::FromFloat({3}, {4.0f, 5.0f, 6.0f})});
 
   Tensor out = op(seq);
 
@@ -197,7 +197,7 @@ TEST(KernelClass, SequenceLengthReturnsScalarInt64Count) {
 TEST(KernelClass, SequenceLengthHandlesEmptySequence) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceLength op{ctx};
-  Sequence empty("", 0, {});
+  Sequence empty(0, {});
 
   Tensor out = op(empty);
 
@@ -245,9 +245,9 @@ using onnx_kernels::kernel::ConcatFromSequence;
 TEST(KernelClass, ConcatFromSequenceAxis0ConcatenatesAlongLeadingAxis) {
   const KernelContext ctx{DefaultOpset(11)};
   ConcatFromSequence op{ctx};
-  Tensor a = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor b = Tensor::FromFloat("", {1, 3}, {7.0f, 8.0f, 9.0f});
-  Tensor c = Tensor::FromFloat("", {2, 3}, {10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f});
+  Tensor a = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor b = Tensor::FromFloat({1, 3}, {7.0f, 8.0f, 9.0f});
+  Tensor c = Tensor::FromFloat({2, 3}, {10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f});
 
   Tensor out = op({a, b, c}, /*axis=*/0);
 
@@ -265,8 +265,8 @@ TEST(KernelClass, ConcatFromSequenceAxis0ConcatenatesAlongLeadingAxis) {
 TEST(KernelClass, ConcatFromSequenceAxis1InterleavesPerOuterRow) {
   const KernelContext ctx{DefaultOpset(11)};
   ConcatFromSequence op{ctx};
-  Tensor a = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor b = Tensor::FromFloat("", {2, 3}, {5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f});
+  Tensor a = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor b = Tensor::FromFloat({2, 3}, {5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f});
 
   Tensor out = op({a, b}, /*axis=*/1);
 
@@ -283,8 +283,8 @@ TEST(KernelClass, ConcatFromSequenceAxis1InterleavesPerOuterRow) {
 TEST(KernelClass, ConcatFromSequenceNegativeAxisResolvesAgainstRank) {
   const KernelContext ctx{DefaultOpset(11)};
   ConcatFromSequence op{ctx};
-  Tensor a = Tensor::FromInt64("", {2, 2}, {1, 2, 3, 4});
-  Tensor b = Tensor::FromInt64("", {2, 1}, {5, 6});
+  Tensor a = Tensor::FromInt64({2, 2}, {1, 2, 3, 4});
+  Tensor b = Tensor::FromInt64({2, 1}, {5, 6});
 
   Tensor out = op({a, b}, /*axis=*/-1);
 
@@ -299,9 +299,9 @@ TEST(KernelClass, ConcatFromSequenceNegativeAxisResolvesAgainstRank) {
 TEST(KernelClass, ConcatFromSequenceNewAxisStacksAlongNewLeadingAxis) {
   const KernelContext ctx{DefaultOpset(11)};
   ConcatFromSequence op{ctx};
-  Tensor a = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-  Tensor b = Tensor::FromFloat("", {2, 3}, {7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
-  Tensor c = Tensor::FromFloat("", {2, 3}, {13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f});
+  Tensor a = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor b = Tensor::FromFloat({2, 3}, {7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+  Tensor c = Tensor::FromFloat({2, 3}, {13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f});
 
   Tensor out = op({a, b, c}, /*axis=*/0, /*new_axis=*/1);
 
@@ -317,9 +317,9 @@ TEST(KernelClass, ConcatFromSequenceNewAxisStacksAlongNewLeadingAxis) {
 TEST(KernelClass, ConcatFromSequenceNewAxisAtTailAppendsLengthDim) {
   const KernelContext ctx{DefaultOpset(11)};
   ConcatFromSequence op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {5.0f, 6.0f});
 
   Tensor out = op({a, b, c}, /*axis=*/-1, /*new_axis=*/1);
 
@@ -334,8 +334,8 @@ TEST(KernelClass, ConcatFromSequenceNewAxisAtTailAppendsLengthDim) {
 TEST(KernelClass, ConcatFromSequenceRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(11)};
   ConcatFromSequence op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
   // Empty sequence.
   EXPECT_THROW(op({}, /*axis=*/0), std::invalid_argument);
@@ -347,26 +347,26 @@ TEST(KernelClass, ConcatFromSequenceRejectsBadInputs) {
   EXPECT_THROW(op({a, b}, /*axis=*/0, /*new_axis=*/2), std::invalid_argument);
 
   // Mismatched dtype.
-  Tensor bad_dtype = Tensor::FromInt32("", {2}, {1, 2});
+  Tensor bad_dtype = Tensor::FromInt32({2}, {1, 2});
   EXPECT_THROW(op({a, bad_dtype}, /*axis=*/0), std::invalid_argument);
 
   // For new_axis=1, all inputs must share the exact same shape.
-  Tensor bad_shape = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
+  Tensor bad_shape = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
   EXPECT_THROW(op({a, bad_shape}, /*axis=*/0, /*new_axis=*/1), std::invalid_argument);
 
   // For new_axis=0, non-concat dimensions must match.
-  Tensor mismatched_other = Tensor::FromFloat("", {3, 3}, {0, 0, 0, 0, 0, 0, 0, 0, 0});
-  Tensor base = Tensor::FromFloat("", {2, 3}, {0, 0, 0, 0, 0, 0});
+  Tensor mismatched_other = Tensor::FromFloat({3, 3}, {0, 0, 0, 0, 0, 0, 0, 0, 0});
+  Tensor base = Tensor::FromFloat({2, 3}, {0, 0, 0, 0, 0, 0});
   EXPECT_THROW(op({base, mismatched_other}, /*axis=*/1), std::invalid_argument);
 }
 
 TEST(KernelClass, ConcatFromSequenceInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(11)};
   ConcatFromSequence op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {3}, {3.0f, 4.0f, 5.0f});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({3}, {3.0f, 4.0f, 5.0f});
 
-  Tensor out("", a.data_type, {5}, std::vector<uint8_t>(5 * sizeof(float)));
+  Tensor out(a.data_type, {5}, std::vector<uint8_t>(5 * sizeof(float)));
   op({a, b}, /*axis=*/0, /*new_axis=*/0, out);
 
   std::vector<uint8_t> expected_bytes;
@@ -375,7 +375,7 @@ TEST(KernelClass, ConcatFromSequenceInPlaceWritesToPreallocatedOutput) {
   EXPECT_EQ(out.data, expected_bytes);
 
   // Mismatched preallocated output shape is rejected.
-  Tensor bad_shape("", a.data_type, {4}, std::vector<uint8_t>(4 * sizeof(float)));
+  Tensor bad_shape(a.data_type, {4}, std::vector<uint8_t>(4 * sizeof(float)));
   EXPECT_THROW(op({a, b}, 0, 0, bad_shape), std::invalid_argument);
 }
 
@@ -386,10 +386,10 @@ TEST(KernelClass, ConcatFromSequenceInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, SequenceEraseDefaultRemovesLastElement) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceErase op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b, c});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b, c});
 
   Sequence out = op(seq);
 
@@ -402,11 +402,11 @@ TEST(KernelClass, SequenceEraseDefaultRemovesLastElement) {
 TEST(KernelClass, SequenceErasePositivePositionRemovesMiddleElement) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceErase op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b, c});
-  Tensor pos = Tensor::FromInt64("", {}, {1});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b, c});
+  Tensor pos = Tensor::FromInt64({}, {1});
 
   Sequence out = op(seq, &pos);
 
@@ -418,11 +418,11 @@ TEST(KernelClass, SequenceErasePositivePositionRemovesMiddleElement) {
 TEST(KernelClass, SequenceEraseNegativePositionCountsFromBack) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceErase op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b, c});
-  Tensor pos = Tensor::FromInt64("", {}, {-2}); // index 1
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b, c});
+  Tensor pos = Tensor::FromInt64({}, {-2}); // index 1
 
   Sequence out = op(seq, &pos);
 
@@ -434,10 +434,10 @@ TEST(KernelClass, SequenceEraseNegativePositionCountsFromBack) {
 TEST(KernelClass, SequenceEraseInt32PositionIsAccepted) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceErase op{ctx};
-  Tensor a = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
-  Tensor b = Tensor::FromFloat("", {3}, {4.0f, 5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b});
-  Tensor pos = Tensor::FromInt32("", {}, {0});
+  Tensor a = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
+  Tensor b = Tensor::FromFloat({3}, {4.0f, 5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b});
+  Tensor pos = Tensor::FromInt32({}, {0});
 
   Sequence out = op(seq, &pos);
 
@@ -448,8 +448,8 @@ TEST(KernelClass, SequenceEraseInt32PositionIsAccepted) {
 TEST(KernelClass, SequenceErasePreservesElemTypeOnEmptyResult) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceErase op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Sequence seq("", a.data_type, {a});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Sequence seq(a.data_type, {a});
 
   Sequence out = op(seq); // removes the only element
 
@@ -460,7 +460,7 @@ TEST(KernelClass, SequenceErasePreservesElemTypeOnEmptyResult) {
 TEST(KernelClass, SequenceEraseRejectsEmptySequenceWithNoPosition) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceErase op{ctx};
-  const Sequence empty("", 0, {});
+  const Sequence empty(0, {});
 
   EXPECT_THROW(op(empty), std::invalid_argument);
 }
@@ -468,9 +468,9 @@ TEST(KernelClass, SequenceEraseRejectsEmptySequenceWithNoPosition) {
 TEST(KernelClass, SequenceEraseRejectsOutOfRangePosition) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceErase op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Sequence seq("", a.data_type, {a});
-  Tensor pos = Tensor::FromInt64("", {}, {5});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Sequence seq(a.data_type, {a});
+  Tensor pos = Tensor::FromInt64({}, {5});
 
   EXPECT_THROW(op(seq, &pos), std::invalid_argument);
 }
@@ -478,10 +478,10 @@ TEST(KernelClass, SequenceEraseRejectsOutOfRangePosition) {
 TEST(KernelClass, SequenceInsertDefaultAppendsToBack) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceInsert op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor x = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor x = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b});
 
   Sequence out = op(seq, x);
 
@@ -494,13 +494,13 @@ TEST(KernelClass, SequenceInsertDefaultAppendsToBack) {
 TEST(KernelClass, SequenceInsertPositionAndNegativePosition) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceInsert op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {7.0f, 8.0f});
-  Tensor x = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b, c});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {7.0f, 8.0f});
+  Tensor x = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b, c});
 
-  Tensor pos = Tensor::FromInt64("", {}, {1});
+  Tensor pos = Tensor::FromInt64({}, {1});
   Sequence out_pos = op(seq, x, &pos);
   ASSERT_EQ(out_pos.size(), 4u);
   EXPECT_EQ(out_pos.at(0).data, a.data);
@@ -508,7 +508,7 @@ TEST(KernelClass, SequenceInsertPositionAndNegativePosition) {
   EXPECT_EQ(out_pos.at(2).data, b.data);
   EXPECT_EQ(out_pos.at(3).data, c.data);
 
-  Tensor neg = Tensor::FromInt64("", {}, {-1});
+  Tensor neg = Tensor::FromInt64({}, {-1});
   Sequence out_neg = op(seq, x, &neg);
   ASSERT_EQ(out_neg.size(), 4u);
   EXPECT_EQ(out_neg.at(0).data, a.data);
@@ -523,13 +523,13 @@ TEST(KernelClass, SequenceInsertAcceptsSingleElementPosition) {
   // accept it and use its single element as the insertion index.
   const KernelContext ctx{DefaultOpset(11)};
   SequenceInsert op{ctx};
-  Tensor a = Tensor::FromInt64("", {4}, {1, 2, 3, 4});
-  Tensor b = Tensor::FromInt64("", {3}, {5, 6, 7});
-  Tensor c = Tensor::FromInt64("", {2}, {8, 9});
-  Tensor x = Tensor::FromInt64("", {3}, {-2, -1, 0});
-  const Sequence seq("", a.data_type, {a, b, c});
+  Tensor a = Tensor::FromInt64({4}, {1, 2, 3, 4});
+  Tensor b = Tensor::FromInt64({3}, {5, 6, 7});
+  Tensor c = Tensor::FromInt64({2}, {8, 9});
+  Tensor x = Tensor::FromInt64({3}, {-2, -1, 0});
+  const Sequence seq(a.data_type, {a, b, c});
 
-  Tensor pos = Tensor::FromInt64("", {1}, {0});
+  Tensor pos = Tensor::FromInt64({1}, {0});
   Sequence out = op(seq, x, &pos);
   ASSERT_EQ(out.size(), 4u);
   EXPECT_EQ(out.at(0).data, x.data);
@@ -541,17 +541,17 @@ TEST(KernelClass, SequenceInsertAcceptsSingleElementPosition) {
 TEST(KernelClass, SequenceInsertRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceInsert op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor x = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor x = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a});
 
-  Tensor bad_dtype = Tensor::FromInt32("", {2}, {1, 2});
+  Tensor bad_dtype = Tensor::FromInt32({2}, {1, 2});
   EXPECT_THROW(op(seq, bad_dtype), std::invalid_argument);
 
-  Tensor pos_oob = Tensor::FromInt64("", {}, {2});
+  Tensor pos_oob = Tensor::FromInt64({}, {2});
   EXPECT_THROW(op(seq, x, &pos_oob), std::invalid_argument);
 
-  Tensor pos_multi = Tensor::FromInt64("", {2}, {0, 1});
+  Tensor pos_multi = Tensor::FromInt64({2}, {0, 1});
   EXPECT_THROW(op(seq, x, &pos_multi), std::invalid_argument);
 }
 
@@ -562,18 +562,18 @@ TEST(KernelClass, SequenceInsertRejectsBadInputs) {
 TEST(KernelClass, SequenceAtReturnsElementAtPosition) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceAt op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b, c});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b, c});
 
-  Tensor pos0 = Tensor::FromInt64("", {}, {0});
+  Tensor pos0 = Tensor::FromInt64({}, {0});
   Tensor out0 = op(seq, pos0);
   EXPECT_EQ(out0.data_type, a.data_type);
   EXPECT_EQ(out0.shape, a.shape);
   EXPECT_EQ(out0.data, a.data);
 
-  Tensor pos2 = Tensor::FromInt64("", {}, {2});
+  Tensor pos2 = Tensor::FromInt64({}, {2});
   Tensor out2 = op(seq, pos2);
   EXPECT_EQ(out2.data, c.data);
 }
@@ -581,11 +581,11 @@ TEST(KernelClass, SequenceAtReturnsElementAtPosition) {
 TEST(KernelClass, SequenceAtNegativePositionCountsFromBack) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceAt op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b, c});
-  Tensor pos = Tensor::FromInt64("", {}, {-2}); // index 1
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b, c});
+  Tensor pos = Tensor::FromInt64({}, {-2}); // index 1
 
   Tensor out = op(seq, pos);
   EXPECT_EQ(out.data, b.data);
@@ -594,10 +594,10 @@ TEST(KernelClass, SequenceAtNegativePositionCountsFromBack) {
 TEST(KernelClass, SequenceAtInt32PositionIsAccepted) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceAt op{ctx};
-  Tensor a = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
-  Tensor b = Tensor::FromFloat("", {3}, {4.0f, 5.0f, 6.0f});
-  const Sequence seq("", a.data_type, {a, b});
-  Tensor pos = Tensor::FromInt32("", {}, {1});
+  Tensor a = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
+  Tensor b = Tensor::FromFloat({3}, {4.0f, 5.0f, 6.0f});
+  const Sequence seq(a.data_type, {a, b});
+  Tensor pos = Tensor::FromInt32({}, {1});
 
   Tensor out = op(seq, pos);
   EXPECT_EQ(out.data, b.data);
@@ -606,26 +606,26 @@ TEST(KernelClass, SequenceAtInt32PositionIsAccepted) {
 TEST(KernelClass, SequenceAtRejectsEmptySequence) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceAt op{ctx};
-  const Sequence empty("", 0, {});
-  Tensor pos = Tensor::FromInt64("", {}, {0});
+  const Sequence empty(0, {});
+  Tensor pos = Tensor::FromInt64({}, {0});
   EXPECT_THROW(op(empty, pos), std::invalid_argument);
 }
 
 TEST(KernelClass, SequenceAtRejectsOutOfRangePosition) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceAt op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Sequence seq("", a.data_type, {a});
-  Tensor pos = Tensor::FromInt64("", {}, {5});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Sequence seq(a.data_type, {a});
+  Tensor pos = Tensor::FromInt64({}, {5});
   EXPECT_THROW(op(seq, pos), std::invalid_argument);
 }
 
 TEST(KernelClass, SequenceAtRejectsNonScalarPosition) {
   const KernelContext ctx{DefaultOpset(11)};
   SequenceAt op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Sequence seq("", a.data_type, {a});
-  Tensor pos = Tensor::FromInt64("", {1}, {0});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Sequence seq(a.data_type, {a});
+  Tensor pos = Tensor::FromInt64({1}, {0});
   EXPECT_THROW(op(seq, pos), std::invalid_argument);
 }
 
@@ -636,10 +636,10 @@ TEST(KernelClass, SequenceAtRejectsNonScalarPosition) {
 TEST(KernelClass, SequenceMapBuildsOneSequencePerBodyOutput) {
   const KernelContext ctx{DefaultOpset(17)};
   onnx_kernels::kernel::SequenceMap op{ctx};
-  Tensor a = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor b = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor c = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
-  const Sequence in_seq("", a.data_type, {a, b, c});
+  Tensor a = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor b = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor c = Tensor::FromFloat({2}, {5.0f, 6.0f});
+  const Sequence in_seq(a.data_type, {a, b, c});
 
   // Single body output: identity-like per-iteration tensors.
   std::vector<Tensors> body_out = {{a, b, c}};
@@ -656,11 +656,11 @@ TEST(KernelClass, SequenceMapBuildsOneSequencePerBodyOutput) {
 TEST(KernelClass, SequenceMapBuildsMultipleOutputSequences) {
   const KernelContext ctx{DefaultOpset(17)};
   onnx_kernels::kernel::SequenceMap op{ctx};
-  Tensor a = Tensor::FromFloat("", {1}, {1.0f});
-  Tensor b = Tensor::FromFloat("", {1}, {2.0f});
-  Tensor x = Tensor::FromInt64("", {1}, {7});
-  Tensor y = Tensor::FromInt64("", {1}, {8});
-  const Sequence in_seq("", a.data_type, {a, b});
+  Tensor a = Tensor::FromFloat({1}, {1.0f});
+  Tensor b = Tensor::FromFloat({1}, {2.0f});
+  Tensor x = Tensor::FromInt64({1}, {7});
+  Tensor y = Tensor::FromInt64({1}, {8});
+  const Sequence in_seq(a.data_type, {a, b});
 
   // Two body outputs (mixed dtypes), each with one tensor per iteration.
   std::vector<Tensors> body_out = {{a, b}, {x, y}};
@@ -678,9 +678,9 @@ TEST(KernelClass, SequenceMapBuildsMultipleOutputSequences) {
 TEST(KernelClass, SequenceMapRejectsRowLengthMismatch) {
   const KernelContext ctx{DefaultOpset(17)};
   onnx_kernels::kernel::SequenceMap op{ctx};
-  Tensor a = Tensor::FromFloat("", {1}, {1.0f});
-  Tensor b = Tensor::FromFloat("", {1}, {2.0f});
-  const Sequence in_seq("", a.data_type, {a, b});
+  Tensor a = Tensor::FromFloat({1}, {1.0f});
+  Tensor b = Tensor::FromFloat({1}, {2.0f});
+  const Sequence in_seq(a.data_type, {a, b});
 
   // Body row has only one tensor — does not match the input sequence length.
   std::vector<Tensors> body_out = {{a}};
@@ -690,9 +690,9 @@ TEST(KernelClass, SequenceMapRejectsRowLengthMismatch) {
 TEST(KernelClass, SequenceMapRejectsMixedDtypeWithinOneOutput) {
   const KernelContext ctx{DefaultOpset(17)};
   onnx_kernels::kernel::SequenceMap op{ctx};
-  Tensor a = Tensor::FromFloat("", {1}, {1.0f});
-  Tensor x = Tensor::FromInt64("", {1}, {7});
-  const Sequence in_seq("", a.data_type, {a, a});
+  Tensor a = Tensor::FromFloat({1}, {1.0f});
+  Tensor x = Tensor::FromInt64({1}, {7});
+  const Sequence in_seq(a.data_type, {a, a});
 
   // Body row mixes FLOAT and INT64 tensors.
   std::vector<Tensors> body_out = {{a, x}};
@@ -702,7 +702,7 @@ TEST(KernelClass, SequenceMapRejectsMixedDtypeWithinOneOutput) {
 TEST(KernelClass, SequenceMapPreservesElemTypeOnEmptyInputSequence) {
   const KernelContext ctx{DefaultOpset(17)};
   onnx_kernels::kernel::SequenceMap op{ctx};
-  const Sequence in_seq("", static_cast<int32_t>(core::runtime::DataType::FLOAT), {});
+  const Sequence in_seq(static_cast<int32_t>(core::runtime::DataType::FLOAT), {});
 
   // Zero iterations: each body output row is empty; the resulting output
   // sequence is empty and its elem_type degrades to UNDEFINED (since no
@@ -726,8 +726,8 @@ TEST(KernelClass, SplitToSequenceScalarSplitProducesEqualChunks) {
   std::vector<float> data(18);
   for (int i = 0; i < 18; ++i)
     data[static_cast<std::size_t>(i)] = static_cast<float>(i);
-  Tensor input = Tensor::FromFloat("", {3, 6}, data);
-  Tensor split = Tensor::FromInt64("", {}, {2});
+  Tensor input = Tensor::FromFloat({3, 6}, data);
+  Tensor split = Tensor::FromInt64({}, {2});
 
   Sequence out = op(input, &split, /*axis=*/1);
 
@@ -750,8 +750,8 @@ TEST(KernelClass, SplitToSequenceVectorSplitProducesUnevenChunks) {
   std::vector<float> data(18);
   for (int i = 0; i < 18; ++i)
     data[static_cast<std::size_t>(i)] = static_cast<float>(i);
-  Tensor input = Tensor::FromFloat("", {3, 6}, data);
-  Tensor split = Tensor::FromInt64("", {2}, {1, 2});
+  Tensor input = Tensor::FromFloat({3, 6}, data);
+  Tensor split = Tensor::FromInt64({2}, {1, 2});
 
   Sequence out = op(input, &split, /*axis=*/0);
 
@@ -770,7 +770,7 @@ TEST(KernelClass, SplitToSequenceOmittedSplitKeepdimsDefaults) {
   std::vector<float> data(18);
   for (int i = 0; i < 18; ++i)
     data[static_cast<std::size_t>(i)] = static_cast<float>(i);
-  Tensor input = Tensor::FromFloat("", {3, 6}, data);
+  Tensor input = Tensor::FromFloat({3, 6}, data);
 
   Sequence out = op(input, /*split=*/nullptr, /*axis=*/1, /*keepdims=*/1);
 
@@ -786,7 +786,7 @@ TEST(KernelClass, SplitToSequenceOmittedSplitNoKeepdimsSqueezesAxis) {
   std::vector<float> data(18);
   for (int i = 0; i < 18; ++i)
     data[static_cast<std::size_t>(i)] = static_cast<float>(i);
-  Tensor input = Tensor::FromFloat("", {3, 6}, data);
+  Tensor input = Tensor::FromFloat({3, 6}, data);
 
   Sequence out = op(input, /*split=*/nullptr, /*axis=*/1, /*keepdims=*/0);
 
@@ -802,8 +802,8 @@ TEST(KernelClass, SplitToSequenceOmittedSplitNoKeepdimsSqueezesAxis) {
 TEST(KernelClass, SplitToSequenceNegativeAxisIsAccepted) {
   const KernelContext ctx{DefaultOpset(11)};
   SplitToSequence op{ctx};
-  Tensor input = Tensor::FromFloat("", {2, 4}, {1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f});
-  Tensor split = Tensor::FromInt64("", {}, {2});
+  Tensor input = Tensor::FromFloat({2, 4}, {1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f});
+  Tensor split = Tensor::FromInt64({}, {2});
 
   Sequence out = op(input, &split, /*axis=*/-1);
 
@@ -815,8 +815,8 @@ TEST(KernelClass, SplitToSequenceNegativeAxisIsAccepted) {
 TEST(KernelClass, SplitToSequenceRejectsZeroScalarSplit) {
   const KernelContext ctx{DefaultOpset(11)};
   SplitToSequence op{ctx};
-  Tensor input = Tensor::FromFloat("", {2, 4}, std::vector<float>(8, 0.f));
-  Tensor split = Tensor::FromInt64("", {}, {0});
+  Tensor input = Tensor::FromFloat({2, 4}, std::vector<float>(8, 0.f));
+  Tensor split = Tensor::FromInt64({}, {0});
 
   EXPECT_THROW(op(input, &split, /*axis=*/1), std::invalid_argument);
 }
@@ -824,22 +824,22 @@ TEST(KernelClass, SplitToSequenceRejectsZeroScalarSplit) {
 TEST(KernelClass, SplitToSequenceRejectsScalarInput) {
   const KernelContext ctx{DefaultOpset(11)};
   SplitToSequence op{ctx};
-  Tensor input = Tensor::FromFloat("", {}, {1.0f});
+  Tensor input = Tensor::FromFloat({}, {1.0f});
   EXPECT_THROW(op(input, /*split=*/nullptr), std::invalid_argument);
 }
 
 TEST(KernelClass, SplitToSequenceRejectsOutOfRangeAxis) {
   const KernelContext ctx{DefaultOpset(11)};
   SplitToSequence op{ctx};
-  Tensor input = Tensor::FromFloat("", {2}, {1.f, 2.f});
+  Tensor input = Tensor::FromFloat({2}, {1.f, 2.f});
   EXPECT_THROW(op(input, /*split=*/nullptr, /*axis=*/3), std::invalid_argument);
 }
 
 TEST(KernelClass, SplitToSequenceRejectsMismatchedSplitSum) {
   const KernelContext ctx{DefaultOpset(11)};
   SplitToSequence op{ctx};
-  Tensor input = Tensor::FromFloat("", {3, 6}, std::vector<float>(18, 0.f));
-  Tensor split = Tensor::FromInt64("", {2}, {1, 1}); // sums to 2, not 3
+  Tensor input = Tensor::FromFloat({3, 6}, std::vector<float>(18, 0.f));
+  Tensor split = Tensor::FromInt64({2}, {1, 1}); // sums to 2, not 3
   EXPECT_THROW(op(input, &split, /*axis=*/0), std::invalid_argument);
 }
 

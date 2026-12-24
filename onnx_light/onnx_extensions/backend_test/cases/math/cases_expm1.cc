@@ -18,7 +18,7 @@ namespace {
 
 Tensor TypedTensor(DataType dtype, const Shape &shape, const std::vector<double> &values) {
   if (dtype == DataType::DOUBLE) {
-    return Tensor::FromDouble("", shape, values);
+    return Tensor::FromDouble(shape, values);
   }
   std::vector<float> floats;
   floats.reserve(values.size());
@@ -26,12 +26,12 @@ Tensor TypedTensor(DataType dtype, const Shape &shape, const std::vector<double>
     floats.push_back(static_cast<float>(value));
   }
   if (dtype == DataType::FLOAT16) {
-    return MakeFloat16Tensor("", shape, floats);
+    return MakeFloat16Tensor(shape, floats);
   }
   if (dtype == DataType::BFLOAT16) {
-    return MakeBfloat16Tensor("", shape, floats);
+    return MakeBfloat16Tensor(shape, floats);
   }
-  return Tensor::FromFloat("", shape, floats);
+  return Tensor::FromFloat(shape, floats);
 }
 
 } // namespace

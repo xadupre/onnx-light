@@ -37,8 +37,7 @@ void RegisterSinCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sin_kernel_ctx{opset};
       const onnx_kernels::kernel::Sin sin_kernel{sin_kernel_ctx};
 
-      Tensor x =
-          Tensor::FromFloat("", {2, 3}, {-3.14159f, -1.5708f, 0.0f, 1.0472f, 1.5708f, 3.14159f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-3.14159f, -1.5708f, 0.0f, 1.0472f, 1.5708f, 3.14159f});
       Tensor y = sin_kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -60,7 +59,7 @@ void RegisterSinCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sin_kernel_ctx{opset};
       const onnx_kernels::kernel::Sin sin_kernel{sin_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = sin_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -78,7 +77,7 @@ void RegisterSinCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Sin sin_kernel{sin_kernel_ctx};
 
       const std::vector<int64_t> shape = {3, 4, 5};
-      Tensor x = Tensor::FromFloat("", shape, Rand<float>(shape, /*seed=*/1));
+      Tensor x = Tensor::FromFloat(shape, Rand<float>(shape, /*seed=*/1));
       Tensor y = sin_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

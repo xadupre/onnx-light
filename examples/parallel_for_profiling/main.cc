@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
   ONNX_LIGHT_NAMESPACE::onnx_kernels::RegisterKernelFunctions();
   const GraphProto graph = MakeAbsGraph();
   rt::RuntimeContext context(rt::KernelContext(rt::DefaultOpset(18)));
-  context.Set("x", rt::Tensor::FromFloat("x", {100000}, std::vector<float>(100000, -1.0f)));
+  context.Set("x", rt::Tensor::FromFloat({100000}, std::vector<float>(100000, -1.0f)));
 
   auto collector = std::make_shared<rt::ParallelRegionCollector>(1, hardware_counters);
   rt::RuntimeSession session(context.GetExecutionPlan(graph),

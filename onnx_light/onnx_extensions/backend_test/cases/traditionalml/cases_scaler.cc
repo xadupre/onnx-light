@@ -74,7 +74,7 @@ void RegisterScalerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext scaler_ctx{opset};
              const onnx_kernels::kernel::Scaler scaler{scaler_ctx};
 
-             Tensor x = Tensor::FromFloat("", {2, 3}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+             Tensor x = Tensor::FromFloat({2, 3}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
              Tensor y = scaler.template operator()<float>(x, offset, scale);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -99,7 +99,7 @@ void RegisterScalerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext scaler_ctx{opset};
              const onnx_kernels::kernel::Scaler scaler{scaler_ctx};
 
-             Tensor x = Tensor::FromInt64("", {5}, {0, 1, 2, 3, 4});
+             Tensor x = Tensor::FromInt64({5}, {0, 1, 2, 3, 4});
              Tensor y = scaler.template operator()<int64_t>(x, offset, scale);
 
              return IoData{{std::move(x)}, {std::move(y)}};

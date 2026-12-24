@@ -41,7 +41,7 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
              for (int64_t i = 0; i < kN; ++i) {
                target_values[i] = i % kC;
              }
-             Tensor target = Tensor::FromInt64("", {kN}, target_values);
+             Tensor target = Tensor::FromInt64({kN}, target_values);
              Tensor loss = nll_kernel(input, target, /*weight=*/nullptr, /*reduction=*/"mean",
                                       /*has_ignore_index=*/false, /*ignore_index=*/0);
              return IoData{{std::move(input), std::move(target)}, {std::move(loss)}};
@@ -65,10 +65,9 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
              const onnx_kernels::kernel::NegativeLogLikelihoodLoss nll_kernel{nll_kernel_ctx};
 
              Tensor input =
-                 Tensor::FromFloat("", {3, 5},
-                                   {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f, -1.9f,
-                                    -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
-             Tensor target = Tensor::FromInt64("", {3}, {2, 0, 4});
+                 Tensor::FromFloat({3, 5}, {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f,
+                                            -1.9f, -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
+             Tensor target = Tensor::FromInt64({3}, {2, 0, 4});
              Tensor loss = nll_kernel(input, target, /*weight=*/nullptr, /*reduction=*/"mean",
                                       /*has_ignore_index=*/false, /*ignore_index=*/0);
              return IoData{{std::move(input), std::move(target)}, {std::move(loss)}};
@@ -91,10 +90,9 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
              const onnx_kernels::kernel::NegativeLogLikelihoodLoss nll_kernel{nll_kernel_ctx};
 
              Tensor input =
-                 Tensor::FromFloat("", {3, 5},
-                                   {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f, -1.9f,
-                                    -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
-             Tensor target = Tensor::FromInt64("", {3}, {2, 0, 4});
+                 Tensor::FromFloat({3, 5}, {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f,
+                                            -1.9f, -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
+             Tensor target = Tensor::FromInt64({3}, {2, 0, 4});
              Tensor loss = nll_kernel(input, target, /*weight=*/nullptr, /*reduction=*/"none",
                                       /*has_ignore_index=*/false, /*ignore_index=*/0);
              return IoData{{std::move(input), std::move(target)}, {std::move(loss)}};
@@ -118,11 +116,10 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
              const onnx_kernels::kernel::NegativeLogLikelihoodLoss nll_kernel{nll_kernel_ctx};
 
              Tensor input =
-                 Tensor::FromFloat("", {3, 5},
-                                   {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f, -1.9f,
-                                    -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
-             Tensor target = Tensor::FromInt64("", {3}, {2, 0, 4});
-             Tensor weight = Tensor::FromFloat("", {5}, {0.2f, 0.3f, 0.6f, 0.1f, 0.5f});
+                 Tensor::FromFloat({3, 5}, {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f,
+                                            -1.9f, -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
+             Tensor target = Tensor::FromInt64({3}, {2, 0, 4});
+             Tensor weight = Tensor::FromFloat({5}, {0.2f, 0.3f, 0.6f, 0.1f, 0.5f});
              Tensor loss = nll_kernel(input, target, &weight, /*reduction=*/"sum",
                                       /*has_ignore_index=*/false, /*ignore_index=*/0);
              return IoData{{std::move(input), std::move(target), std::move(weight)},
@@ -146,10 +143,9 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
              const onnx_kernels::kernel::NegativeLogLikelihoodLoss nll_kernel{nll_kernel_ctx};
 
              Tensor input =
-                 Tensor::FromFloat("", {3, 5},
-                                   {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f, -1.9f,
-                                    -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
-             Tensor target = Tensor::FromInt64("", {3}, {2, -1, 4});
+                 Tensor::FromFloat({3, 5}, {-1.6f, -1.5f, -1.4f, -1.3f, -1.2f, -1.0f, -1.5f, -1.8f,
+                                            -1.9f, -1.95f, -2.2f, -1.7f, -1.3f, -1.1f, -1.2f});
+             Tensor target = Tensor::FromInt64({3}, {2, -1, 4});
              Tensor loss = nll_kernel(input, target, /*weight=*/nullptr, /*reduction=*/"mean",
                                       /*has_ignore_index=*/true, /*ignore_index=*/-1);
              return IoData{{std::move(input), std::move(target)}, {std::move(loss)}};
@@ -166,10 +162,10 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
     Expect(registry, std::move(node),
            "test_cc_negative_log_likelihood_loss_mean_ignore_" + std::to_string(ignore_index),
            {opset}, [ignore_index]() -> IoData {
-             Tensor input = Tensor::FromFloat("", {2, 2},
-                                              {-1.3862944f, -0.2876821f, -0.6931472f, -0.6931472f});
-             Tensor target = Tensor::FromInt64("", {2}, {0, ignore_index});
-             Tensor loss = Tensor::FromFloat("", {}, {1.3862944f});
+             Tensor input =
+                 Tensor::FromFloat({2, 2}, {-1.3862944f, -0.2876821f, -0.6931472f, -0.6931472f});
+             Tensor target = Tensor::FromInt64({2}, {0, ignore_index});
+             Tensor loss = Tensor::FromFloat({}, {1.3862944f});
              return IoData{{std::move(input), std::move(target)}, {std::move(loss)}};
            });
   }
@@ -189,10 +185,9 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
              const KernelContext nll_kernel_ctx{opset};
              const onnx_kernels::kernel::NegativeLogLikelihoodLoss nll_kernel{nll_kernel_ctx};
 
-             Tensor input = Tensor::FromFloat("", {2, 3, 2},
-                                              {-1.0f, -2.0f, -2.0f, -2.0f, -3.0f, -2.0f, 0.0f,
-                                               -1.0f, -2.0f, -2.0f, -1.0f, -2.0f});
-             Tensor target = Tensor::FromInt64("", {2, 2}, {2, 1, 0, 2});
+             Tensor input = Tensor::FromFloat({2, 3, 2}, {-1.0f, -2.0f, -2.0f, -2.0f, -3.0f, -2.0f,
+                                                          0.0f, -1.0f, -2.0f, -2.0f, -1.0f, -2.0f});
+             Tensor target = Tensor::FromInt64({2, 2}, {2, 1, 0, 2});
              Tensor loss = nll_kernel(input, target, /*weight=*/nullptr, /*reduction=*/"none",
                                       /*has_ignore_index=*/false, /*ignore_index=*/0);
              return IoData{{std::move(input), std::move(target)}, {std::move(loss)}};
@@ -417,12 +412,12 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
       const KernelContext nll_kernel_ctx{opset};
       const onnx_kernels::kernel::NegativeLogLikelihoodLoss nll_kernel{nll_kernel_ctx};
 
-      Tensor input = Tensor::FromFloat("", c.input_shape, Rand<float>(c.input_shape, c.input_seed));
+      Tensor input = Tensor::FromFloat(c.input_shape, Rand<float>(c.input_shape, c.input_seed));
       std::vector<int64_t> target_data = RandInt(0, C, c.target_shape, c.target_seed);
       if (c.has_ignore_index && c.patched_target_flat_index >= 0) {
         target_data[static_cast<size_t>(c.patched_target_flat_index)] = c.ignore_index;
       }
-      Tensor target = Tensor::FromInt64("", c.target_shape, target_data);
+      Tensor target = Tensor::FromInt64(c.target_shape, target_data);
 
       std::vector<Tensor> inputs;
       inputs.reserve(c.with_weight ? 3 : 2);
@@ -430,7 +425,7 @@ void RegisterNegativeLogLikelihoodLossCases(std::vector<TestCase> &registry, Tes
       inputs.push_back(target);
       Tensor weight;
       if (c.with_weight) {
-        weight = Tensor::FromFloat("", {C}, Rand<float>({C}, c.weight_seed));
+        weight = Tensor::FromFloat({C}, Rand<float>({C}, c.weight_seed));
         inputs.push_back(weight);
       }
 

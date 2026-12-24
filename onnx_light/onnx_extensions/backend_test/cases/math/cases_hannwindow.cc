@@ -33,7 +33,7 @@ void RegisterHannWindowCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext hann_kernel_ctx{opset};
              const onnx_kernels::kernel::HannWindow hann_kernel{hann_kernel_ctx};
 
-             Tensor x = Tensor::FromInt32("", {}, {static_cast<int32_t>(size)});
+             Tensor x = Tensor::FromInt32({}, {static_cast<int32_t>(size)});
              Tensor y = hann_kernel(x, /*periodic=*/true);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -61,7 +61,7 @@ void RegisterHannWindowCases(std::vector<TestCase> &registry, TestMode mode) {
              "test_cc_hannwindow_" + type_name + (periodic ? "" : "_symmetric"), {opset},
              [dtype, periodic]() -> IoData {
                const int32_t size = dtype == DataType::INT8 ? 64 : 32768;
-               Tensor x = Tensor::FromInt32("", {}, {size});
+               Tensor x = Tensor::FromInt32({}, {size});
                std::vector<float> values(static_cast<size_t>(size));
                constexpr double pi = 3.14159265358979323846;
                for (int32_t i = 0; i < size; ++i) {
@@ -76,11 +76,10 @@ void RegisterHannWindowCases(std::vector<TestCase> &registry, TestMode mode) {
                  for (float value : values) {
                    integers.push_back(static_cast<int8_t>(value));
                  }
-                 y = Tensor::FromInt8("", {size}, integers);
+                 y = Tensor::FromInt8({size}, integers);
                } else {
-                 y = dtype == DataType::FLOAT16
-                         ? core::runtime::MakeFloat16Tensor("", {size}, values)
-                         : core::runtime::MakeBfloat16Tensor("", {size}, values);
+                 y = dtype == DataType::FLOAT16 ? core::runtime::MakeFloat16Tensor({size}, values)
+                                                : core::runtime::MakeBfloat16Tensor({size}, values);
                }
                return IoData{{std::move(x)}, {std::move(y)}};
              });
@@ -99,7 +98,7 @@ void RegisterHannWindowCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hann_kernel_ctx{opset};
       const onnx_kernels::kernel::HannWindow hann_kernel{hann_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {}, {kSize});
+      Tensor x = Tensor::FromInt32({}, {kSize});
       Tensor y = hann_kernel(x, /*periodic=*/true);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -123,7 +122,7 @@ void RegisterHannWindowCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hann_kernel_ctx{opset};
       const onnx_kernels::kernel::HannWindow hann_kernel{hann_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {}, {kSize});
+      Tensor x = Tensor::FromInt32({}, {kSize});
       Tensor y = hann_kernel(x, /*periodic=*/false);
 
       return IoData{{std::move(x)}, {std::move(y)}};

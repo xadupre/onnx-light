@@ -67,7 +67,7 @@ void RegisterMultinomialCases(std::vector<TestCase> &registry, TestMode mode) {
   // batch rows of three classes; the second row strongly favors class 2.
   {
     const Tensor x =
-        Tensor::FromFloat("x", {2, 3}, std::vector<float>{0.0f, 0.0f, 0.0f, -5.0f, -5.0f, 5.0f});
+        Tensor::FromFloat({2, 3}, std::vector<float>{0.0f, 0.0f, 0.0f, -5.0f, -5.0f, 5.0f});
 
     NodeProto node;
     node.set_op_type("Multinomial");
@@ -75,7 +75,7 @@ void RegisterMultinomialCases(std::vector<TestCase> &registry, TestMode mode) {
     node.add_output("y");
     Expect(registry, std::move(node), "test_cc_multinomial", {opset}, []() -> IoData {
       const Tensor x =
-          Tensor::FromFloat("x", {2, 3}, std::vector<float>{0.0f, 0.0f, 0.0f, -5.0f, -5.0f, 5.0f});
+          Tensor::FromFloat({2, 3}, std::vector<float>{0.0f, 0.0f, 0.0f, -5.0f, -5.0f, 5.0f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -90,7 +90,7 @@ void RegisterMultinomialCases(std::vector<TestCase> &registry, TestMode mode) {
   // sample_size=5, explicit seed=42.
   {
     const Tensor x = Tensor::FromFloat(
-        "x", {2, 4}, std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f, 0.5f, 0.25f, 0.125f, 0.0625f});
+        {2, 4}, std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f, 0.5f, 0.25f, 0.125f, 0.0625f});
 
     NodeProto node;
     node.set_op_type("Multinomial");
@@ -100,7 +100,7 @@ void RegisterMultinomialCases(std::vector<TestCase> &registry, TestMode mode) {
     AddFloatAttr(node, "seed", 42.0f);
     Expect(registry, std::move(node), "test_cc_multinomial_seeded", {opset}, []() -> IoData {
       const Tensor x = Tensor::FromFloat(
-          "x", {2, 4}, std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f, 0.5f, 0.25f, 0.125f, 0.0625f});
+          {2, 4}, std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f, 0.5f, 0.25f, 0.125f, 0.0625f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -114,7 +114,7 @@ void RegisterMultinomialCases(std::vector<TestCase> &registry, TestMode mode) {
 
   // dtype=INT64.
   {
-    const Tensor x = Tensor::FromFloat("x", {1, 3}, std::vector<float>{1.0f, 1.0f, 1.0f});
+    const Tensor x = Tensor::FromFloat({1, 3}, std::vector<float>{1.0f, 1.0f, 1.0f});
 
     NodeProto node;
     node.set_op_type("Multinomial");
@@ -123,7 +123,7 @@ void RegisterMultinomialCases(std::vector<TestCase> &registry, TestMode mode) {
     AddIntAttr(node, "sample_size", 4);
     AddIntAttr(node, "dtype", static_cast<int64_t>(DataType::INT64));
     Expect(registry, std::move(node), "test_cc_multinomial_int64", {opset}, []() -> IoData {
-      const Tensor x = Tensor::FromFloat("x", {1, 3}, std::vector<float>{1.0f, 1.0f, 1.0f});
+      const Tensor x = Tensor::FromFloat({1, 3}, std::vector<float>{1.0f, 1.0f, 1.0f});
 
       const OpsetId opset = DefaultOpset(22);
 

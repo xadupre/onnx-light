@@ -786,7 +786,7 @@ def _cuda_step(model, base_dir, info, threads, args, profile=None):
         for name, value in cache.items():
             ctx.put(name, value, "input")
         for name, tensor in feeds.items():
-            ctx.put(name, runtime.Tensor.from_dlpack(tensor, name=name), "input")
+            ctx.put(name, runtime.Tensor.from_dlpack(tensor), "input")
         session.run(ctx)
         return [ctx.get(name) for name in names]
 

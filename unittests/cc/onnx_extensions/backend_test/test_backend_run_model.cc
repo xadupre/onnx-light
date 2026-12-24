@@ -99,11 +99,12 @@ TEST(BackendRunModel, TopKRejectsNonPositiveK) {
     TestCaseUnloadGuard unload_guard(tc);
     const auto &model = tc.model();
     const auto &inputs = tc.data_sets()[0].inputs;
+    const auto &input_names = tc.data_sets()[0].input_names;
     for (const int64_t k : {0, -1}) {
       SCOPED_TRACE(k);
       RuntimeContext rt;
-      rt.Put(inputs[0].name, inputs[0]);
-      rt.Put(inputs[1].name, Tensor::FromInt64(inputs[1].name, {1}, {k}));
+      rt.Put(input_names[0], inputs[0]);
+      rt.Put(input_names[1], Tensor::FromInt64({1}, {k}));
       EXPECT_THROW(RunModelViaSession(model, rt), std::invalid_argument);
     }
     ++checked;
@@ -150,15 +151,15 @@ TEST(BackendRunModel, ShapeBasedIdentityPreservesDynamicSlice) {
       SCOPED_TRACE(end);
       for (const ModelProto *model : {&original, &optimized}) {
         RuntimeContext rt(KernelContext(DefaultOpset(21)));
-        rt.Put("X", Tensor::FromFloat("X", {10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
+        rt.Put("X", Tensor::FromFloat({10}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
         if (computed_end) {
           std::vector<int64_t> mask(20, 0);
           for (int64_t i = 0; i < end; ++i) {
             mask[static_cast<size_t>(i)] = 1;
           }
-          rt.Put("mask", Tensor::FromInt64("mask", {20}, mask));
+          rt.Put("mask", Tensor::FromInt64({20}, mask));
         } else {
-          rt.Put("end", Tensor::FromInt64("end", {1}, {end}));
+          rt.Put("end", Tensor::FromInt64({1}, {end}));
         }
         RunModelViaSession(*model, rt);
         const Tensor &output = rt.Get("Y");
@@ -218,8 +219,8 @@ TEST(BackendRunModel, SupportedDtypeBatchIsLazyAndReloadable) {
 }
 
 TEST(BackendRunModel, SupportedDtypeComparisonRetainsExactReferences) {
-  const Tensor positive_zero = Tensor::FromDouble("", {1}, {0.0});
-  const Tensor negative_zero = Tensor::FromDouble("", {1}, {-0.0});
+  const Tensor positive_zero = Tensor::FromDouble({1}, {0.0});
+  const Tensor negative_zero = Tensor::FromDouble({1}, {-0.0});
   for (const std::string name : {"test_cc_existing", "test_cc_supported_dtype_Transpose_DOUBLE"}) {
     TestCase tc(name);
     tc.rtol = 1.0;
@@ -230,18 +231,17 @@ TEST(BackendRunModel, SupportedDtypeComparisonRetainsExactReferences) {
   TestCase integer_case("test_cc_supported_dtype_MatMul_INT64");
   integer_case.rtol = 1.0;
   integer_case.atol = 1.0;
-  const Tensor one = Tensor::FromInt64("", {1}, {1});
-  const Tensor two = Tensor::FromInt64("", {1}, {2});
+  const Tensor one = Tensor::FromInt64({1}, {1});
+  const Tensor two = Tensor::FromInt64({1}, {2});
   EXPECT_NONFATAL_FAILURE(ExpectBackendCaseTensorEqual(one, two, integer_case),
                           "Tensor mismatch at byte");
   TestCase float_case("test_cc_supported_dtype_MeanVarianceNormalization_DOUBLE");
   float_case.rtol = 1e-12;
   float_case.atol = 1e-14;
-  ExpectBackendCaseTensorEqual(Tensor::FromDouble("", {1}, {1.0 - 1e-13}),
-                               Tensor::FromDouble("", {1}, {1.0}), float_case);
-  EXPECT_NONFATAL_FAILURE(ExpectBackendCaseTensorEqual(Tensor::FromDouble("", {1}, {0.99}),
-                                                       Tensor::FromDouble("", {1}, {1.0}),
-                                                       float_case),
+  ExpectBackendCaseTensorEqual(Tensor::FromDouble({1}, {1.0 - 1e-13}),
+                               Tensor::FromDouble({1}, {1.0}), float_case);
+  EXPECT_NONFATAL_FAILURE(ExpectBackendCaseTensorEqual(Tensor::FromDouble({1}, {0.99}),
+                                                       Tensor::FromDouble({1}, {1.0}), float_case),
                           "exceeds");
 }
 
@@ -249,8 +249,8 @@ TEST(BackendRunModel, LinearAttentionComparisonUsesDeclaredTolerance) {
   TestCase tc("test_cc_linear_attention_compact_value_heads_factor_2");
   tc.rtol = 1e-3;
   tc.atol = 1e-5;
-  ExpectBackendCaseTensorEqual(Tensor::FromFloat("", {1}, {-0.0142737534f}),
-                               Tensor::FromFloat("", {1}, {-0.0142737497f}), tc);
+  ExpectBackendCaseTensorEqual(Tensor::FromFloat({1}, {-0.0142737534f}),
+                               Tensor::FromFloat({1}, {-0.0142737497f}), tc);
 }
 
 TEST(BackendRunModel, SoftmaxReferencesRejectCollapsedSmallResults) {
@@ -261,10 +261,10 @@ TEST(BackendRunModel, SoftmaxReferencesRejectCollapsedSmallResults) {
     SCOPED_TRACE(tc.name);
     EXPECT_EQ(tc.atol, 0.0);
     EXPECT_EQ(tc.rtol, 1e-3);
-    const Tensor expected = Tensor::FromDouble("", {1}, {3e-8});
-    ExpectBackendCaseTensorEqual(Tensor::FromDouble("", {1}, {3.001e-8}), expected, tc);
+    const Tensor expected = Tensor::FromDouble({1}, {3e-8});
+    ExpectBackendCaseTensorEqual(Tensor::FromDouble({1}, {3.001e-8}), expected, tc);
     EXPECT_NONFATAL_FAILURE(
-        ExpectBackendCaseTensorEqual(Tensor::FromDouble("", {1}, {0.0}), expected, tc), "");
+        ExpectBackendCaseTensorEqual(Tensor::FromDouble({1}, {0.0}), expected, tc), "");
   }
 }
 
@@ -285,12 +285,12 @@ TEST(BackendRunModel, GroupedMatMulFunctionDecomposition) {
     model.mutable_graph()->clear_node();
     FunctionExpandHelper(node, function, *model.mutable_graph());
     RuntimeContext rt;
-    for (const auto &input : tc.data_sets()[0].inputs) {
-      rt.Set(input.name, input);
+    for (size_t i = 0; i < tc.data_sets()[0].inputs.size(); ++i) {
+      rt.Set(tc.data_sets()[0].input_names[i], tc.data_sets()[0].inputs[i]);
     }
     ASSERT_NO_THROW(RunModelViaSession(model, rt));
     const auto &expected = tc.data_sets()[0].outputs[0];
-    ExpectTensorBitEqual(rt.Get(expected.name), expected);
+    ExpectTensorBitEqual(rt.Get(tc.data_sets()[0].output_names[0]), expected);
   }
 }
 
@@ -333,15 +333,17 @@ TEST(BackendRunModel, LinearAttentionFunctionExpansion) {
     }
 
     RuntimeContext rt;
-    for (const Tensor &input : tc.data_sets()[0].inputs) {
-      rt.Set(input.name, input);
+    for (size_t i = 0; i < tc.data_sets()[0].inputs.size(); ++i) {
+      rt.Set(tc.data_sets()[0].input_names[i], tc.data_sets()[0].inputs[i]);
     }
     ASSERT_NO_THROW(RunModelViaSession(expanded, rt));
     ASSERT_EQ(tc.data_sets()[0].outputs.size(), 3u);
-    for (const Tensor &expected : tc.data_sets()[0].outputs) {
-      SCOPED_TRACE(expected.name);
-      ASSERT_TRUE(rt.Has(expected.name));
-      const Tensor &actual = rt.Get(expected.name);
+    for (size_t i = 0; i < tc.data_sets()[0].outputs.size(); ++i) {
+      const Tensor &expected = tc.data_sets()[0].outputs[i];
+      const std::string &expected_name = tc.data_sets()[0].output_names[i];
+      SCOPED_TRACE(expected_name);
+      ASSERT_TRUE(rt.Has(expected_name));
+      const Tensor &actual = rt.Get(expected_name);
       ASSERT_EQ(actual.data_type, expected.data_type);
       ASSERT_EQ(actual.shape, expected.shape);
       ASSERT_TRUE(expected.data_type == DataType::FLOAT || expected.data_type == DataType::FLOAT16);
@@ -414,14 +416,16 @@ TEST(BackendRunModel, AttentionCausalMaskExpanded) {
       }
       for (const DataSet &ds : it->data_sets()) {
         RuntimeContext rt;
-        for (const Tensor &input : ds.inputs) {
-          rt.Put(input.name, input);
+        for (size_t i = 0; i < ds.inputs.size(); ++i) {
+          rt.Put(ds.input_names[i], ds.inputs[i]);
         }
         RunModelViaSession(expanded, rt);
-        for (const Tensor &expected : ds.outputs) {
-          SCOPED_TRACE(expected.name);
-          ASSERT_TRUE(rt.Has(expected.name));
-          const Tensor &actual = rt.Get(expected.name);
+        for (size_t i = 0; i < ds.outputs.size(); ++i) {
+          const Tensor &expected = ds.outputs[i];
+          const std::string &expected_name = ds.output_names[i];
+          SCOPED_TRACE(expected_name);
+          ASSERT_TRUE(rt.Has(expected_name));
+          const Tensor &actual = rt.Get(expected_name);
           ASSERT_EQ(actual.data_type, DataType::FLOAT);
           ASSERT_EQ(actual.shape, expected.shape);
           for (int64_t i = 0; i < expected.element_count(); ++i) {
@@ -476,17 +480,17 @@ TEST(BackendRunModel, HammingWindow29BackendCases) {
     SCOPED_TRACE(tc.name);
     const auto &data = tc.data_sets()[0];
     RuntimeContext rt;
-    rt.Set(data.inputs[0].name, data.inputs[0]);
+    rt.Set(data.input_names[0], data.inputs[0]);
     ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt));
-    ExpectBackendCaseTensorEqual(rt.Get(data.outputs[0].name), data.outputs[0], tc);
+    ExpectBackendCaseTensorEqual(rt.Get(data.output_names[0]), data.outputs[0], tc);
     ModelProto expanded = tc.model();
     const NodeProto node = expanded.graph().node(0);
     expanded.mutable_graph()->clear_node();
     FunctionExpandHelper(node, *function, *expanded.mutable_graph());
     RuntimeContext function_rt;
-    function_rt.Set(data.inputs[0].name, data.inputs[0]);
+    function_rt.Set(data.input_names[0], data.inputs[0]);
     ASSERT_NO_THROW(RunModelViaSession(expanded, function_rt));
-    ExpectBackendCaseTensorEqual(function_rt.Get(data.outputs[0].name), data.outputs[0], tc);
+    ExpectBackendCaseTensorEqual(function_rt.Get(data.output_names[0]), data.outputs[0], tc);
     ++checked;
   }
   EXPECT_EQ(checked, 2u);
@@ -503,12 +507,12 @@ TEST(BackendRunModel, UpstreamHammingWindowAndZeroContractionCases) {
       SCOPED_TRACE(tc.name);
       const auto &data = tc.data_sets().at(0);
       RuntimeContext rt;
-      for (const auto &input : data.inputs)
-        rt.Set(input.name, input);
+      for (size_t i = 0; i < data.inputs.size(); ++i)
+        rt.Set(data.input_names[i], data.inputs[i]);
       ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt));
       ASSERT_EQ(data.outputs.size(), 1u);
       const auto &expected = data.outputs[0];
-      ExpectTensorBitEqual(rt.Get(expected.name), expected);
+      ExpectTensorBitEqual(rt.Get(data.output_names[0]), expected);
     }
   }
   EXPECT_TRUE(remaining.empty());
@@ -521,12 +525,14 @@ TEST(BackendRunModel, BatchNormalization9OutputModes) {
     SCOPED_TRACE(tc.name);
     const auto &data = tc.data_sets().at(0);
     RuntimeContext rt;
-    for (const auto &input : data.inputs) {
-      rt.Set(input.name, input);
+    for (size_t i = 0; i < data.inputs.size(); ++i) {
+      rt.Set(data.input_names[i], data.inputs[i]);
     }
     ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt));
-    for (const auto &expected : data.outputs) {
-      ExpectTensorBitEqual(rt.Get(expected.name), expected);
+    for (size_t i = 0; i < data.outputs.size(); ++i) {
+      const Tensor &expected = data.outputs[i];
+      const std::string &expected_name = data.output_names[i];
+      ExpectTensorBitEqual(rt.Get(expected_name), expected);
     }
   }
 }
@@ -545,9 +551,9 @@ TEST(BackendRunModel, WindowSmallTypesRemainFinite) {
       }
       SCOPED_TRACE(tc.name);
       RuntimeContext rt;
-      rt.Set(ds.inputs[0].name, ds.inputs[0]);
+      rt.Set(ds.input_names[0], ds.inputs[0]);
       ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt));
-      const Tensor &result = rt.Get(ds.outputs[0].name);
+      const Tensor &result = rt.Get(ds.output_names[0]);
       ASSERT_EQ(result.data_type, dtype);
       const int64_t size = dtype == DataType::INT8 ? 64 : (op == "HannWindow" ? 32768 : 16384);
       ASSERT_EQ(result.shape, std::vector<int64_t>{size});
@@ -583,17 +589,17 @@ TEST(BackendRunModel, WindowSmallTypesRetainValidation) {
       }
       SCOPED_TRACE(tc.name);
       const auto &input = tc.data_sets()[0].inputs[0];
-      for (const Tensor &invalid :
-           {Tensor::FromInt32(input.name, {}, {-1}), Tensor::FromInt32(input.name, {1}, {8})}) {
+      const std::string &input_name = tc.data_sets()[0].input_names[0];
+      for (const Tensor &invalid : {Tensor::FromInt32({}, {-1}), Tensor::FromInt32({1}, {8})}) {
         RuntimeContext rt;
-        rt.Set(input.name, invalid);
+        rt.Set(input_name, invalid);
         EXPECT_THROW(RunModelViaSession(tc.model(), rt), std::invalid_argument);
       }
       ModelProto invalid_model = tc.model();
       invalid_model.mutable_graph()->mutable_node(0)->mutable_attribute(0)->set_i(
           (int64_t{1} << 32) + static_cast<int64_t>(DataType::FLOAT));
       RuntimeContext rt;
-      rt.Set(input.name, input);
+      rt.Set(input_name, input);
       EXPECT_THROW(RunModelViaSession(invalid_model, rt), std::invalid_argument);
     }
   }
@@ -624,13 +630,14 @@ TEST(BackendRunModel, DynamicQuantizeLinearZeroInputExpanded) {
     SCOPED_TRACE(std::signbit(input));
     const DataSet &ds = it->data_sets()[0];
     RuntimeContext rt;
-    rt.Put(ds.inputs[0].name,
-           Tensor::FromFloat(ds.inputs[0].name, {2, 3}, std::vector<float>(6, input)));
+    rt.Put(ds.input_names[0], Tensor::FromFloat({2, 3}, std::vector<float>(6, input)));
     RunModelViaSession(expanded, rt);
-    for (const Tensor &expected : ds.outputs) {
-      SCOPED_TRACE(expected.name);
-      ASSERT_TRUE(rt.Has(expected.name));
-      ExpectTensorBitEqual(rt.Get(expected.name), expected);
+    for (size_t i = 0; i < ds.outputs.size(); ++i) {
+      const Tensor &expected = ds.outputs[i];
+      const std::string &expected_name = ds.output_names[i];
+      SCOPED_TRACE(expected_name);
+      ASSERT_TRUE(rt.Has(expected_name));
+      ExpectTensorBitEqual(rt.Get(expected_name), expected);
     }
   }
 }
@@ -657,8 +664,8 @@ TEST(BackendRunModel, SequenceMap) {
 
     for (const DataSet &ds : tc.data_sets()) {
       RuntimeContext rt;
-      for (const Tensor &t : ds.inputs) {
-        rt.Set(t.name, t);
+      for (size_t i = 0; i < ds.inputs.size(); ++i) {
+        rt.Set(ds.input_names[i], ds.inputs[i]);
       }
       ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt))
           << "Running the model threw for case " << tc.name;
@@ -667,13 +674,14 @@ TEST(BackendRunModel, SequenceMap) {
       // the corresponding output sequence (see
       // ``cases_sequence_map.cc``); re-stack the actual sequence and
       // compare bit-exactly.
-      for (const Tensor &expected : ds.outputs) {
-        ASSERT_TRUE(rt.HasSequence(expected.name))
-            << "Missing output sequence '" << expected.name << "' for case " << tc.name;
-        const auto &out_seq = rt.GetSequence(expected.name);
+      for (size_t i = 0; i < ds.outputs.size(); ++i) {
+        const Tensor &expected = ds.outputs[i];
+        const std::string &expected_name = ds.output_names[i];
+        ASSERT_TRUE(rt.HasSequence(expected_name))
+            << "Missing output sequence '" << expected_name << "' for case " << tc.name;
+        const auto &out_seq = rt.GetSequence(expected_name);
         const std::vector<Tensor> values(out_seq.values.begin(), out_seq.values.end());
         Tensor actual = onnx_kernels::kernel::SequenceConstruct(kctx)(values);
-        actual.name = expected.name;
         ExpectTensorBitEqual(actual, expected);
       }
       ++executed;
@@ -710,8 +718,8 @@ TEST(BackendRunModel, SplitToSequence) {
 
     for (const DataSet &ds : tc.data_sets()) {
       RuntimeContext rt;
-      for (const Tensor &t : ds.inputs) {
-        rt.Set(t.name, t);
+      for (size_t i = 0; i < ds.inputs.size(); ++i) {
+        rt.Set(ds.input_names[i], ds.inputs[i]);
       }
       ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt))
           << "Running the model threw for case " << tc.name;
@@ -719,13 +727,14 @@ TEST(BackendRunModel, SplitToSequence) {
       // Each expected output is the stacked-tensor materialisation of the
       // corresponding output sequence (see ``cases_split_to_sequence.cc``);
       // re-stack the actual sequence and compare bit-exactly.
-      for (const Tensor &expected : ds.outputs) {
-        ASSERT_TRUE(rt.HasSequence(expected.name))
-            << "Missing output sequence '" << expected.name << "' for case " << tc.name;
-        const auto &out_seq = rt.GetSequence(expected.name);
+      for (size_t i = 0; i < ds.outputs.size(); ++i) {
+        const Tensor &expected = ds.outputs[i];
+        const std::string &expected_name = ds.output_names[i];
+        ASSERT_TRUE(rt.HasSequence(expected_name))
+            << "Missing output sequence '" << expected_name << "' for case " << tc.name;
+        const auto &out_seq = rt.GetSequence(expected_name);
         const std::vector<Tensor> values(out_seq.values.begin(), out_seq.values.end());
         Tensor actual = onnx_kernels::kernel::SequenceConstruct(kctx)(values);
-        actual.name = expected.name;
         ExpectTensorBitEqual(actual, expected);
       }
       ++executed;
@@ -765,14 +774,16 @@ TEST(BackendRunModel, SplitToSequenceScalarRemainderSequenceAt) {
     for (const ModelProto *model : {&original, &optimized}) {
       for (const DataSet &ds : tc.data_sets()) {
         RuntimeContext rt;
-        for (const Tensor &input : ds.inputs) {
-          rt.Set(input.name, input);
+        for (size_t i = 0; i < ds.inputs.size(); ++i) {
+          rt.Set(ds.input_names[i], ds.inputs[i]);
         }
         RunModelViaSession(*model, rt);
         ASSERT_EQ(ds.outputs.size(), 2u);
-        for (const Tensor &expected : ds.outputs) {
-          ASSERT_TRUE(rt.Has(expected.name));
-          ExpectTensorBitEqual(rt.Get(expected.name), expected);
+        for (size_t i = 0; i < ds.outputs.size(); ++i) {
+          const Tensor &expected = ds.outputs[i];
+          const std::string &expected_name = ds.output_names[i];
+          ASSERT_TRUE(rt.Has(expected_name));
+          ExpectTensorBitEqual(rt.Get(expected_name), expected);
         }
       }
     }

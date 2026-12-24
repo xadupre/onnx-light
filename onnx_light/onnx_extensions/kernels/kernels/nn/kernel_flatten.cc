@@ -36,7 +36,6 @@ Tensor Flatten::operator()(const Tensor &input, int64_t axis, RuntimeContext *rt
   if (input.is_device_resident()) {
     Tensor output = input.BorrowView();
     output.shape = out_shape;
-    output.name.clear();
     return output;
   }
   const size_t output_n_bytes = PackedByteSize(input.data_type, input.element_count());

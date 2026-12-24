@@ -22,13 +22,6 @@ NodeProto MakeIdentityNode() {
   return node;
 }
 
-// Returns a copy of ``t`` with a new name; lets us rename kernel outputs to
-// match the ``y`` output name in :func:`MakeIdentityNode`.
-Tensor Rename(Tensor t, const std::string &name) {
-  t.name = name;
-  return t;
-}
-
 } // namespace
 
 void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
@@ -48,7 +41,7 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Identity identity_kernel{identity_kernel_ctx};
 
              Tensor x = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 2001);
-             Tensor y = Rename(identity_kernel(x), "y");
+             Tensor y = identity_kernel(x);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
     return;
@@ -63,10 +56,9 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext identity_kernel_ctx{opset};
       const onnx_kernels::kernel::Identity identity_kernel{identity_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat(
-          "x", {1, 3, 2, 2},
-          {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
-      const Tensor y = Rename(identity_kernel(x), "y");
+      const Tensor x = Tensor::FromFloat({1, 3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f,
+                                                        8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+      const Tensor y = identity_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }
@@ -79,8 +71,8 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext identity_kernel_ctx{opset};
       const onnx_kernels::kernel::Identity identity_kernel{identity_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("x", {}, {42.0f});
-      const Tensor y = Rename(identity_kernel(x), "y");
+      const Tensor x = Tensor::FromFloat({}, {42.0f});
+      const Tensor y = identity_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }
@@ -93,8 +85,8 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext identity_kernel_ctx{opset};
       const onnx_kernels::kernel::Identity identity_kernel{identity_kernel_ctx};
 
-      const Tensor x = Tensor::FromInt64("x", {2, 3}, {1, 2, 3, 4, 5, 6});
-      const Tensor y = Rename(identity_kernel(x), "y");
+      const Tensor x = Tensor::FromInt64({2, 3}, {1, 2, 3, 4, 5, 6});
+      const Tensor y = identity_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }
@@ -109,9 +101,9 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
     const std::string name = "test_cc_identity_sequence";
     const OpsetId opset14 = DefaultOpset(14);
 
-    Tensor a = Tensor::FromFloat("a", {1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-    Tensor b = Tensor::FromFloat("b", {1, 2, 2}, {2.0f, 3.0f, 1.0f, 5.0f});
-    Tensor stacked("res", DataType::FLOAT, {2, 1, 2, 2}, {}); // fill below
+    Tensor a = Tensor::FromFloat({1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+    Tensor b = Tensor::FromFloat({1, 2, 2}, {2.0f, 3.0f, 1.0f, 5.0f});
+    Tensor stacked(DataType::FLOAT, {2, 1, 2, 2}, {}); // fill below
     {
       // Expected: stack [a, b] along new axis 0 → [2, 1, 2, 2].
       std::vector<uint8_t> data;
@@ -151,9 +143,9 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
       AddAttribute<int64_t>(*n, "new_axis", 1);
     }
 
-    FillValueInfo(a, *graph->add_input());
-    FillValueInfo(b, *graph->add_input());
-    FillValueInfo(stacked, *graph->add_output());
+    FillValueInfo("a", a, *graph->add_input());
+    FillValueInfo("b", b, *graph->add_input());
+    FillValueInfo("res", stacked, *graph->add_output());
 
     DataSet ds;
     ds.inputs.push_back(a);
@@ -173,8 +165,8 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
     const std::string name = "test_cc_identity_opt";
     const OpsetId opset16 = DefaultOpset(16);
 
-    Tensor x = Tensor::FromFloat("x", {5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-    Tensor stacked = Tensor::FromFloat("res", {1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+    Tensor x = Tensor::FromFloat({5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+    Tensor stacked = Tensor::FromFloat({1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 
     TestCase tc(name, name);
     ModelProto &model = tc.emplace_model();
@@ -220,8 +212,8 @@ void RegisterIdentityCases(std::vector<TestCase> &registry, TestMode mode) {
       AddAttribute<int64_t>(*n, "new_axis", 1);
     }
 
-    FillValueInfo(x, *graph->add_input());
-    FillValueInfo(stacked, *graph->add_output());
+    FillValueInfo("x", x, *graph->add_input());
+    FillValueInfo("res", stacked, *graph->add_output());
     const auto sequence_type = SequenceTypeSpec(TensorTypeSpec(TensorProto::FLOAT, {5}));
     for (const auto *value : {"seq", "seq_out"})
       AppendValueInfo(*graph->add_value_info(), value, sequence_type);

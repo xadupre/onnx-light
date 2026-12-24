@@ -156,7 +156,7 @@ def benchmark_dtype(label: str, elem_type: int, np_dtype, ort_supported: bool) -
         """Creates a zero-copy runtime Tensor over a NumPy input."""
 
         return runtime.tensor_from_numpy(
-            "X", int(elem_type), list(values.shape), values.view(numpy.uint8), copy=False
+            int(elem_type), list(values.shape), values.view(numpy.uint8), copy=False
         )
 
     random_generator = numpy.random.default_rng(0)

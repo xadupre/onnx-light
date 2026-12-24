@@ -92,8 +92,8 @@ TEST(runtime_parameters, RuntimeSessionFromModelBuildsPlan) {
   node->add_output("z");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
 
   RuntimeSession session(model);
   session.Run(rt);
@@ -139,8 +139,8 @@ TEST(runtime_parameters, RuntimeSessionRunEnablesVerboseOnContext) {
   node->add_output("z");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
   EXPECT_EQ(rt.verbose(), 0);
 
   RuntimeSession session(model, 5);
@@ -166,8 +166,8 @@ TEST(runtime_parameters, RuntimeSessionRunLeavesContextVerboseWhenZero) {
                                                          .verbose = 4,
                                                          .release_intermediates = false,
                                                      });
-  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
 
   RuntimeSession session(model);
   session.Run(rt);

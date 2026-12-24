@@ -18,7 +18,6 @@ Tensor Optional::operator()(const Tensor &input, RuntimeContext *rt) const {
     EXT_ENFORCE_INVALID(input.data_type != 0,
                         "kernel::Optional: input element type must be a defined DataType.");
     Tensor output = input.BorrowView();
-    output.name.clear();
     return output;
   }
   const size_t out_n_bytes = input.size_bytes();

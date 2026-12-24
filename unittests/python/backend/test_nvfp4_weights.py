@@ -24,7 +24,7 @@ class TestNvfp4Weights(ExtTestCase):
         """Returns an owning native tensor."""
         array = numpy.ascontiguousarray(array)
         return runtime.tensor_from_numpy(
-            "W", dtype, list(array.shape), array.view(numpy.uint8).reshape(-1)
+            dtype, list(array.shape), array.view(numpy.uint8).reshape(-1)
         )
 
     @staticmethod

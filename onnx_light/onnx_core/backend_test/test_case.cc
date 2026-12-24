@@ -8,6 +8,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 
 namespace ONNX_LIGHT_NAMESPACE::core::backend_test {
 
@@ -131,6 +132,35 @@ void TestCase::set_rebuild(std::function<BuiltCase(bool)> rebuild) {
   rebuild_ = std::move(rebuild);
 }
 
+namespace {
+
+// Fills the missing ``input_names`` / ``output_names`` of ``data_set`` from the
+// graph of ``model``: tensor inputs follow the non-map graph inputs and outputs
+// follow the graph outputs, both in declaration order.
+void FillDataSetNames(const ModelProto &model, DataSet &data_set) {
+  if (!model.has_graph())
+    return;
+  const GraphProto &graph = model.graph();
+  if (data_set.input_names.empty() && !data_set.inputs.empty()) {
+    std::unordered_set<std::string> map_names(data_set.map_names.begin(), data_set.map_names.end());
+    for (const ValueInfoProto &input : graph.input()) {
+      if (data_set.input_names.size() == data_set.inputs.size())
+        break;
+      if (map_names.count(input.name()) == 0)
+        data_set.input_names.push_back(input.name());
+    }
+  }
+  if (data_set.output_names.empty() && !data_set.outputs.empty()) {
+    for (const ValueInfoProto &output : graph.output()) {
+      if (data_set.output_names.size() == data_set.outputs.size())
+        break;
+      data_set.output_names.push_back(output.name());
+    }
+  }
+}
+
+} // namespace
+
 void TestCase::Materialize() {
   if (model_) {
     return;
@@ -146,6 +176,8 @@ void TestCase::Materialize() {
       data_set.outputs.clear();
     }
   }
+  for (DataSet &data_set : built.data_sets)
+    FillDataSetNames(built.model, data_set);
   model_ = std::make_shared<ModelProto>(std::move(built.model));
   if (!data_sets_) {
     data_sets_ = std::make_shared<std::vector<DataSet>>(std::move(built.data_sets));
@@ -217,6 +249,10 @@ std::vector<DataSet> &TestCase::data_sets() {
   if (!data_sets_) {
     data_sets_ = std::make_shared<std::vector<DataSet>>();
   }
+  if (model_) {
+    for (DataSet &data_set : *data_sets_)
+      FillDataSetNames(*model_, data_set);
+  }
   return *data_sets_;
 }
 
@@ -224,6 +260,11 @@ const std::vector<DataSet> &TestCase::data_sets() const {
   EnsureMaterialized();
   if (!data_sets_) {
     data_sets_ = std::make_shared<std::vector<DataSet>>();
+  }
+  // Eagerly assembled cases bypass Materialize, so their names are filled here.
+  if (model_) {
+    for (DataSet &data_set : *data_sets_)
+      FillDataSetNames(*model_, data_set);
   }
   return *data_sets_;
 }

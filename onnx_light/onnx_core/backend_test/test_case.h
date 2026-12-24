@@ -83,11 +83,21 @@ std::string_view TestCaseTagName(TestCaseTag tag);
 struct DataSet {
   Tensors inputs;
   Tensors outputs;
+  /// Graph input name fed by each entry of ``inputs`` (same length). Runtime
+  /// tensors carry no name, so the case keeps them here. Left empty by a case
+  /// builder, it is filled from the model's tensor graph inputs (map inputs
+  /// excluded) in declaration order when the case is materialized.
+  std::vector<std::string> input_names;
+  /// Graph output name of each entry of ``outputs`` (same length). Filled from
+  /// the model's graph outputs in declaration order when left empty.
+  std::vector<std::string> output_names;
   /// Whether ``outputs`` contains generated reference values. False explicitly
   /// marks an input-only performance data set.
   bool expected_outputs_generated = true;
-  /// Map-typed inputs keyed by the graph input name.
+  /// Map-typed inputs.
   std::vector<Map> maps;
+  /// Graph input name of each entry of ``maps`` (same length).
+  std::vector<std::string> map_names;
 };
 
 struct TestCase;
@@ -296,7 +306,7 @@ struct DimSpec {
  * manually-built graph repeats when declaring graph inputs / ``value_info``
  * / outputs for which a literal shape is already known (e.g. the gallery
  * shapes used by the shape-inference cases). For Tensor-backed metadata see
- * the ``FillValueInfo(const Tensor&, ValueInfoProto&)`` overload in
+ * the ``FillValueInfo(const std::string&, const Tensor&, ValueInfoProto&)`` overload in
  * ``simple_tensor.h``.
  */
 void AppendValueInfo(ValueInfoProto &vi, const std::string &name, int32_t elem_type,

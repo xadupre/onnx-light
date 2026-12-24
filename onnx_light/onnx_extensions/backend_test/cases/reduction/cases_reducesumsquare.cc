@@ -39,9 +39,8 @@ void EmitReduceSumSquareCase(std::vector<TestCase> &registry, const std::string 
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::ReduceSumSquare kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
-           Tensor axes =
-               Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
+           Tensor axes = Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
            Tensor reduced = kernel(data, axes, keepdims, noop_with_empty_axes);
 
            return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
@@ -69,7 +68,7 @@ void EmitReduceSumSquareDefaultAxesCase(std::vector<TestCase> &registry,
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::ReduceSumSquare kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
            Tensor reduced = kernel(data, keepdims, /*noop_with_empty_axes=*/false);
 
            return IoData{{std::move(data)}, {std::move(reduced)}};

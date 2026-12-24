@@ -21,6 +21,7 @@ using core::backend_test::DefaultOpset;
 using core::runtime::DataType;
 using core::runtime::ExecutionPlan;
 using core::runtime::KernelContext;
+using core::runtime::NamedTensors;
 using core::runtime::RunModel;
 using core::runtime::RunNode;
 using core::runtime::RuntimeContext;
@@ -57,7 +58,7 @@ TEST(RunGraph, InitializersLoadedAndNodesRun) {
   node->add_output("out");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x_input", Tensor::FromFloat("x_input", {2}, {1.0f, 2.0f}));
+  rt.Set("x_input", Tensor::FromFloat({2}, {1.0f, 2.0f}));
 
   RunGraphViaSession(graph, rt);
 
@@ -85,7 +86,7 @@ TEST(RunGraph, CallerInputOverridesInitializer) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   // Override the initializer with the caller's value.
-  rt.Set("w", Tensor::FromFloat("w", {1}, {-5.0f}));
+  rt.Set("w", Tensor::FromFloat({1}, {-5.0f}));
 
   RunGraphViaSession(graph, rt);
 
@@ -377,8 +378,8 @@ TEST(RunFunction, NodesRun) {
   node->add_output("result");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("a", Tensor::FromFloat("a", {2}, {3.0f, 4.0f}));
-  rt.Set("b", Tensor::FromFloat("b", {2}, {2.0f, 5.0f}));
+  rt.Set("a", Tensor::FromFloat({2}, {3.0f, 4.0f}));
+  rt.Set("b", Tensor::FromFloat({2}, {2.0f, 5.0f}));
 
   const ExecutionPlan &plan = rt.GetExecutionPlan(func);
   RuntimeSession session(plan);
@@ -409,8 +410,8 @@ TEST(RunModel, GraphRun) {
   node->add_output("r");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("p", Tensor::FromFloat("p", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Set("q", Tensor::FromFloat("q", {3}, {4.0f, 5.0f, 6.0f}));
+  rt.Set("p", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("q", Tensor::FromFloat({3}, {4.0f, 5.0f, 6.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -455,13 +456,12 @@ TEST(RunModel, RunModelTensorInputsReturnsOutputs) {
   add_node->add_input("z");
   add_node->add_output("y");
 
-  Tensors inputs;
-  inputs.push_back(Tensor::FromFloat("x", {3}, {1.0f, -2.0f, 3.0f}));
-  inputs.push_back(Tensor::FromFloat("z", {3}, {10.0f, 20.0f, 30.0f}));
+  NamedTensors inputs;
+  inputs.emplace_back("x", Tensor::FromFloat({3}, {1.0f, -2.0f, 3.0f}));
+  inputs.emplace_back("z", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
 
   Tensors outputs = RunModel(model, std::move(inputs));
   ASSERT_EQ(outputs.size(), 1u);
-  EXPECT_EQ(outputs[0].name, "y");
   EXPECT_FALSE(outputs[0].is_borrowed());
   ASSERT_EQ(outputs[0].element_count(), 3);
   const float *got = outputs[0].AsFloat();
@@ -500,8 +500,8 @@ TEST(RunModel, RunModelSeedsInitializers) {
   node->add_input("w");
   node->add_output("y");
 
-  Tensors inputs;
-  inputs.push_back(Tensor::FromFloat("x", {2}, {1.0f, 1.0f}));
+  NamedTensors inputs;
+  inputs.emplace_back("x", Tensor::FromFloat({2}, {1.0f, 1.0f}));
   Tensors outputs = RunModel(model, std::move(inputs));
   ASSERT_EQ(outputs.size(), 1u);
   ASSERT_EQ(outputs[0].element_count(), 2);
@@ -514,7 +514,7 @@ TEST(RunModel, RunModelSeedsInitializers) {
 TEST(RunModel, RunModelWithoutGraphThrows) {
   ModelProto model;
   model.set_ir_version(10);
-  EXPECT_THROW(RunModel(model, Tensors{}), std::invalid_argument);
+  EXPECT_THROW(RunModel(model, NamedTensors{}), std::invalid_argument);
 }
 
 } // namespace Test

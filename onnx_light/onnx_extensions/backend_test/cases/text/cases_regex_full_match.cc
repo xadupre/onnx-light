@@ -41,7 +41,7 @@ void RegisterRegexFullMatchCases(std::vector<TestCase> &registry, TestMode mode)
                values[i] = (i % 3 == 0) ? "www.google.com"
                                         : ((i % 3 == 1) ? "www.facebook.com" : "www.bbc.co.uk");
              }
-             Tensor x = Tensor::FromStrings("", {count}, values);
+             Tensor x = Tensor::FromStrings({count}, values);
              Tensor y = regex_full_match(x, pattern);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -64,8 +64,8 @@ void RegisterRegexFullMatchCases(std::vector<TestCase> &registry, TestMode mode)
              const KernelContext regex_full_match_ctx{opset};
              const onnx_kernels::kernel::RegexFullMatch regex_full_match{regex_full_match_ctx};
 
-             Tensor x = Tensor::FromStrings(
-                 "", {3}, {"www.google.com", "www.facebook.com", "www.bbc.co.uk"});
+             Tensor x =
+                 Tensor::FromStrings({3}, {"www.google.com", "www.facebook.com", "www.bbc.co.uk"});
              Tensor y = regex_full_match(x, pattern);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -89,7 +89,7 @@ void RegisterRegexFullMatchCases(std::vector<TestCase> &registry, TestMode mode)
              const onnx_kernels::kernel::RegexFullMatch regex_full_match{regex_full_match_ctx};
 
              Tensor x = Tensor::FromStrings(
-                 "", {2, 2}, {"account@gmail.com", "not_an_email", "x@y.z", "@nope"});
+                 {2, 2}, {"account@gmail.com", "not_an_email", "x@y.z", "@nope"});
              Tensor y = regex_full_match(x, pattern);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -113,9 +113,8 @@ void RegisterRegexFullMatchCases(std::vector<TestCase> &registry, TestMode mode)
              const KernelContext regex_full_match_ctx{opset};
              const onnx_kernels::kernel::RegexFullMatch regex_full_match{regex_full_match_ctx};
 
-             Tensor x = Tensor::FromStrings(
-                 "", {2, 2},
-                 {"account@gmail.com", "account@hotmail.com", "not email", "account2@yahoo.com"});
+             Tensor x = Tensor::FromStrings({2, 2}, {"account@gmail.com", "account@hotmail.com",
+                                                     "not email", "account2@yahoo.com"});
              Tensor y = regex_full_match(x, pattern);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -138,7 +137,7 @@ void RegisterRegexFullMatchCases(std::vector<TestCase> &registry, TestMode mode)
              const KernelContext regex_full_match_ctx{opset};
              const onnx_kernels::kernel::RegexFullMatch regex_full_match{regex_full_match_ctx};
 
-             Tensor x = Tensor::FromStrings("", {0}, std::vector<std::string>{});
+             Tensor x = Tensor::FromStrings({0}, std::vector<std::string>{});
              Tensor y = regex_full_match(x, pattern);
 
              return IoData{{std::move(x)}, {std::move(y)}};

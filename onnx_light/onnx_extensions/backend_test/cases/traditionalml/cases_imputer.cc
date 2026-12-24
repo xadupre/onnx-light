@@ -99,7 +99,7 @@ void RegisterImputerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext imputer_ctx{opset};
              const onnx_kernels::kernel::Imputer imputer{imputer_ctx};
 
-             Tensor x = Tensor::FromFloat("", {2, 3}, {0.0f, 1.0f, 0.0f, 5.0f, 0.0f, 6.0f});
+             Tensor x = Tensor::FromFloat({2, 3}, {0.0f, 1.0f, 0.0f, 5.0f, 0.0f, 6.0f});
              Tensor y = imputer.template operator()<float>(x, imputed_values, replaced_value);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -122,7 +122,7 @@ void RegisterImputerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext imputer_ctx{opset};
              const onnx_kernels::kernel::Imputer imputer{imputer_ctx};
 
-             Tensor x = Tensor::FromFloat("", {4}, {-1.0f, 2.0f, -1.0f, 4.0f});
+             Tensor x = Tensor::FromFloat({4}, {-1.0f, 2.0f, -1.0f, 4.0f});
              Tensor y = imputer.template operator()<float>(x, imputed_values, replaced_value);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -145,7 +145,7 @@ void RegisterImputerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext imputer_ctx{opset};
              const onnx_kernels::kernel::Imputer imputer{imputer_ctx};
 
-             Tensor x = Tensor::FromFloat("", {3}, {replaced_value, 2.0f, replaced_value});
+             Tensor x = Tensor::FromFloat({3}, {replaced_value, 2.0f, replaced_value});
              Tensor y = imputer.template operator()<float>(x, imputed_values, replaced_value);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -168,7 +168,7 @@ void RegisterImputerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext imputer_ctx{opset};
              const onnx_kernels::kernel::Imputer imputer{imputer_ctx};
 
-             Tensor x = Tensor::FromInt64("", {3, 2}, {0, 0, 1, 2, 0, 3});
+             Tensor x = Tensor::FromInt64({3, 2}, {0, 0, 1, 2, 0, 3});
              Tensor y = imputer.template operator()<int64_t>(x, imputed_values, replaced_value);
 
              return IoData{{std::move(x)}, {std::move(y)}};

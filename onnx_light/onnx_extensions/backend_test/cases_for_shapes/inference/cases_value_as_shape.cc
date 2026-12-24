@@ -148,7 +148,7 @@ void RegisterValueAsShapeShapeInferenceCases(std::vector<TestCase> &registry, Te
     for (size_t i = 0; i < x_values.size(); ++i) {
       x_values[i] = static_cast<float>(i) * 0.1f + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("x", {kN, 1}, x_values);
+    Tensor x = Tensor::FromFloat({kN, 1}, x_values);
 
     std::vector<float> y1_values(static_cast<size_t>(kB));
     std::vector<float> y2_values(static_cast<size_t>(kB));
@@ -158,12 +158,12 @@ void RegisterValueAsShapeShapeInferenceCases(std::vector<TestCase> &registry, Te
       y2_values[i] = static_cast<float>(i) * 0.02f + 3.0f;
       y3_values[i] = static_cast<float>(i) * 0.03f + 4.0f;
     }
-    Tensor y1 = Tensor::FromFloat("y1", {1, kB}, y1_values);
-    Tensor y2 = Tensor::FromFloat("y2", {1, kB}, y2_values);
-    Tensor y3 = Tensor::FromFloat("y3", {1, kB}, y3_values);
+    Tensor y1 = Tensor::FromFloat({1, kB}, y1_values);
+    Tensor y2 = Tensor::FromFloat({1, kB}, y2_values);
+    Tensor y3 = Tensor::FromFloat({1, kB}, y3_values);
 
     // shape2 evaluates to [N, 1] = [3, 1].
-    const Tensor shape2 = Tensor::FromInt64("", {2}, {kN, 1});
+    const Tensor shape2 = Tensor::FromInt64({2}, {kN, 1});
     Tensor expanded = kernel_1(x, shape2);
     Tensor z1 = kernel_2(expanded, y1);
     Tensor z2 = kernel_3(expanded, y2);
@@ -171,7 +171,6 @@ void RegisterValueAsShapeShapeInferenceCases(std::vector<TestCase> &registry, Te
     Tensor z12 = kernel_5(z1, z2);
     Tensor z_pre_abs = kernel_6(z12, z3);
     Tensor z = kernel_7(z_pre_abs);
-    z.name = "z";
 
     AppendDataSet(tc, {std::move(x), std::move(y1), std::move(y2), std::move(y3)}, {std::move(z)});
 

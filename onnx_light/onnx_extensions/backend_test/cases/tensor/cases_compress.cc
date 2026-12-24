@@ -48,8 +48,7 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int64_t i = 0; i < kBenchmarkElementwiseSize; ++i) {
                condition_values[static_cast<std::size_t>(i)] = static_cast<uint8_t>((i % 2) == 0);
              }
-             Tensor condition =
-                 Tensor::FromBool("condition", {kBenchmarkElementwiseSize}, condition_values);
+             Tensor condition = Tensor::FromBool({kBenchmarkElementwiseSize}, condition_values);
              Tensor output = compress_kernel(input, condition, std::nullopt);
              return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
            });
@@ -59,9 +58,9 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeCompressNode(0), "test_compress_bfloat16", {DefaultOpset(28)},
            []() -> IoData {
-             Tensor input = MakeBfloat16Tensor("input", {3, 2}, {1, 2, 3, 4, 5, 6});
-             Tensor condition = Tensor::FromBool("condition", {3}, {0, 1, 1});
-             Tensor output = MakeBfloat16Tensor("output", {2, 2}, {3, 4, 5, 6});
+             Tensor input = MakeBfloat16Tensor({3, 2}, {1, 2, 3, 4, 5, 6});
+             Tensor condition = Tensor::FromBool({3}, {0, 1, 1});
+             Tensor output = MakeBfloat16Tensor({2, 2}, {3, 4, 5, 6});
              return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
            });
   }
@@ -75,9 +74,8 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext compress_kernel_ctx{opset};
              const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-             Tensor input =
-                 Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-             Tensor condition = Tensor::FromBool("condition", {6}, {1, 0, 1, 1, 0, 0});
+             Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+             Tensor condition = Tensor::FromBool({6}, {1, 0, 1, 1, 0, 0});
              Tensor output = compress_kernel(input, condition, std::nullopt);
              return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
            });
@@ -91,8 +89,8 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext compress_kernel_ctx{opset};
       const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-      Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor condition = Tensor::FromBool("condition", {3}, {1, 0, 1});
+      Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor condition = Tensor::FromBool({3}, {1, 0, 1});
       Tensor output = compress_kernel(input, condition, 0);
       return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
     });
@@ -106,8 +104,8 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext compress_kernel_ctx{opset};
       const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-      Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor condition = Tensor::FromBool("condition", {2}, {0, 1});
+      Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor condition = Tensor::FromBool({2}, {0, 1});
       Tensor output = compress_kernel(input, condition, 1);
       return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
     });
@@ -115,35 +113,35 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
 
   // test_cc_compress_negative_axis — negative axis (-1 == last axis).
   {
-    Expect(
-        registry, MakeCompressNode(-1), "test_cc_compress_negative_axis", {opset}, []() -> IoData {
-          const OpsetId opset = DefaultOpset(11);
+    Expect(registry, MakeCompressNode(-1), "test_cc_compress_negative_axis", {opset},
+           []() -> IoData {
+             const OpsetId opset = DefaultOpset(11);
 
-          const KernelContext compress_kernel_ctx{opset};
-          const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
+             const KernelContext compress_kernel_ctx{opset};
+             const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-          Tensor input = Tensor::FromFloat("input", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-          Tensor condition = Tensor::FromBool("condition", {3}, {1, 0, 1});
-          Tensor output = compress_kernel(input, condition, -1);
-          return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
-        });
+             Tensor input = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+             Tensor condition = Tensor::FromBool({3}, {1, 0, 1});
+             Tensor output = compress_kernel(input, condition, -1);
+             return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
+           });
   }
 
   // test_cc_compress_short_condition — condition shorter than axis dim.
   {
-    Expect(
-        registry, MakeCompressNode(0), "test_cc_compress_short_condition", {opset}, []() -> IoData {
-          const OpsetId opset = DefaultOpset(11);
+    Expect(registry, MakeCompressNode(0), "test_cc_compress_short_condition", {opset},
+           []() -> IoData {
+             const OpsetId opset = DefaultOpset(11);
 
-          const KernelContext compress_kernel_ctx{opset};
-          const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
+             const KernelContext compress_kernel_ctx{opset};
+             const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-          Tensor input =
-              Tensor::FromFloat("input", {4, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
-          Tensor condition = Tensor::FromBool("condition", {2}, {1, 0});
-          Tensor output = compress_kernel(input, condition, 0);
-          return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
-        });
+             Tensor input =
+                 Tensor::FromFloat({4, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             Tensor condition = Tensor::FromBool({2}, {1, 0});
+             Tensor output = compress_kernel(input, condition, 0);
+             return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
+           });
   }
 
   // test_cc_compress_int64 — non-float input dtype.
@@ -154,8 +152,8 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext compress_kernel_ctx{opset};
       const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-      Tensor input = Tensor::FromInt64("input", {3}, {10, 20, 30});
-      Tensor condition = Tensor::FromBool("condition", {3}, {0, 1, 1});
+      Tensor input = Tensor::FromInt64({3}, {10, 20, 30});
+      Tensor condition = Tensor::FromBool({3}, {0, 1, 1});
       Tensor output = compress_kernel(input, condition, 0);
       return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
     });
@@ -170,8 +168,8 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext compress_kernel_ctx{opset};
       const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-      Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor condition = Tensor::FromBool("condition", {3}, {0, 1, 1});
+      Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor condition = Tensor::FromBool({3}, {0, 1, 1});
       Tensor output = compress_kernel(input, condition, 0);
       return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
     });
@@ -186,8 +184,8 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext compress_kernel_ctx{opset};
       const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-      Tensor input = Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor condition = Tensor::FromBool("condition", {2}, {0, 1});
+      Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor condition = Tensor::FromBool({2}, {0, 1});
       Tensor output = compress_kernel(input, condition, 1);
       return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
     });
@@ -204,9 +202,8 @@ void RegisterCompressCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext compress_kernel_ctx{opset};
              const onnx_kernels::kernel::Compress compress_kernel{compress_kernel_ctx};
 
-             Tensor input =
-                 Tensor::FromFloat("input", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-             Tensor condition = Tensor::FromBool("condition", {5}, {0, 1, 0, 0, 1});
+             Tensor input = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+             Tensor condition = Tensor::FromBool({5}, {0, 1, 0, 0, 1});
              Tensor output = compress_kernel(input, condition, std::nullopt);
              return IoData{{std::move(input), std::move(condition)}, {std::move(output)}};
            });

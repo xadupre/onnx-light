@@ -90,8 +90,8 @@ PersistentTensor::AppendLease::Reserve(const Shape &shape, size_t axis, size_t i
   if (row_bytes == 0)
     return std::nullopt;
   if (state == State::kReusable && logical <= prefix_.capacity_bytes_) {
-    PersistentTensor candidate(Tensor::Borrow(prefix.name, prefix.data_type, shape, prefix.bytes(),
-                                              logical, prefix.borrowed_owner()));
+    PersistentTensor candidate(
+        Tensor::Borrow(prefix.data_type, shape, prefix.bytes(), logical, prefix.borrowed_owner()));
     candidate.capacity_bytes_ = prefix_.capacity_bytes_;
     if (context && context->events_enabled())
       context->RecordEvent(
@@ -121,8 +121,8 @@ PersistentTensor::AppendLease::Reserve(const Shape &shape, size_t axis, size_t i
       context->RecordEvent({.action = RuntimeEventAction::kPersistentStorage,
                             .storage_prefix_copied_bytes = previous});
   }
-  candidate.value_ = Tensor::Borrow(prefix.name, prefix.data_type, shape, candidate.value_.bytes(),
-                                    logical, candidate.value_.borrowed_owner());
+  candidate.value_ = Tensor::Borrow(prefix.data_type, shape, candidate.value_.bytes(), logical,
+                                    candidate.value_.borrowed_owner());
   candidate.capacity_bytes_ = allocated;
   return AppendReservation(std::move(candidate), previous);
 }

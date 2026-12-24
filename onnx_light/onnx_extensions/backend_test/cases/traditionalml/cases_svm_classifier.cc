@@ -145,7 +145,7 @@ void RegisterSVMClassifierCases(std::vector<TestCase> &registry, TestMode mode) 
            const KernelContext svm_ctx{opset};
            const onnx_kernels::kernel::SVMClassifier svm{svm_ctx};
 
-           Tensor x = Tensor::FromFloat("", {2, 2}, {2.0f, 1.0f, 0.0f, 3.0f});
+           Tensor x = Tensor::FromFloat({2, 2}, {2.0f, 1.0f, 0.0f, 3.0f});
            auto yz =
                svm.template operator()<float>(x, {1.0f, 0.0f, 0.0f, 1.0f}, {1.0f, -1.0f}, {0.0f},
                                               {1, 1}, {0, 1}, "LINEAR", 0.0f, 0.0f, 0.0f);

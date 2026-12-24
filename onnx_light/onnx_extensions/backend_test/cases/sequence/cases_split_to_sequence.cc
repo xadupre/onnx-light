@@ -50,7 +50,6 @@ void RegisterSplitToSequenceCase(const std::string &name, const Tensor &input, c
     // Materialise the output sequence as a single stacked tensor.
     std::vector<Tensor> chunks(out_seq.values.begin(), out_seq.values.end());
     Tensor stacked = kernel_2(chunks);
-    stacked.name = "output_sequence";
 
     TestCase tc(name, name);
     tc.rtol = 1e-3;
@@ -70,9 +69,9 @@ void RegisterSplitToSequenceCase(const std::string &name, const Tensor &input, c
     // Single SplitToSequence node.
     NodeProto *node = graph->add_node();
     node->set_op_type("SplitToSequence");
-    node->add_input(input.name);
+    node->add_input("data");
     if (split != nullptr) {
-      node->add_input(split->name);
+      node->add_input("split");
     }
     node->add_output("output_sequence");
     AttributeProto *axis_attr = node->add_attribute();
@@ -87,14 +86,14 @@ void RegisterSplitToSequenceCase(const std::string &name, const Tensor &input, c
     }
 
     // Graph inputs: data tensor (and split when present).
-    FillValueInfo(input, *graph->add_input());
+    FillValueInfo("data", input, *graph->add_input());
     if (split != nullptr) {
-      FillValueInfo(*split, *graph->add_input());
+      FillValueInfo("split", *split, *graph->add_input());
     }
 
     // Graph output: ``output_sequence`` declared as a SequenceType.
     AppendValueInfo(
-        *graph->add_output(), stacked.name,
+        *graph->add_output(), "output_sequence",
         SequenceTypeSpec(TensorTypeSpec(static_cast<int32_t>(out_seq.elem_type), elem_shape)));
 
     // DataSet: feed the data tensor (and split if provided).
@@ -119,11 +118,11 @@ void RegisterScalarRemainderSequenceAtCase(const std::string &name, int64_t keep
     for (std::size_t i = 0; i < values.size(); ++i) {
       values[i] = static_cast<float>(i);
     }
-    const Tensor input = Tensor::FromFloat("X", {1, 8, 3}, values);
+    const Tensor input = Tensor::FromFloat({1, 8, 3}, values);
     const Tensor first =
-        Tensor::FromFloat("Y0", {1, 5, 3}, std::vector<float>(values.begin(), values.begin() + 15));
+        Tensor::FromFloat({1, 5, 3}, std::vector<float>(values.begin(), values.begin() + 15));
     const Tensor second =
-        Tensor::FromFloat("Y1", {1, 3, 3}, std::vector<float>(values.begin() + 15, values.end()));
+        Tensor::FromFloat({1, 3, 3}, std::vector<float>(values.begin() + 15, values.end()));
 
     TestCase tc(name, name);
     ModelProto &model = tc.emplace_model();
@@ -159,9 +158,9 @@ void RegisterScalarRemainderSequenceAtCase(const std::string &name, int64_t keep
       at->add_input(i == 0 ? "zero" : "one");
       at->add_output(i == 0 ? "Y0" : "Y1");
     }
-    FillValueInfo(input, *graph->add_input());
-    FillValueInfo(first, *graph->add_output());
-    FillValueInfo(second, *graph->add_output());
+    FillValueInfo("X", input, *graph->add_input());
+    FillValueInfo("Y0", first, *graph->add_output());
+    FillValueInfo("Y1", second, *graph->add_output());
 
     DataSet ds;
     ds.inputs.push_back(input);
@@ -196,7 +195,7 @@ void RegisterSplitToSequenceCases(std::vector<TestCase> &registry, TestMode mode
     const OpsetId opset = DefaultOpset(11);
     const std::vector<int64_t> data_shape = {4096, 1024};
     Tensor data = RandnTensor(DataType::FLOAT, data_shape, 654);
-    Tensor split_scalar = Tensor::FromInt64("split", {}, {256});
+    Tensor split_scalar = Tensor::FromInt64({}, {256});
     RegisterSplitToSequenceCase("test_cc_split_to_sequence_1_benchmark", data, &split_scalar,
                                 /*axis=*/1, /*keepdims=*/1, /*elem_shape=*/{4096, 256}, opset,
                                 registry);
@@ -210,10 +209,10 @@ void RegisterSplitToSequenceCases(std::vector<TestCase> &registry, TestMode mode
   for (int i = 0; i < 18; ++i) {
     data_3x6[static_cast<std::size_t>(i)] = static_cast<float>(i);
   }
-  Tensor data36 = Tensor::FromFloat("data", {3, 6}, data_3x6);
+  Tensor data36 = Tensor::FromFloat({3, 6}, data_3x6);
 
   // Case 1: scalar split.
-  Tensor split_scalar = Tensor::FromInt64("split", {}, {2});
+  Tensor split_scalar = Tensor::FromInt64({}, {2});
   RegisterSplitToSequenceCase("test_cc_split_to_sequence_1", data36, &split_scalar,
                               /*axis=*/1, /*keepdims=*/1, /*elem_shape=*/{3, 2}, opset, registry);
 
@@ -222,8 +221,8 @@ void RegisterSplitToSequenceCases(std::vector<TestCase> &registry, TestMode mode
   for (int i = 0; i < 24; ++i) {
     data_4x6[static_cast<std::size_t>(i)] = static_cast<float>(i);
   }
-  Tensor data46 = Tensor::FromFloat("data", {4, 6}, data_4x6);
-  Tensor split_vec = Tensor::FromInt64("split", {2}, {2, 2});
+  Tensor data46 = Tensor::FromFloat({4, 6}, data_4x6);
+  Tensor split_vec = Tensor::FromInt64({2}, {2, 2});
   RegisterSplitToSequenceCase("test_cc_split_to_sequence_2", data46, &split_vec,
                               /*axis=*/0, /*keepdims=*/1, /*elem_shape=*/{2, 6}, opset, registry);
 

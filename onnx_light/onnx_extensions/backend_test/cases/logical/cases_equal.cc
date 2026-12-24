@@ -60,8 +60,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext equal_kernel_ctx{opset};
       const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor y = Tensor::FromFloat("", {2, 2}, {1.0f, 5.0f, 3.0f, 0.0f});
+      Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor y = Tensor::FromFloat({2, 2}, {1.0f, 5.0f, 3.0f, 0.0f});
       Tensor z = equal_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -81,8 +81,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext equal_kernel_ctx{opset};
       const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor y = Tensor::FromFloat("", {}, {2.0f});
+      Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor y = Tensor::FromFloat({}, {2.0f});
       Tensor z = equal_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -152,9 +152,9 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/57));
+             Tensor::FromUint8({3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/57));
          auto inputs_1 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/58));
+             Tensor::FromUint8({3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/58));
          Tensor z = equal_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -166,9 +166,9 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/59));
+             Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/59));
          auto inputs_1 =
-             Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/60));
+             Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/60));
          Tensor z = equal_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -180,9 +180,9 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint32("", {3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/61));
+             Tensor::FromUint32({3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/61));
          auto inputs_1 =
-             Tensor::FromUint32("", {3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/62));
+             Tensor::FromUint32({3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/62));
          Tensor z = equal_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -194,9 +194,9 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint64("", {3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/63));
+             Tensor::FromUint64({3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/63));
          auto inputs_1 =
-             Tensor::FromUint64("", {3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/64));
+             Tensor::FromUint64({3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/64));
          Tensor z = equal_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -235,8 +235,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
         const KernelContext equal_kernel_ctx{opset};
         const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-        Tensor x = Tensor::FromStrings("", {2}, {"string1", "string2"});
-        Tensor y = Tensor::FromStrings("", {2}, {"string1", "string3"});
+        Tensor x = Tensor::FromStrings({2}, {"string1", "string2"});
+        Tensor y = Tensor::FromStrings({2}, {"string1", "string3"});
         Tensor z = equal_kernel(x, y);
         return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
       });
@@ -248,8 +248,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
         const KernelContext equal_kernel_ctx{opset};
         const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-        Tensor x = Tensor::FromStrings("", {2}, {"string1", "string2"});
-        Tensor y = Tensor::FromStrings("", {1}, {"string1"});
+        Tensor x = Tensor::FromStrings({2}, {"string1", "string2"});
+        Tensor y = Tensor::FromStrings({1}, {"string1"});
         Tensor z = equal_kernel(x, y);
         return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
       });
@@ -269,8 +269,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext equal_kernel_ctx{opset};
       const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
-      Tensor y = MakeFloat16Tensor("", {2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
+      Tensor y = MakeFloat16Tensor({2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
       Tensor z = equal_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -289,8 +289,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext equal_kernel_ctx{opset};
       const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-      Tensor x = MakeBfloat16Tensor("", {2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
-      Tensor y = MakeBfloat16Tensor("", {2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
+      Tensor x = MakeBfloat16Tensor({2, 3}, {1.0f, 4.0f, 3.0f, 6.0f, 5.0f, 2.0f});
+      Tensor y = MakeBfloat16Tensor({2, 3}, {2.0f, 3.0f, 3.0f, 5.0f, 6.0f, 1.0f});
       Tensor z = equal_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -309,8 +309,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext equal_kernel_ctx{opset};
       const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {3}, {1.0, 2.0, 3.0});
-      Tensor y = Tensor::FromDouble("", {3}, {1.0, 3.0, 3.0});
+      Tensor x = Tensor::FromDouble({3}, {1.0, 2.0, 3.0});
+      Tensor y = Tensor::FromDouble({3}, {1.0, 3.0, 3.0});
       Tensor z = equal_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -329,8 +329,8 @@ void RegisterEqualCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext equal_kernel_ctx{opset};
       const onnx_kernels::kernel::Equal equal_kernel{equal_kernel_ctx};
 
-      Tensor x = Tensor::FromInt64("", {3}, {1, 2, 3});
-      Tensor y = Tensor::FromInt64("", {3}, {1, 3, 3});
+      Tensor x = Tensor::FromInt64({3}, {1, 2, 3});
+      Tensor y = Tensor::FromInt64({3}, {1, 3, 3});
       Tensor z = equal_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });

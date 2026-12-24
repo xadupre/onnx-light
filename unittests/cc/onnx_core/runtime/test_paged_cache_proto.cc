@@ -281,7 +281,7 @@ TEST(PagedCacheProto, RecognizesCacheFromStructureWithoutImportMetadata) {
 
   RuntimeValue ordinary;
   ordinary.fields.emplace("blocks", RuntimeValue(std::vector<RuntimeValue>{
-                                        RuntimeValue(Tensor::FromFloat("", {1}, {1.f}))}));
+                                        RuntimeValue(Tensor::FromFloat({1}, {1.f}))}));
   EXPECT_FALSE(ordinary.HasPagedCacheStructure());
   empty.fields.emplace("metadata", RuntimeValue{});
   EXPECT_FALSE(empty.HasPagedCacheStructure());
@@ -298,8 +298,8 @@ TEST(PagedCacheProto, ExportRetainsOwnedEncodedPagesAndCopiesOwnerlessInitialize
       weak = proto;
       expected = proto->SerializeAsString();
       RuntimeValue page;
-      page.fields.emplace("start", RuntimeValue(Tensor::FromInt64("", {}, {0})));
-      page.fields.emplace("length", RuntimeValue(Tensor::FromInt64("", {}, {1})));
+      page.fields.emplace("start", RuntimeValue(Tensor::FromInt64({}, {0})));
+      page.fields.emplace("length", RuntimeValue(Tensor::FromInt64({}, {1})));
       for (const char *name : {"key", "value"})
         page.fields.emplace(name, owned ? RuntimeValue::FromEncodedView(*proto, proto)
                                         : RuntimeValue::FromEncodedView(*proto));

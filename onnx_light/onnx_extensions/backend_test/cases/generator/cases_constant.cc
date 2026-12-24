@@ -58,7 +58,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
   node.set_op_type("Constant");
   node.add_output("y");
 
-  Tensor value = Tensor::FromFloat("", {2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+  Tensor value = Tensor::FromFloat({2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
 
   AttributeProto *attr = node.add_attribute();
   attr->set_name("value");
@@ -103,7 +103,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
         0.3336743414f,  1.494079113f,  -0.2051582634f, 0.3130677044f,  -0.854095757f,
         -2.552989721f,  0.6536185741f, 0.8644362092f,  -0.742165029f,  2.269754648f,
     };
-    Tensor values = Tensor::FromFloat("", values_shape, values_data);
+    Tensor values = Tensor::FromFloat(values_shape, values_data);
 
     NodeProto upstream_node;
     upstream_node.set_op_type("Constant");
@@ -128,7 +128,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
 
     Expect(registry, std::move(upstream_node), "test_constant", {opset},
            [values_shape, values_data]() -> IoData {
-             Tensor values = Tensor::FromFloat("", values_shape, values_data);
+             Tensor values = Tensor::FromFloat(values_shape, values_data);
 
              const OpsetId opset = DefaultOpset(13);
 
@@ -160,7 +160,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
     a->set_type(AttributeProto::AttributeType::FLOAT);
     a->set_f(3.5f);
     Expect(registry, std::move(n), "test_cc_constant_value_float", {v12}, []() -> IoData {
-      Tensor y = Tensor::FromFloat("", /*shape=*/{}, {3.5f});
+      Tensor y = Tensor::FromFloat(/*shape=*/{}, {3.5f});
       return IoData{{}, {std::move(y)}};
     });
   }
@@ -178,7 +178,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
       a->floats().push_back(v);
     }
     Expect(registry, std::move(n), "test_cc_constant_value_floats", {v12}, [vals]() -> IoData {
-      Tensor y = Tensor::FromFloat("", {static_cast<int64_t>(vals.size())}, vals);
+      Tensor y = Tensor::FromFloat({static_cast<int64_t>(vals.size())}, vals);
       return IoData{{}, {std::move(y)}};
     });
   }
@@ -193,7 +193,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
     a->set_type(AttributeProto::AttributeType::INT);
     a->set_i(42);
     Expect(registry, std::move(n), "test_cc_constant_value_int", {v12}, []() -> IoData {
-      Tensor y = Tensor::FromInt64("", /*shape=*/{}, {static_cast<int64_t>(42)});
+      Tensor y = Tensor::FromInt64(/*shape=*/{}, {static_cast<int64_t>(42)});
       return IoData{{}, {std::move(y)}};
     });
   }
@@ -211,7 +211,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
       a->ints().push_back(v);
     }
     Expect(registry, std::move(n), "test_cc_constant_value_ints", {v12}, [vals]() -> IoData {
-      Tensor y = Tensor::FromInt64("", {static_cast<int64_t>(vals.size())}, vals);
+      Tensor y = Tensor::FromInt64({static_cast<int64_t>(vals.size())}, vals);
       return IoData{{}, {std::move(y)}};
     });
   }
@@ -226,7 +226,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
     a->set_type(AttributeProto::AttributeType::STRING);
     a->set_s(utils::String("hello"));
     Expect(registry, std::move(n), "test_cc_constant_value_string", {v12}, []() -> IoData {
-      Tensor y = Tensor::FromStrings("", /*shape=*/{}, {std::string("hello")});
+      Tensor y = Tensor::FromStrings(/*shape=*/{}, {std::string("hello")});
       return IoData{{}, {std::move(y)}};
     });
   }
@@ -244,7 +244,7 @@ void RegisterConstantCases(std::vector<TestCase> &registry, TestMode mode) {
       *a->add_strings() = utils::String(v);
     }
     Expect(registry, std::move(n), "test_cc_constant_value_strings", {v12}, [vals]() -> IoData {
-      Tensor y = Tensor::FromStrings("", {static_cast<int64_t>(vals.size())}, vals);
+      Tensor y = Tensor::FromStrings({static_cast<int64_t>(vals.size())}, vals);
       return IoData{{}, {std::move(y)}};
     });
   }

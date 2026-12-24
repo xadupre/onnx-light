@@ -127,7 +127,7 @@ class TestDeviceTensorTorch(ExtTestCase):
 
     def test_import_and_export_share_cuda_storage(self):
         x = torch.arange(6, dtype=torch.float32, device=self.device).reshape(2, 3)
-        tensor = backend_test.Tensor.from_dlpack(x, "x")
+        tensor = backend_test.Tensor.from_dlpack(x)
         self.assertEqual(tensor.device, "GPU0")
         self.assertEqual(tensor.shape, [2, 3])
         self.assertEqual(tensor.__dlpack_device__(), (2, 0))

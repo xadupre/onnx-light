@@ -36,10 +36,9 @@ NodeProto &Node(GraphProto &graph, const std::string &op, const std::vector<std:
 constexpr const char *kEncoderCase = "test_cc_generation_encoder_decoder_encoder";
 constexpr const char *kDecoderCase = "test_cc_generation_encoder_decoder";
 
-Tensor CrossCache(const std::string &name, int64_t frames) {
-  return Tensor::FromFloat(name, {1, 1, frames, 2},
-                           frames == 1 ? std::vector<float>{0, 4}
-                                       : std::vector<float>{2, 0, 4, 0, 6, 0});
+Tensor CrossCache(int64_t frames) {
+  return Tensor::FromFloat({1, 1, frames, 2}, frames == 1 ? std::vector<float>{0, 4}
+                                                          : std::vector<float>{2, 0, 4, 0, 6, 0});
 }
 
 BuiltCase BuildEncoder() {
@@ -63,14 +62,15 @@ BuiltCase BuildEncoder() {
   Node(graph, "Identity", {"cross_key"}, {"cross_value"});
   for (int64_t frames : {1, 3}) {
     DataSet data;
-    data.inputs.push_back(Tensor::FromFloat("features", {1, 2, frames},
-                                            frames == 1 ? std::vector<float>{0, 4}
-                                                        : std::vector<float>{2, 4, 6, 0, 0, 0}));
-    data.outputs.push_back(Tensor::FromFloat("encoder_hidden_states", {1, frames, 2},
-                                             frames == 1 ? std::vector<float>{0, 4}
-                                                         : std::vector<float>{2, 0, 4, 0, 6, 0}));
-    for (const auto *name : {"cross_key", "cross_value"})
-      data.outputs.push_back(CrossCache(name, frames));
+    data.inputs.push_back(
+        Tensor::FromFloat({1, 2, frames}, frames == 1 ? std::vector<float>{0, 4}
+                                                      : std::vector<float>{2, 4, 6, 0, 0, 0}));
+    data.outputs.push_back(
+        Tensor::FromFloat({1, frames, 2}, frames == 1 ? std::vector<float>{0, 4}
+                                                      : std::vector<float>{2, 0, 4, 0, 6, 0}));
+    // cross_key and cross_value.
+    data.outputs.push_back(CrossCache(frames));
+    data.outputs.push_back(CrossCache(frames));
     result.data_sets.push_back(std::move(data));
   }
   return result;
@@ -124,9 +124,10 @@ void RegisterGenerationCases(std::vector<TestCase> &registry) {
       }
       Node(graph, "Squeeze", {cross ? "combined_attention" : "Y", "axis"}, {"logits"});
       DataSet data;
-      data.inputs.push_back(Tensor::FromInt64("input_ids", {1, 2}, {0, 1}));
+      data.inputs.push_back(Tensor::FromInt64({1, 2}, {0, 1}));
+      data.input_names.push_back("input_ids");
       // Zero queries and keys give uniform causal attention over the embeddings.
-      data.outputs.push_back(Tensor::FromFloat("logits", {1, 2, 2}, {2, 0, 1, 2}));
+      data.outputs.push_back(Tensor::FromFloat({1, 2, 2}, {2, 0, 1, 2}));
       if (persistent) {
         for (const auto &suffix : {"key", "value"}) {
           const std::string input = std::string("past_") + suffix;
@@ -137,32 +138,37 @@ void RegisterGenerationCases(std::vector<TestCase> &registry) {
           auto *binding = graph.add_persistent_bindings();
           binding->set_input_name(input);
           binding->set_output_name(output);
-          data.inputs.push_back(Tensor::FromFloat(input, {1, 1, 0, 2}, {}));
-          data.outputs.push_back(Tensor::FromFloat(output, {1, 1, 2, 2},
-                                                   std::string(suffix) == "key"
-                                                       ? std::vector<float>{0, 0, 0, 0}
-                                                       : std::vector<float>{2, 0, 0, 4}));
+          data.inputs.push_back(Tensor::FromFloat({1, 1, 0, 2}, {}));
+          data.input_names.push_back(input);
+          data.outputs.push_back(Tensor::FromFloat(
+              {1, 1, 2, 2}, std::string(suffix) == "key" ? std::vector<float>{0, 0, 0, 0}
+                                                         : std::vector<float>{2, 0, 0, 4}));
         }
       }
       if (cross) {
         for (int64_t frames : {1, 3}) {
           DataSet prefill = data;
-          for (const auto *cache : {"cross_key", "cross_value"})
-            prefill.inputs.push_back(CrossCache(cache, frames));
+          for (const auto *cache : {"cross_key", "cross_value"}) {
+            prefill.inputs.push_back(CrossCache(frames));
+            prefill.input_names.push_back(cache);
+          }
           // Cross attention has zero queries, so it adds the mean frame to every token.
           const float x = frames == 1 ? 0.f : 4.f, y = frames == 1 ? 4.f : 0.f;
-          prefill.outputs[0] = Tensor::FromFloat("logits", {1, 2, 2}, {2 + x, y, 1 + x, 2 + y});
+          prefill.outputs[0] = Tensor::FromFloat({1, 2, 2}, {2 + x, y, 1 + x, 2 + y});
           result.data_sets.push_back(std::move(prefill));
 
           DataSet decode;
-          decode.inputs.push_back(Tensor::FromInt64("input_ids", {1, 1}, {0}));
-          decode.inputs.push_back(Tensor::FromFloat("past_key", {1, 1, 1, 2}, {0, 0}));
-          decode.inputs.push_back(Tensor::FromFloat("past_value", {1, 1, 1, 2}, {0, 4}));
-          for (const auto *cache : {"cross_key", "cross_value"})
-            decode.inputs.push_back(CrossCache(cache, frames));
-          decode.outputs.push_back(Tensor::FromFloat("logits", {1, 1, 2}, {1 + x, 2 + y}));
-          decode.outputs.push_back(Tensor::FromFloat("present_key", {1, 1, 2, 2}, {0, 0, 0, 0}));
-          decode.outputs.push_back(Tensor::FromFloat("present_value", {1, 1, 2, 2}, {0, 4, 2, 0}));
+          decode.inputs.push_back(Tensor::FromInt64({1, 1}, {0}));
+          decode.inputs.push_back(Tensor::FromFloat({1, 1, 1, 2}, {0, 0}));
+          decode.inputs.push_back(Tensor::FromFloat({1, 1, 1, 2}, {0, 4}));
+          decode.input_names = {"input_ids", "past_key", "past_value"};
+          for (const auto *cache : {"cross_key", "cross_value"}) {
+            decode.inputs.push_back(CrossCache(frames));
+            decode.input_names.push_back(cache);
+          }
+          decode.outputs.push_back(Tensor::FromFloat({1, 1, 2}, {1 + x, 2 + y}));
+          decode.outputs.push_back(Tensor::FromFloat({1, 1, 2, 2}, {0, 0, 0, 0}));
+          decode.outputs.push_back(Tensor::FromFloat({1, 1, 2, 2}, {0, 4, 2, 0}));
           result.data_sets.push_back(std::move(decode));
         }
       } else {

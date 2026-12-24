@@ -50,8 +50,8 @@ void RegisterPReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext prelu_kernel_ctx{opset};
       const onnx_kernels::kernel::PRelu prelu_kernel{prelu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
-      Tensor slope = Tensor::FromFloat("", {2, 3}, {0.25f, 0.5f, 0.75f, 0.1f, 0.2f, 0.3f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor slope = Tensor::FromFloat({2, 3}, {0.25f, 0.5f, 0.75f, 0.1f, 0.2f, 0.3f});
       Tensor y = prelu_kernel(x, slope);
 
       return IoData{{std::move(x), std::move(slope)}, {std::move(y)}};
@@ -72,8 +72,8 @@ void RegisterPReluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext prelu_kernel_ctx{opset};
       const onnx_kernels::kernel::PRelu prelu_kernel{prelu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-1.0f, -2.0f, -3.0f, 1.0f, 2.0f, 3.0f});
-      Tensor slope = Tensor::FromFloat("", {3}, {0.1f, 0.2f, 0.3f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-1.0f, -2.0f, -3.0f, 1.0f, 2.0f, 3.0f});
+      Tensor slope = Tensor::FromFloat({3}, {0.1f, 0.2f, 0.3f});
       Tensor y = prelu_kernel(x, slope);
 
       return IoData{{std::move(x), std::move(slope)}, {std::move(y)}};
@@ -101,8 +101,8 @@ void RegisterPReluCases(std::vector<TestCase> &registry, TestMode mode) {
 
       const float pinf = std::numeric_limits<float>::infinity();
       const float ninf = -std::numeric_limits<float>::infinity();
-      Tensor x = Tensor::FromFloat("", {4}, {pinf, ninf, 5e30f, -2.5f});
-      Tensor slope = Tensor::FromFloat("", {4}, {0.25f, 0.5f, 0.25f, 0.25f});
+      Tensor x = Tensor::FromFloat({4}, {pinf, ninf, 5e30f, -2.5f});
+      Tensor slope = Tensor::FromFloat({4}, {0.25f, 0.5f, 0.25f, 0.25f});
       Tensor y = prelu_kernel(x, slope);
 
       return IoData{{std::move(x), std::move(slope)}, {std::move(y)}};

@@ -100,7 +100,7 @@ inline Sequence CopySequencePreservingDeviceStorage(const Sequence &input) {
   values.reserve(input.values.size());
   for (const Tensor &value : input.values)
     values.push_back(CopyTensorPreservingDeviceStorage(value));
-  return Sequence(input.name, input.elem_type, std::move(values));
+  return Sequence(input.elem_type, std::move(values));
 }
 
 /// Reads a tensor through the current node's pre-resolved uint32_t input slot.

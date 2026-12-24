@@ -24,26 +24,23 @@ ParoQuantWeights Fixture() {
   result.krot = 2;
   // GPTQModel c1976918 AWQ pack_awq_columns gathers [0,2,4,6,1,3,5,7].
   // Unpacked q[k,n]=(2*k+n)%16, zeros[g,n]=n; no GPTQ zero-point-minus-one.
-  result.tensors.emplace("qweight",
-                         Tensor::FromUint32("qweight", {8, 1},
-                                            {0x75316420u, 0x97538642u, 0xb975a864u, 0xdb97ca86u,
+  result.tensors.emplace(
+      "qweight", Tensor::FromUint32({8, 1}, {0x75316420u, 0x97538642u, 0xb975a864u, 0xdb97ca86u,
                                              0xfdb9eca8u, 0x1fdb0ecau, 0x31fd20ecu, 0x531f420eu}));
   result.tensors.at("qweight").data_type = TensorProto::INT32;
-  result.tensors.emplace("qzeros", Tensor::FromInt32("qzeros", {2, 1}, {0x75316420, 0x75316420}));
+  result.tensors.emplace("qzeros", Tensor::FromInt32({2, 1}, {0x75316420, 0x75316420}));
   result.tensors.emplace("scales",
-                         MakeFloat16Tensor("scales", {2, 8},
-                                           {.25f, .25f, .25f, .25f, .25f, .25f, .25f, .25f, .5f,
-                                            .5f, .5f, .5f, .5f, .5f, .5f, .5f}));
+                         MakeFloat16Tensor({2, 8}, {.25f, .25f, .25f, .25f, .25f, .25f, .25f, .25f,
+                                                    .5f, .5f, .5f, .5f, .5f, .5f, .5f, .5f}));
   // ParoLinear's group-local pairs and theta are consumed in ascending krot order.
   result.tensors.emplace(
-      "pairs",
-      Tensor::FromInt16("pairs", {2, 8}, {0, 1, 2, 3, 0, 1, 2, 3, 0, 2, 1, 3, 3, 1, 2, 0}));
-  result.tensors.emplace(
-      "theta", MakeFloat16Tensor("theta", {2, 4}, {.25f, -.5f, .75f, -1, -.25f, .5f, -.75f, 1}));
-  result.tensors.emplace("channel_scales", MakeFloat16Tensor("channel_scales", {1, 8},
-                                                             {.5f, 2, 1, 1.5f, 2, .25f, 1, 3}));
-  result.tensors.emplace(
-      "bias", MakeFloat16Tensor("bias", {8}, {0, .125f, .25f, .375f, .5f, .625f, .75f, .875f}));
+      "pairs", Tensor::FromInt16({2, 8}, {0, 1, 2, 3, 0, 1, 2, 3, 0, 2, 1, 3, 3, 1, 2, 0}));
+  result.tensors.emplace("theta",
+                         MakeFloat16Tensor({2, 4}, {.25f, -.5f, .75f, -1, -.25f, .5f, -.75f, 1}));
+  result.tensors.emplace("channel_scales",
+                         MakeFloat16Tensor({1, 8}, {.5f, 2, 1, 1.5f, 2, .25f, 1, 3}));
+  result.tensors.emplace("bias",
+                         MakeFloat16Tensor({8}, {0, .125f, .25f, .375f, .5f, .625f, .75f, .875f}));
   return result;
 }
 
@@ -53,7 +50,7 @@ float FloatAt(const Tensor &tensor, size_t index) {
   return result;
 }
 
-Tensor Input() { return Tensor::FromFloat("input", {1, 8}, {1, -2, 3, -4, 5, -6, 7, -8}); }
+Tensor Input() { return Tensor::FromFloat({1, 8}, {1, -2, 3, -4, 5, -6, 7, -8}); }
 
 void SetPair(ParoQuantWeights &weights, size_t index, int16_t value) {
   std::memcpy(weights.tensors.at("pairs").mutable_bytes() + index * 2, &value, 2);
@@ -124,8 +121,8 @@ TEST(ParoQuantWeights, AppliesNoncommutingRotationsScalingAndBiasAcrossGroups) {
   EXPECT_EQ(output.data_type, TensorProto::FLOAT);
   for (size_t n = 0; n < 8; ++n)
     EXPECT_NEAR(FloatAt(output, n), expected[n], 5e-5f);
-  auto input = Tensor::FromFloat("input", {2, 1, 8},
-                                 {1, -2, 3, -4, 5, -6, 7, -8, 1, -2, 3, -4, 5, -6, 7, -8});
+  auto input =
+      Tensor::FromFloat({2, 1, 8}, {1, -2, 3, -4, 5, -6, 7, -8, 1, -2, 3, -4, 5, -6, 7, -8});
   const auto batched = ApplyParoQuantLinear(encoded, input);
   EXPECT_EQ(batched.shape, (Shape{2, 1, 8}));
   for (size_t n = 0; n < 16; ++n)
@@ -149,14 +146,13 @@ TEST(ParoQuantWeights, MaterializesNonPowerScalesInPinnedWeightPrecision) {
   for (int32_t dtype : {TensorProto::FLOAT16, TensorProto::BFLOAT16}) {
     auto checkpoint = Fixture();
     checkpoint.tensors.at("qweight") =
-        Tensor::FromInt32("qweight", {8, 1}, std::vector<int32_t>(8, 0x77777777));
-    checkpoint.tensors.at("qzeros") = Tensor::FromInt32("qzeros", {2, 1}, {0, 0});
-    checkpoint.tensors.at("theta") = MakeFloat16Tensor("theta", {2, 4}, std::vector<float>(8, 0));
-    checkpoint.tensors.at("channel_scales") =
-        MakeFloat16Tensor("channel_scales", {1, 8}, std::vector<float>(8, 1));
+        Tensor::FromInt32({8, 1}, std::vector<int32_t>(8, 0x77777777));
+    checkpoint.tensors.at("qzeros") = Tensor::FromInt32({2, 1}, {0, 0});
+    checkpoint.tensors.at("theta") = MakeFloat16Tensor({2, 4}, std::vector<float>(8, 0));
+    checkpoint.tensors.at("channel_scales") = MakeFloat16Tensor({1, 8}, std::vector<float>(8, 1));
     checkpoint.tensors.erase("bias");
     auto &scales = checkpoint.tensors.at("scales");
-    scales = MakeFloat16Tensor("scales", {2, 8}, std::vector<float>(16, .3f));
+    scales = MakeFloat16Tensor({2, 8}, std::vector<float>(16, .3f));
     if (dtype == TensorProto::BFLOAT16) {
       scales.data_type = dtype;
       const uint16_t bits = FloatToBfloat16Bits(.3f);
@@ -170,11 +166,11 @@ TEST(ParoQuantWeights, MaterializesNonPowerScalesInPinnedWeightPrecision) {
     for (size_t i = 0; i < 64; ++i)
       EXPECT_EQ(FloatAt(weights, i), expected);
     const auto output =
-        ApplyParoQuantLinear(value, Tensor::FromFloat("input", {1, 8}, {1, 2, 3, 4, 5, 6, 7, 8}));
+        ApplyParoQuantLinear(value, Tensor::FromFloat({1, 8}, {1, 2, 3, 4, 5, 6, 7, 8}));
     for (size_t i = 0; i < 8; ++i)
       EXPECT_EQ(FloatAt(output, i), dtype == TensorProto::FLOAT16 ? 75.5859375f : 75.9375f);
     if (dtype == TensorProto::FLOAT16) {
-      scales = MakeFloat16Tensor("scales", {2, 8}, std::vector<float>(16, 65504));
+      scales = MakeFloat16Tensor({2, 8}, std::vector<float>(16, 65504));
       EXPECT_THROW(ImportParoQuantWeights(checkpoint), std::invalid_argument);
       auto changed = value;
       constexpr size_t scale_offset = 8 * 4 + 2 * 4;
@@ -221,11 +217,10 @@ TEST(ParoQuantWeights, PreservesSupportedParameterDtypesAndGroupSentinel) {
   }
   auto checkpoint = Fixture();
   checkpoint.group_size = -1;
-  checkpoint.tensors.at("scales") =
-      MakeFloat16Tensor("scales", {1, 8}, std::vector<float>(8, .25f));
-  checkpoint.tensors.at("qzeros") = Tensor::FromInt32("qzeros", {1, 1}, {0x75316420});
+  checkpoint.tensors.at("scales") = MakeFloat16Tensor({1, 8}, std::vector<float>(8, .25f));
+  checkpoint.tensors.at("qzeros") = Tensor::FromInt32({1, 1}, {0x75316420});
   checkpoint.tensors.at("pairs") =
-      Tensor::FromInt16("pairs", {2, 8}, {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 7, 5, 6, 4});
+      Tensor::FromInt16({2, 8}, {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 7, 5, 6, 4});
   const auto value = ImportParoQuantWeights(checkpoint);
   EXPECT_EQ(ExportParoQuantWeights(value).group_size, -1);
   EXPECT_NO_THROW(ApplyParoQuantLinear(value, Input()));
@@ -319,17 +314,16 @@ TEST(ParoQuantWeights, SupportsLargestInt16PermutationGroup) {
   checkpoint.in_features = checkpoint.group_size = 32768;
   checkpoint.krot = 1;
   checkpoint.tensors.at("qweight") =
-      Tensor::FromInt32("qweight", {32768, 1}, std::vector<int32_t>(32768, 0x75316420));
-  checkpoint.tensors.at("qzeros") = Tensor::FromInt32("qzeros", {1, 1}, {0x75316420});
-  checkpoint.tensors.at("scales") = MakeFloat16Tensor("scales", {1, 8}, std::vector<float>(8, 1));
+      Tensor::FromInt32({32768, 1}, std::vector<int32_t>(32768, 0x75316420));
+  checkpoint.tensors.at("qzeros") = Tensor::FromInt32({1, 1}, {0x75316420});
+  checkpoint.tensors.at("scales") = MakeFloat16Tensor({1, 8}, std::vector<float>(8, 1));
   std::vector<int16_t> pairs(32768);
   for (size_t i = 0; i < pairs.size(); ++i)
     pairs[i] = static_cast<int16_t>(i);
-  checkpoint.tensors.at("pairs") = Tensor::FromInt16("pairs", {1, 32768}, pairs);
-  checkpoint.tensors.at("theta") =
-      MakeFloat16Tensor("theta", {1, 16384}, std::vector<float>(16384, 0));
+  checkpoint.tensors.at("pairs") = Tensor::FromInt16({1, 32768}, pairs);
+  checkpoint.tensors.at("theta") = MakeFloat16Tensor({1, 16384}, std::vector<float>(16384, 0));
   checkpoint.tensors.at("channel_scales") =
-      MakeFloat16Tensor("channel_scales", {1, 32768}, std::vector<float>(32768, 1));
+      MakeFloat16Tensor({1, 32768}, std::vector<float>(32768, 1));
   const auto encoded = ImportParoQuantWeights(checkpoint);
   EXPECT_EQ(ExportParoQuantWeights(encoded).group_size, 32768);
   EXPECT_NO_THROW(UnpackParoQuantCodes(encoded));
@@ -339,9 +333,8 @@ TEST(ParoQuantWeights, SupportsLargestInt16PermutationGroup) {
 
 TEST(ParoQuantWeights, ValidatesAllRequiredSideStateEvenForIdentity) {
   auto good = Fixture();
-  good.tensors.at("theta") = MakeFloat16Tensor("theta", {2, 4}, std::vector<float>(8, 0));
-  good.tensors.at("channel_scales") =
-      MakeFloat16Tensor("channel_scales", {1, 8}, std::vector<float>(8, 1));
+  good.tensors.at("theta") = MakeFloat16Tensor({2, 4}, std::vector<float>(8, 0));
+  good.tensors.at("channel_scales") = MakeFloat16Tensor({1, 8}, std::vector<float>(8, 1));
   for (const char *name : {"qweight", "qzeros", "scales", "pairs", "theta", "channel_scales"}) {
     auto checkpoint = good;
     checkpoint.tensors.erase(name);
@@ -360,12 +353,11 @@ TEST(ParoQuantWeights, ValidatesAllRequiredSideStateEvenForIdentity) {
     checkpoint.tensors.at(name).data_type = TensorProto::DOUBLE;
     EXPECT_THROW(ImportParoQuantWeights(checkpoint), std::invalid_argument) << name;
     checkpoint = good;
-    checkpoint.tensors.at(name) =
-        Tensor(name, tensor.data_type, tensor.shape, std::vector<uint8_t>{0});
+    checkpoint.tensors.at(name) = Tensor(tensor.data_type, tensor.shape, std::vector<uint8_t>{0});
     EXPECT_THROW(ImportParoQuantWeights(checkpoint), std::invalid_argument) << name;
   }
   auto checkpoint = good;
-  checkpoint.tensors.emplace("rotation_matrix", Tensor::FromFloat("extra", {1}, {0}));
+  checkpoint.tensors.emplace("rotation_matrix", Tensor::FromFloat({1}, {0}));
   EXPECT_THROW(ImportParoQuantWeights(checkpoint), std::invalid_argument);
   for (const char *name : {"scales", "theta", "channel_scales", "bias"}) {
     checkpoint = good;
@@ -375,7 +367,7 @@ TEST(ParoQuantWeights, ValidatesAllRequiredSideStateEvenForIdentity) {
     checkpoint = good;
     const auto shape = checkpoint.tensors.at(name).shape;
     const size_t count = checkpoint.tensors.at(name).size_bytes() / 2;
-    checkpoint.tensors.at(name) = Tensor::FromFloat(name, shape, std::vector<float>(count, 1));
+    checkpoint.tensors.at(name) = Tensor::FromFloat(shape, std::vector<float>(count, 1));
     EXPECT_THROW(ImportParoQuantWeights(checkpoint), std::invalid_argument);
   }
 }
@@ -443,16 +435,14 @@ TEST(ParoQuantWeights, ValidatesInputsWorkspaceAndFloatOverflow) {
   input.shape = {std::numeric_limits<int64_t>::max(), 2, 8};
   EXPECT_THROW(ApplyParoQuantLinear(value, input, std::numeric_limits<size_t>::max()),
                std::invalid_argument);
-  input =
-      Tensor::FromFloat("bad", {1, 8}, std::vector<float>(8, std::numeric_limits<float>::max()));
+  input = Tensor::FromFloat({1, 8}, std::vector<float>(8, std::numeric_limits<float>::max()));
   EXPECT_THROW(ApplyParoQuantLinear(value, input), std::invalid_argument);
-  input = Tensor::FromFloat("bad", {1, 8},
-                            std::vector<float>(8, std::numeric_limits<float>::quiet_NaN()));
+  input = Tensor::FromFloat({1, 8}, std::vector<float>(8, std::numeric_limits<float>::quiet_NaN()));
   EXPECT_THROW(ApplyParoQuantLinear(value, input), std::invalid_argument);
-  input = Tensor("empty", TensorProto::FLOAT, {2, 0, 8}, std::vector<uint8_t>{});
+  input = Tensor(TensorProto::FLOAT, {2, 0, 8}, std::vector<uint8_t>{});
   const auto empty = ApplyParoQuantLinear(value, input);
   EXPECT_EQ(empty.shape, (Shape{2, 0, 8}));
   EXPECT_EQ(empty.size_bytes(), size_t{0});
-  input = Tensor::FromFloat("large", {16, 8}, std::vector<float>(128, 1));
+  input = Tensor::FromFloat({16, 8}, std::vector<float>(128, 1));
   EXPECT_THROW(ApplyParoQuantLinear(value, input, 1200), std::invalid_argument);
 }

@@ -148,7 +148,7 @@ class TestTensorStatistics(ExtTestCase):
         array = numpy.arange(24, dtype=numpy.float32).reshape(4, 6)
         proto = onh.from_array(array)
         tensor = runtime.tensor_from_numpy(
-            "X", onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).ravel()
+            onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).ravel()
         )
         for value in (array, proto, tensor):
             with self.subTest(value_type=type(value)):
@@ -180,7 +180,7 @@ class TestTensorStatistics(ExtTestCase):
     def test_runtime_value_wrapping_tensor(self):
         array = numpy.arange(6, dtype=numpy.float32).reshape(2, 3)
         tensor = runtime.tensor_from_numpy(
-            "X", onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).ravel()
+            onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).ravel()
         )
         value = runtime.RuntimeValue(tensor)
         result = compute_tensor_statistics(value)
@@ -287,7 +287,7 @@ class TestTensorStatistics(ExtTestCase):
             scales=numpy.array([1, 2], dtype=numpy.float64),
         )
         tensor = runtime.tensor_from_numpy(
-            "X", onnx.TensorProto.FLOAT, [values.size], values.view(numpy.uint8)
+            onnx.TensorProto.FLOAT, [values.size], values.view(numpy.uint8)
         )
         shared = runtime.quantize_tensor_shared(tensor, model, "common")
         expected = compute_tensor_statistics(runtime.dequantize_tensor(shared), median=True)
@@ -347,9 +347,7 @@ class TestTensorStatistics(ExtTestCase):
         combined_bytes = 2 * count_bytes + (3 + 2 + 1 + 1) * float_bytes
         values = numpy.arange(10, dtype=numpy.float32)
         proto = onh.from_array(values)
-        tensor = runtime.tensor_from_numpy(
-            "X", onnx.TensorProto.FLOAT, [10], values.view(numpy.uint8)
-        )
+        tensor = runtime.tensor_from_numpy(onnx.TensorProto.FLOAT, [10], values.view(numpy.uint8))
         plan = runtime.make_quantization_plan(runtime.QuantizationFormat.INT8, 10)
         encoded = runtime.quantize_tensor_proto(proto, plan)
         for value in (values, proto, tensor, runtime.RuntimeValue(tensor), encoded):
@@ -405,9 +403,7 @@ class TestTensorStatistics(ExtTestCase):
 
     def test_output_budget_rejected_before_input_conversion(self):
         values = numpy.arange(10, dtype=numpy.float32)
-        tensor = runtime.tensor_from_numpy(
-            "X", onnx.TensorProto.FLOAT, [10], values.view(numpy.uint8)
-        )
+        tensor = runtime.tensor_from_numpy(onnx.TensorProto.FLOAT, [10], values.view(numpy.uint8))
         plan = runtime.make_quantization_plan(runtime.QuantizationFormat.INT8, 10)
         encoded = runtime.quantize_tensor(tensor, plan)
         malformed = onnx.TensorProto(data_type=onnx.TensorProto.FLOAT, dims=[10])

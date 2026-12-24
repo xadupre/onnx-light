@@ -36,9 +36,9 @@ KernelContext PreviewKernelContext() { return KernelContext(OpsetId("ai.onnx.pre
 TEST(KernelClass, FlexAttentionMatchesHandComputedSingleHead) {
   // batch=1, heads=1, q_len=1, k_len=2, head_size=2, v_head_size=2.
   // Q = [1, 0]; K = [[1,0],[0,1]]; V = [[1,2],[3,4]]; scale = 1/sqrt(2).
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
@@ -55,9 +55,9 @@ TEST(KernelClass, FlexAttentionMatchesHandComputedSingleHead) {
 }
 
 TEST(KernelClass, FlexAttentionExplicitScaleMatchesDefault) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
@@ -73,9 +73,9 @@ TEST(KernelClass, FlexAttentionSupportsGQAHeadSharing) {
   // batch=1, q_num_heads=2, kv_num_heads=1 (group_size=2), q_len=1, k_len=1,
   // head_size=v_head_size=2. With a single key/value position softmax yields
   // probability 1, so both query heads must produce the V[0] row exactly.
-  const Tensor Q = Tensor::FromFloat("", {1, 2, 1, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 1, 2}, {0.5f, -0.5f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 1, 2}, {7.0f, -3.0f});
+  const Tensor Q = Tensor::FromFloat({1, 2, 1, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 1, 2}, {0.5f, -0.5f});
+  const Tensor V = Tensor::FromFloat({1, 1, 1, 2}, {7.0f, -3.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   FlexAttention flex{ctx};
@@ -105,9 +105,9 @@ TEST(KernelClass, FlexAttentionSerialPolicyReportsOneEventPerPhase) {
   policy.affinity_policy = core::runtime::CpuAffinityPolicy::kNone;
   const auto executor = core::runtime::GlobalCpuExecutorRegistry().Acquire(policy);
   const core::runtime::CpuExecutorScope executor_scope(executor.get());
-  const Tensor Q = Tensor::FromFloat("", {1, 2, 1, 1}, {0.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 1, 1}, {0.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 1, 1}, {1.0f});
+  const Tensor Q = Tensor::FromFloat({1, 2, 1, 1}, {0.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 1, 1}, {0.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 1, 1}, {1.0f});
   FlexAttention flex{PreviewKernelContext()};
   flex.Configure({flex.TuningKey(DataType::FLOAT), {{"parallel.minimum_elements", int64_t{1}}}});
   core::runtime::ParallelRegionCollector collector(3);
@@ -131,9 +131,9 @@ TEST(KernelClass, FlexAttentionSoftmaxAdmissionUsesTotalTaskCount) {
   policy.affinity_policy = core::runtime::CpuAffinityPolicy::kNone;
   const auto executor = core::runtime::GlobalCpuExecutorRegistry().Acquire(policy);
   const core::runtime::CpuExecutorScope executor_scope(executor.get());
-  const Tensor Q = Tensor::FromFloat("", {1, 4, 1, 1}, std::vector<float>(4, 0.0f));
-  const Tensor K = Tensor::FromFloat("", {1, 1, 1, 1}, {0.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 1, 1}, {1.0f});
+  const Tensor Q = Tensor::FromFloat({1, 4, 1, 1}, std::vector<float>(4, 0.0f));
+  const Tensor K = Tensor::FromFloat({1, 1, 1, 1}, {0.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 1, 1}, {1.0f});
   FlexAttention flex{PreviewKernelContext()};
   flex.Configure({flex.TuningKey(DataType::FLOAT), {{"parallel.minimum_elements", int64_t{6}}}});
   core::runtime::ParallelRegionCollector collector(3);
@@ -167,14 +167,10 @@ TEST(KernelClass, FlexAttentionScratchIsBoundedByAvailableParticipants) {
   const int64_t participants = core::runtime::ParallelForThreadCount();
   const int64_t task_count = participants + 1;
   const int64_t kv_seq_len = 4;
-  const Tensor Q =
-      Tensor::FromFloat("", {1, task_count, 1, 1}, std::vector<float>(task_count, 0.0f));
-  const Tensor K =
-      Tensor::FromFloat("", {1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 0.0f));
-  const Tensor V =
-      Tensor::FromFloat("", {1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 1.0f));
-  Tensor output =
-      Tensor::FromFloat("", {1, task_count, 1, 1}, std::vector<float>(task_count, 0.0f));
+  const Tensor Q = Tensor::FromFloat({1, task_count, 1, 1}, std::vector<float>(task_count, 0.0f));
+  const Tensor K = Tensor::FromFloat({1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 0.0f));
+  const Tensor V = Tensor::FromFloat({1, 1, kv_seq_len, 1}, std::vector<float>(kv_seq_len, 1.0f));
+  Tensor output = Tensor::FromFloat({1, task_count, 1, 1}, std::vector<float>(task_count, 0.0f));
   RecordingAllocator allocator;
   core::runtime::RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &allocator});
   FlexAttention flex{PreviewKernelContext()};
@@ -193,41 +189,41 @@ TEST(KernelClass, FlexAttentionRejectsInvalidInputs) {
   const FlexAttention flex{ctx};
 
   // Non rank-4 input is rejected.
-  const Tensor bad = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 1, 1}, {1.0f});
+  const Tensor bad = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 1, 1}, {1.0f});
   EXPECT_THROW(flex(bad, K, V), std::invalid_argument);
 
   // Non-FLOAT input is rejected.
-  Tensor int_Q("", core::runtime::DataType::INT32, {1, 1, 1, 2},
+  Tensor int_Q(core::runtime::DataType::INT32, {1, 1, 1, 2},
                std::vector<uint8_t>(2 * sizeof(int32_t)));
   EXPECT_THROW(flex(int_Q, K, V), std::invalid_argument);
 
   // q_num_heads not a multiple of kv_num_heads is rejected.
-  const Tensor Q3h = Tensor::FromFloat("", {1, 3, 1, 2}, {1, 0, 0, 1, 1, 1});
-  const Tensor K2h = Tensor::FromFloat("", {1, 2, 1, 2}, {1, 0, 0, 1});
-  const Tensor V2h = Tensor::FromFloat("", {1, 2, 1, 1}, {1, 1});
+  const Tensor Q3h = Tensor::FromFloat({1, 3, 1, 2}, {1, 0, 0, 1, 1, 1});
+  const Tensor K2h = Tensor::FromFloat({1, 2, 1, 2}, {1, 0, 0, 1});
+  const Tensor V2h = Tensor::FromFloat({1, 2, 1, 1}, {1, 1});
   EXPECT_THROW(flex(Q3h, K2h, V2h), std::invalid_argument);
 
   // Mismatched batch is rejected.
-  const Tensor Q1b = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K2b = Tensor::FromFloat("", {2, 1, 1, 2}, {1, 0, 0, 1});
-  const Tensor V2b = Tensor::FromFloat("", {2, 1, 1, 1}, {1, 1});
+  const Tensor Q1b = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K2b = Tensor::FromFloat({2, 1, 1, 2}, {1, 0, 0, 1});
+  const Tensor V2b = Tensor::FromFloat({2, 1, 1, 1}, {1, 1});
   EXPECT_THROW(flex(Q1b, K2b, V2b), std::invalid_argument);
 
   // Mismatched head_size between Q and K is rejected.
-  const Tensor Qh2 = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor Kh3 = Tensor::FromFloat("", {1, 1, 1, 3}, {1.0f, 0.0f, 0.0f});
-  const Tensor Vh1 = Tensor::FromFloat("", {1, 1, 1, 1}, {1.0f});
+  const Tensor Qh2 = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor Kh3 = Tensor::FromFloat({1, 1, 1, 3}, {1.0f, 0.0f, 0.0f});
+  const Tensor Vh1 = Tensor::FromFloat({1, 1, 1, 1}, {1.0f});
   EXPECT_THROW(flex(Qh2, Kh3, Vh1), std::invalid_argument);
 }
 
 TEST(KernelClass, FlexAttentionEmptyProbModMatchesBaseline) {
   // An empty std::function for ``prob_mod`` must reproduce exactly the
   // un-modified baseline produced by the overload without a callback.
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
@@ -244,9 +240,9 @@ TEST(KernelClass, FlexAttentionIdentityProbModMatchesBaseline) {
   // A no-op ``prob_mod`` callback must reproduce the baseline output and
   // observe a probability tensor with the expected shape, dtype and
   // softmax row-sums of 1.
-  const Tensor Q = Tensor::FromFloat("", {1, 2, 1, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 2, 2, 2}, {1, 0, 0, 1, 1, 1, -1, 1});
-  const Tensor V = Tensor::FromFloat("", {1, 2, 2, 2}, {1, 2, 3, 4, -1, 0, 0, 1});
+  const Tensor Q = Tensor::FromFloat({1, 2, 1, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor K = Tensor::FromFloat({1, 2, 2, 2}, {1, 0, 0, 1, 1, 1, -1, 1});
+  const Tensor V = Tensor::FromFloat({1, 2, 2, 2}, {1, 2, 3, 4, -1, 0, 0, 1});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
@@ -285,9 +281,9 @@ TEST(KernelClass, FlexAttentionIdentityProbModMatchesBaseline) {
 TEST(KernelClass, FlexAttentionScalingProbModRescalesOutput) {
   // Rescaling every probability by 0.5 must scale the final output by the
   // same factor (since Y = probs @ V is linear in probs).
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
@@ -309,9 +305,9 @@ TEST(KernelClass, FlexAttentionScalingProbModRescalesOutput) {
 }
 
 TEST(KernelClass, FlexAttentionProbModMustPreserveShapeAndType) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
@@ -328,9 +324,9 @@ TEST(KernelClass, FlexAttentionProbModMustPreserveShapeAndType) {
 // and returns a half-precision output whose values match the FLOAT path
 // rounded through the same dtype.
 TEST(KernelClass, FlexAttentionHalfPrecisionMatchesFloatReference) {
-  const Tensor Q = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor K = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor V = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Q = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor K = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor V = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
@@ -356,17 +352,17 @@ TEST(KernelClass, FlexAttentionHalfPrecisionMatchesFloatReference) {
 TEST(KernelClass, FlexAttentionDoubleMatchesFloatReference) {
   // The DOUBLE code path must reproduce the FLOAT reference (same input
   // values) while storing Q/K/V/Y as ``double``.
-  const Tensor Qf = Tensor::FromFloat("", {1, 1, 1, 2}, {1.0f, 0.0f});
-  const Tensor Kf = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
-  const Tensor Vf = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  const Tensor Qf = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 0.0f});
+  const Tensor Kf = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f});
+  const Tensor Vf = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
 
   const KernelContext ctx = PreviewKernelContext();
   const FlexAttention flex{ctx};
   const Tensor ref = flex(Qf, Kf, Vf);
 
-  const Tensor Qd = Tensor::FromDouble("", {1, 1, 1, 2}, {1.0, 0.0});
-  const Tensor Kd = Tensor::FromDouble("", {1, 1, 2, 2}, {1.0, 0.0, 0.0, 1.0});
-  const Tensor Vd = Tensor::FromDouble("", {1, 1, 2, 2}, {1.0, 2.0, 3.0, 4.0});
+  const Tensor Qd = Tensor::FromDouble({1, 1, 1, 2}, {1.0, 0.0});
+  const Tensor Kd = Tensor::FromDouble({1, 1, 2, 2}, {1.0, 0.0, 0.0, 1.0});
+  const Tensor Vd = Tensor::FromDouble({1, 1, 2, 2}, {1.0, 2.0, 3.0, 4.0});
   const Tensor Yd = flex(Qd, Kd, Vd);
   ASSERT_EQ(Yd.data_type, static_cast<int32_t>(core::runtime::DataType::DOUBLE));
   ASSERT_EQ(Yd.shape, ref.shape);

@@ -275,9 +275,9 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
       for (int64_t t = 0; t < trip_count; ++t) {
         std::vector<float> row(x_values.begin() + t * row_len,
                                x_values.begin() + (t + 1) * row_len);
-        per_iter.push_back(Tensor("", DataType::FLOAT, {row_len}, FloatBytes(row)));
+        per_iter.push_back(Tensor(DataType::FLOAT, {row_len}, FloatBytes(row)));
       }
-      const Tensor x("", DataType::FLOAT, {trip_count, row_len}, FloatBytes(x_values));
+      const Tensor x(DataType::FLOAT, {trip_count, row_len}, FloatBytes(x_values));
       std::vector<Tensor> out =
           scan_kernel(trip_count, /*initial_state=*/{}, /*final_state=*/{}, {per_iter});
       return IoData{{std::move(x)}, std::move(out)};
@@ -299,7 +299,7 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
       const std::size_t row_len = static_cast<std::size_t>(trip_count == 0 ? 1 : trip_count);
       for (std::size_t t = 0; t < row_len; ++t) {
         per_iter.push_back(
-            Tensor("", DataType::FLOAT, {2},
+            Tensor(DataType::FLOAT, {2},
                    FloatBytes({static_cast<float>(2 * t), static_cast<float>(2 * t + 1)})));
       }
       // Build the X input by stacking the per-iter slices along axis 0.
@@ -308,7 +308,7 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
         x_values.push_back(static_cast<float>(2 * t));
         x_values.push_back(static_cast<float>(2 * t + 1));
       }
-      const Tensor x("", DataType::FLOAT, {trip_count, 2}, FloatBytes(x_values));
+      const Tensor x(DataType::FLOAT, {trip_count, 2}, FloatBytes(x_values));
 
       std::vector<Tensor> out =
           scan_kernel(trip_count, /*initial_state=*/{}, /*final_state=*/{}, {per_iter});
@@ -342,10 +342,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeScanNodeWithBody({/*sequence_lens*/ "", "initial", "x"}, {"y", "z"},
                                           BuildSumScanBody(), /*num_scan_inputs=*/1);
     Expect(registry, std::move(node), "test_scan_sum", {opset8}, []() -> IoData {
-      Tensor initial("", DataType::FLOAT, {1, 2}, FloatBytes({0.f, 0.f}));
-      Tensor x("", DataType::FLOAT, {1, 3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-      Tensor y("", DataType::FLOAT, {1, 2}, FloatBytes({9.f, 12.f}));
-      Tensor z("", DataType::FLOAT, {1, 3, 2}, FloatBytes({1.f, 2.f, 4.f, 6.f, 9.f, 12.f}));
+      Tensor initial(DataType::FLOAT, {1, 2}, FloatBytes({0.f, 0.f}));
+      Tensor x(DataType::FLOAT, {1, 3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+      Tensor y(DataType::FLOAT, {1, 2}, FloatBytes({9.f, 12.f}));
+      Tensor z(DataType::FLOAT, {1, 3, 2}, FloatBytes({1.f, 2.f, 4.f, 6.f, 9.f, 12.f}));
       return IoData{{std::move(initial), std::move(x)}, {std::move(y), std::move(z)}};
     });
   }
@@ -358,10 +358,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeScanNodeWithBody({"initial", "x"}, {"y", "z"}, BuildSumScanBody(),
                                           /*num_scan_inputs=*/1);
     Expect(registry, std::move(node), "test_scan9_sum", {opset9}, []() -> IoData {
-      Tensor initial("", DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
-      Tensor x("", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-      Tensor y("", DataType::FLOAT, {2}, FloatBytes({9.f, 12.f}));
-      Tensor z("", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 4.f, 6.f, 9.f, 12.f}));
+      Tensor initial(DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
+      Tensor x(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+      Tensor y(DataType::FLOAT, {2}, FloatBytes({9.f, 12.f}));
+      Tensor z(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 4.f, 6.f, 9.f, 12.f}));
       return IoData{{std::move(initial), std::move(x)}, {std::move(y), std::move(z)}};
     });
   }
@@ -375,12 +375,12 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
                                           {"y_sum", "y_prod", "z"}, BuildMultiStateScanBody(),
                                           /*num_scan_inputs=*/1);
     Expect(registry, std::move(node), "test_scan9_multi_state", {opset9}, []() -> IoData {
-      Tensor initial_sum("", DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
-      Tensor initial_prod("", DataType::FLOAT, {2}, FloatBytes({1.f, 1.f}));
-      Tensor x("", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-      Tensor y_sum("", DataType::FLOAT, {2}, FloatBytes({9.f, 12.f}));
-      Tensor y_prod("", DataType::FLOAT, {2}, FloatBytes({15.f, 48.f}));
-      Tensor z("", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 4.f, 6.f, 9.f, 12.f}));
+      Tensor initial_sum(DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
+      Tensor initial_prod(DataType::FLOAT, {2}, FloatBytes({1.f, 1.f}));
+      Tensor x(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+      Tensor y_sum(DataType::FLOAT, {2}, FloatBytes({9.f, 12.f}));
+      Tensor y_prod(DataType::FLOAT, {2}, FloatBytes({15.f, 48.f}));
+      Tensor z(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 4.f, 6.f, 9.f, 12.f}));
       return IoData{{std::move(initial_sum), std::move(initial_prod), std::move(x)},
                     {std::move(y_sum), std::move(y_prod), std::move(z)}};
     });
@@ -394,10 +394,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeScanNodeWithBody({"initial", "x"}, {"y", "z"}, BuildSumScanBody(),
                                           /*num_scan_inputs=*/1);
     Expect(registry, std::move(node), "test_scan9_scalar", {opset9}, []() -> IoData {
-      Tensor initial("", DataType::FLOAT, {}, FloatBytes({0.f}));
-      Tensor x("", DataType::FLOAT, {5}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f}));
-      Tensor y("", DataType::FLOAT, {}, FloatBytes({15.f}));
-      Tensor z("", DataType::FLOAT, {5}, FloatBytes({1.f, 3.f, 6.f, 10.f, 15.f}));
+      Tensor initial(DataType::FLOAT, {}, FloatBytes({0.f}));
+      Tensor x(DataType::FLOAT, {5}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f}));
+      Tensor y(DataType::FLOAT, {}, FloatBytes({15.f}));
+      Tensor z(DataType::FLOAT, {5}, FloatBytes({1.f, 3.f, 6.f, 10.f, 15.f}));
       return IoData{{std::move(initial), std::move(x)}, {std::move(y), std::move(z)}};
     });
   }
@@ -429,10 +429,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
                                           /*num_scan_inputs=*/1);
     add_ints_attr(node, "scan_input_directions", {1});
     Expect(registry, std::move(node), "test_cc_scan9_input_reverse", {opset9}, []() -> IoData {
-      Tensor initial("", DataType::FLOAT, {}, FloatBytes({0.f}));
-      Tensor x("", DataType::FLOAT, {5}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f}));
-      Tensor y("", DataType::FLOAT, {}, FloatBytes({15.f}));
-      Tensor z("", DataType::FLOAT, {5}, FloatBytes({5.f, 9.f, 12.f, 14.f, 15.f}));
+      Tensor initial(DataType::FLOAT, {}, FloatBytes({0.f}));
+      Tensor x(DataType::FLOAT, {5}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f}));
+      Tensor y(DataType::FLOAT, {}, FloatBytes({15.f}));
+      Tensor z(DataType::FLOAT, {5}, FloatBytes({5.f, 9.f, 12.f, 14.f, 15.f}));
       return IoData{{std::move(initial), std::move(x)}, {std::move(y), std::move(z)}};
     });
   }
@@ -445,10 +445,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
                                           /*num_scan_inputs=*/1);
     add_ints_attr(node, "scan_output_directions", {1});
     Expect(registry, std::move(node), "test_cc_scan9_output_reverse", {opset9}, []() -> IoData {
-      Tensor initial("", DataType::FLOAT, {}, FloatBytes({0.f}));
-      Tensor x("", DataType::FLOAT, {5}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f}));
-      Tensor y("", DataType::FLOAT, {}, FloatBytes({15.f}));
-      Tensor z("", DataType::FLOAT, {5}, FloatBytes({15.f, 10.f, 6.f, 3.f, 1.f}));
+      Tensor initial(DataType::FLOAT, {}, FloatBytes({0.f}));
+      Tensor x(DataType::FLOAT, {5}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f}));
+      Tensor y(DataType::FLOAT, {}, FloatBytes({15.f}));
+      Tensor z(DataType::FLOAT, {5}, FloatBytes({15.f, 10.f, 6.f, 3.f, 1.f}));
       return IoData{{std::move(initial), std::move(x)}, {std::move(y), std::move(z)}};
     });
   }
@@ -464,10 +464,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
                                           /*num_scan_inputs=*/1);
     add_ints_attr(node, "scan_output_axes", {1});
     Expect(registry, std::move(node), "test_cc_scan9_output_axis1", {opset9}, []() -> IoData {
-      Tensor initial("", DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
-      Tensor x("", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-      Tensor y("", DataType::FLOAT, {2}, FloatBytes({9.f, 12.f}));
-      Tensor z("", DataType::FLOAT, {2, 3}, FloatBytes({1.f, 4.f, 9.f, 2.f, 6.f, 12.f}));
+      Tensor initial(DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
+      Tensor x(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+      Tensor y(DataType::FLOAT, {2}, FloatBytes({9.f, 12.f}));
+      Tensor z(DataType::FLOAT, {2, 3}, FloatBytes({1.f, 4.f, 9.f, 2.f, 6.f, 12.f}));
       return IoData{{std::move(initial), std::move(x)}, {std::move(y), std::move(z)}};
     });
   }
@@ -485,10 +485,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
     add_ints_attr(node, "scan_input_axes", {-1});
     Expect(registry, std::move(node), "test_cc_scan9_input_axis_negative", {opset9},
            []() -> IoData {
-             Tensor initial("", DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
-             Tensor x("", DataType::FLOAT, {2, 3}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-             Tensor y("", DataType::FLOAT, {2}, FloatBytes({6.f, 15.f}));
-             Tensor z("", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 4.f, 3.f, 9.f, 6.f, 15.f}));
+             Tensor initial(DataType::FLOAT, {2}, FloatBytes({0.f, 0.f}));
+             Tensor x(DataType::FLOAT, {2, 3}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+             Tensor y(DataType::FLOAT, {2}, FloatBytes({6.f, 15.f}));
+             Tensor z(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 4.f, 3.f, 9.f, 6.f, 15.f}));
              return IoData{{std::move(initial), std::move(x)}, {std::move(y), std::move(z)}};
            });
   }
@@ -525,11 +525,10 @@ void RegisterScanCases(std::vector<TestCase> &registry, TestMode mode) {
                                           BuildPairwiseDistanceScanBody(),
                                           /*num_scan_inputs=*/1);
     Expect(registry, std::move(node), "test_cc_scan_pairwise_distance", {opset}, []() -> IoData {
-      Tensor x_state("X_state", DataType::FLOAT, {3, 2},
-                     FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-      Tensor x_scan("X_scan", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-      Tensor state_X_final("", DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
-      Tensor dists("", DataType::FLOAT, {3, 3},
+      Tensor x_state(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+      Tensor x_scan(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+      Tensor state_X_final(DataType::FLOAT, {3, 2}, FloatBytes({1.f, 2.f, 3.f, 4.f, 5.f, 6.f}));
+      Tensor dists(DataType::FLOAT, {3, 3},
                    FloatBytes({0.f, 8.f, 32.f, 8.f, 0.f, 8.f, 32.f, 8.f, 0.f}));
       return IoData{{std::move(x_state), std::move(x_scan)},
                     {std::move(state_X_final), std::move(dists)}};

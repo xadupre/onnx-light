@@ -71,7 +71,7 @@ void RegisterBinarizerCases(std::vector<TestCase> &registry, TestMode mode) {
              // still exercising both ``x[i] > threshold`` and ``x[i] <= threshold``
              // branches of the kernel.
              Tensor x =
-                 Tensor::FromFloat("", {2, 4}, {0.5f, 1.0f, 1.5f, 2.0f, -1.0f, 1.0f, 3.0f, 0.9f});
+                 Tensor::FromFloat({2, 4}, {0.5f, 1.0f, 1.5f, 2.0f, -1.0f, 1.0f, 3.0f, 0.9f});
              Tensor y = binarizer.template operator()<float>(x, threshold);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -98,7 +98,7 @@ void RegisterBinarizerCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext binarizer_ctx{opset};
              const onnx_kernels::kernel::Binarizer binarizer{binarizer_ctx};
 
-             Tensor x = Tensor::FromInt64("", {5}, {0, 3, 4, -2, 10});
+             Tensor x = Tensor::FromInt64({5}, {0, 3, 4, -2, 10});
              Tensor y = binarizer.template operator()<int64_t>(x, threshold);
 
              return IoData{{std::move(x)}, {std::move(y)}};

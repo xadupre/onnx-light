@@ -69,7 +69,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              for (size_t i = 0; i < values.size(); ++i) {
                values[i] = base[i % base.size()];
              }
-             Tensor x = Tensor::FromInt32("X", {input_count}, values);
+             Tensor x = Tensor::FromInt32({input_count}, values);
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/2, /*max_gram_length=*/2,
                                /*max_skip_count=*/0, default_ngram_counts, default_ngram_indexes,
                                default_pool, {}, {});
@@ -95,7 +95,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext tf_idf_ctx{opset};
              const onnx_kernels::kernel::TfIdfVectorizer tf_idf{tf_idf_ctx};
 
-             Tensor x = Tensor::FromInt32("X", {12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
+             Tensor x = Tensor::FromInt32({12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/2, /*max_gram_length=*/2,
                                /*max_skip_count=*/0, default_ngram_counts, default_ngram_indexes,
                                default_pool, {}, {});
@@ -118,7 +118,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext tf_idf_ctx{opset};
              const onnx_kernels::kernel::TfIdfVectorizer tf_idf{tf_idf_ctx};
 
-             Tensor x = Tensor::FromInt32("X", {12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
+             Tensor x = Tensor::FromInt32({12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/2, /*max_gram_length=*/2,
                                /*max_skip_count=*/0, ngram_counts, ngram_indexes, pool, {}, {});
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -137,7 +137,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext tf_idf_ctx{opset};
              const onnx_kernels::kernel::TfIdfVectorizer tf_idf{tf_idf_ctx};
 
-             Tensor x = Tensor::FromInt32("X", {12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
+             Tensor x = Tensor::FromInt32({12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/2, /*max_gram_length=*/2,
                                /*max_skip_count=*/5, default_ngram_counts, default_ngram_indexes,
                                default_pool, {}, {});
@@ -157,7 +157,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext tf_idf_ctx{opset};
              const onnx_kernels::kernel::TfIdfVectorizer tf_idf{tf_idf_ctx};
 
-             Tensor x = Tensor::FromInt32("X", {12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
+             Tensor x = Tensor::FromInt32({12}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/1, /*max_gram_length=*/2,
                                /*max_skip_count=*/5, default_ngram_counts, default_ngram_indexes,
                                default_pool, {}, {});
@@ -177,7 +177,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext tf_idf_ctx{opset};
              const onnx_kernels::kernel::TfIdfVectorizer tf_idf{tf_idf_ctx};
 
-             Tensor x = Tensor::FromInt32("X", {2, 6}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
+             Tensor x = Tensor::FromInt32({2, 6}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/2, /*max_gram_length=*/2,
                                /*max_skip_count=*/0, default_ngram_counts, default_ngram_indexes,
                                default_pool, {}, {});
@@ -197,7 +197,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext tf_idf_ctx{opset};
              const onnx_kernels::kernel::TfIdfVectorizer tf_idf{tf_idf_ctx};
 
-             Tensor x = Tensor::FromInt32("X", {2, 6}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
+             Tensor x = Tensor::FromInt32({2, 6}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/2, /*max_gram_length=*/2,
                                /*max_skip_count=*/5, default_ngram_counts, default_ngram_indexes,
                                default_pool, {}, {});
@@ -217,7 +217,7 @@ void RegisterTfIdfVectorizerCases(std::vector<TestCase> &registry, TestMode mode
              const KernelContext tf_idf_ctx{opset};
              const onnx_kernels::kernel::TfIdfVectorizer tf_idf{tf_idf_ctx};
 
-             Tensor x = Tensor::FromInt32("X", {2, 6}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
+             Tensor x = Tensor::FromInt32({2, 6}, {1, 1, 3, 3, 3, 7, 8, 6, 7, 5, 6, 8});
              Tensor y = tf_idf(x, Mode::kTF, /*min_gram_length=*/1, /*max_gram_length=*/2,
                                /*max_skip_count=*/5, default_ngram_counts, default_ngram_indexes,
                                default_pool, {}, {});

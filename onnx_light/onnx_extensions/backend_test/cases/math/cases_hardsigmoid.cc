@@ -63,7 +63,7 @@ void RegisterHardSigmoidCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hard_sigmoid_kernel_ctx{opset};
       const onnx_kernels::kernel::HardSigmoid hard_sigmoid_kernel{hard_sigmoid_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = hard_sigmoid_kernel(x, 0.5f, 0.6f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -91,7 +91,7 @@ void RegisterHardSigmoidCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hard_sigmoid_kernel_ctx{opset};
       const onnx_kernels::kernel::HardSigmoid hard_sigmoid_kernel{hard_sigmoid_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-3.0f, -1.0f, -0.5f, 0.5f, 1.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-3.0f, -1.0f, -0.5f, 0.5f, 1.0f, 3.0f});
       Tensor y = hard_sigmoid_kernel(x, 0.5f, 0.6f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -109,7 +109,7 @@ void RegisterHardSigmoidCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::HardSigmoid hard_sigmoid_kernel{hard_sigmoid_kernel_ctx};
 
       // No alpha/beta attributes: defaults to 0.2 and 0.5.
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-3.0f, -1.0f, -0.5f, 0.5f, 1.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-3.0f, -1.0f, -0.5f, 0.5f, 1.0f, 3.0f});
       Tensor y = hard_sigmoid_kernel(x, 0.2f, 0.5f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

@@ -223,28 +223,27 @@ void RegisterIfSymbolicShapesShapeInferenceCases(std::vector<TestCase> &registry
     b_else_values[i] = -(static_cast<int64_t>(i) + 1);
   }
 
-  Tensor cond_tensor = Tensor::FromBool("cond", {}, {1});
-  Tensor a_then = Tensor::FromFloat("a_then", {kA, kK}, a_then_values);
-  Tensor a_else = Tensor::FromFloat("a_else", {kB, kK}, a_else_values);
+  Tensor cond_tensor = Tensor::FromBool({}, {1});
+  Tensor a_then = Tensor::FromFloat({kA, kK}, a_then_values);
+  Tensor a_else = Tensor::FromFloat({kB, kK}, a_else_values);
   // ``c_else`` is only consumed by the else-branch ``Compress`` and is
   // therefore unused at runtime (``cond=true`` selects the then-branch);
   // its concrete value is irrelevant but its shape ``[B]`` is recorded so
   // the symbolic-dim propagation test resolves ``c_else.dim[0] == B``.
-  Tensor c_else = Tensor::FromBool("c_else", {kB}, {1, 0, 1, 0, 1});
-  Tensor b_then = Tensor::FromInt64("b_then", {kA}, b_then_values);
-  Tensor b_else = Tensor::FromInt64("b_else", {kB}, b_else_values);
+  Tensor c_else = Tensor::FromBool({kB}, {1, 0, 1, 0, 1});
+  Tensor b_then = Tensor::FromInt64({kA}, b_then_values);
+  Tensor b_else = Tensor::FromInt64({kB}, b_else_values);
 
   // ``cond=true`` selects the then-branch, so ``B1 = a_then`` and
   // ``B2 = b_then``. The trailing ``Abs`` / ``Neg`` nodes then produce
   // ``out_a = Abs(a_then)`` (unchanged, as ``a_then`` is all-positive) and
   // ``out_b = Neg(b_then)``.
   Tensor out_a = a_then;
-  out_a.name = "out_a";
   std::vector<int64_t> out_b_values(b_then_values.size());
   for (size_t i = 0; i < out_b_values.size(); ++i) {
     out_b_values[i] = -b_then_values[i];
   }
-  Tensor out_b = Tensor::FromInt64("out_b", {kA}, out_b_values);
+  Tensor out_b = Tensor::FromInt64({kA}, out_b_values);
 
   AppendDataSet(tc,
                 {std::move(cond_tensor), std::move(a_then), std::move(a_else), std::move(c_else),

@@ -91,7 +91,7 @@ void Validate(const Tensor &t) {
 }
 
 Tensor AsInt64(const Tensor &t) {
-  return Tensor::Borrow("", DataType::INT64, t.shape, t.bytes(), t.size_bytes());
+  return Tensor::Borrow(DataType::INT64, t.shape, t.bytes(), t.size_bytes());
 }
 
 bool Overlaps(const Tensor &a, const Tensor &b) {

@@ -482,8 +482,7 @@ BitsAndBytesWeights ExportBitsAndBytesWeights(const EncodedValueProto &value, si
   for (const auto &field : g.fields) {
     std::vector<uint8_t> bytes(field.bytes);
     std::memcpy(bytes.data(), value.raw_data().data() + field.offset, field.bytes);
-    result.tensors.emplace(field.name,
-                           Tensor(field.name, field.type, field.shape, std::move(bytes)));
+    result.tensors.emplace(field.name, Tensor(field.type, field.shape, std::move(bytes)));
   }
   return result;
 }
@@ -495,7 +494,7 @@ Tensor UnpackBitsAndBytesCodes(const EncodedValueProto &value, size_t max_bytes,
   std::vector<uint8_t> codes(g.count);
   for (size_t i = 0; i < g.count; ++i)
     codes[i] = g.state.format == 2 ? raw[i] : (raw[i / 2] >> (i % 2 ? 0 : 4)) & 15;
-  return Tensor("codes", g.state.format == 2 ? TensorProto::INT8 : TensorProto::UINT8,
+  return Tensor(g.state.format == 2 ? TensorProto::INT8 : TensorProto::UINT8,
                 {g.state.rows, g.state.columns}, std::move(codes));
 }
 
@@ -535,7 +534,7 @@ Tensor ReconstructBitsAndBytesWeights(const EncodedValueProto &value, size_t max
         bytes[i * width + byte] = static_cast<uint8_t>(bits >> (byte * 8));
     }
   }
-  return Tensor("weight", reconstruction_dtype, {g.state.rows, g.state.columns}, std::move(bytes));
+  return Tensor(reconstruction_dtype, {g.state.rows, g.state.columns}, std::move(bytes));
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::runtime

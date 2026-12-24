@@ -127,7 +127,7 @@ void RegisterSoftmaxZeroCase(std::vector<TestCase> &registry, int64_t n_targets)
                modes, true_ids, false_ids,  leafs,
                leafs, {},       target_ids, std::vector<double>(weights.begin(), weights.end()),
                {}};
-           Tensor x = Tensor::From<T>("", {2, 1}, {T{-1}, T{1}});
+           Tensor x = Tensor::From<T>({2, 1}, {T{-1}, T{1}});
            Tensor y = tree.template operator()<T>(x, n_targets, /*aggregate_function=*/1,
                                                   /*post_transform=*/3);
            return IoData{{std::move(x)}, {std::move(y)}};
@@ -239,7 +239,7 @@ void RegisterTreeEnsembleCases(std::vector<TestCase> &registry, TestMode mode) {
                                                                /*leaf_weights=*/{1.0, 2.0},
                                                                /*membership_values=*/{}};
 
-             Tensor x = Tensor::FromFloat("", {2, 1}, {0.0f, 1.0f});
+             Tensor x = Tensor::FromFloat({2, 1}, {0.0f, 1.0f});
              Tensor y = tree_ens.template operator()<float>(x, /*n_targets=*/1,
                                                             /*aggregate_function=*/1,
                                                             /*post_transform=*/0);
@@ -292,7 +292,7 @@ void RegisterTreeEnsembleCases(std::vector<TestCase> &registry, TestMode mode) {
                  /*leaf_weights=*/{5.23, 12.12, -12.23, 7.21},
                  /*membership_values=*/{}};
 
-             Tensor x = Tensor::FromDouble("", {3, 2}, {1.2, 3.4, -0.12, 1.66, 4.14, 1.77});
+             Tensor x = Tensor::FromDouble({3, 2}, {1.2, 3.4, -0.12, 1.66, 4.14, 1.77});
              Tensor y = tree_ens.template operator()<double>(x, /*n_targets=*/2,
                                                              /*aggregate_function=*/1,
                                                              /*post_transform=*/0);
@@ -349,7 +349,7 @@ void RegisterTreeEnsembleCases(std::vector<TestCase> &registry, TestMode mode) {
                  /*leaf_weights=*/{1.0f, 10.0f, 1000.0f, 100.0f},
                  /*membership_values=*/{1.2f, 3.7f, 8.0f, 9.0f, kNaN, 12.0f, 7.0f, kNaN}};
 
-             Tensor x = Tensor::FromFloat("", {6, 1}, {1.2f, 3.4f, -0.12f, kNaN, 12.0f, 7.0f});
+             Tensor x = Tensor::FromFloat({6, 1}, {1.2f, 3.4f, -0.12f, kNaN, 12.0f, 7.0f});
              Tensor y = tree_ens.template operator()<float>(x, /*n_targets=*/4,
                                                             /*aggregate_function=*/1,
                                                             /*post_transform=*/0);
@@ -407,7 +407,7 @@ void RegisterTreeEnsembleCases(std::vector<TestCase> &registry, TestMode mode) {
                  /*leaf_weights=*/{100.0, 0.0, 25.0, 0.5, -0.5, -5.0, -9.0},
                  /*membership_values=*/{}};
 
-             Tensor x = Tensor::FromDouble("", {1, 3}, {7.0, 7.0, 4.0});
+             Tensor x = Tensor::FromDouble({1, 3}, {7.0, 7.0, 4.0});
              Tensor y = tree_ens.template operator()<double>(x, /*n_targets=*/1,
                                                              /*aggregate_function=*/1,
                                                              /*post_transform=*/0);

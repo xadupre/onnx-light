@@ -74,12 +74,11 @@ void NativeWord(uint8_t *destination, const std::vector<uint32_t> &words, size_t
     *destination = static_cast<uint8_t>(word);
 }
 
-template <typename T>
-Tensor Values(const char *name, int32_t type, Shape shape, const std::vector<T> &values) {
+template <typename T> Tensor Values(int32_t type, Shape shape, const std::vector<T> &values) {
   std::vector<uint8_t> bytes(values.size() * sizeof(T));
   if (!bytes.empty())
     std::memcpy(bytes.data(), values.data(), bytes.size());
-  return Tensor(name, type, shape, std::move(bytes));
+  return Tensor(type, shape, std::move(bytes));
 }
 
 GptqWeights Fixture(uint32_t bits = 4, std::string format = "gptq_v2",
@@ -106,18 +105,18 @@ GptqWeights Fixture(uint32_t bits = 4, std::string format = "gptq_v2",
   for (size_t group = 0; group < 2; ++group)
     for (size_t row = 0; row < rows; ++row)
       NativeWord(zeros.data() + (group * rows + row) * width, zero_words, row, width);
-  result.tensors.emplace(
-      "qweight", Tensor("qweight", word_type, {static_cast<int64_t>(rows), 32}, std::move(weight)));
-  result.tensors.emplace(
-      "qzeros", Tensor("qzeros", word_type, {2, static_cast<int64_t>(rows)}, std::move(zeros)));
+  result.tensors.emplace("qweight",
+                         Tensor(word_type, {static_cast<int64_t>(rows), 32}, std::move(weight)));
+  result.tensors.emplace("qzeros",
+                         Tensor(word_type, {2, static_cast<int64_t>(rows)}, std::move(zeros)));
   std::vector<float> scales(64);
   for (size_t i = 0; i < scales.size(); ++i)
     scales[i] = i < 32 ? 0.5f : 1.5f;
-  result.tensors.emplace("scales", MakeFloat16Tensor("scales", {2, 32}, scales));
+  result.tensors.emplace("scales", MakeFloat16Tensor({2, 32}, scales));
   std::vector<int32_t> groups(32);
   for (size_t i = 0; i < groups.size(); ++i)
     groups[i] = static_cast<int32_t>(i % 2);
-  result.tensors.emplace("g_idx", Values("g_idx", TensorProto::INT32, {32}, groups));
+  result.tensors.emplace("g_idx", Values(TensorProto::INT32, {32}, groups));
   return result;
 }
 
@@ -264,16 +263,15 @@ TEST(GptqWeights, UpstreamPlanarFixturesKeepDistinctAdjacentBlocks) {
       for (size_t group = 0; group < 4; ++group)
         zeros[group * words.size() + row] = words[row];
     }
-    checkpoint.tensors.emplace("qweight", Values("qweight", TensorProto::INT32,
-                                                 {static_cast<int64_t>(words.size()), 64}, weight));
-    checkpoint.tensors.emplace("qzeros", Values("qzeros", TensorProto::INT32,
-                                                {4, static_cast<int64_t>(words.size())}, zeros));
-    checkpoint.tensors.emplace("scales",
-                               MakeFloat16Tensor("scales", {4, 64}, std::vector<float>(256, 0.5f)));
+    checkpoint.tensors.emplace(
+        "qweight", Values(TensorProto::INT32, {static_cast<int64_t>(words.size()), 64}, weight));
+    checkpoint.tensors.emplace(
+        "qzeros", Values(TensorProto::INT32, {4, static_cast<int64_t>(words.size())}, zeros));
+    checkpoint.tensors.emplace("scales", MakeFloat16Tensor({4, 64}, std::vector<float>(256, 0.5f)));
     std::vector<int32_t> groups(64);
     for (size_t k = 0; k < 64; ++k)
       groups[k] = static_cast<int32_t>(k % 4);
-    checkpoint.tensors.emplace("g_idx", Values("g_idx", TensorProto::INT32, {64}, groups));
+    checkpoint.tensors.emplace("g_idx", Values(TensorProto::INT32, {64}, groups));
     const auto encoded = ImportGptqWeights(checkpoint);
     const auto codes = UnpackGptqCodes(encoded);
     const auto logical_zeros = UnpackGptqZeros(encoded);
@@ -298,12 +296,11 @@ TEST(GptqWeights, PreservesPartialWordsPaddingAndPartialGroups) {
   GptqWeights checkpoint;
   checkpoint.in_features = checkpoint.out_features = 3;
   checkpoint.group_size = 16;
-  checkpoint.tensors.emplace("qweight", Values<uint32_t>("qweight", TensorProto::INT32, {1, 3},
+  checkpoint.tensors.emplace("qweight", Values<uint32_t>(TensorProto::INT32, {1, 3},
                                                          {0xdeadf210, 0xdeadf210, 0xdeadf210}));
-  checkpoint.tensors.emplace("qzeros",
-                             Values<uint32_t>("qzeros", TensorProto::INT32, {1, 1}, {0xabcdf210}));
-  checkpoint.tensors.emplace("scales", MakeFloat16Tensor("scales", {1, 3}, {1, 1, 1}));
-  checkpoint.tensors.emplace("g_idx", Values<int32_t>("g_idx", TensorProto::INT32, {3}, {0, 0, 0}));
+  checkpoint.tensors.emplace("qzeros", Values<uint32_t>(TensorProto::INT32, {1, 1}, {0xabcdf210}));
+  checkpoint.tensors.emplace("scales", MakeFloat16Tensor({1, 3}, {1, 1, 1}));
+  checkpoint.tensors.emplace("g_idx", Values<int32_t>(TensorProto::INT32, {3}, {0, 0, 0}));
   const auto encoded = ImportGptqWeights(checkpoint);
   const auto exported = ExportGptqWeights(encoded);
   for (const auto &[name, tensor] : checkpoint.tensors)
@@ -381,7 +378,7 @@ TEST(GptqWeights, ResolvesCatalogueAndRejectsPortableSchemas) {
   referenced.mutable_struct_type()->set_type_ref(92);
   EXPECT_EQ(ExportGptqWeights(referenced, size_t{1} << 30, catalogue).format, "gptq_v2");
   EqualTensor(DequantizeTensor(referenced, catalogue), ReconstructGptqWeights(encoded));
-  const auto tensor = Tensor::FromFloat("weight", {2}, {0, 1});
+  const auto tensor = Tensor::FromFloat({2}, {0, 1});
   const auto portable = QuantizeTensor(tensor, MakeQuantizationPlan(QuantizationFormat::kGptq, 2));
   EXPECT_ANY_THROW(ExportGptqWeights(portable.Encoded()));
   auto parameter = encoded;
@@ -437,8 +434,8 @@ TEST(GptqWeights, RejectsMalformedMetadataTensorsAndResourceLimits) {
     bad.tensors.at(name).shape = {1};
     EXPECT_ANY_THROW(ImportGptqWeights(bad));
     bad = good;
-    bad.tensors.at(name) = Tensor(name, bad.tensors.at(name).data_type, bad.tensors.at(name).shape,
-                                  std::vector<uint8_t>{1});
+    bad.tensors.at(name) =
+        Tensor(bad.tensors.at(name).data_type, bad.tensors.at(name).shape, std::vector<uint8_t>{1});
     EXPECT_ANY_THROW(ImportGptqWeights(bad));
   }
   bad = good;
@@ -538,8 +535,7 @@ TEST(GptqWeights, PreservesScaleTypesAndRejectsFloatReconstructionOverflow) {
   for (const auto type : {TensorProto::BFLOAT16, TensorProto::FLOAT}) {
     auto checkpoint = Fixture();
     if (type == TensorProto::FLOAT)
-      checkpoint.tensors.at("scales") =
-          Tensor::FromFloat("scales", {2, 32}, std::vector<float>(64, 0.5f));
+      checkpoint.tensors.at("scales") = Tensor::FromFloat({2, 32}, std::vector<float>(64, 0.5f));
     else {
       auto &scales = checkpoint.tensors.at("scales");
       for (size_t i = 0; i < 64; ++i) {
@@ -571,11 +567,11 @@ TEST(GptqWeights, RejectsEmptyLogicalDimensions) {
       metadata.in_features = k;
       metadata.out_features = n;
       metadata.group_size = 16;
-      Tensor codes("codes", TensorProto::UINT8, {n, k}, {});
-      Tensor zeros("zeros", TensorProto::INT16, {k / 16, n}, {});
-      Tensor scales("scales", TensorProto::FLOAT16, {k / 16, n}, {});
-      auto groups = Values<int32_t>("g_idx", TensorProto::INT32, {k},
-                                    std::vector<int32_t>(static_cast<size_t>(k), 0));
+      Tensor codes(TensorProto::UINT8, {n, k}, {});
+      Tensor zeros(TensorProto::INT16, {k / 16, n}, {});
+      Tensor scales(TensorProto::FLOAT16, {k / 16, n}, {});
+      auto groups =
+          Values<int32_t>(TensorProto::INT32, {k}, std::vector<int32_t>(static_cast<size_t>(k), 0));
       EXPECT_ANY_THROW(PackGptqWeights(metadata, codes, zeros, scales, groups));
     }
 }

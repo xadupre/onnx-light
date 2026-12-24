@@ -273,21 +273,20 @@ GptqModelFp8Weights ExportGptqModelFp8Weights(const EncodedValueProto &value, si
                                               const StructTypeCatalogue &catalogue) {
   auto g = Validate(value, max_bytes, catalogue);
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
-  g.metadata.tensors.emplace("weight", Tensor("weight", g.type,
-                                              {g.metadata.out_features, g.metadata.in_features},
-                                              std::vector<uint8_t>(data, data + g.count)));
+  g.metadata.tensors.emplace("weight",
+                             Tensor(g.type, {g.metadata.out_features, g.metadata.in_features},
+                                    std::vector<uint8_t>(data, data + g.count)));
   std::vector<uint8_t> scales(g.total - g.count);
   std::memcpy(scales.data(), data + g.count, scales.size());
-  g.metadata.tensors.emplace("weight_scale_inv", Tensor("weight_scale_inv", TensorProto::FLOAT,
-                                                        g.scale_shape, std::move(scales)));
+  g.metadata.tensors.emplace("weight_scale_inv",
+                             Tensor(TensorProto::FLOAT, g.scale_shape, std::move(scales)));
   return std::move(g.metadata);
 }
 
 Tensor ReconstructGptqModelFp8Weights(const EncodedValueProto &value, size_t max_bytes,
                                       const StructTypeCatalogue &catalogue) {
   const auto g = Validate(value, max_bytes, catalogue);
-  Tensor result(std::string(value.name().value()), TensorProto::FLOAT,
-                {g.metadata.out_features, g.metadata.in_features},
+  Tensor result(TensorProto::FLOAT, {g.metadata.out_features, g.metadata.in_features},
                 std::vector<uint8_t>(g.count * sizeof(float)));
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   for (size_t i = 0; i < g.count; ++i) {

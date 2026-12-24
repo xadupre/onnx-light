@@ -38,7 +38,7 @@ Tensor MakeRepeatsTensor(const std::vector<int64_t> &repeats) {
   const std::vector<int64_t> shape = {static_cast<int64_t>(repeats.size())};
   std::vector<uint8_t> data(repeats.size() * sizeof(int64_t));
   std::memcpy(data.data(), repeats.data(), data.size());
-  return Tensor("", DataType::INT64, shape, std::move(data));
+  return Tensor(DataType::INT64, shape, std::move(data));
 }
 
 } // namespace
@@ -79,7 +79,7 @@ void RegisterTileCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext tile_kernel_ctx{opset};
       const onnx_kernels::kernel::Tile tile_kernel{tile_kernel_ctx};
 
-      const Tensor input = Tensor::FromFloat("", {2, 2}, {0.0f, 1.0f, 2.0f, 3.0f});
+      const Tensor input = Tensor::FromFloat({2, 2}, {0.0f, 1.0f, 2.0f, 3.0f});
       const Tensor repeats = MakeRepeatsTensor({2, 2});
       const Tensor output = tile_kernel(input, repeats);
       return IoData{{std::move(input), std::move(repeats)}, {std::move(output)}};
@@ -98,7 +98,7 @@ void RegisterTileCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext tile_kernel_ctx{opset};
       const onnx_kernels::kernel::Tile tile_kernel{tile_kernel_ctx};
 
-      const Tensor input = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
+      const Tensor input = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
       const Tensor repeats = MakeRepeatsTensor({3});
       const Tensor output = tile_kernel(input, repeats);
       return IoData{{std::move(input), std::move(repeats)}, {std::move(output)}};
@@ -118,7 +118,7 @@ void RegisterTileCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext tile_kernel_ctx{opset};
       const onnx_kernels::kernel::Tile tile_kernel{tile_kernel_ctx};
 
-      const Tensor input = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      const Tensor input = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
       const Tensor repeats = MakeRepeatsTensor({1, 1});
       const Tensor output = tile_kernel(input, repeats);
       return IoData{{std::move(input), std::move(repeats)}, {std::move(output)}};

@@ -153,7 +153,7 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
              for (int64_t i = 0; i < kN; ++i) {
                label_values[i] = i % kC;
              }
-             Tensor labels = Tensor::FromInt64("", {kN}, label_values);
+             Tensor labels = Tensor::FromInt64({kN}, label_values);
              auto [loss, log_prob] = sce_kernel(scores, labels, /*weights=*/nullptr,
                                                 /*reduction=*/"mean", /*has_ignore_index=*/false,
                                                 /*ignore_index=*/0);
@@ -195,20 +195,20 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
               const auto make_tensor = [dtype](const std::vector<int64_t> &shape,
                                                const std::vector<double> &values) {
                 if (dtype == DataType::DOUBLE) {
-                  return Tensor::FromDouble("", shape, values);
+                  return Tensor::FromDouble(shape, values);
                 }
                 std::vector<float> float_values;
                 float_values.reserve(values.size());
                 for (const double value : values) {
                   float_values.push_back(static_cast<float>(value));
                 }
-                Tensor tensor = Tensor::FromFloat("", shape, float_values);
+                Tensor tensor = Tensor::FromFloat(shape, float_values);
                 return core::runtime::IsHalfPrecision(dtype)
                            ? core::runtime::DemoteFromFloat32(tensor, dtype)
                            : tensor;
               };
               std::vector<Tensor> inputs{make_tensor({3, 3, 1, 2}, scores),
-                                         Tensor::FromInt64("", {3, 1, 2}, {0, 0, 1, 1, -1, -1}),
+                                         Tensor::FromInt64({3, 1, 2}, {0, 0, 1, 1, -1, -1}),
                                          make_tensor({3}, {1, 2, 3})};
               const double loss = normalizer;
               std::vector<Tensor> outputs{
@@ -231,12 +231,11 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
         registry, std::move(node), "test_cc_reference_sce_tied_maxima", {opset},
         []() -> IoData {
           const float log_two = std::log(2.0f), log_three = std::log(3.0f);
-          return IoData{{Tensor::FromFloat("", {2, 3}, {0, 0, -200, 4, 4, 4}),
-                         Tensor::FromInt64("", {2}, {1, 2})},
-                        {Tensor::FromFloat("", {2}, {log_two, log_three}),
-                         Tensor::FromFloat("", {2, 3},
-                                           {-log_two, -log_two, -200 - log_two, -log_three,
-                                            -log_three, -log_three})}};
+          return IoData{
+              {Tensor::FromFloat({2, 3}, {0, 0, -200, 4, 4, 4}), Tensor::FromInt64({2}, {1, 2})},
+              {Tensor::FromFloat({2}, {log_two, log_three}),
+               Tensor::FromFloat({2, 3}, {-log_two, -log_two, -200 - log_two, -log_three,
+                                          -log_three, -log_three})}};
         },
         "backend-test", TestCaseTag::NONE, {}, 1e-3, 0.0);
   }
@@ -247,12 +246,11 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
         registry, std::move(node), "test_cc_reference_sce_tied_maxima_float64", {opset},
         []() -> IoData {
           const double log_two = std::log(2.0), log_three = std::log(3.0);
-          return IoData{{Tensor::FromDouble("", {2, 3}, {0, 0, -200, 4, 4, 4}),
-                         Tensor::FromInt64("", {2}, {1, 2})},
-                        {Tensor::FromDouble("", {2}, {log_two, log_three}),
-                         Tensor::FromDouble("", {2, 3},
-                                            {-log_two, -log_two, -200 - log_two, -log_three,
-                                             -log_three, -log_three})}};
+          return IoData{
+              {Tensor::FromDouble({2, 3}, {0, 0, -200, 4, 4, 4}), Tensor::FromInt64({2}, {1, 2})},
+              {Tensor::FromDouble({2}, {log_two, log_three}),
+               Tensor::FromDouble({2, 3}, {-log_two, -log_two, -200 - log_two, -log_three,
+                                           -log_three, -log_three})}};
         },
         "backend-test", TestCaseTag::NONE, {}, 1e-3, 0.0);
   }
@@ -262,9 +260,8 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
     Expect(
         registry, std::move(node), "test_cc_reference_sce_single_class", {opset},
         []() -> IoData {
-          return IoData{
-              {Tensor::FromFloat("", {2, 1}, {10, -20}), Tensor::FromInt64("", {2}, {0, 0})},
-              {Tensor::FromFloat("", {2}, {0, 0}), Tensor::FromFloat("", {2, 1}, {0, 0})}};
+          return IoData{{Tensor::FromFloat({2, 1}, {10, -20}), Tensor::FromInt64({2}, {0, 0})},
+                        {Tensor::FromFloat({2}, {0, 0}), Tensor::FromFloat({2, 1}, {0, 0})}};
         },
         "backend-test", TestCaseTag::NONE, {}, 1e-3, 0.0);
   }
@@ -274,10 +271,10 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
     Expect(registry, std::move(node), "test_cc_reference_sce_nonfinite", {opset}, []() -> IoData {
       const float inf = std::numeric_limits<float>::infinity();
       const float nan = std::numeric_limits<float>::quiet_NaN();
-      return IoData{{Tensor::FromFloat("", {3, 2}, {inf, 0, -inf, -inf, nan, 0}),
-                     Tensor::FromInt64("", {3}, {0, 1, 1})},
-                    {Tensor::FromFloat("", {3}, std::vector<float>(3, nan)),
-                     Tensor::FromFloat("", {3, 2}, std::vector<float>(6, nan))}};
+      return IoData{{Tensor::FromFloat({3, 2}, {inf, 0, -inf, -inf, nan, 0}),
+                     Tensor::FromInt64({3}, {0, 1, 1})},
+                    {Tensor::FromFloat({3}, std::vector<float>(3, nan)),
+                     Tensor::FromFloat({3, 2}, std::vector<float>(6, nan))}};
     });
   }
 
@@ -290,38 +287,36 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
           const std::string name = "test_cc_softmax_cross_entropy_loss_many_classes_" + suffix +
                                    "_" + reduction + (weighted ? "_weighted" : "") +
                                    (with_log_prob ? "_log_prob" : "");
-          Expect(registry, std::move(node), name, {DefaultOpset(13)},
-                 [dtype, reduction, weighted, with_log_prob]() -> IoData {
-                   constexpr int64_t classes = 65536;
-                   const float weight = weighted ? (reduction == "mean" ? 32768.0f : 0.5f) : 1.0f;
-                   const float log_classes = std::log(static_cast<float>(classes));
-                   Tensor scores = core::runtime::DemoteFromFloat32(
-                       Tensor::FromFloat("", {2, classes}, std::vector<float>(2 * classes, 0.0f)),
-                       dtype);
-                   std::vector<Tensor> inputs{std::move(scores),
-                                              Tensor::FromInt64("", {2}, {0, classes - 1})};
-                   if (weighted) {
-                     inputs.push_back(core::runtime::DemoteFromFloat32(
-                         Tensor::FromFloat("", {classes}, std::vector<float>(classes, weight)),
-                         dtype));
-                   }
-                   const float loss = reduction == "mean"  ? log_classes
-                                      : reduction == "sum" ? 2.0f * weight * log_classes
-                                                           : weight * log_classes;
-                   const std::vector<int64_t> shape =
-                       reduction == "none" ? std::vector<int64_t>{2} : std::vector<int64_t>{};
-                   std::vector<Tensor> outputs{core::runtime::DemoteFromFloat32(
-                       Tensor::FromFloat("", shape,
-                                         std::vector<float>(reduction == "none" ? 2 : 1, loss)),
-                       dtype)};
-                   if (with_log_prob) {
-                     outputs.push_back(core::runtime::DemoteFromFloat32(
-                         Tensor::FromFloat("", {2, classes},
-                                           std::vector<float>(2 * classes, -log_classes)),
-                         dtype));
-                   }
-                   return IoData{std::move(inputs), std::move(outputs)};
-                 });
+          Expect(
+              registry, std::move(node), name, {DefaultOpset(13)},
+              [dtype, reduction, weighted, with_log_prob]() -> IoData {
+                constexpr int64_t classes = 65536;
+                const float weight = weighted ? (reduction == "mean" ? 32768.0f : 0.5f) : 1.0f;
+                const float log_classes = std::log(static_cast<float>(classes));
+                Tensor scores = core::runtime::DemoteFromFloat32(
+                    Tensor::FromFloat({2, classes}, std::vector<float>(2 * classes, 0.0f)), dtype);
+                std::vector<Tensor> inputs{std::move(scores),
+                                           Tensor::FromInt64({2}, {0, classes - 1})};
+                if (weighted) {
+                  inputs.push_back(core::runtime::DemoteFromFloat32(
+                      Tensor::FromFloat({classes}, std::vector<float>(classes, weight)), dtype));
+                }
+                const float loss = reduction == "mean"  ? log_classes
+                                   : reduction == "sum" ? 2.0f * weight * log_classes
+                                                        : weight * log_classes;
+                const std::vector<int64_t> shape =
+                    reduction == "none" ? std::vector<int64_t>{2} : std::vector<int64_t>{};
+                std::vector<Tensor> outputs{core::runtime::DemoteFromFloat32(
+                    Tensor::FromFloat(shape, std::vector<float>(reduction == "none" ? 2 : 1, loss)),
+                    dtype)};
+                if (with_log_prob) {
+                  outputs.push_back(core::runtime::DemoteFromFloat32(
+                      Tensor::FromFloat({2, classes},
+                                        std::vector<float>(2 * classes, -log_classes)),
+                      dtype));
+                }
+                return IoData{std::move(inputs), std::move(outputs)};
+              });
         }
       }
     }
@@ -334,11 +329,11 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
     Expect(registry, std::move(node),
            "test_cc_softmax_cross_entropy_loss_large_finite_gap" + suffix, {DefaultOpset(23)},
            [with_log_prob]() -> IoData {
-             Tensor scores = Tensor::FromFloat("", {1, 2}, {0.0f, -104.0f});
-             Tensor labels = Tensor::FromInt64("", {1}, {1});
-             std::vector<Tensor> outputs{Tensor::FromFloat("", {1}, {104.0f})};
+             Tensor scores = Tensor::FromFloat({1, 2}, {0.0f, -104.0f});
+             Tensor labels = Tensor::FromInt64({1}, {1});
+             std::vector<Tensor> outputs{Tensor::FromFloat({1}, {104.0f})};
              if (with_log_prob) {
-               outputs.push_back(Tensor::FromFloat("", {1, 2}, {0.0f, -104.0f}));
+               outputs.push_back(Tensor::FromFloat({1, 2}, {0.0f, -104.0f}));
              }
              return IoData{{std::move(scores), std::move(labels)}, std::move(outputs)};
            });
@@ -349,11 +344,11 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
     Expect(registry, std::move(node),
            "test_cc_softmax_cross_entropy_loss_large_finite_gap_weighted_mean", {DefaultOpset(23)},
            []() -> IoData {
-             Tensor scores = Tensor::FromFloat("", {1, 2}, {0.0f, -104.0f});
-             Tensor labels = Tensor::FromInt64("", {1}, {1});
-             Tensor weights = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-             Tensor loss = Tensor::FromFloat("", {}, {104.0f});
-             Tensor log_prob = Tensor::FromFloat("", {1, 2}, {0.0f, -104.0f});
+             Tensor scores = Tensor::FromFloat({1, 2}, {0.0f, -104.0f});
+             Tensor labels = Tensor::FromInt64({1}, {1});
+             Tensor weights = Tensor::FromFloat({2}, {1.0f, 2.0f});
+             Tensor loss = Tensor::FromFloat({}, {104.0f});
+             Tensor log_prob = Tensor::FromFloat({1, 2}, {0.0f, -104.0f});
              return IoData{{std::move(scores), std::move(labels), std::move(weights)},
                            {std::move(loss), std::move(log_prob)}};
            });
@@ -373,10 +368,10 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
              const KernelContext sce_kernel_ctx{opset};
              const onnx_kernels::kernel::SoftmaxCrossEntropyLoss sce_kernel{sce_kernel_ctx};
 
-             Tensor scores = Tensor::FromFloat("", {3, 5},
-                                               {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f,
-                                                0.1f, 0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
-             Tensor labels = Tensor::FromInt64("", {3}, {2, 0, 4});
+             Tensor scores =
+                 Tensor::FromFloat({3, 5}, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f, 0.1f,
+                                            0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
+             Tensor labels = Tensor::FromInt64({3}, {2, 0, 4});
              auto [loss, log_prob] =
                  sce_kernel(scores, labels, /*weights=*/nullptr, /*reduction=*/"mean",
                             /*has_ignore_index=*/false, /*ignore_index=*/0);
@@ -399,10 +394,10 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
              const KernelContext sce_kernel_ctx{opset};
              const onnx_kernels::kernel::SoftmaxCrossEntropyLoss sce_kernel{sce_kernel_ctx};
 
-             Tensor scores = Tensor::FromFloat("", {3, 5},
-                                               {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f,
-                                                0.1f, 0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
-             Tensor labels = Tensor::FromInt64("", {3}, {2, 0, 4});
+             Tensor scores =
+                 Tensor::FromFloat({3, 5}, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f, 0.1f,
+                                            0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
+             Tensor labels = Tensor::FromInt64({3}, {2, 0, 4});
              auto [loss, log_prob] =
                  sce_kernel(scores, labels, /*weights=*/nullptr, /*reduction=*/"none",
                             /*has_ignore_index=*/false, /*ignore_index=*/0);
@@ -427,11 +422,11 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
              const KernelContext sce_kernel_ctx{opset};
              const onnx_kernels::kernel::SoftmaxCrossEntropyLoss sce_kernel{sce_kernel_ctx};
 
-             Tensor scores = Tensor::FromFloat("", {3, 5},
-                                               {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f,
-                                                0.1f, 0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
-             Tensor labels = Tensor::FromInt64("", {3}, {2, 0, 4});
-             Tensor weights = Tensor::FromFloat("", {5}, {0.2f, 0.3f, 0.6f, 0.1f, 0.5f});
+             Tensor scores =
+                 Tensor::FromFloat({3, 5}, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f, 0.1f,
+                                            0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
+             Tensor labels = Tensor::FromInt64({3}, {2, 0, 4});
+             Tensor weights = Tensor::FromFloat({5}, {0.2f, 0.3f, 0.6f, 0.1f, 0.5f});
              auto [loss, log_prob] = sce_kernel(scores, labels, &weights, /*reduction=*/"sum",
                                                 /*has_ignore_index=*/false, /*ignore_index=*/0);
              return IoData{{std::move(scores), std::move(labels), std::move(weights)},
@@ -454,10 +449,10 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
              const KernelContext sce_kernel_ctx{opset};
              const onnx_kernels::kernel::SoftmaxCrossEntropyLoss sce_kernel{sce_kernel_ctx};
 
-             Tensor scores = Tensor::FromFloat("", {3, 5},
-                                               {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f,
-                                                0.1f, 0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
-             Tensor labels = Tensor::FromInt64("", {3}, {2, 0, 4});
+             Tensor scores =
+                 Tensor::FromFloat({3, 5}, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f, 0.1f,
+                                            0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
+             Tensor labels = Tensor::FromInt64({3}, {2, 0, 4});
              auto [loss, log_prob] =
                  sce_kernel(scores, labels, /*weights=*/nullptr, /*reduction=*/"mean",
                             /*has_ignore_index=*/false, /*ignore_index=*/0);
@@ -477,13 +472,13 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
   // ---------------------------------------------------------------------------
 
   // -- 2D scores (N=3, C=5) -- shared inputs reused across several bases.
-  const Tensor scores_2d = Tensor::FromFloat(
-      "", {3, 5},
-      {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f, 0.1f, 0.05f, -0.2f, 0.3f, 0.7f, 0.9f, 0.8f});
-  const Tensor labels_2d = Tensor::FromInt64("", {3}, {2, 0, 4});
-  const Tensor weights_c5 = Tensor::FromFloat("", {5}, {0.2f, 0.3f, 0.6f, 0.1f, 0.5f});
+  const Tensor scores_2d =
+      Tensor::FromFloat({3, 5}, {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 1.0f, 0.5f, 0.2f, 0.1f, 0.05f, -0.2f,
+                                 0.3f, 0.7f, 0.9f, 0.8f});
+  const Tensor labels_2d = Tensor::FromInt64({3}, {2, 0, 4});
+  const Tensor weights_c5 = Tensor::FromFloat({5}, {0.2f, 0.3f, 0.6f, 0.1f, 0.5f});
   // ``ignore_index`` value that appears in the labels (label 0 -> ignored).
-  const Tensor labels_2d_with_ii = Tensor::FromInt64("", {3}, {2, 0, 4});
+  const Tensor labels_2d_with_ii = Tensor::FromInt64({3}, {2, 0, 4});
 
   // sce_mean
   RegisterSCEVariants(opset, "sce_mean", scores_2d, labels_2d,
@@ -509,8 +504,8 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
   // -- 3D scores (N=3, C=5, D=2) --
   {
     const int64_t n = 3, c = 5, d1 = 2;
-    Tensor scores_3d = Tensor::FromFloat("", {n, c, d1}, MakeFloatRange(n * c * d1));
-    Tensor labels_3d = Tensor::FromInt64("", {n, d1}, MakeLabelRange(n * d1, c));
+    Tensor scores_3d = Tensor::FromFloat({n, c, d1}, MakeFloatRange(n * c * d1));
+    Tensor labels_3d = Tensor::FromInt64({n, d1}, MakeLabelRange(n * d1, c));
 
     RegisterSCEVariants(opset, "sce_mean_3d", scores_3d, labels_3d, nullptr, "mean", false, 0,
                         registry);
@@ -523,9 +518,9 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
   // -- 4D scores (N=2, C=4, D1=2, D2=2) --
   {
     const int64_t n = 2, c = 4, d1 = 2, d2 = 2;
-    Tensor scores_4d = Tensor::FromFloat("", {n, c, d1, d2}, MakeFloatRange(n * c * d1 * d2));
-    Tensor labels_4d = Tensor::FromInt64("", {n, d1, d2}, MakeLabelRange(n * d1 * d2, c));
-    Tensor weights_c4 = Tensor::FromFloat("", {c}, {0.2f, 0.3f, 0.6f, 0.1f});
+    Tensor scores_4d = Tensor::FromFloat({n, c, d1, d2}, MakeFloatRange(n * c * d1 * d2));
+    Tensor labels_4d = Tensor::FromInt64({n, d1, d2}, MakeLabelRange(n * d1 * d2, c));
+    Tensor weights_c4 = Tensor::FromFloat({c}, {0.2f, 0.3f, 0.6f, 0.1f});
 
     RegisterSCEVariants(opset, "sce_mean_no_weight_ii_4d", scores_4d, labels_4d, nullptr, "mean",
                         true, 0, registry);
@@ -537,8 +532,8 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
   //    not match any label so every sample contributes.
   {
     const int64_t n = 3, c = 5, d1 = 2;
-    Tensor scores_nc1 = Tensor::FromFloat("", {n, c, d1}, MakeFloatRange(n * c * d1, -0.4f, 0.1f));
-    Tensor labels_nc1 = Tensor::FromInt64("", {n, d1}, MakeLabelRange(n * d1, c));
+    Tensor scores_nc1 = Tensor::FromFloat({n, c, d1}, MakeFloatRange(n * c * d1, -0.4f, 0.1f));
+    Tensor labels_nc1 = Tensor::FromInt64({n, d1}, MakeLabelRange(n * d1, c));
     RegisterSCEVariants(opset, "sce_NCd1_mean_weight_negative_ii", scores_nc1, labels_nc1,
                         &weights_c5, "mean", true, -1, registry);
   }
@@ -548,14 +543,14 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
     const int64_t n = 2, c = 4, d1 = 2, d2 = 2, d3 = 2;
     const int64_t total = n * c * d1 * d2 * d3;
     const int64_t labels_total = n * d1 * d2 * d3;
-    Tensor scores_d3 = Tensor::FromFloat("", {n, c, d1, d2, d3}, MakeFloatRange(total));
-    Tensor labels_d3 = Tensor::FromInt64("", {n, d1, d2, d3}, MakeLabelRange(labels_total, c));
+    Tensor scores_d3 = Tensor::FromFloat({n, c, d1, d2, d3}, MakeFloatRange(total));
+    Tensor labels_d3 = Tensor::FromInt64({n, d1, d2, d3}, MakeLabelRange(labels_total, c));
     RegisterSCEVariants(opset, "sce_NCd1d2d3_none_no_weight_negative_ii", scores_d3, labels_d3,
                         nullptr, "none", true, -5, registry);
 
     // -- Same rank with weights, reduction="sum" and a "high" ignore_index
     //    (= n_classes), i.e. one that does not match any valid label.
-    Tensor weights_c4 = Tensor::FromFloat("", {c}, {0.2f, 0.3f, 0.6f, 0.1f});
+    Tensor weights_c4 = Tensor::FromFloat({c}, {0.2f, 0.3f, 0.6f, 0.1f});
     RegisterSCEVariants(opset, "sce_NCd1d2d3_sum_weight_high_ii", scores_d3, labels_d3, &weights_c4,
                         "sum", true, c, registry);
   }
@@ -566,10 +561,9 @@ void RegisterSoftmaxCrossEntropyLossCases(std::vector<TestCase> &registry, TestM
     const int64_t total = n * c * d1 * d2 * d3 * d4 * d5;
     const int64_t labels_total = n * d1 * d2 * d3 * d4 * d5;
     Tensor scores_7d =
-        Tensor::FromFloat("", {n, c, d1, d2, d3, d4, d5}, MakeFloatRange(total, -0.5f, 0.0625f));
-    Tensor labels_7d =
-        Tensor::FromInt64("", {n, d1, d2, d3, d4, d5}, MakeLabelRange(labels_total, c));
-    Tensor weights_c3 = Tensor::FromFloat("", {c}, {0.5f, 0.3f, 0.2f});
+        Tensor::FromFloat({n, c, d1, d2, d3, d4, d5}, MakeFloatRange(total, -0.5f, 0.0625f));
+    Tensor labels_7d = Tensor::FromInt64({n, d1, d2, d3, d4, d5}, MakeLabelRange(labels_total, c));
+    Tensor weights_c3 = Tensor::FromFloat({c}, {0.5f, 0.3f, 0.2f});
 
     RegisterSCEVariants(opset, "sce_NCd1d2d3d4d5_mean_weight", scores_7d, labels_7d, &weights_c3,
                         "mean", false, 0, registry);

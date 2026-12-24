@@ -19,7 +19,7 @@ Tensor Input(int64_t length, int64_t width, float offset = 0) {
   std::vector<float> values(static_cast<size_t>(length * width));
   for (size_t i = 0; i < values.size(); ++i)
     values[i] = offset + static_cast<float>(static_cast<int>(i % 7) - 3) * 0.25f;
-  return Tensor::FromFloat("", {1, 1, length, width}, values);
+  return Tensor::FromFloat({1, 1, length, width}, values);
 }
 
 Tensor ReducedPrecisionInput(int32_t type, const Shape &shape, const std::vector<float> &values) {
@@ -51,8 +51,8 @@ void Near(const Tensor &actual, const Tensor &expected, float tolerance = 2e-6f)
 
 RuntimeValue CachePage(int64_t start, int64_t length, RuntimeValue key, RuntimeValue value) {
   RuntimeValue page;
-  page.fields.emplace("start", RuntimeValue(Tensor::FromInt64("", {}, {start})).Retain());
-  page.fields.emplace("length", RuntimeValue(Tensor::FromInt64("", {}, {length})).Retain());
+  page.fields.emplace("start", RuntimeValue(Tensor::FromInt64({}, {start})).Retain());
+  page.fields.emplace("length", RuntimeValue(Tensor::FromInt64({}, {length})).Retain());
   page.fields.emplace("key", std::move(key));
   page.fields.emplace("value", std::move(value));
   RuntimeValue cache = PagedAttention::EmptyCache();
@@ -115,7 +115,7 @@ TEST(PagedAttention, WindowedDecodeValidatesOnlyNewPages) {
   }
   auto changed = cache.BorrowView();
   auto page = Pages(changed)[0].BorrowView();
-  page.fields.at("start") = RuntimeValue(Tensor::FromInt64("", {}, {1})).Retain();
+  page.fields.at("start") = RuntimeValue(Tensor::FromInt64({}, {1})).Retain();
   changed.fields.at("blocks").elements.Set(0, std::move(page));
   options.max_tokens = 1025;
   EXPECT_THROW(kernel(input, input, input, changed, options), std::invalid_argument);
@@ -255,7 +255,7 @@ TEST(PagedAttention, AffineAxesAndBlockedParametersMatchDense) {
         std::vector<float> data = block       ? std::vector<float>{0.25f, 1, 2.25f, 4}
                                   : axis == 2 ? std::vector<float>{0.25f, 0.5f, 1.5f, 2}
                                               : std::vector<float>{0.25f, 1, 0.75f, 2};
-        Tensor old = Tensor::FromFloat("", {1, 1, 2, 2}, data);
+        Tensor old = Tensor::FromFloat({1, 1, 2, 2}, data);
         auto cache =
             CachePage(0, 2, RuntimeValue(encoded).Retain(), RuntimeValue(encoded).Retain());
         PagedAttention::Options options;
@@ -273,7 +273,7 @@ TEST(PagedAttention, QuantizationUsesTiesToEvenAndSaturates) {
   for (int32_t storage : {DataType::INT8, DataType::UINT8, DataType::INT4, DataType::UINT4}) {
     PagedAttention kernel(KernelContext(DefaultOpset(23)),
                           Select({{storage, 1, 0}, {storage, 1, 0}}));
-    const Tensor k = Tensor::FromFloat("", {1, 1, 1, 5}, {0.5f, 1.5f, 2.5f, 3.5f, 1e30f});
+    const Tensor k = Tensor::FromFloat({1, 1, 1, 5}, {0.5f, 1.5f, 2.5f, 3.5f, 1e30f});
     auto result = kernel(k, k, k, PagedAttention::EmptyCache(), {});
     const auto &raw = Pages(result.present)[0].fields.at("key").Encoded().raw_data();
     if (storage == DataType::INT4 || storage == DataType::UINT4) {
@@ -295,7 +295,7 @@ TEST(PagedAttention, QuantizationUsesTiesToEvenAndSaturates) {
 TEST(PagedAttention, SignedInt2InferredStorageSurvivesAppendAndDecode) {
   PagedAttention kernel(KernelContext(DefaultOpset(23)),
                         Select({{DataType::INT2, 1, 0}, {DataType::INT2, 1, 0}}));
-  const Tensor input = Tensor::FromFloat("", {1, 1, 1, 4}, {-2, -1, 0, 1});
+  const Tensor input = Tensor::FromFloat({1, 1, 1, 4}, {-2, -1, 0, 1});
   auto first = kernel(input, input, input, PagedAttention::EmptyCache(), {});
   const auto &encoded = Pages(first.present)[0].fields.at("key").Encoded();
   EXPECT_FALSE(encoded.affine().has_storage_type());
@@ -329,7 +329,7 @@ TEST(PagedAttention, RejectsBadOptionsDescriptorsAndOverflow) {
   auto malformed = result.present.DeepCopy();
   auto malformed_page = malformed.fields.at("blocks").elements[0].BorrowView();
   malformed_page.fields.at("start") =
-      RuntimeValue(Tensor::FromInt64("", {}, {std::numeric_limits<int64_t>::max()})).Retain();
+      RuntimeValue(Tensor::FromInt64({}, {std::numeric_limits<int64_t>::max()})).Retain();
   malformed.fields.at("blocks").elements.Set(0, std::move(malformed_page));
   EXPECT_THROW(kernel(input, input, input, malformed, options), std::invalid_argument);
   auto overflow = Input(0, 2);
@@ -387,7 +387,7 @@ TEST(PagedAttention, PackedTypedZeroPointsAndRawScales) {
   zero->add_dims(2);
   zero->add_int32_data(0x2f);
   auto cache = CachePage(0, 2, RuntimeValue(encoded).Retain(), RuntimeValue(encoded).Retain());
-  const Tensor input = Tensor::FromFloat("", {1, 1, 1, 2}, {0, 0});
+  const Tensor input = Tensor::FromFloat({1, 1, 1, 2}, {0, 0});
   const auto result = kernel(input, input, input, cache, {});
   EXPECT_NEAR(result.Y.AsFloat()[0], (0.5f + 1.0f) / 3, 1e-6f);
   EXPECT_NEAR(result.Y.AsFloat()[1], (0.0f + 1.0f) / 3, 1e-6f);

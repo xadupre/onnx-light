@@ -71,7 +71,7 @@ void RegisterDepthToSpaceCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int i = 0; i < 48; ++i) {
                values[static_cast<std::size_t>(i)] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {1, 8, 2, 3}, values);
+             const Tensor input = Tensor::FromFloat({1, 8, 2, 3}, values);
              onnx_kernels::kernel::DepthToSpace::Attributes attrs;
              attrs.blocksize = 2;
              attrs.mode = "DCR";
@@ -93,7 +93,7 @@ void RegisterDepthToSpaceCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int i = 0; i < 48; ++i) {
                values[static_cast<std::size_t>(i)] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {1, 8, 2, 3}, values);
+             const Tensor input = Tensor::FromFloat({1, 8, 2, 3}, values);
              onnx_kernels::kernel::DepthToSpace::Attributes attrs;
              attrs.blocksize = 2;
              attrs.mode = "CRD";
@@ -116,7 +116,7 @@ void RegisterDepthToSpaceCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int i = 0; i < 16; ++i) {
                values[static_cast<std::size_t>(i)] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {1, 4, 2, 2}, values);
+             const Tensor input = Tensor::FromFloat({1, 4, 2, 2}, values);
              onnx_kernels::kernel::DepthToSpace::Attributes attrs;
              attrs.blocksize = 2;
              attrs.mode = "DCR";
@@ -137,7 +137,7 @@ void RegisterDepthToSpaceCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::DepthToSpace d2s{d2s_ctx};
 
              const Tensor input = Tensor::FromFloat(
-                 "x", {1, 8, 2, 3},
+                 {1, 8, 2, 3},
                  {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  9.0f,  10.0f, 11.0f, 12.0f,
                   13.0f, 14.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 27.0f, 28.0f,
                   29.0f, 30.0f, 31.0f, 32.0f, 36.0f, 37.0f, 38.0f, 39.0f, 40.0f, 41.0f,
@@ -162,7 +162,7 @@ void RegisterDepthToSpaceCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::DepthToSpace d2s{d2s_ctx};
 
              const Tensor input = Tensor::FromFloat(
-                 "x", {1, 8, 2, 3},
+                 {1, 8, 2, 3},
                  {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  9.0f,  10.0f, 11.0f, 12.0f,
                   13.0f, 14.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 27.0f, 28.0f,
                   29.0f, 30.0f, 31.0f, 32.0f, 36.0f, 37.0f, 38.0f, 39.0f, 40.0f, 41.0f,

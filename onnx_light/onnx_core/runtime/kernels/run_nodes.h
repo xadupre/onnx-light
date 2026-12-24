@@ -123,7 +123,7 @@ void RunNode(const NodeProto &node, RuntimeContext &rt);
 void RegisterModelFunctions(const ModelProto &model, RuntimeContext &rt);
 
 /**
- * Runs ``model``'s graph end-to-end and returns its outputs as named
+ * Runs ``model``'s graph end-to-end and returns its outputs as
  * :cpp:class:`Tensor` objects.
  *
  * Convenience wrapper that performs, in one call, the full sequence a caller
@@ -134,12 +134,11 @@ void RegisterModelFunctions(const ModelProto &model, RuntimeContext &rt);
  * ``model.graph()`` and runs it once. The returned tensors own their bytes, so
  * they remain valid after ``model`` is released.
  *
- * Each entry of ``inputs`` is stored under its :cpp:member:`Tensor::name`, so
- * the caller must set that name to the graph input the tensor feeds. Inputs are
- * consumed (moved) by this call.
+ * Each entry of ``inputs`` pairs a graph input name with the tensor it feeds.
+ * Inputs are consumed (moved) by this call.
  *
  * @param model   Model whose graph is executed. Must contain a graph.
- * @param inputs  External input tensors keyed by their :cpp:member:`Tensor::name`.
+ * @param inputs  External input tensors, each paired with the graph input name it feeds.
  * @param verbose Verbosity level forwarded to the :cpp:class:`RuntimeContext`
  *                and :cpp:class:`RuntimeSession` (``0`` disables progress output).
  *
@@ -148,7 +147,7 @@ void RegisterModelFunctions(const ModelProto &model, RuntimeContext &rt);
  * @throws std::invalid_argument if ``model`` has no graph, if a required input
  *         is missing, or if a declared output is not produced by the run.
  */
-Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose = 0);
+Tensors RunModel(const ModelProto &model, NamedTensors inputs, int verbose = 0);
 
 /**
  * Reusable driver for a control-flow subgraph (``Loop`` / ``Scan`` /
@@ -295,20 +294,20 @@ private:
 int64_t ResolveAxis(int64_t axis, std::size_t rank, const std::string &op_name);
 
 /**
- * Builds a rank-0 (scalar) INT64 tensor named ``name`` holding ``v``. Used to
+ * Builds a rank-0 (scalar) INT64 tensor holding ``v``. Used to
  * bind a control-flow subgraph's per-iteration scalar formal inputs (e.g.
  * ``Loop``'s ``iter_num``). When ``allocator`` is non-null the returned
  * tensor stores its bytes in an allocator-owned ``RawBuffer``.
  */
-Tensor MakeInt64Scalar(const std::string &name, int64_t v, RawBufferAllocator *allocator);
+Tensor MakeInt64Scalar(int64_t v, RawBufferAllocator *allocator);
 
 /**
- * Builds a rank-0 (scalar) BOOL tensor named ``name`` holding ``v``. Used to
+ * Builds a rank-0 (scalar) BOOL tensor holding ``v``. Used to
  * bind a control-flow subgraph's per-iteration scalar formal inputs (e.g.
  * ``Loop``'s ``cond_in``). When ``allocator`` is non-null the returned
  * tensor stores its bytes in an allocator-owned ``RawBuffer``.
  */
-Tensor MakeBoolScalar(const std::string &name, bool v, RawBufferAllocator *allocator);
+Tensor MakeBoolScalar(bool v, RawBufferAllocator *allocator);
 
 /**
  * Returns the tensor obtained by selecting the ``index``-th slice of

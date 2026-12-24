@@ -39,20 +39,20 @@ NodeProto MakeQLinearMatMulNode() {
 // Builds an INT8/UINT8 scalar tensor (used for zero points). ``dtype`` must be
 // ``DataType::INT8`` or ``DataType::UINT8``; ``value`` is reinterpreted as the
 // underlying signed/unsigned byte.
-Tensor MakeQuantScalar(const std::string &name, DataType dtype, int32_t value) {
+Tensor MakeQuantScalar(DataType dtype, int32_t value) {
   const uint8_t byte = static_cast<uint8_t>(static_cast<int8_t>(value) & 0xff);
-  return Tensor(name, static_cast<int32_t>(dtype), {}, std::vector<uint8_t>{byte});
+  return Tensor(static_cast<int32_t>(dtype), {}, std::vector<uint8_t>{byte});
 }
 
 // Builds an INT8/UINT8 tensor of the given shape from an ``int32_t`` buffer
 // (each element is truncated to a single signed/unsigned byte).
-Tensor MakeQuantTensor(const std::string &name, DataType dtype, const std::vector<int64_t> &shape,
+Tensor MakeQuantTensor(DataType dtype, const std::vector<int64_t> &shape,
                        const std::vector<int32_t> &values) {
   std::vector<uint8_t> bytes(values.size());
   for (size_t i = 0; i < values.size(); ++i) {
     bytes[i] = static_cast<uint8_t>(static_cast<int8_t>(values[i]) & 0xff);
   }
-  return Tensor(name, static_cast<int32_t>(dtype), shape, std::move(bytes));
+  return Tensor(static_cast<int32_t>(dtype), shape, std::move(bytes));
 }
 
 } // namespace
@@ -97,16 +97,15 @@ void RegisterQLinearMatMulCases(std::vector<TestCase> &registry, TestMode mode) 
              const KernelContext ql_ctx{opset};
              const onnx_kernels::kernel::QLinearMatMul ql{ql_ctx};
 
-             Tensor a_2d = Tensor::FromUint8("a", a_shape, RandUint<uint8_t>(256, a_shape, 2531));
-             Tensor b_2d = Tensor::FromUint8("b", b_shape, RandUint<uint8_t>(256, b_shape, 2532));
-             Tensor a_scale_f = Tensor::FromFloat("a_scale", {}, {0.0066f});
-             Tensor b_scale_f = Tensor::FromFloat("b_scale", {}, {0.00705f});
-             Tensor y_scale_f = Tensor::FromFloat("y_scale", {}, {0.0107f});
-             Tensor a_zp = MakeQuantScalar("a_zero_point", DataType::UINT8, 113);
-             Tensor b_zp_2d = MakeQuantScalar("b_zero_point", DataType::UINT8, 114);
-             Tensor y_zp = MakeQuantScalar("y_zero_point", DataType::UINT8, 118);
+             Tensor a_2d = Tensor::FromUint8(a_shape, RandUint<uint8_t>(256, a_shape, 2531));
+             Tensor b_2d = Tensor::FromUint8(b_shape, RandUint<uint8_t>(256, b_shape, 2532));
+             Tensor a_scale_f = Tensor::FromFloat({}, {0.0066f});
+             Tensor b_scale_f = Tensor::FromFloat({}, {0.00705f});
+             Tensor y_scale_f = Tensor::FromFloat({}, {0.0107f});
+             Tensor a_zp = MakeQuantScalar(DataType::UINT8, 113);
+             Tensor b_zp_2d = MakeQuantScalar(DataType::UINT8, 114);
+             Tensor y_zp = MakeQuantScalar(DataType::UINT8, 118);
              Tensor y_2d = ql(a_2d, a_scale_f, a_zp, b_2d, b_scale_f, b_zp_2d, y_scale_f, y_zp);
-             y_2d.name = "y";
              return IoData{{std::move(a_2d), std::move(a_scale_f), std::move(a_zp), std::move(b_2d),
                             std::move(b_scale_f), std::move(b_zp_2d), std::move(y_scale_f),
                             std::move(y_zp)},
@@ -133,27 +132,26 @@ void RegisterQLinearMatMulCases(std::vector<TestCase> &registry, TestMode mode) 
     const int32_t b_zp_val_2d = is_int8 ? 114 - 127 : 114;
     const int32_t y_zp_val = is_int8 ? 118 - 127 : 118;
 
-    Tensor a_scale_f = Tensor::FromFloat("a_scale", {}, {0.0066f});
-    Tensor b_scale_f = Tensor::FromFloat("b_scale", {}, {0.00705f});
-    Tensor y_scale_f = Tensor::FromFloat("y_scale", {}, {0.0107f});
-    Tensor a_scale_h = MakeFloat16Scalar("a_scale", 0.0066f);
-    Tensor b_scale_h = MakeFloat16Scalar("b_scale", 0.00705f);
-    Tensor y_scale_h = MakeFloat16Scalar("y_scale", 0.0107f);
+    Tensor a_scale_f = Tensor::FromFloat({}, {0.0066f});
+    Tensor b_scale_f = Tensor::FromFloat({}, {0.00705f});
+    Tensor y_scale_f = Tensor::FromFloat({}, {0.0107f});
+    Tensor a_scale_h = MakeFloat16Scalar(0.0066f);
+    Tensor b_scale_h = MakeFloat16Scalar(0.00705f);
+    Tensor y_scale_h = MakeFloat16Scalar(0.0107f);
 
-    Tensor a_zp = MakeQuantScalar("a_zero_point", dtype, a_zp_val);
-    Tensor b_zp_2d = MakeQuantScalar("b_zero_point", dtype, b_zp_val_2d);
-    Tensor y_zp = MakeQuantScalar("y_zero_point", dtype, y_zp_val);
+    Tensor a_zp = MakeQuantScalar(dtype, a_zp_val);
+    Tensor b_zp_2d = MakeQuantScalar(dtype, b_zp_val_2d);
+    Tensor y_zp = MakeQuantScalar(dtype, y_zp_val);
 
     // 2-D case.
-    Tensor a_2d = MakeQuantTensor("a", dtype, {2, 4}, shift_int8(a_2d_raw, is_int8));
-    Tensor b_2d = MakeQuantTensor("b", dtype, {4, 3}, shift_int8(b_raw, is_int8));
+    Tensor a_2d = MakeQuantTensor(dtype, {2, 4}, shift_int8(a_2d_raw, is_int8));
+    Tensor b_2d = MakeQuantTensor(dtype, {4, 3}, shift_int8(b_raw, is_int8));
     const auto make_y_2d = [opset, a_2d, a_scale_f, a_zp, b_2d, b_scale_f, b_zp_2d, y_scale_f,
                             y_zp]() {
       const KernelContext ql_ctx{opset};
       const onnx_kernels::kernel::QLinearMatMul ql{ql_ctx};
 
       Tensor y = ql(a_2d, a_scale_f, a_zp, b_2d, b_scale_f, b_zp_2d, y_scale_f, y_zp);
-      y.name = "y";
       return y;
     };
     {
@@ -195,9 +193,9 @@ void RegisterQLinearMatMulCases(std::vector<TestCase> &registry, TestMode mode) 
     b_3d_src.insert(b_3d_src.end(), b_raw.begin(), b_raw.end());
     b_3d_src.insert(b_3d_src.end(), b_raw.begin(), b_raw.end());
 
-    Tensor a_3d = MakeQuantTensor("a", dtype, {2, 2, 4}, shift_int8(a_3d_src, is_int8));
-    Tensor b_3d = MakeQuantTensor("b", dtype, {2, 4, 3}, shift_int8(b_3d_src, is_int8));
-    Tensor b_zp_3d = MakeQuantScalar("b_zero_point", dtype, /*value=*/b_zp_val_2d);
+    Tensor a_3d = MakeQuantTensor(dtype, {2, 2, 4}, shift_int8(a_3d_src, is_int8));
+    Tensor b_3d = MakeQuantTensor(dtype, {2, 4, 3}, shift_int8(b_3d_src, is_int8));
+    Tensor b_zp_3d = MakeQuantScalar(dtype, /*value=*/b_zp_val_2d);
 
     const auto make_y_3d = [opset, a_3d, a_scale_f, a_zp, b_3d, b_scale_f, b_zp_3d, y_scale_f,
                             y_zp]() {
@@ -205,7 +203,6 @@ void RegisterQLinearMatMulCases(std::vector<TestCase> &registry, TestMode mode) 
       const onnx_kernels::kernel::QLinearMatMul ql{ql_ctx};
 
       Tensor y = ql(a_3d, a_scale_f, a_zp, b_3d, b_scale_f, b_zp_3d, y_scale_f, y_zp);
-      y.name = "y";
       return y;
     };
     {
@@ -254,17 +251,17 @@ void RegisterQLinearMatMulCases(std::vector<TestCase> &registry, TestMode mode) 
                (is_int8 ? "int8" : "uint8"),
            {opset}, [dtype, is_int8]() -> IoData {
              // The scaled products are exactly 0.5, 2.5, and -1.5.
-             Tensor a = MakeQuantTensor("a", dtype, {3, 1},
+             Tensor a = MakeQuantTensor(dtype, {3, 1},
                                         is_int8 ? std::vector<int32_t>{1, 5, -3}
                                                 : std::vector<int32_t>{4, 8, 0});
-             Tensor a_scale = Tensor::FromFloat("a_scale", {}, {1.0f});
-             Tensor a_zp = MakeQuantScalar("a_zero_point", dtype, is_int8 ? 0 : 3);
-             Tensor b = MakeQuantTensor("b", dtype, {1, 1}, {1});
-             Tensor b_scale = Tensor::FromFloat("b_scale", {}, {0.5f});
-             Tensor b_zp = MakeQuantScalar("b_zero_point", dtype, 0);
-             Tensor y_scale = Tensor::FromFloat("y_scale", {}, {1.0f});
-             Tensor y_zp = MakeQuantScalar("y_zero_point", dtype, 1);
-             Tensor y = MakeQuantTensor("y", dtype, {3, 1}, {1, 3, is_int8 ? -1 : 0});
+             Tensor a_scale = Tensor::FromFloat({}, {1.0f});
+             Tensor a_zp = MakeQuantScalar(dtype, is_int8 ? 0 : 3);
+             Tensor b = MakeQuantTensor(dtype, {1, 1}, {1});
+             Tensor b_scale = Tensor::FromFloat({}, {0.5f});
+             Tensor b_zp = MakeQuantScalar(dtype, 0);
+             Tensor y_scale = Tensor::FromFloat({}, {1.0f});
+             Tensor y_zp = MakeQuantScalar(dtype, 1);
+             Tensor y = MakeQuantTensor(dtype, {3, 1}, {1, 3, is_int8 ? -1 : 0});
              return IoData{{std::move(a), std::move(a_scale), std::move(a_zp), std::move(b),
                             std::move(b_scale), std::move(b_zp), std::move(y_scale),
                             std::move(y_zp)},
@@ -290,29 +287,29 @@ void RegisterQLinearMatMulCases(std::vector<TestCase> &registry, TestMode mode) 
       [&registry, &opset](const std::string &name, DataType dtype, int32_t a_byte, int32_t b_byte,
                           int32_t a_zp_val, int32_t b_zp_val, float a_s, float b_s, float y_s,
                           int32_t y_zp_val, int32_t expected_byte) {
-        Tensor a_t = MakeQuantTensor("a", dtype, {1, 1}, {a_byte});
-        Tensor b_t = MakeQuantTensor("b", dtype, {1, 1}, {b_byte});
-        Tensor a_scale_t = Tensor::FromFloat("a_scale", {}, {a_s});
-        Tensor b_scale_t = Tensor::FromFloat("b_scale", {}, {b_s});
-        Tensor y_scale_t = Tensor::FromFloat("y_scale", {}, {y_s});
-        Tensor a_zp_t = MakeQuantScalar("a_zero_point", dtype, a_zp_val);
-        Tensor b_zp_t = MakeQuantScalar("b_zero_point", dtype, b_zp_val);
-        Tensor y_zp_t = MakeQuantScalar("y_zero_point", dtype, y_zp_val);
-        Tensor y_t = MakeQuantTensor("y", dtype, {1, 1}, {expected_byte});
+        Tensor a_t = MakeQuantTensor(dtype, {1, 1}, {a_byte});
+        Tensor b_t = MakeQuantTensor(dtype, {1, 1}, {b_byte});
+        Tensor a_scale_t = Tensor::FromFloat({}, {a_s});
+        Tensor b_scale_t = Tensor::FromFloat({}, {b_s});
+        Tensor y_scale_t = Tensor::FromFloat({}, {y_s});
+        Tensor a_zp_t = MakeQuantScalar(dtype, a_zp_val);
+        Tensor b_zp_t = MakeQuantScalar(dtype, b_zp_val);
+        Tensor y_zp_t = MakeQuantScalar(dtype, y_zp_val);
+        Tensor y_t = MakeQuantTensor(dtype, {1, 1}, {expected_byte});
 
         NodeProto node = MakeQLinearMatMulNode();
         Expect(registry, std::move(node), name, {opset},
                [dtype, a_byte, b_byte, a_s, b_s, y_s, a_zp_val, b_zp_val, y_zp_val,
                 expected_byte]() -> IoData {
-                 Tensor a_t = MakeQuantTensor("a", dtype, {1, 1}, {a_byte});
-                 Tensor b_t = MakeQuantTensor("b", dtype, {1, 1}, {b_byte});
-                 Tensor a_scale_t = Tensor::FromFloat("a_scale", {}, {a_s});
-                 Tensor b_scale_t = Tensor::FromFloat("b_scale", {}, {b_s});
-                 Tensor y_scale_t = Tensor::FromFloat("y_scale", {}, {y_s});
-                 Tensor a_zp_t = MakeQuantScalar("a_zero_point", dtype, a_zp_val);
-                 Tensor b_zp_t = MakeQuantScalar("b_zero_point", dtype, b_zp_val);
-                 Tensor y_zp_t = MakeQuantScalar("y_zero_point", dtype, y_zp_val);
-                 Tensor y_t = MakeQuantTensor("y", dtype, {1, 1}, {expected_byte});
+                 Tensor a_t = MakeQuantTensor(dtype, {1, 1}, {a_byte});
+                 Tensor b_t = MakeQuantTensor(dtype, {1, 1}, {b_byte});
+                 Tensor a_scale_t = Tensor::FromFloat({}, {a_s});
+                 Tensor b_scale_t = Tensor::FromFloat({}, {b_s});
+                 Tensor y_scale_t = Tensor::FromFloat({}, {y_s});
+                 Tensor a_zp_t = MakeQuantScalar(dtype, a_zp_val);
+                 Tensor b_zp_t = MakeQuantScalar(dtype, b_zp_val);
+                 Tensor y_zp_t = MakeQuantScalar(dtype, y_zp_val);
+                 Tensor y_t = MakeQuantTensor(dtype, {1, 1}, {expected_byte});
 
                  return IoData{{std::move(a_t), std::move(a_scale_t), std::move(a_zp_t),
                                 std::move(b_t), std::move(b_scale_t), std::move(b_zp_t),

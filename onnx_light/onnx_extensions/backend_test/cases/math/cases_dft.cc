@@ -71,7 +71,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::DFT dft_v20{dft_v20_ctx};
 
              Tensor x_real_b = RandnTensor(DataType::FLOAT, shape, 445);
-             Tensor axis = Tensor::FromInt64("axis", {}, {1});
+             Tensor axis = Tensor::FromInt64({}, {1});
              Tensor y = dft_v20(x_real_b, /*dft_length=*/nullptr, 1, /*onesided=*/false,
                                 /*inverse=*/false);
              return IoData{{std::move(x_real_b), std::move(axis)}, {std::move(y)}};
@@ -80,10 +80,9 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   }
 
   // Simple real-valued input of shape [1, N, 1].
-  Tensor x_real = Tensor::FromFloat("x", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor x_real = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
   // Simple complex-valued input of shape [1, N, 2] (interleaved re/im).
-  Tensor x_cplx =
-      Tensor::FromFloat("x", {1, 4, 2}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
+  Tensor x_cplx = Tensor::FromFloat({1, 4, 2}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
 
   // DFT outputs include exact-zero imaginary parts (e.g. for a real input
   // with symmetric spectrum); reference implementations differ on the
@@ -99,14 +98,14 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV20(/*inverse=*/false, /*onesided=*/false), "test_cc_dft",
            {opset_v20}, []() -> IoData {
-             Tensor x_real = Tensor::FromFloat("x", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor x_real = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
 
              const OpsetId opset_v20 = DefaultOpset(20);
 
              const KernelContext dft_v20_ctx{opset_v20};
              const onnx_kernels::kernel::DFT dft_v20{dft_v20_ctx};
 
-             Tensor axis = Tensor::FromInt64("axis", {}, {1});
+             Tensor axis = Tensor::FromInt64({}, {1});
              Tensor y = dft_v20(x_real, /*dft_length=*/nullptr, 1, /*onesided=*/false,
                                 /*inverse=*/false);
              return IoData{{std::move(x_real), std::move(axis)}, {std::move(y)}};
@@ -118,15 +117,15 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV20(/*inverse=*/true, /*onesided=*/false), "test_cc_dft_inverse",
            {opset_v20}, []() -> IoData {
-             Tensor x_cplx = Tensor::FromFloat("x", {1, 4, 2},
-                                               {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
+             Tensor x_cplx =
+                 Tensor::FromFloat({1, 4, 2}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
 
              const OpsetId opset_v20 = DefaultOpset(20);
 
              const KernelContext dft_v20_ctx{opset_v20};
              const onnx_kernels::kernel::DFT dft_v20{dft_v20_ctx};
 
-             Tensor axis = Tensor::FromInt64("axis", {}, {1});
+             Tensor axis = Tensor::FromInt64({}, {1});
              Tensor y = dft_v20(x_cplx, /*dft_length=*/nullptr, 1, /*onesided=*/false,
                                 /*inverse=*/true);
              return IoData{{std::move(x_cplx), std::move(axis)}, {std::move(y)}};
@@ -138,14 +137,14 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV20(/*inverse=*/false, /*onesided=*/true), "test_cc_dft_rfft",
            {opset_v20}, []() -> IoData {
-             Tensor x_real = Tensor::FromFloat("x", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor x_real = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
 
              const OpsetId opset_v20 = DefaultOpset(20);
 
              const KernelContext dft_v20_ctx{opset_v20};
              const onnx_kernels::kernel::DFT dft_v20{dft_v20_ctx};
 
-             Tensor axis = Tensor::FromInt64("axis", {}, {1});
+             Tensor axis = Tensor::FromInt64({}, {1});
              Tensor y = dft_v20(x_real, /*dft_length=*/nullptr, 1, /*onesided=*/true,
                                 /*inverse=*/false);
              return IoData{{std::move(x_real), std::move(axis)}, {std::move(y)}};
@@ -157,7 +156,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV17(/*axis=*/1, /*inverse=*/false, /*onesided=*/false),
            "test_cc_dft_opset17", {opset_v17}, []() -> IoData {
-             Tensor x_real = Tensor::FromFloat("x", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor x_real = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
 
              const OpsetId opset_v17 = DefaultOpset(17);
 
@@ -175,8 +174,8 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV17(/*axis=*/1, /*inverse=*/true, /*onesided=*/false),
            "test_cc_dft_inverse_opset17", {opset_v17}, []() -> IoData {
-             Tensor x_cplx = Tensor::FromFloat("x", {1, 4, 2},
-                                               {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
+             Tensor x_cplx =
+                 Tensor::FromFloat({1, 4, 2}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
 
              const OpsetId opset_v17 = DefaultOpset(17);
 
@@ -201,14 +200,14 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
     arange100_real[static_cast<std::size_t>(i)] = static_cast<float>(i);
   }
   // Real-valued [1, 10, 10, 1] input.
-  const Tensor x_real_10x10 = Tensor::FromFloat("x", {1, 10, 10, 1}, arange100_real);
+  const Tensor x_real_10x10 = Tensor::FromFloat({1, 10, 10, 1}, arange100_real);
   // Complex-valued [1, 10, 10, 2] input: ``np.arange(0, 100, dtype=complex64)``
   // i.e. real component equals the linear index, imaginary part is zero.
   std::vector<float> arange100_cplx(200, 0.0f);
   for (int i = 0; i < 100; ++i) {
     arange100_cplx[static_cast<std::size_t>(2 * i)] = static_cast<float>(i);
   }
-  const Tensor x_cplx_10x10 = Tensor::FromFloat("x", {1, 10, 10, 2}, arange100_cplx);
+  const Tensor x_cplx_10x10 = Tensor::FromFloat({1, 10, 10, 2}, arange100_cplx);
 
   const OpsetId opset_v19 = DefaultOpset(19);
 
@@ -216,14 +215,14 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV20(/*inverse=*/false, /*onesided=*/false), "test_cc_dft_axis",
            {opset_v20}, [arange100_real]() -> IoData {
-             const Tensor x_real_10x10 = Tensor::FromFloat("x", {1, 10, 10, 1}, arange100_real);
+             const Tensor x_real_10x10 = Tensor::FromFloat({1, 10, 10, 1}, arange100_real);
 
              const OpsetId opset_v20 = DefaultOpset(20);
 
              const KernelContext dft_v20_ctx{opset_v20};
              const onnx_kernels::kernel::DFT dft_v20{dft_v20_ctx};
 
-             Tensor axis = Tensor::FromInt64("axis", {}, {2});
+             Tensor axis = Tensor::FromInt64({}, {2});
              Tensor y = dft_v20(x_real_10x10, /*dft_length=*/nullptr, 2, /*onesided=*/false,
                                 /*inverse=*/false);
              return IoData{{std::move(x_real_10x10), std::move(axis)}, {std::move(y)}};
@@ -236,7 +235,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV20(/*inverse=*/true, /*onesided=*/true), "test_cc_dft_irfft",
            {opset_v20}, [arange100_real]() -> IoData {
-             const Tensor x_real_10x10 = Tensor::FromFloat("x", {1, 10, 10, 1}, arange100_real);
+             const Tensor x_real_10x10 = Tensor::FromFloat({1, 10, 10, 1}, arange100_real);
 
              const OpsetId opset_v20 = DefaultOpset(20);
 
@@ -247,8 +246,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
              // axis=0 by running the forward kernel with onesided=1, axis=1.
              Tensor x_onesided = dft_v20(x_real_10x10, /*dft_length=*/nullptr, 1, /*onesided=*/true,
                                          /*inverse=*/false);
-             x_onesided.name = "x";
-             Tensor axis = Tensor::FromInt64("axis", {}, {1});
+             Tensor axis = Tensor::FromInt64({}, {1});
              Tensor y = dft_v20(x_onesided, /*dft_length=*/nullptr, 1, /*onesided=*/true,
                                 /*inverse=*/true);
              return IoData{{std::move(x_onesided), std::move(axis)}, {std::move(y)}};
@@ -260,7 +258,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV17(/*axis=*/1, /*inverse=*/false, /*onesided=*/false),
            "test_cc_dft_opset19", {opset_v19}, [arange100_real]() -> IoData {
-             const Tensor x_real_10x10 = Tensor::FromFloat("x", {1, 10, 10, 1}, arange100_real);
+             const Tensor x_real_10x10 = Tensor::FromFloat({1, 10, 10, 1}, arange100_real);
 
              const KernelContext dft_v19_ctx{DefaultOpset(19)};
              const onnx_kernels::kernel::DFT dft_v19{dft_v19_ctx};
@@ -276,7 +274,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV17(/*axis=*/2, /*inverse=*/false, /*onesided=*/false),
            "test_cc_dft_axis_opset19", {opset_v19}, [arange100_real]() -> IoData {
-             const Tensor x_real_10x10 = Tensor::FromFloat("x", {1, 10, 10, 1}, arange100_real);
+             const Tensor x_real_10x10 = Tensor::FromFloat({1, 10, 10, 1}, arange100_real);
 
              const KernelContext dft_v19_ctx{DefaultOpset(19)};
              const onnx_kernels::kernel::DFT dft_v19{dft_v19_ctx};
@@ -292,7 +290,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV17(/*axis=*/1, /*inverse=*/true, /*onesided=*/false),
            "test_cc_dft_inverse_opset19", {opset_v19}, [arange100_cplx]() -> IoData {
-             const Tensor x_cplx_10x10 = Tensor::FromFloat("x", {1, 10, 10, 2}, arange100_cplx);
+             const Tensor x_cplx_10x10 = Tensor::FromFloat({1, 10, 10, 2}, arange100_cplx);
 
              const KernelContext dft_v19_ctx{DefaultOpset(19)};
              const onnx_kernels::kernel::DFT dft_v19{dft_v19_ctx};
@@ -308,7 +306,7 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV17(/*axis=*/1, /*inverse=*/false, /*onesided=*/true),
            "test_cc_dft_rfft_opset19", {opset_v19}, [arange100_real]() -> IoData {
-             const Tensor x_real_10x10 = Tensor::FromFloat("x", {1, 10, 10, 1}, arange100_real);
+             const Tensor x_real_10x10 = Tensor::FromFloat({1, 10, 10, 1}, arange100_real);
 
              const KernelContext dft_v19_ctx{DefaultOpset(19)};
              const onnx_kernels::kernel::DFT dft_v19{dft_v19_ctx};
@@ -324,14 +322,13 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     Expect(registry, MakeDFTNodeV17(/*axis=*/1, /*inverse=*/true, /*onesided=*/true),
            "test_cc_dft_irfft_opset19", {opset_v19}, [arange100_real]() -> IoData {
-             const Tensor x_real_10x10 = Tensor::FromFloat("x", {1, 10, 10, 1}, arange100_real);
+             const Tensor x_real_10x10 = Tensor::FromFloat({1, 10, 10, 1}, arange100_real);
 
              const KernelContext dft_v19_ctx{DefaultOpset(19)};
              const onnx_kernels::kernel::DFT dft_v19{dft_v19_ctx};
 
              Tensor x_onesided = dft_v19(x_real_10x10, /*dft_length=*/nullptr, 1, /*onesided=*/true,
                                          /*inverse=*/false);
-             x_onesided.name = "x";
              Tensor y = dft_v19(x_onesided, /*dft_length=*/nullptr, 1, /*onesided=*/true,
                                 /*inverse=*/true);
              return IoData{{std::move(x_onesided)}, {std::move(y)}};
@@ -347,9 +344,9 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
     Expect(registry, MakeDFTNodeV20(/*inverse=*/true, /*onesided=*/true),
            "test_cc_dft_irfft_roundtrip", {opset_v20}, []() -> IoData {
              Tensor x_onesided =
-                 Tensor::FromFloat("x", {1, 3, 2}, {10.0f, 0.0f, -2.0f, 2.0f, -2.0f, 0.0f});
-             Tensor axis = Tensor::FromInt64("axis", {}, {1});
-             Tensor y = Tensor::FromFloat("y", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+                 Tensor::FromFloat({1, 3, 2}, {10.0f, 0.0f, -2.0f, 2.0f, -2.0f, 0.0f});
+             Tensor axis = Tensor::FromInt64({}, {1});
+             Tensor y = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
              return IoData{{std::move(x_onesided), std::move(axis)}, {std::move(y)}};
            });
     registry.back().atol = kDFTAtol;
@@ -360,8 +357,8 @@ void RegisterDFTCases(std::vector<TestCase> &registry, TestMode mode) {
     Expect(registry, MakeDFTNodeV17(/*axis=*/1, /*inverse=*/true, /*onesided=*/true),
            "test_cc_dft_irfft_roundtrip_opset19", {opset_v19}, []() -> IoData {
              Tensor x_onesided =
-                 Tensor::FromFloat("x", {1, 3, 2}, {10.0f, 0.0f, -2.0f, 2.0f, -2.0f, 0.0f});
-             Tensor y = Tensor::FromFloat("y", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+                 Tensor::FromFloat({1, 3, 2}, {10.0f, 0.0f, -2.0f, 2.0f, -2.0f, 0.0f});
+             Tensor y = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
              return IoData{{std::move(x_onesided)}, {std::move(y)}};
            });
     registry.back().atol = kDFTAtol;

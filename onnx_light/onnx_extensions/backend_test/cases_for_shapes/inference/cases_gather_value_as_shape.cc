@@ -104,28 +104,24 @@ void RegisterGatherValueAsShapeShapeInferenceCases(std::vector<TestCase> &regist
     for (size_t i = 0; i < x_values.size(); ++i) {
       x_values[i] = static_cast<float>(i) * 0.1f + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("x", {kN, kD}, x_values);
+    Tensor x = Tensor::FromFloat({kN, kD}, x_values);
 
-    Tensor y = Tensor::FromFloat("y", {1}, {2.0f});
+    Tensor y = Tensor::FromFloat({1}, {2.0f});
 
     // idx = int64[1] = [0]
-    const Tensor idx = Tensor::FromInt64("idx", {1}, {0});
+    const Tensor idx = Tensor::FromInt64({1}, {0});
 
     // shape_x = Shape(x) = [3, 4]
     Tensor shape_x = kernel_1(x, onnx_kernels::kernel::Shape::Attributes{});
-    shape_x.name = "shape_x";
 
     // n_vec = Gather(shape_x, idx, axis=0) = int64[1] = [3]
     Tensor n_vec = kernel_2(shape_x, idx, 0);
-    n_vec.name = "n_vec";
 
     // expanded = Expand(y, n_vec) = float[3] = [2.0, 2.0, 2.0]
     Tensor expanded = kernel_3(y, n_vec);
-    expanded.name = "expanded";
 
     // z = Abs(expanded) = float[3] = [2.0, 2.0, 2.0]
     Tensor z = kernel_4(expanded);
-    z.name = "z";
 
     AppendDataSet(tc, {std::move(x), std::move(y)}, {std::move(z)});
 

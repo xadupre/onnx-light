@@ -109,7 +109,7 @@ TEST(RunModel, RegisteredOperatorsPrecedeLocalFunctionsRegardlessOfOverload) {
       RuntimeContext rt(KernelContext(DefaultOpset(18)));
       FunctionProto sentinel;
       rt.functions().emplace("unrelated:Sentinel:", &sentinel);
-      rt.Set("x", Tensor::FromFloat("x", {1}, {2}));
+      rt.Set("x", Tensor::FromFloat({1}, {2}));
       RuntimeSession session(model);
       ASSERT_NO_THROW(session.Run(rt));
       EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], domain == "local.control" ? -2 : 2);
@@ -122,7 +122,7 @@ TEST(RunModel, RegisteredOperatorsPrecedeLocalFunctionsRegardlessOfOverload) {
       if (domain != "local.control") {
         model.ref_functions().clear();
         RuntimeContext native(KernelContext(DefaultOpset(18)));
-        native.Set("x", Tensor::FromFloat("x", {1}, {2}));
+        native.Set("x", Tensor::FromFloat({1}, {2}));
         ASSERT_NO_THROW(RunModelViaSession(model, native));
         EXPECT_FLOAT_EQ(native.Get("y").AsFloat()[0], 2);
       }
@@ -156,7 +156,7 @@ TEST(RunModel, RegisteredKernelFailureDoesNotRetryLocalFunction) {
     *model.mutable_graph()->add_node() = MakeNode(name, {"x"}, {"y"}, "collision.failure");
     model.mutable_graph()->add_output()->set_name("y");
     RuntimeContext rt(KernelContext(DefaultOpset(18)));
-    rt.Set("x", Tensor::FromFloat("x", {1}, {2}));
+    rt.Set("x", Tensor::FromFloat({1}, {2}));
     EXPECT_THROW(RunModelViaSession(model, rt), std::invalid_argument);
     EXPECT_FALSE(rt.Has("y"));
   }
@@ -208,9 +208,9 @@ TEST(RunModel, NodeDispatchedToModelLocalFunction) {
   node->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
-  rt.Set("w", Tensor::FromFloat("w", {2}, {3.0f, 4.0f}));
-  rt.Set("k", Tensor::FromFloat("k", {2}, {10.0f, 100.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {1.0f, 2.0f}));
+  rt.Set("w", Tensor::FromFloat({2}, {3.0f, 4.0f}));
+  rt.Set("k", Tensor::FromFloat({2}, {10.0f, 100.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -254,7 +254,7 @@ TEST(RunModel, ModelLocalFunctionRepeatedTensorOutputs) {
       RuntimeSession session(model);
       RuntimeContext rt(KernelContext(DefaultOpset(18)));
       for (const float value : {-2.0f, -3.0f}) {
-        rt.Put("input", Tensor::FromFloat("input", {2}, {value, 1.0f}),
+        rt.Put("input", Tensor::FromFloat({2}, {value, 1.0f}),
                core::runtime::RuntimeEventKind::kInput);
         ASSERT_NO_THROW(session.Run(rt));
         for (const auto &name : outputs) {
@@ -312,18 +312,17 @@ TEST(RunModel, ModelLocalFunctionRepeatedContainerOutputs) {
       RuntimeSession session(model);
       RuntimeContext rt(KernelContext(DefaultOpset(18)));
       for (const float value : {2.0f, 3.0f}) {
-        Tensor tensor = Tensor::FromFloat("input", {2}, {value, 1.0f});
+        Tensor tensor = Tensor::FromFloat({2}, {value, 1.0f});
         if (kind == "sequence")
-          rt.PutSequence("input", Sequence("input", DataType::FLOAT, {std::move(tensor)}));
+          rt.PutSequence("input", Sequence(DataType::FLOAT, {std::move(tensor)}));
         else if (kind == "map")
-          rt.PutMap("input", core::runtime::Map("input", Tensor::FromInt64("", {2}, {4, 5}),
-                                                std::move(tensor)));
+          rt.PutMap("input", core::runtime::Map(Tensor::FromInt64({2}, {4, 5}), std::move(tensor)));
         else
           rt.PutValue("input", core::runtime::RuntimeValue(std::vector<core::runtime::RuntimeValue>{
                                    core::runtime::RuntimeValue(std::move(tensor))}));
         for (const auto &name : outputs) {
           if (name == "y")
-            rt.PutValue(name, core::runtime::RuntimeValue(Tensor::FromFloat("", {}, {-1})));
+            rt.PutValue(name, core::runtime::RuntimeValue(Tensor::FromFloat({}, {-1})));
           else if (name == "z")
             rt.PutShape(name, {42});
         }
@@ -335,13 +334,11 @@ TEST(RunModel, ModelLocalFunctionRepeatedContainerOutputs) {
           if (kind == "sequence") {
             ASSERT_TRUE(rt.HasSequence(name));
             const auto &sequence = rt.GetSequence(name);
-            EXPECT_EQ(sequence.name, name);
             ASSERT_EQ(sequence.size(), 1u);
             actual = &sequence.at(0);
           } else if (kind == "map") {
             ASSERT_TRUE(rt.HasMap(name));
             const auto &map = rt.GetMap(name);
-            EXPECT_EQ(map.name, name);
             ASSERT_EQ(map.size(), 2);
             EXPECT_EQ(map.keys.AsInt64()[0], 4);
             EXPECT_EQ(map.keys.AsInt64()[1], 5);
@@ -426,7 +423,7 @@ TEST(RunModel, ModelLocalFunctionCanCallAnotherFunction) {
   node->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.5f, -3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.5f, -3.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -502,8 +499,8 @@ TEST(RunModel, ModelLocalFunctionCallsAnotherFunctionAcrossDomains) {
   node->add_output("z");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Set("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("y", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -597,7 +594,7 @@ TEST(RunModel, ModelLocalFunctionThreeLevelNestedCalls) {
   node->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.5f, -3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.5f, -3.0f}));
 
   ExecutionPlan plan(model);
   EXPECT_EQ(plan.value_slot_count(), 3u);
@@ -688,8 +685,8 @@ TEST(RunModel, ModelLocalFunctionOverloadDisambiguation) {
   n2->add_output("d");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {10.0f}));
-  rt.Set("y", Tensor::FromFloat("y", {1}, {3.0f}));
+  rt.Set("x", Tensor::FromFloat({1}, {10.0f}));
+  rt.Set("y", Tensor::FromFloat({1}, {3.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -742,8 +739,8 @@ TEST(RunModel, ModelSessionsScopeConflictingFunctionsThroughCallsAndSubgraphs) {
   const auto original = context.functions();
   const auto run = [&](const ModelProto &model) {
     context.ResetInvocation();
-    context.Set("condition", Tensor::FromBool("condition", {}, {1}));
-    context.Set("x", Tensor::FromFloat("x", {1}, {2}));
+    context.Set("condition", Tensor::FromBool({}, {1}));
+    context.Set("x", Tensor::FromFloat({1}, {2}));
     RuntimeSession session(model);
     session.Run(context);
     EXPECT_EQ(context.functions(), original);
@@ -771,7 +768,7 @@ TEST(RunModel, ConcurrentSessionsIsolateConflictingFunctionsAndGlobalFallback) {
   core::runtime::RegisterGlobalCustomKernel(
       domain, "Fallback", [&](const NodeProto &node, RuntimeContext &rt) {
         ++fallback_calls;
-        rt.Put(node.output(0), Tensor::FromFloat("", {1}, {99}, rt.allocator()));
+        rt.Put(node.output(0), Tensor::FromFloat({1}, {99}, rt.allocator()));
       });
   struct GlobalKernelCleanup {
     const std::string &domain;
@@ -833,7 +830,7 @@ TEST(RunModel, ConcurrentSessionsIsolateConflictingFunctionsAndGlobalFallback) {
   for (size_t i = 0; i < workers.size(); ++i) {
     workers[i] = std::thread([&, i] {
       try {
-        contexts[i]->Set("x", Tensor::FromFloat("x", {1}, {2}));
+        contexts[i]->Set("x", Tensor::FromFloat({1}, {2}));
         sessions[i]->Run(*contexts[i]);
         results[i] = contexts[i]->Get("y").AsFloat()[0];
       } catch (...) {
@@ -859,7 +856,7 @@ TEST(RunModel, ConcurrentSessionsIsolateConflictingFunctionsAndGlobalFallback) {
   EXPECT_EQ(core::runtime::GlobalCustomKernels().count(domain + ":Fallback"), 1u);
 
   RuntimeContext fallback_context;
-  fallback_context.Set("x", Tensor::FromFloat("x", {1}, {2}));
+  fallback_context.Set("x", Tensor::FromFloat({1}, {2}));
   RunNode(MakeNode("Fallback", {"x"}, {"y"}, domain), fallback_context);
   EXPECT_EQ(fallback_calls.load(), 1);
   EXPECT_FLOAT_EQ(fallback_context.Get("y").AsFloat()[0], 99);
@@ -891,7 +888,7 @@ TEST(RunModel, ModelLocalFunctionWrongInputCountThrows) {
   node->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  rt.Set("x", Tensor::FromFloat({1}, {1.0f}));
 
   EXPECT_THROW(RunModelViaSession(model, rt), std::invalid_argument);
 }
@@ -954,13 +951,13 @@ TEST(RunModel, ModelLocalFunctionLinkedAttributeFromCallSite) {
   FillConstantBranch(*eattr->add_g(), "else_g", "e", "z", 1.0f);
 
   RuntimeContext rt_true(KernelContext(DefaultOpset(18)));
-  rt_true.Set("cond", Tensor::FromBool("cond", {}, {1}));
+  rt_true.Set("cond", Tensor::FromBool({}, {1}));
   RunModelViaSession(model, rt_true);
   ASSERT_TRUE(rt_true.Has("out"));
   EXPECT_FLOAT_EQ(rt_true.Get("out").AsFloat()[0], 20.0f);
 
   RuntimeContext rt_false(KernelContext(DefaultOpset(18)));
-  rt_false.Set("cond", Tensor::FromBool("cond", {}, {0}));
+  rt_false.Set("cond", Tensor::FromBool({}, {0}));
   RunModelViaSession(model, rt_false);
   ASSERT_TRUE(rt_false.Has("out"));
   EXPECT_FLOAT_EQ(rt_false.Get("out").AsFloat()[0], 2.0f);
@@ -1015,7 +1012,7 @@ TEST(RunModel, ModelLocalFunctionLinkedAttributeUsesDefault) {
   call->add_output("out");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
   RunModelViaSession(model, rt);
   ASSERT_TRUE(rt.Has("out"));
   EXPECT_FLOAT_EQ(rt.Get("out").AsFloat()[0], 10.0f);
@@ -1072,7 +1069,7 @@ TEST(RunModel, ModelLocalFunctionDoesNotMutateModel) {
   FillConstantBranch(*eattr->add_g(), "else_g", "e", "z", 1.0f);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
   RunModelViaSession(model, rt);
 
   // The function body's attribute must still be a reference (no graph
@@ -1113,9 +1110,9 @@ TEST(RunModel, FlexAttentionModifierResolvesModelLocalFunction) {
   graph->add_output()->set_name("Y");
 
   RuntimeContext context;
-  context.Set("Q", Tensor::FromFloat("Q", {1, 1, 1, 1}, {1}));
-  context.Set("K", Tensor::FromFloat("K", {1, 1, 1, 1}, {1}));
-  context.Set("V", Tensor::FromFloat("V", {1, 1, 1, 1}, {3}));
+  context.Set("Q", Tensor::FromFloat({1, 1, 1, 1}, {1}));
+  context.Set("K", Tensor::FromFloat({1, 1, 1, 1}, {1}));
+  context.Set("V", Tensor::FromFloat({1, 1, 1, 1}, {3}));
   RuntimeSession session(model);
   session.Run(context);
 
@@ -1163,8 +1160,8 @@ TEST(RunModel, DelegatedControlFlowResolvesModelLocalFunction) {
         kernel->set_node(resolved_node);
         return kernel;
       });
-  context.Set("condition", Tensor::FromBool("condition", {}, {1}));
-  context.Set("x", Tensor::FromFloat("x", {1}, {2}));
+  context.Set("condition", Tensor::FromBool({}, {1}));
+  context.Set("x", Tensor::FromFloat({1}, {2}));
   RuntimeSession session(model);
   session.Run(context);
 
@@ -1216,8 +1213,8 @@ TEST(RunModel, LocalFunctionStartsWithEmptySlots) {
   call->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
-  rt.Set("leak", Tensor::FromFloat("leak", {2}, {100.0f, 200.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {1.0f, 2.0f}));
+  rt.Set("leak", Tensor::FromFloat({2}, {100.0f, 200.0f}));
 
   // The function body references "leak" which is not bound as a formal
   // input. With proper isolation the lookup throws.
@@ -1266,12 +1263,12 @@ TEST(RunModel, LocalFunctionSharesKernelContextOnlyWithEmptySlots) {
   call->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("a", Tensor::FromFloat("a", {2}, {3.0f, 4.0f}));
+  rt.Set("a", Tensor::FromFloat({2}, {3.0f, 4.0f}));
   // Pre-populate the caller's tensor map with a name that collides with
   // a function-local intermediate. The function must not see or
   // overwrite this caller-side value; after the call the caller's
   // value must still be there.
-  rt.Set("internal_tmp", Tensor::FromFloat("internal_tmp", {1}, {-1.0f}));
+  rt.Set("internal_tmp", Tensor::FromFloat({1}, {-1.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -1317,21 +1314,20 @@ TEST(RunModel, NestedLocalFunctionRestoresAllValueStoresAndSlots) {
     EXPECT_FALSE(ctx.HasValue("a"));
     EXPECT_FALSE(ctx.HasValue("result"));
     const float value = ctx.Get(node.input(0)).AsFloat()[0];
-    ctx.Put("scratch", Tensor::FromFloat("", {}, {99}));
+    ctx.Put("scratch", Tensor::FromFloat({}, {99}));
     ctx.PutShape("scratch_shape", {3});
     if (fail)
       throw std::invalid_argument("local function probe failure");
-    ctx.Put(node.output(0), Tensor::FromFloat("", {}, {value + 1}));
+    ctx.Put(node.output(0), Tensor::FromFloat({}, {value + 1}));
   });
-  rt.PutSequence("out", Sequence("out", DataType::FLOAT, {Tensor::FromFloat("", {}, {7})}));
+  rt.PutSequence("out", Sequence(DataType::FLOAT, {Tensor::FromFloat({}, {7})}));
   rt.PutShape("tmp", {42});
-  rt.PutMap("map", core::runtime::Map("map", Tensor::FromInt64("", {1}, {5}),
-                                      Tensor::FromFloat("", {1}, {8})));
+  rt.PutMap("map", core::runtime::Map(Tensor::FromInt64({1}, {5}), Tensor::FromFloat({1}, {8})));
   core::runtime::RuntimeValue value;
-  value.fields.emplace("payload", core::runtime::RuntimeValue(Tensor::FromFloat("", {}, {9})));
+  value.fields.emplace("payload", core::runtime::RuntimeValue(Tensor::FromFloat({}, {9})));
   rt.PutValue("value", std::move(value));
   ASSERT_EQ(rt.HasStructuredValue("value"), 1u);
-  rt.Put("unrelated", Tensor::FromFloat("", {}, {10}));
+  rt.Put("unrelated", Tensor::FromFloat({}, {10}));
   const uint32_t unrelated_slot = core::runtime::BindValueSlot(rt, "unrelated");
   const uint64_t directory = rt.value_directory_identity();
   const Tensor *unrelated = &rt.GetTensor(unrelated_slot);
@@ -1340,8 +1336,8 @@ TEST(RunModel, NestedLocalFunctionRestoresAllValueStoresAndSlots) {
   for (const bool should_fail : {false, true, false}) {
     SCOPED_TRACE(should_fail);
     fail = should_fail;
-    rt.Put("a", Tensor::FromFloat("", {}, {2}));
-    rt.Put("x", Tensor::FromFloat("", {}, {-1}));
+    rt.Put("a", Tensor::FromFloat({}, {2}));
+    rt.Put("x", Tensor::FromFloat({}, {-1}));
     const uint32_t x_slot = core::runtime::BindValueSlot(rt, "x");
     if (should_fail) {
       EXPECT_THROW(session.Run(rt), std::invalid_argument);
@@ -1416,10 +1412,10 @@ TEST(RunModel, LocalSubgraphCopiesCallerTensorsButHidesIntermediates) {
   else_g->add_output()->set_name("z");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.Set("outer", Tensor::FromFloat("outer", {2}, {5.0f, 7.0f}));
-  rt.Set("branch_tmp", Tensor::FromFloat("branch_tmp", {1}, {-1.0f}));
-  rt.Set("z", Tensor::FromFloat("z", {1}, {-2.0f}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.Set("outer", Tensor::FromFloat({2}, {5.0f, 7.0f}));
+  rt.Set("branch_tmp", Tensor::FromFloat({1}, {-1.0f}));
+  rt.Set("z", Tensor::FromFloat({1}, {-2.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -1483,7 +1479,7 @@ TEST(RunModel, ModelLocalFunctionUnresolvedRefAttributeIsDropped) {
   call->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {-1.0f}));
+  rt.Set("x", Tensor::FromFloat({1}, {-1.0f}));
   RunModelViaSession(model, rt);
 
   ASSERT_TRUE(rt.Has("y"));
@@ -1560,8 +1556,8 @@ TEST(RunModel, ModelLocalFunctionBindsRefAttributeInsideSubgraph) {
   alpha->set_f(0.5f);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {-2.0f}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.Set("x", Tensor::FromFloat({1}, {-2.0f}));
   RunModelViaSession(model, rt);
 
   ASSERT_TRUE(rt.Has("y"));
@@ -1604,7 +1600,7 @@ TEST(RunModel, ModelLocalFunctionEmptyInputNameSkipsBinding) {
   call->add_output("y");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {3.0f, 4.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {3.0f, 4.0f}));
   RunModelViaSession(model, rt);
 
   ASSERT_TRUE(rt.Has("y"));
@@ -1653,7 +1649,7 @@ TEST(RunModel, ModelLocalFunctionEmptyOutputNameSkipsPropagation) {
   call->add_output(""); // empty second output: propagation skipped
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {5.0f, 6.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {5.0f, 6.0f}));
   RunModelViaSession(model, rt);
 
   ASSERT_TRUE(rt.Has("y"));
@@ -1752,7 +1748,7 @@ TEST(RunModel, ModelLocalFunctionBindsRefAttributeInsideGraphsAttribute) {
   alpha->set_f(0.25f);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {1.0f, 2.0f}));
   RunModelViaSession(model, rt);
 
   ASSERT_TRUE(rt.Has("y"));

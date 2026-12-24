@@ -134,7 +134,7 @@ Tensor StringNormalizer::operator()(const Tensor &x, CaseChangeAction case_chang
     out_data = std::move(kept);
   }
   if (rt == nullptr) {
-    return Tensor::MakeString("", out_shape, std::move(out_data));
+    return Tensor::MakeString(out_shape, std::move(out_data));
   }
   Tensor output = rt->MakeOutputTensor(0, DataType::STRING, out_shape, 0);
   output.string_data = std::move(out_data);

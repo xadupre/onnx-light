@@ -61,11 +61,10 @@ void RegisterInPlaceReuseCases(std::vector<TestCase> &registry, TestMode /*mode*
     (*graph->mutable_node())[2].add_metadata(kReleaseAfterMetadataKey, "B");
 
     const Tensor x = Tensor::FromFloat(
-        "X", {3, 4}, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, -5.0f, -6.0f, 7.0f, 8.0f});
+        {3, 4}, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, -5.0f, -6.0f, 7.0f, 8.0f});
     const KernelContext ctx{opset};
     const onnx_kernels::kernel::Abs abs_kernel{ctx};
     Tensor y = abs_kernel(abs_kernel(abs_kernel(x)));
-    y.name = "Y";
 
     AppendDataSet(tc, {x}, {y});
 

@@ -31,19 +31,19 @@ template <typename T> std::vector<T> CastValues(const std::vector<double> &value
 Tensor TypedTensor(DataType dtype, const Shape &shape, const std::vector<double> &values) {
   switch (dtype) {
   case DataType::DOUBLE:
-    return Tensor::FromDouble("", shape, values);
+    return Tensor::FromDouble(shape, values);
   case DataType::FLOAT16:
-    return MakeFloat16Tensor("", shape, CastValues<float>(values));
+    return MakeFloat16Tensor(shape, CastValues<float>(values));
   case DataType::BFLOAT16:
-    return MakeBfloat16Tensor("", shape, CastValues<float>(values));
+    return MakeBfloat16Tensor(shape, CastValues<float>(values));
   case DataType::INT32:
-    return Tensor::FromInt32("", shape, CastValues<int32_t>(values));
+    return Tensor::FromInt32(shape, CastValues<int32_t>(values));
   case DataType::INT64:
-    return Tensor::FromInt64("", shape, CastValues<int64_t>(values));
+    return Tensor::FromInt64(shape, CastValues<int64_t>(values));
   case DataType::UINT32:
-    return Tensor::FromUint32("", shape, CastValues<uint32_t>(values));
+    return Tensor::FromUint32(shape, CastValues<uint32_t>(values));
   case DataType::UINT64:
-    return Tensor::FromUint64("", shape, CastValues<uint64_t>(values));
+    return Tensor::FromUint64(shape, CastValues<uint64_t>(values));
   default:
     throw std::invalid_argument("Unsupported correctness-case numeric dtype.");
   }
@@ -302,11 +302,10 @@ void CollectReductionCases(std::vector<TestCase> &registry, const std::string &o
                   {TypedTensor(dtype, {2, 2}, {-1, 1, -1, 1})}};
         }
         if (op == "ReduceSum" || op == "ReduceMean") {
-          return {
-              {TypedTensor(dtype, {2, 3}, {-2, 0, 5, 4, -1, 6}), Tensor::FromInt64("", {1}, {1})},
-              {TypedTensor(dtype, {2},
-                           op == "ReduceSum" ? std::vector<double>{3, 9}
-                                             : std::vector<double>{1, 3})}};
+          return {{TypedTensor(dtype, {2, 3}, {-2, 0, 5, 4, -1, 6}), Tensor::FromInt64({1}, {1})},
+                  {TypedTensor(dtype, {2},
+                               op == "ReduceSum" ? std::vector<double>{3, 9}
+                                                 : std::vector<double>{1, 3})}};
         }
         const double sum = 1 + std::exp(1.0) + std::exp(2.0);
         std::vector<double> row =
@@ -346,16 +345,16 @@ void CollectOtherNumericCases(std::vector<TestCase> &registry, const std::string
     if (!op_type.empty() && op_type != op) {
       continue;
     }
-    ExpectTyped(
-        registry, MakeNode(op.c_str(), {"A", "B"}, {"Y"}), 18, DataType::UINT16, [op]() -> IoData {
-          return {{Tensor::FromUint16("", {2, 2}, {0, 65535, 43690, 21845}),
-                   Tensor::FromUint16("", {2}, {3855, 255})},
-                  {Tensor::FromUint16("", {2, 2},
-                                      op == "BitwiseAnd" ? std::vector<uint16_t>{0, 255, 2570, 85}
+    ExpectTyped(registry, MakeNode(op.c_str(), {"A", "B"}, {"Y"}), 18, DataType::UINT16,
+                [op]() -> IoData {
+                  return {{Tensor::FromUint16({2, 2}, {0, 65535, 43690, 21845}),
+                           Tensor::FromUint16({2}, {3855, 255})},
+                          {Tensor::FromUint16(
+                              {2, 2}, op == "BitwiseAnd" ? std::vector<uint16_t>{0, 255, 2570, 85}
                                       : op == "BitwiseOr"
                                           ? std::vector<uint16_t>{3855, 65535, 44975, 22015}
                                           : std::vector<uint16_t>{3855, 65280, 42405, 21930})}};
-        });
+                });
   }
 }
 

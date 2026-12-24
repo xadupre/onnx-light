@@ -250,14 +250,14 @@ void RegisterRandomNormalLikeCases(std::vector<TestCase> &registry, TestMode mod
 
   // Default attributes; input is FLOAT so output dtype matches.
   {
-    const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+    const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
     NodeProto node;
     node.set_op_type("RandomNormalLike");
     node.add_input("x");
     node.add_output("y");
     Expect(registry, std::move(node), "test_cc_randomnormallike", {opset}, []() -> IoData {
-      const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+      const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -271,7 +271,7 @@ void RegisterRandomNormalLikeCases(std::vector<TestCase> &registry, TestMode mod
 
   // Override dtype=DOUBLE from a FLOAT input.
   {
-    const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+    const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
     NodeProto node;
     node.set_op_type("RandomNormalLike");
@@ -279,7 +279,7 @@ void RegisterRandomNormalLikeCases(std::vector<TestCase> &registry, TestMode mod
     node.add_output("y");
     AddIntAttr(node, "dtype", static_cast<int64_t>(DataType::DOUBLE));
     Expect(registry, std::move(node), "test_cc_randomnormallike_double", {opset}, []() -> IoData {
-      const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+      const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -295,7 +295,7 @@ void RegisterRandomNormalLikeCases(std::vector<TestCase> &registry, TestMode mod
 
   // Explicit seed.
   {
-    const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+    const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
     NodeProto node;
     node.set_op_type("RandomNormalLike");
@@ -305,7 +305,7 @@ void RegisterRandomNormalLikeCases(std::vector<TestCase> &registry, TestMode mod
     AddFloatAttr(node, "scale", 0.5f);
     AddFloatAttr(node, "seed", 7.0f);
     Expect(registry, std::move(node), "test_cc_randomnormallike_seeded", {opset}, []() -> IoData {
-      const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+      const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -347,14 +347,14 @@ void RegisterRandomUniformLikeCases(std::vector<TestCase> &registry, TestMode mo
 
   // Default attributes.
   {
-    const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+    const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
     NodeProto node;
     node.set_op_type("RandomUniformLike");
     node.add_input("x");
     node.add_output("y");
     Expect(registry, std::move(node), "test_cc_randomuniformlike", {opset}, []() -> IoData {
-      const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+      const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -368,7 +368,7 @@ void RegisterRandomUniformLikeCases(std::vector<TestCase> &registry, TestMode mo
 
   // Override dtype=DOUBLE from a FLOAT input.
   {
-    const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+    const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
     NodeProto node;
     node.set_op_type("RandomUniformLike");
@@ -376,7 +376,7 @@ void RegisterRandomUniformLikeCases(std::vector<TestCase> &registry, TestMode mo
     node.add_output("y");
     AddIntAttr(node, "dtype", static_cast<int64_t>(DataType::DOUBLE));
     Expect(registry, std::move(node), "test_cc_randomuniformlike_double", {opset}, []() -> IoData {
-      const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+      const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -392,7 +392,7 @@ void RegisterRandomUniformLikeCases(std::vector<TestCase> &registry, TestMode mo
 
   // Explicit seed and range.
   {
-    const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+    const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
     NodeProto node;
     node.set_op_type("RandomUniformLike");
@@ -402,7 +402,7 @@ void RegisterRandomUniformLikeCases(std::vector<TestCase> &registry, TestMode mo
     AddFloatAttr(node, "high", 5.0f);
     AddFloatAttr(node, "seed", 7.0f);
     Expect(registry, std::move(node), "test_cc_randomuniformlike_seeded", {opset}, []() -> IoData {
-      const Tensor x = Tensor::FromFloat("x", {2, 3}, std::vector<float>(6, 0.0f));
+      const Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
 
       const OpsetId opset = DefaultOpset(22);
 

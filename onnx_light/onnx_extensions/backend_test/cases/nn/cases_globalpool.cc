@@ -61,7 +61,7 @@ void RegisterGlobalAveragePoolCases(std::vector<TestCase> &registry, TestMode mo
       for (size_t i = 0; i < x_data.size(); ++i) {
         x_data[i] = static_cast<float>(i + 1);
       }
-      Tensor x = Tensor::FromFloat("", {1, 3, 5, 5}, x_data);
+      Tensor x = Tensor::FromFloat({1, 3, 5, 5}, x_data);
       Tensor y = kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -81,7 +81,7 @@ void RegisterGlobalAveragePoolCases(std::vector<TestCase> &registry, TestMode mo
              const KernelContext kernel_ctx{opset};
              const onnx_kernels::kernel::GlobalAveragePool kernel{kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 3, 3},
+             Tensor x = Tensor::FromFloat({1, 1, 3, 3},
                                           {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
              Tensor y = kernel(x); // expected: 5.0
 
@@ -140,7 +140,7 @@ void RegisterGlobalMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) 
       for (size_t i = 0; i < x_data.size(); ++i) {
         x_data[i] = static_cast<float>(i + 1);
       }
-      Tensor x = Tensor::FromFloat("", {1, 3, 5, 5}, x_data);
+      Tensor x = Tensor::FromFloat({1, 3, 5, 5}, x_data);
       Tensor y = kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -158,9 +158,9 @@ void RegisterGlobalMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) 
       for (size_t i = 0; i < x_data.size(); ++i) {
         x_data[i] = static_cast<float>(i + 1);
       }
-      Tensor x = Tensor::FromFloat("", {2, 4, 10}, x_data);
-      Tensor y = Tensor::FromFloat("", {2, 4, 1},
-                                   {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f});
+      Tensor x = Tensor::FromFloat({2, 4, 10}, x_data);
+      Tensor y =
+          Tensor::FromFloat({2, 4, 1}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f});
 
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -178,8 +178,8 @@ void RegisterGlobalMaxPoolCases(std::vector<TestCase> &registry, TestMode mode) 
       const KernelContext kernel_ctx{opset};
       const onnx_kernels::kernel::GlobalMaxPool kernel{kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 3, 3},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
       Tensor y = kernel(x); // expected: 9.0
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -241,7 +241,7 @@ void RegisterGlobalLpPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       for (size_t i = 0; i < x_data.size(); ++i) {
         x_data[i] = static_cast<float>(i + 1);
       }
-      Tensor x = Tensor::FromFloat("", {1, 3, 5, 5}, x_data);
+      Tensor x = Tensor::FromFloat({1, 3, 5, 5}, x_data);
       Tensor y = kernel(x, /*p=*/1);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -265,7 +265,7 @@ void RegisterGlobalLpPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       for (size_t i = 0; i < x_data.size(); ++i) {
         x_data[i] = static_cast<float>(i + 1);
       }
-      Tensor x = Tensor::FromFloat("", {1, 3, 5, 5}, x_data);
+      Tensor x = Tensor::FromFloat({1, 3, 5, 5}, x_data);
       Tensor y = kernel(x, /*p=*/2);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -283,9 +283,9 @@ void RegisterGlobalLpPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       node.add_output("y");
       Expect(registry, std::move(node), "test_cc_globallppool_default" + suffix, {case_opset},
              []() -> IoData {
-               Tensor x = Tensor::FromFloat("", {1, 2, 2, 2},
+               Tensor x = Tensor::FromFloat({1, 2, 2, 2},
                                             {1.0f, -2.0f, 3.0f, -4.0f, 5.0f, -6.0f, 7.0f, -8.0f});
-               Tensor y = Tensor::FromFloat("", {1, 2, 1, 1}, {5.477226f, 13.190906f});
+               Tensor y = Tensor::FromFloat({1, 2, 1, 1}, {5.477226f, 13.190906f});
                return IoData{{std::move(x)}, {std::move(y)}};
              });
     }
@@ -301,8 +301,8 @@ void RegisterGlobalLpPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       }
       Expect(registry, std::move(node), "test_cc_globallppool_1d_p3" + suffix, {case_opset},
              []() -> IoData {
-               Tensor x = Tensor::FromFloat("", {1, 2, 2}, {-1.0f, 2.0f, -3.0f, 4.0f});
-               Tensor y = Tensor::FromFloat("", {1, 2, 1}, {2.0800838f, 4.4979415f});
+               Tensor x = Tensor::FromFloat({1, 2, 2}, {-1.0f, 2.0f, -3.0f, 4.0f});
+               Tensor y = Tensor::FromFloat({1, 2, 1}, {2.0800838f, 4.4979415f});
                return IoData{{std::move(x)}, {std::move(y)}};
              });
     }
@@ -318,8 +318,8 @@ void RegisterGlobalLpPoolCases(std::vector<TestCase> &registry, TestMode mode) {
       }
       Expect(registry, std::move(node), "test_cc_globallppool_3d" + suffix, {case_opset},
              []() -> IoData {
-               Tensor x = Tensor::FromFloat("", {1, 1, 2, 1, 2}, {-1.0f, 2.0f, -3.0f, 4.0f});
-               Tensor y = Tensor::FromFloat("", {1, 1, 1, 1, 1}, {10.0f});
+               Tensor x = Tensor::FromFloat({1, 1, 2, 1, 2}, {-1.0f, 2.0f, -3.0f, 4.0f});
+               Tensor y = Tensor::FromFloat({1, 1, 1, 1, 1}, {10.0f});
                return IoData{{std::move(x)}, {std::move(y)}};
              });
     }
@@ -332,8 +332,8 @@ void RegisterGlobalLpPoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<float>(node, "p", 0.5f);
     Expect(registry, std::move(node), "test_cc_globallppool_fractional_p", {DefaultOpset(1)},
            []() -> IoData {
-             Tensor x = Tensor::FromFloat("", {1, 1, 3}, {1.0f, 4.0f, 9.0f});
-             Tensor y = Tensor::FromFloat("", {1, 1, 1}, {36.0f});
+             Tensor x = Tensor::FromFloat({1, 1, 3}, {1.0f, 4.0f, 9.0f});
+             Tensor y = Tensor::FromFloat({1, 1, 1}, {36.0f});
              return IoData{{std::move(x)}, {std::move(y)}};
            });
   }

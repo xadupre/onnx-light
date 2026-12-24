@@ -235,13 +235,13 @@ TEST(RunModel, IfNodeWithBranchSubgraphs) {
   else_g->add_output()->set_name("z");
 
   RuntimeContext rt_true(KernelContext(DefaultOpset(18)));
-  rt_true.Set("cond", Tensor::FromBool("cond", {}, {1}));
+  rt_true.Set("cond", Tensor::FromBool({}, {1}));
   RunModelViaSession(model, rt_true);
   ASSERT_TRUE(rt_true.Has("out"));
   EXPECT_FLOAT_EQ(rt_true.Get("out").AsFloat()[0], 20.0f);
 
   RuntimeContext rt_false(KernelContext(DefaultOpset(18)));
-  rt_false.Set("cond", Tensor::FromBool("cond", {}, {0}));
+  rt_false.Set("cond", Tensor::FromBool({}, {0}));
   RunModelViaSession(model, rt_false);
   ASSERT_TRUE(rt_false.Has("out"));
   EXPECT_FLOAT_EQ(rt_false.Get("out").AsFloat()[0], 2.0f);
@@ -285,9 +285,9 @@ TEST(RunModel, LoopNodeRunsBodySubgraph) {
   body->add_output()->set_name("s_out");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("M", Tensor::FromInt64("M", {}, {3}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.Set("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
+  rt.Set("M", Tensor::FromInt64({}, {3}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.Set("s_init", Tensor::FromFloat({}, {0.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -345,9 +345,9 @@ TEST(RunModel, LoopNodeRunsBodySubgraphWithAllocator) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &alloc});
-  rt.PutView("M", Tensor::FromInt64("M", {}, {3}));
-  rt.PutView("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.PutView("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
+  rt.PutView("M", Tensor::FromInt64({}, {3}));
+  rt.PutView("cond", Tensor::FromBool({}, {1}));
+  rt.PutView("s_init", Tensor::FromFloat({}, {0.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -407,9 +407,9 @@ TEST(RunModel, LoopNodeAllocatorBacksTransientIterAndCondScalars) {
 
     RuntimeContext rt(KernelContext(DefaultOpset(18)),
                       core::runtime::RuntimeContextOptions{.allocator = &alloc});
-    rt.PutView("M", Tensor::FromInt64("M", {}, {3}));
-    rt.PutView("cond", Tensor::FromBool("cond", {}, {1}));
-    rt.PutView("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
+    rt.PutView("M", Tensor::FromInt64({}, {3}));
+    rt.PutView("cond", Tensor::FromBool({}, {1}));
+    rt.PutView("s_init", Tensor::FromFloat({}, {0.0f}));
 
     RunModelViaSession(model, rt);
 
@@ -448,9 +448,9 @@ TEST(RunLoopWithSequenceState, ModelSessionRunsSequenceProducerLoopAndConsumer) 
        std::vector<std::pair<int64_t, bool>>{{3, true}, {0, true}, {3, false}, {1, true}}) {
     SCOPED_TRACE(::testing::Message() << "M=" << max_trip << ", cond=" << cond);
     RuntimeContext rt(KernelContext(DefaultOpset(13)));
-    rt.Set("M", Tensor::FromInt64("M", {}, {max_trip}));
-    rt.Set("cond", Tensor::FromBool("cond", {}, {static_cast<uint8_t>(cond)}));
-    rt.Set("acc_init", Tensor::FromFloat("acc_init", {}, {0.0f}));
+    rt.Set("M", Tensor::FromInt64({}, {max_trip}));
+    rt.Set("cond", Tensor::FromBool({}, {static_cast<uint8_t>(cond)}));
+    rt.Set("acc_init", Tensor::FromFloat({}, {0.0f}));
 
     session.Run(rt);
 
@@ -476,9 +476,9 @@ TEST(RunLoopWithSequenceState, ModelSessionRunsSequenceProducerLoopAndConsumer) 
 
 TEST(RunLoopWithSequenceState, SequenceOnlyStateGrowsPerIteration) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Set("M", Tensor::FromInt64("M", {}, {3}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.PutSequence("seq_init", Sequence("seq_init", static_cast<int32_t>(DataType::FLOAT), {}));
+  rt.Set("M", Tensor::FromInt64({}, {3}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.PutSequence("seq_init", Sequence(static_cast<int32_t>(DataType::FLOAT), {}));
 
   RunNode(MakeLoopNode({"M", "cond", "seq_init"}, {"seq_out"}, BuildSequenceLoopBody()), rt);
 
@@ -497,9 +497,9 @@ TEST(RunLoopWithSequenceState, SequenceOnlyStateAllocatorBacksIterAndCondScalars
   {
     RuntimeContext rt(KernelContext(DefaultOpset(13)),
                       core::runtime::RuntimeContextOptions{.allocator = &alloc});
-    rt.PutView("M", Tensor::FromInt64("M", {}, {3}));
-    rt.PutView("cond", Tensor::FromBool("cond", {}, {1}));
-    rt.PutSequence("seq_init", Sequence("seq_init", static_cast<int32_t>(DataType::FLOAT), {}));
+    rt.PutView("M", Tensor::FromInt64({}, {3}));
+    rt.PutView("cond", Tensor::FromBool({}, {1}));
+    rt.PutSequence("seq_init", Sequence(static_cast<int32_t>(DataType::FLOAT), {}));
 
     RunNode(MakeLoopNode({"M", "cond", "seq_init"}, {"seq_out"}, BuildSequenceLoopBody()), rt);
 
@@ -520,10 +520,10 @@ TEST(RunLoopWithSequenceState, SequenceOnlyStateAllocatorBacksIterAndCondScalars
 // the (non-empty) input sequence unchanged.
 TEST(RunLoopWithSequenceState, ZeroTripReturnsInputSequence) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Set("M", Tensor::FromInt64("M", {}, {5}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {0}));
-  rt.PutSequence("seq_init", Sequence("seq_init", static_cast<int32_t>(DataType::FLOAT),
-                                      {Tensor::FromFloat("e0", {1}, {9.0f})}));
+  rt.Set("M", Tensor::FromInt64({}, {5}));
+  rt.Set("cond", Tensor::FromBool({}, {0}));
+  rt.PutSequence("seq_init",
+                 Sequence(static_cast<int32_t>(DataType::FLOAT), {Tensor::FromFloat({1}, {9.0f})}));
 
   RunNode(MakeLoopNode({"M", "cond", "seq_init"}, {"seq_out"}, BuildSequenceLoopBody()), rt);
 
@@ -540,10 +540,10 @@ TEST(RunLoopWithSequenceState, ZeroTripReturnsInputSequence) {
 // the tensor-state, sequence-state and scan-stacking paths together.
 TEST(RunLoopWithSequenceState, MixedTensorSequenceAndScanOutputs) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Set("M", Tensor::FromInt64("M", {}, {3}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.Set("acc_init", Tensor::FromFloat("acc_init", {}, {0.0f}));
-  rt.PutSequence("seq_init", Sequence("seq_init", static_cast<int32_t>(DataType::FLOAT), {}));
+  rt.Set("M", Tensor::FromInt64({}, {3}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.Set("acc_init", Tensor::FromFloat({}, {0.0f}));
+  rt.PutSequence("seq_init", Sequence(static_cast<int32_t>(DataType::FLOAT), {}));
 
   RunNode(MakeLoopNode({"M", "cond", "acc_init", "seq_init"}, {"acc_final", "seq_final", "scan"},
                        BuildMixedSequenceLoopBody()),
@@ -581,10 +581,10 @@ TEST(RunLoopWithSequenceState, MixedTensorSequenceAndScanOutputsWithAllocator) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(13)),
                     core::runtime::RuntimeContextOptions{.allocator = &alloc});
-  rt.PutView("M", Tensor::FromInt64("M", {}, {3}));
-  rt.PutView("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.PutView("acc_init", Tensor::FromFloat("acc_init", {}, {0.0f}));
-  rt.PutSequence("seq_init", Sequence("seq_init", static_cast<int32_t>(DataType::FLOAT), {}));
+  rt.PutView("M", Tensor::FromInt64({}, {3}));
+  rt.PutView("cond", Tensor::FromBool({}, {1}));
+  rt.PutView("acc_init", Tensor::FromFloat({}, {0.0f}));
+  rt.PutSequence("seq_init", Sequence(static_cast<int32_t>(DataType::FLOAT), {}));
 
   RunNode(MakeLoopNode({"M", "cond", "acc_init", "seq_init"}, {"acc_final", "seq_final", "scan"},
                        BuildMixedSequenceLoopBody()),
@@ -644,8 +644,8 @@ TEST(RunModel, ScanNodeRunsBodySubgraph) {
   body->add_output()->set_name("state_out");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("state0", Tensor::FromFloat("state0", {}, {0.0f}));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("state0", Tensor::FromFloat({}, {0.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -708,8 +708,8 @@ TEST(RunModel, ScanOpset8NodeRunsBodySubgraphWithBatchDim) {
   body->add_output()->set_name("scan_out");
 
   RuntimeContext rt(KernelContext(DefaultOpset(8)));
-  rt.Set("initial", Tensor::FromFloat("initial", {1, 2}, {0.0f, 0.0f}));
-  rt.Set("x", Tensor::FromFloat("x", {1, 3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
+  rt.Set("initial", Tensor::FromFloat({1, 2}, {0.0f, 0.0f}));
+  rt.Set("x", Tensor::FromFloat({1, 3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -785,9 +785,9 @@ TEST(SubgraphEventGraphName, LoopSubgraphEventsCarryBodyGraphName) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
-  rt.Set("M", Tensor::FromInt64("M", {}, {2}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.Set("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
+  rt.Set("M", Tensor::FromInt64({}, {2}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.Set("s_init", Tensor::FromFloat({}, {0.0f}));
   rt.ClearEvents();
 
   RunModelViaSession(model, rt);
@@ -842,7 +842,7 @@ TEST(SubgraphEventGraphName, IfSubgraphEventsCarryBranchGraphName) {
   // Run with cond = true: the then_branch executes.
   RuntimeContext rt_true(KernelContext(DefaultOpset(18)),
                          core::runtime::RuntimeContextOptions{.events_enabled = true});
-  rt_true.Set("cond", Tensor::FromBool("cond", {}, {1}));
+  rt_true.Set("cond", Tensor::FromBool({}, {1}));
   rt_true.ClearEvents();
   RunModelViaSession(model, rt_true);
 
@@ -858,7 +858,7 @@ TEST(SubgraphEventGraphName, IfSubgraphEventsCarryBranchGraphName) {
   // Run with cond = false: the else_branch executes.
   RuntimeContext rt_false(KernelContext(DefaultOpset(18)),
                           core::runtime::RuntimeContextOptions{.events_enabled = true});
-  rt_false.Set("cond", Tensor::FromBool("cond", {}, {0}));
+  rt_false.Set("cond", Tensor::FromBool({}, {0}));
   rt_false.ClearEvents();
   RunModelViaSession(model, rt_false);
 
@@ -910,8 +910,8 @@ TEST(SubgraphEventGraphName, ScanSubgraphEventsCarryBodyGraphName) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
-  rt.Set("state0", Tensor::FromFloat("state0", {}, {0.0f}));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("state0", Tensor::FromFloat({}, {0.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
   rt.ClearEvents();
 
   RunModelViaSession(model, rt);
@@ -943,7 +943,7 @@ TEST(SubgraphEventGraphName, TopLevelEventsHaveEmptyGraphName) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
   rt.ClearEvents();
 
   RunModelViaSession(model, rt);
@@ -993,8 +993,8 @@ TEST(RunModel, ScanNodeEmptyScanOutputNameIsSkipped) {
   body->add_output()->set_name("state_out");
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("state0", Tensor::FromFloat("state0", {}, {0.0f}));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("state0", Tensor::FromFloat({}, {0.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
 
   RunModelViaSession(model, rt);
 
@@ -1031,7 +1031,7 @@ TEST(RunModel, IfNodeEmptyOutputNameIsSkipped) {
   FillConstantBranch(*else_attr->add_g(), "else_g", "e", "z", 1.0f);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
   RunModelViaSession(model, rt);
 
   // The branch ran but its output name is empty, so nothing is propagated.
@@ -1043,10 +1043,10 @@ TEST(RunModel, IfNodeEmptyOutputNameIsSkipped) {
 // must skip both when propagating results (RunLoopWithSequenceState).
 TEST(RunLoopWithSequenceState, EmptyTensorStateAndScanOutputNamesSkipped) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Set("M", Tensor::FromInt64("M", {}, {3}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.Set("acc_init", Tensor::FromFloat("acc_init", {}, {0.0f}));
-  rt.PutSequence("seq_init", Sequence("seq_init", static_cast<int32_t>(DataType::FLOAT), {}));
+  rt.Set("M", Tensor::FromInt64({}, {3}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.Set("acc_init", Tensor::FromFloat({}, {0.0f}));
+  rt.PutSequence("seq_init", Sequence(static_cast<int32_t>(DataType::FLOAT), {}));
 
   // Outputs are (acc_final, seq_final, scan); the tensor-state accumulator and
   // the scan output are left unnamed so both empty-name branches are exercised.
@@ -1110,9 +1110,9 @@ TEST(RunLoopWithSequenceState, ZeroTripScanOutputShapePatchedFromBodyValueInfo) 
 
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
   // M = 0 forces zero trip iterations.
-  rt.Set("M", Tensor::FromInt64("M", {}, {0}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.PutSequence("seq_init", Sequence("seq_init", static_cast<int32_t>(DataType::FLOAT), {}));
+  rt.Set("M", Tensor::FromInt64({}, {0}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.PutSequence("seq_init", Sequence(static_cast<int32_t>(DataType::FLOAT), {}));
 
   RunNode(MakeLoopNode({"M", "cond", "seq_init"}, {"seq_final", "scan"}, std::move(body)), rt);
 
@@ -1166,9 +1166,9 @@ TEST(RunModel, ScanOpset8NonEmptySequenceLensThrows) {
   body->add_output()->set_name("scan_out");
 
   RuntimeContext rt(KernelContext(DefaultOpset(8)));
-  rt.Set("seq_lens", Tensor::FromInt32("seq_lens", {1}, {3}));
-  rt.Set("initial", Tensor::FromFloat("initial", {1, 2}, {0.0f, 0.0f}));
-  rt.Set("x", Tensor::FromFloat("x", {1, 3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
+  rt.Set("seq_lens", Tensor::FromInt32({1}, {3}));
+  rt.Set("initial", Tensor::FromFloat({1, 2}, {0.0f, 0.0f}));
+  rt.Set("x", Tensor::FromFloat({1, 3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
 
   EXPECT_THROW(RunModelViaSession(model, rt), std::invalid_argument);
 }
@@ -1216,10 +1216,9 @@ TEST(RunModel, ScanOpset8BatchDimMismatchThrows) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(8)));
   // State has batch dim 1 but the scan input has batch dim 2: disagreement.
-  rt.Set("initial", Tensor::FromFloat("initial", {1, 2}, {0.0f, 0.0f}));
-  rt.Set("x", Tensor::FromFloat(
-                  "x", {2, 3, 2},
-                  {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f}));
+  rt.Set("initial", Tensor::FromFloat({1, 2}, {0.0f, 0.0f}));
+  rt.Set("x", Tensor::FromFloat({2, 3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                            10.0f, 11.0f, 12.0f}));
 
   EXPECT_THROW(RunModelViaSession(model, rt), std::invalid_argument);
 }
@@ -1254,9 +1253,9 @@ TEST(RunModel, SequenceMapOverStringSequenceClonesStrings) {
   graph.ref_node().push_back(seq_map_node);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.PutSequence("xs", Sequence("xs", static_cast<int32_t>(DataType::STRING),
-                                {Tensor::FromStrings("x0", {1}, {"alpha"}),
-                                 Tensor::FromStrings("x1", {1}, {"beta"})}));
+  rt.PutSequence(
+      "xs", Sequence(static_cast<int32_t>(DataType::STRING),
+                     {Tensor::FromStrings({1}, {"alpha"}), Tensor::FromStrings({1}, {"beta"})}));
 
   RunGraphViaSession(graph, rt);
 
@@ -1311,7 +1310,7 @@ TEST(RunModel, VerboseProgressInsideSubgraphLogsAttrIndexPrefix) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.verbose = 1});
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
   RunModelViaSession(model, rt);
 
   ASSERT_TRUE(std::filesystem::exists(log_path));

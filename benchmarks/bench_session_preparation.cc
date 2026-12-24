@@ -262,7 +262,7 @@ Measurement Measure(const Arguments &arguments, const std::string &path, bool ov
   for (size_t i = 0; i < input.size(); ++i) {
     input[i] = static_cast<float>(static_cast<int>(i % 23) - 11) / 23.0f;
   }
-  context.Set("x", Tensor::FromFloat("x", {1, static_cast<int64_t>(arguments.dimension)}, input));
+  context.Set("x", Tensor::FromFloat({1, static_cast<int64_t>(arguments.dimension)}, input));
   const auto first_start = Clock::now();
   session.Run(context);
   measurement.first_inference_ms = Milliseconds(Clock::now() - first_start);
@@ -272,7 +272,7 @@ Measurement Measure(const Arguments &arguments, const std::string &path, bool ov
     throw std::runtime_error("Gemm chain produced an unexpected output type or shape");
   }
   measurement.output.assign(result.AsFloat(), result.AsFloat() + arguments.dimension);
-  context.Put("x", Tensor::FromFloat("x", {1, static_cast<int64_t>(arguments.dimension)}, input),
+  context.Put("x", Tensor::FromFloat({1, static_cast<int64_t>(arguments.dimension)}, input),
               RuntimeEventKind::kInput);
   const auto warm_start = Clock::now();
   session.Run(context);

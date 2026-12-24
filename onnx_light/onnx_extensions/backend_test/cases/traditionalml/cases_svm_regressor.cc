@@ -127,7 +127,7 @@ void RegisterSVMRegressorCases(std::vector<TestCase> &registry, TestMode mode) {
            const KernelContext svm_ctx{opset};
            const onnx_kernels::kernel::SVMRegressor svm{svm_ctx};
 
-           Tensor x = Tensor::FromFloat("", {2, 2}, {3.0f, 1.0f, 0.0f, 2.0f});
+           Tensor x = Tensor::FromFloat({2, 2}, {3.0f, 1.0f, 0.0f, 2.0f});
            Tensor y = svm.template operator()<float>(x, {1.0f, 0.0f, 0.0f, 1.0f}, {2.0f, -1.0f},
                                                      {0.5f}, "LINEAR", 0.0f, 0.0f, 0.0f);
            return IoData{{std::move(x)}, {std::move(y)}};

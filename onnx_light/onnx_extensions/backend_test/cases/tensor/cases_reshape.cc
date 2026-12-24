@@ -36,7 +36,7 @@ Tensor MakeShapeTensor(const std::vector<int64_t> &dims) {
   if (!dims.empty()) {
     std::memcpy(data.data(), dims.data(), data.size());
   }
-  return Tensor("", static_cast<int32_t>(DataType::INT64), shape_shape, std::move(data));
+  return Tensor(static_cast<int32_t>(DataType::INT64), shape_shape, std::move(data));
 }
 
 } // namespace
@@ -69,15 +69,14 @@ void RegisterReshapeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext reshape_kernel13_ctx{opset13};
       const onnx_kernels::kernel::Reshape reshape_kernel13{reshape_kernel13_ctx};
 
-      const Tensor data = Tensor::FromFloat("", {2, 3},
-                                            {
-                                                1.0f,
-                                                2.0f,
-                                                3.0f,
-                                                4.0f,
-                                                5.0f,
-                                                6.0f,
-                                            });
+      const Tensor data = Tensor::FromFloat({2, 3}, {
+                                                        1.0f,
+                                                        2.0f,
+                                                        3.0f,
+                                                        4.0f,
+                                                        5.0f,
+                                                        6.0f,
+                                                    });
       const Tensor shape = MakeShapeTensor({3, 2});
       const Tensor output = reshape_kernel13(data, shape);
       return IoData{{std::move(data), std::move(shape)}, {std::move(output)}};
@@ -92,7 +91,7 @@ void RegisterReshapeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reshape_kernel14_ctx{opset14};
              const onnx_kernels::kernel::Reshape reshape_kernel14{reshape_kernel14_ctx};
 
-             const Tensor data = Tensor::FromFloat("", {0, 2}, {});
+             const Tensor data = Tensor::FromFloat({0, 2}, {});
              const Tensor shape = MakeShapeTensor({0, 2});
              const Tensor output = reshape_kernel14(data, shape, /*allowzero=*/1);
              return IoData{{std::move(data), std::move(shape)}, {std::move(output)}};
@@ -125,7 +124,7 @@ void RegisterReshapeCases(std::vector<TestCase> &registry, TestMode mode) {
                for (size_t i = 0; i < values.size(); ++i) {
                  values[i] = static_cast<float>(i);
                }
-               Tensor data = Tensor::FromFloat("", {2, 3, 4}, values);
+               Tensor data = Tensor::FromFloat({2, 3, 4}, values);
                Tensor shape = MakeShapeTensor(shape_vec);
                Tensor output = reshape_kernel14(data, shape);
                return IoData{{std::move(data), std::move(shape)}, {std::move(output)}};
@@ -141,7 +140,7 @@ void RegisterReshapeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext reshape_kernel14_ctx{opset14};
              const onnx_kernels::kernel::Reshape reshape_kernel14{reshape_kernel14_ctx};
 
-             const Tensor data = Tensor::FromFloat("", {0, 3, 4}, {});
+             const Tensor data = Tensor::FromFloat({0, 3, 4}, {});
              const Tensor shape = MakeShapeTensor({3, 4, 0});
              const Tensor output = reshape_kernel14(data, shape, /*allowzero=*/1);
              return IoData{{std::move(data), std::move(shape)}, {std::move(output)}};

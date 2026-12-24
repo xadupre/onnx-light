@@ -107,11 +107,11 @@ std::pair<Tensor, Tensor> StringSplit::operator()(const Tensor &x, const std::st
     y = rt->MakeOutputTensor(0, DataType::STRING, y_shape, 0);
     y.string_data = std::move(y_data);
   } else {
-    y = Tensor::MakeString("", y_shape, std::move(y_data));
+    y = Tensor::MakeString(y_shape, std::move(y_data));
   }
   Tensor z =
       rt ? rt->MakeOutputTensor(1, DataType::INT64, x.shape, lengths.size() * sizeof(int64_t))
-         : Tensor::FromInt64("", x.shape, lengths, ctx_.allocator);
+         : Tensor::FromInt64(x.shape, lengths, ctx_.allocator);
   if (rt != nullptr && !lengths.empty()) {
     std::copy(lengths.begin(), lengths.end(), z.AsInt64());
   }

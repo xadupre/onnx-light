@@ -80,7 +80,7 @@ void RegisterOneHotEncoderCases(std::vector<TestCase> &registry, TestMode mode) 
              const KernelContext one_hot_ctx{opset};
              const onnx_kernels::kernel::OneHotEncoder one_hot{one_hot_ctx};
 
-             Tensor x = Tensor::FromInt64("", {3}, {0, 2, 7});
+             Tensor x = Tensor::FromInt64({3}, {0, 2, 7});
              Tensor y = one_hot.template operator()<int64_t>(x, cats, /*zeros=*/true);
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -113,7 +113,7 @@ void RegisterOneHotEncoderCases(std::vector<TestCase> &registry, TestMode mode) 
              const KernelContext one_hot_ctx{opset};
              const onnx_kernels::kernel::OneHotEncoder one_hot{one_hot_ctx};
 
-             Tensor x = Tensor::FromStrings("", {4}, {"a", "b", "d", "c"});
+             Tensor x = Tensor::FromStrings({4}, {"a", "b", "d", "c"});
              Tensor y = one_hot(x, cats, /*zeros=*/true);
 
              return IoData{{std::move(x)}, {std::move(y)}};

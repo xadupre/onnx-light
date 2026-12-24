@@ -45,7 +45,7 @@ Sequences SequenceMap::operator()(const Sequence &input_sequence,
     for (const Tensor &value : row) {
       values.push_back(CopyTensorPreservingDeviceStorage(value));
     }
-    outputs.emplace_back(Sequence("", elem_type, std::move(values)));
+    outputs.emplace_back(Sequence(elem_type, std::move(values)));
   }
 
   return outputs;

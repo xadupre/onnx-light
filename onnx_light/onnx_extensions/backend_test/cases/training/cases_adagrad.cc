@@ -66,8 +66,8 @@ void RegisterAdagradCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext adagrad_ctx{opset};
              const onnx_kernels::kernel::Adagrad adagrad{adagrad_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
              Tensor X = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654321ULL);
              Tensor G = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654322ULL);
              Tensor H = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654323ULL);
@@ -100,11 +100,11 @@ void RegisterAdagradCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext adagrad_ctx{opset};
              const onnx_kernels::kernel::Adagrad adagrad{adagrad_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X = Tensor::FromFloat("", {1}, {1.0f});
-             Tensor G = Tensor::FromFloat("", {1}, {-1.0f});
-             Tensor H = Tensor::FromFloat("", {1}, {2.0f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X = Tensor::FromFloat({1}, {1.0f});
+             Tensor G = Tensor::FromFloat({1}, {-1.0f});
+             Tensor H = Tensor::FromFloat({1}, {2.0f});
 
              std::vector<Tensor> outs =
                  adagrad(R, T, {X}, {G}, {H}, epsilon, decay_factor, norm_coefficient);
@@ -134,14 +134,14 @@ void RegisterAdagradCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext adagrad_ctx{opset};
              const onnx_kernels::kernel::Adagrad adagrad{adagrad_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X1 = Tensor::FromFloat("", {1}, {1.0f});
-             Tensor X2 = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-             Tensor G1 = Tensor::FromFloat("", {1}, {-1.0f});
-             Tensor G2 = Tensor::FromFloat("", {2}, {-1.0f, -3.0f});
-             Tensor H1 = Tensor::FromFloat("", {1}, {2.0f});
-             Tensor H2 = Tensor::FromFloat("", {2}, {4.0f, 1.0f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X1 = Tensor::FromFloat({1}, {1.0f});
+             Tensor X2 = Tensor::FromFloat({2}, {1.0f, 2.0f});
+             Tensor G1 = Tensor::FromFloat({1}, {-1.0f});
+             Tensor G2 = Tensor::FromFloat({2}, {-1.0f, -3.0f});
+             Tensor H1 = Tensor::FromFloat({1}, {2.0f});
+             Tensor H2 = Tensor::FromFloat({2}, {4.0f, 1.0f});
 
              std::vector<Tensor> outs = adagrad(R, T, {X1, X2}, {G1, G2}, {H1, H2}, epsilon,
                                                 decay_factor, norm_coefficient);

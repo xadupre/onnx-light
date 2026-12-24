@@ -55,7 +55,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              onnx_kernels::kernel::Conv::Attributes attrs;
              attrs.kernel_shape = {3, 3};
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
     return;
@@ -69,8 +68,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 25; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 5, 5}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 5, 5}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
     Tensor B;
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
@@ -78,8 +77,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "kernel_shape", {3, 3});
     Expect(registry, std::move(node), "test_cc_basic_conv_without_padding", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 5, 5}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 5, 5}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -88,7 +87,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Conv conv{conv_ctx};
 
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -100,8 +98,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 25; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 5, 5}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 5, 5}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
     Tensor B;
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
@@ -111,8 +109,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "pads", {1, 1, 1, 1});
     Expect(registry, std::move(node), "test_cc_basic_conv_with_padding", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 5, 5}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 5, 5}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -121,7 +119,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Conv conv{conv_ctx};
 
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -134,8 +131,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 35; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 7, 5}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 7, 5}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
     Tensor B;
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
@@ -147,8 +144,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2});
     Expect(registry, std::move(node), "test_cc_conv_with_strides_padding", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 7, 5}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 7, 5}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -157,7 +154,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Conv conv{conv_ctx};
 
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -169,9 +165,9 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 16; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 4, 4}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
-    Tensor B = Tensor::FromFloat("B", {1}, {0.5f});
+    Tensor X = Tensor::FromFloat({1, 1, 4, 4}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor B = Tensor::FromFloat({1}, {0.5f});
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
     attrs.auto_pad = AutoPad::kSameUpper;
@@ -180,9 +176,9 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::string>(node, "auto_pad", "SAME_UPPER");
     Expect(registry, std::move(node), "test_cc_conv_with_autopad_same", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 4, 4}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
-             Tensor B = Tensor::FromFloat("B", {1}, {0.5f});
+             Tensor X = Tensor::FromFloat({1, 1, 4, 4}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor B = Tensor::FromFloat({1}, {0.5f});
 
              const OpsetId opset = DefaultOpset(22);
 
@@ -190,7 +186,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Conv conv{conv_ctx};
 
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W), std::move(B)}, {std::move(Y)}};
            });
   }
@@ -203,8 +198,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 35; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 7, 5}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 7, 5}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
     Tensor B;
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
@@ -214,8 +209,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2});
     Expect(registry, std::move(node), "test_cc_conv_with_strides_no_padding", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 7, 5}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 7, 5}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -224,7 +219,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Conv conv{conv_ctx};
 
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -237,8 +231,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 35; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 7, 5}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 7, 5}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
     Tensor B;
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
@@ -250,8 +244,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2});
     Expect(registry, std::move(node), "test_cc_conv_with_strides_and_asymmetric_padding", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 7, 5}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 7, 5}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -260,7 +254,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Conv conv{conv_ctx};
 
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -276,8 +269,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 16; ++i) {
       Xv[i] = static_cast<float>(i);
     }
-    Tensor X = Tensor::FromFloat("X", {1, 1, 4, 4}, Xv);
-    Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+    Tensor X = Tensor::FromFloat({1, 1, 4, 4}, Xv);
+    Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
     Tensor B;
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
@@ -289,8 +282,8 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2});
     Expect(registry, std::move(node), "test_cc_conv_with_autopad_same_stride2", {opset},
            [attrs, Xv]() -> IoData {
-             Tensor X = Tensor::FromFloat("X", {1, 1, 4, 4}, Xv);
-             Tensor W = Tensor::FromFloat("W", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+             Tensor X = Tensor::FromFloat({1, 1, 4, 4}, Xv);
+             Tensor W = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
              Tensor B;
 
              const OpsetId opset = DefaultOpset(22);
@@ -299,7 +292,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Conv conv{conv_ctx};
 
              Tensor Y = conv(X, W, B, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(W)}, {std::move(Y)}};
            });
   }
@@ -313,9 +305,9 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 16; ++i) {
       Xv[i] = static_cast<float>(i) * 0.5f;
     }
-    Tensor X = MakeFloat16Tensor("X", {1, 1, 4, 4}, Xv);
-    Tensor W = MakeFloat16Tensor("W", {1, 1, 3, 3}, std::vector<float>(9, 0.25f));
-    Tensor B = MakeFloat16Tensor("B", {1}, {0.5f});
+    Tensor X = MakeFloat16Tensor({1, 1, 4, 4}, Xv);
+    Tensor W = MakeFloat16Tensor({1, 1, 3, 3}, std::vector<float>(9, 0.25f));
+    Tensor B = MakeFloat16Tensor({1}, {0.5f});
     onnx_kernels::kernel::Conv::Attributes attrs;
     attrs.kernel_shape = {3, 3};
     attrs.pads = {1, 1, 1, 1};
@@ -323,9 +315,9 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "kernel_shape", {3, 3});
     AddAttribute<std::vector<int64_t>>(node, "pads", {1, 1, 1, 1});
     Expect(registry, std::move(node), "test_cc_conv_fp16", {opset}, [attrs, Xv]() -> IoData {
-      Tensor X = MakeFloat16Tensor("X", {1, 1, 4, 4}, Xv);
-      Tensor W = MakeFloat16Tensor("W", {1, 1, 3, 3}, std::vector<float>(9, 0.25f));
-      Tensor B = MakeFloat16Tensor("B", {1}, {0.5f});
+      Tensor X = MakeFloat16Tensor({1, 1, 4, 4}, Xv);
+      Tensor W = MakeFloat16Tensor({1, 1, 3, 3}, std::vector<float>(9, 0.25f));
+      Tensor B = MakeFloat16Tensor({1}, {0.5f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -333,7 +325,6 @@ void RegisterConvCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Conv conv{conv_ctx};
 
       Tensor Y = conv(X, W, B, attrs);
-      Y.name = "Y";
       return IoData{{std::move(X), std::move(W), std::move(B)}, {std::move(Y)}};
     });
   }

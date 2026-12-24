@@ -213,7 +213,7 @@ void RegisterTreeEnsembleRegressorCases(std::vector<TestCase> &registry, TestMod
             nodes_modes,    nodes_truenodeids, nodes_falsenodeids, nodes_missing,    target_treeids,
             target_nodeids, target_ids,        target_weights};
 
-        Tensor x = Tensor::FromFloat("", {2, 1}, {0.5f, 3.0f});
+        Tensor x = Tensor::FromFloat({2, 1}, {0.5f, 3.0f});
         Tensor y = reg.template operator()<float>(x, /*n_targets=*/1, /*aggregate_function=*/"SUM",
                                                   /*post_transform=*/"NONE", /*base_values=*/{});
         return IoData{{std::move(x)}, {std::move(y)}};

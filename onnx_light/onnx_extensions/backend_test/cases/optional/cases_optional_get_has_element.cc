@@ -94,16 +94,12 @@ void RegisterOptionalInputCase(const std::string &name, const std::string &op_ty
     get_node->add_output("output");
 
     // Graph input/output value-infos (both are plain tensors).
-    Tensor named_input = input;
-    named_input.name = "input";
-    FillValueInfo(named_input, *graph->add_input());
-    Tensor named_output = expected_output;
-    named_output.name = "output";
-    FillValueInfo(named_output, *graph->add_output());
+    FillValueInfo("input", input, *graph->add_input());
+    FillValueInfo("output", expected_output, *graph->add_output());
 
     DataSet ds;
-    ds.inputs.push_back(named_input);
-    ds.outputs.push_back(named_output);
+    ds.inputs.push_back(input);
+    ds.outputs.push_back(expected_output);
     tc.data_sets().emplace_back(std::move(ds));
 
     return tc.take_materialized();
@@ -154,7 +150,7 @@ void RegisterTensorInputCase(const std::string &name, const std::string &op_type
 // byte buffers, then the graph output value-info is promoted to
 // ``SequenceType<Tensor<elem_type, elem_shape>>``.
 void RegisterOptionalGetElementSequenceCase(const std::string &name, bool with_optional,
-                                            const std::vector<Tensor> &inputs,
+                                            const NamedTensors &inputs,
                                             const std::vector<int64_t> &elem_shape,
                                             int32_t elem_type, const OpsetId &opset,
                                             std::vector<TestCase> &registry) {
@@ -166,8 +162,11 @@ void RegisterOptionalGetElementSequenceCase(const std::string &name, bool with_o
     const onnx_kernels::kernel::SequenceConstruct kernel_5{ctx_5};
 
     // The expected sequence equals the constructed sequence (passthrough).
-    Tensor stacked = kernel_5(inputs);
-    stacked.name = "output_sequence";
+    Tensors input_values;
+    for (const auto &[input_name, t] : inputs) {
+      input_values.push_back(t);
+    }
+    Tensor stacked = kernel_5(input_values);
 
     TestCase tc(name, name);
     tc.rtol = 1e-3;
@@ -187,8 +186,8 @@ void RegisterOptionalGetElementSequenceCase(const std::string &name, bool with_o
     // Node 1: SequenceConstruct <inputs…> → seq.
     NodeProto *seq_node = graph->add_node();
     seq_node->set_op_type("SequenceConstruct");
-    for (const Tensor &t : inputs) {
-      seq_node->add_input(t.name);
+    for (const auto &[input_name, t] : inputs) {
+      seq_node->add_input(input_name);
     }
     seq_node->add_output("seq");
 
@@ -224,17 +223,18 @@ void RegisterOptionalGetElementSequenceCase(const std::string &name, bool with_o
     get_node->add_output("output_sequence");
 
     // Graph inputs: the individual tensors fed into SequenceConstruct.
-    for (const Tensor &t : inputs) {
-      FillValueInfo(t, *graph->add_input());
+    for (const auto &[input_name, t] : inputs) {
+      FillValueInfo(input_name, t, *graph->add_input());
     }
 
     // Graph output: ``output_sequence`` declared as a SequenceType.
-    AppendValueInfo(*graph->add_output(), stacked.name,
+    AppendValueInfo(*graph->add_output(), "output_sequence",
                     SequenceTypeSpec(TensorTypeSpec(elem_type, elem_shape)));
 
     DataSet ds;
-    for (const Tensor &t : inputs) {
+    for (const auto &[input_name, t] : inputs) {
       ds.inputs.push_back(t);
+      ds.input_names.push_back(input_name);
     }
     ds.outputs.push_back(stacked);
     tc.data_sets().emplace_back(std::move(ds));
@@ -268,7 +268,6 @@ void RegisterOptionalHasElementEmptyCase(const std::string &name, bool with_empt
     const onnx_kernels::kernel::OptionalHasElement kernel_6{ctx_6};
 
     Tensor expected = kernel_6();
-    expected.name = "output";
 
     TestCase tc(name, name);
     tc.rtol = 1e-3;
@@ -293,7 +292,7 @@ void RegisterOptionalHasElementEmptyCase(const std::string &name, bool with_empt
     node->add_output("output");
 
     // No graph inputs (the "empty optional" input is not materialised).
-    FillValueInfo(expected, *graph->add_output());
+    FillValueInfo("output", expected, *graph->add_output());
 
     DataSet ds;
     ds.outputs.push_back(expected);
@@ -334,7 +333,7 @@ void RegisterOptionalGetElementCases(std::vector<TestCase> &registry, TestMode m
   }
 
   const std::vector<int64_t> shape = {2, 3};
-  Tensor input = Tensor::FromFloat("", shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+  Tensor input = Tensor::FromFloat(shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
 
   // Opset 15: Optional → OptionalGetElement.
   {
@@ -353,15 +352,16 @@ void RegisterOptionalGetElementCases(std::vector<TestCase> &registry, TestMode m
   // Sequence-input cases: build an in-graph sequence via SequenceConstruct
   // so the test harness can feed plain tensor inputs.
   const std::vector<int64_t> elem_shape = {4};
-  Tensor seq_elem = Tensor::FromInt32("seq_elem", elem_shape, {1, 2, 3, 4});
+  Tensor seq_elem = Tensor::FromInt32(elem_shape, {1, 2, 3, 4});
 
   // Opset 18: SequenceConstruct → OptionalGetElement (passthrough on a
   // non-optional sequence).
   {
     const OpsetId opset = DefaultOpset(18);
     RegisterOptionalGetElementSequenceCase("test_cc_optional_get_element_sequence",
-                                           /*with_optional=*/false, {seq_elem}, elem_shape,
-                                           static_cast<int32_t>(DataType::INT32), opset, registry);
+                                           /*with_optional=*/false, {{"seq_elem", seq_elem}},
+                                           elem_shape, static_cast<int32_t>(DataType::INT32), opset,
+                                           registry);
   }
 
   // Opset 15: SequenceConstruct → Optional → OptionalGetElement, exercising
@@ -369,8 +369,9 @@ void RegisterOptionalGetElementCases(std::vector<TestCase> &registry, TestMode m
   {
     const OpsetId opset = DefaultOpset(15);
     RegisterOptionalGetElementSequenceCase("test_cc_optional_get_element_optional_sequence",
-                                           /*with_optional=*/true, {seq_elem}, elem_shape,
-                                           static_cast<int32_t>(DataType::INT32), opset, registry);
+                                           /*with_optional=*/true, {{"seq_elem", seq_elem}},
+                                           elem_shape, static_cast<int32_t>(DataType::INT32), opset,
+                                           registry);
   }
 }
 
@@ -408,7 +409,7 @@ void RegisterOptionalHasElementCases(std::vector<TestCase> &registry, TestMode m
   }
 
   const std::vector<int64_t> shape = {2, 3};
-  Tensor input = Tensor::FromFloat("", shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+  Tensor input = Tensor::FromFloat(shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
 
   // Opset 15: Optional → OptionalHasElement, expecting true.
   {

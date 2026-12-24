@@ -29,9 +29,7 @@ TypeProto FloatType() {
   return type;
 }
 
-RuntimeValue Number(float value) {
-  return RuntimeValue(Tensor::FromFloat("", {1}, {value})).Retain();
-}
+RuntimeValue Number(float value) { return RuntimeValue(Tensor::FromFloat({1}, {value})).Retain(); }
 
 float Number(const RuntimeValue &value) { return value.tensor.AsFloat()[0]; }
 
@@ -103,7 +101,7 @@ ModelProto AttentionModel(int64_t batch = 1, int64_t heads = 1, int64_t query_he
 RuntimeValueMap EmptyAttentionCache(int64_t batch = 1, int64_t heads = 1) {
   RuntimeValueMap result;
   for (const auto &name : {"past_key", "past_value"})
-    result.emplace(name, RuntimeValue(Tensor::FromFloat("", {batch, heads, 0, 2}, {})));
+    result.emplace(name, RuntimeValue(Tensor::FromFloat({batch, heads, 0, 2}, {})));
   return result;
 }
 
@@ -115,9 +113,8 @@ RuntimeValueMap AttentionFeeds(float token, int64_t batch = 1, int64_t heads = 1
     std::vector<float> data(static_cast<size_t>(count));
     for (int64_t i = 0; i < count; ++i)
       data[static_cast<size_t>(i)] = (name == std::string("V") ? -token : token) + i * 0.25f;
-    result.emplace(name,
-                   RuntimeValue(Tensor::FromFloat(
-                       "", {batch, name == std::string("Q") ? query_heads : heads, 1, 2}, data)));
+    result.emplace(name, RuntimeValue(Tensor::FromFloat(
+                             {batch, name == std::string("Q") ? query_heads : heads, 1, 2}, data)));
   }
   return result;
 }
@@ -176,8 +173,8 @@ TEST(PersistentValueState, AttentionCacheDefaultCapacityMatchesFunctionalGQAWith
     onnx_kernels::kernel::Attention reference(context.kernel_ctx());
     onnx_kernels::kernel::Attention::Attributes attrs;
     attrs.is_causal = true;
-    Tensor key = Tensor::FromFloat("", {1, 1, 0, 2}, {});
-    Tensor value = Tensor::FromFloat("", {1, 1, 0, 2}, {});
+    Tensor key = Tensor::FromFloat({1, 1, 0, 2}, {});
+    Tensor value = Tensor::FromFloat({1, 1, 0, 2}, {});
     const uint8_t *key_pointer = nullptr;
     const uint8_t *value_pointer = nullptr;
     for (int step = 1; step <= 32; ++step) {
@@ -292,8 +289,8 @@ TEST(PersistentValueState, AttentionCacheDenseMultiBatchAndMultiHeadFallbackIsMe
     onnx_kernels::kernel::Attention reference(context.kernel_ctx());
     onnx_kernels::kernel::Attention::Attributes attrs;
     attrs.is_causal = true;
-    Tensor key = Tensor::FromFloat("", {batch, heads, 0, 2}, {});
-    Tensor value = Tensor::FromFloat("", {batch, heads, 0, 2}, {});
+    Tensor key = Tensor::FromFloat({batch, heads, 0, 2}, {});
+    Tensor value = Tensor::FromFloat({batch, heads, 0, 2}, {});
     for (int step = 1; step <= 5; ++step) {
       const auto feeds = AttentionFeeds(step, batch, heads, heads);
       auto expected = reference(feeds.at("Q").tensor, feeds.at("K").tensor, feeds.at("V").tensor,
@@ -323,7 +320,7 @@ TEST(PersistentValueState, AttentionCacheInitialBorrowedOrSharedPayloadIsNeverCe
     RuntimeValueMap initial;
     for (const auto &name : {"past_key", "past_value"})
       initial.emplace(
-          name, RuntimeValue(Tensor::Borrow("", DataType::FLOAT, {1, 1, 1, 2},
+          name, RuntimeValue(Tensor::Borrow(DataType::FLOAT, {1, 1, 1, 2},
                                             reinterpret_cast<const uint8_t *>(backing->data()),
                                             2 * sizeof(float), backing)));
     RuntimeValueMap external;
@@ -361,7 +358,7 @@ TEST(PersistentValueState, AttentionCacheFailureCancellationAndLeakedOutputAreRe
                                      throw std::invalid_argument("failure after cache append");
                                    if (mode == 2)
                                      completion.Cancel();
-                                   rt.Put("gate", Tensor::FromFloat("", {1}, {0}));
+                                   rt.Put("gate", Tensor::FromFloat({1}, {0}));
                                  });
     state_session.Run(context, AttentionFeeds(1));
     const uint8_t *original = state.Values().at("past_key").tensor.bytes();
@@ -727,12 +724,12 @@ TEST(PersistentValueState, UnselectedAttentionUsesExecutionArenaWithUnrelatedRet
                                                  .events_enabled = true});
     context.RegisterCustomKernel(
         "test.feedback", "Unrelated", [](const NodeProto &, RuntimeContext &rt) {
-          rt.Put("next", Tensor::FromFloat("", {1}, {rt.Get("state").AsFloat()[0] + 1}));
+          rt.Put("next", Tensor::FromFloat({1}, {rt.Get("state").AsFloat()[0] + 1}));
         });
     RuntimeSession state_session(model, {{"state", Number(0)}});
     auto feeds = AttentionFeeds(1);
     for (const auto &name : {"past_key", "past_value"})
-      feeds.emplace(name, RuntimeValue(Tensor::FromFloat("", {1, 1, 1, 2}, {0, 0})));
+      feeds.emplace(name, RuntimeValue(Tensor::FromFloat({1, 1, 1, 2}, {0, 0})));
     const auto output = state_session.Run(context, feeds);
     EXPECT_FLOAT_EQ(Number(output.at("next")), 1);
     const auto stats = context.events();
@@ -748,8 +745,8 @@ TEST(PersistentValueState, AttentionCacheVariableAndEmptyChunksPreserveNonemptyI
   ModelProto model = AttentionModel();
   for (int input : {1, 2})
     *model.mutable_graph()->mutable_input(input)->mutable_type() = AttentionType(1, 1, -1);
-  Tensor key = Tensor::FromFloat("", {1, 1, 2, 2}, {1, 2, 3, 4});
-  Tensor value = Tensor::FromFloat("", {1, 1, 2, 2}, {-1, -2, -3, -4});
+  Tensor key = Tensor::FromFloat({1, 1, 2, 2}, {1, 2, 3, 4});
+  Tensor value = Tensor::FromFloat({1, 1, 2, 2}, {-1, -2, -3, -4});
   RuntimeValueMap initial{{"past_key", RuntimeValue(key)}, {"past_value", RuntimeValue(value)}};
   RuntimeSessionOptions options;
   options.persistent_tensor_initial_capacity = 8;
@@ -770,8 +767,8 @@ TEST(PersistentValueState, AttentionCacheVariableAndEmptyChunksPreserveNonemptyI
       keys[i] = length + static_cast<float>(i) * 0.25f;
       values[i] = -keys[i];
     }
-    feeds.at("K") = RuntimeValue(Tensor::FromFloat("", {1, 1, chunk, 2}, keys));
-    feeds.at("V") = RuntimeValue(Tensor::FromFloat("", {1, 1, chunk, 2}, values));
+    feeds.at("K") = RuntimeValue(Tensor::FromFloat({1, 1, chunk, 2}, keys));
+    feeds.at("V") = RuntimeValue(Tensor::FromFloat({1, 1, chunk, 2}, values));
     auto expected = reference(feeds.at("Q").tensor, feeds.at("K").tensor, feeds.at("V").tensor,
                               attributes, nullptr, &key, &value);
     const auto output = state_session.Run(context, feeds);
@@ -816,13 +813,13 @@ TEST(PersistentValueState, AttentionCacheZeroWidthValueUsesMeasuredDenseFallback
         ->mutable_dim(3)
         ->set_dim_value(0);
   auto initial = EmptyAttentionCache();
-  initial.at("past_value") = RuntimeValue(Tensor::FromFloat("", {1, 1, 0, 0}, {}));
+  initial.at("past_value") = RuntimeValue(Tensor::FromFloat({1, 1, 0, 0}, {}));
   RuntimeSession state_session(model, std::move(initial));
   RuntimeContext context(KernelContext(DefaultOpset(23)),
                          RuntimeContextOptions{.events_enabled = true});
   for (int64_t length = 1; length <= 3; ++length) {
     auto feeds = AttentionFeeds(static_cast<float>(length));
-    feeds.at("V") = RuntimeValue(Tensor::FromFloat("", {1, 1, 1, 0}, {}));
+    feeds.at("V") = RuntimeValue(Tensor::FromFloat({1, 1, 1, 0}, {}));
     const auto output = state_session.Run(context, feeds);
     EXPECT_EQ(output.at("present_value").tensor.shape, (Shape{1, 1, length, 0}));
     EXPECT_EQ(output.at("present_value").tensor.size_bytes(), 0u);

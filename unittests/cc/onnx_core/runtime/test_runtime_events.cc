@@ -17,7 +17,7 @@ RuntimeContext EventContext() {
 }
 
 void PutNumber(RuntimeContext &context, const char *name) {
-  context.Put(name, Tensor::FromFloat(name, {1}, {1}));
+  context.Put(name, Tensor::FromFloat({1}, {1}));
 }
 
 } // namespace
@@ -25,7 +25,7 @@ void PutNumber(RuntimeContext &context, const char *name) {
 TEST(RuntimeEvents, GenericRecordingStampsMetadataAndPreservesPayloadAndTimestamp) {
   SimpleRawBufferAllocator allocator(4);
   RuntimeContext context(RuntimeContextOptions{.allocator = &allocator, .events_enabled = true});
-  const Tensor live = Tensor::FromFloat("", {1}, {1}, &allocator);
+  const Tensor live = Tensor::FromFloat({1}, {1}, &allocator);
   context.set_current_node_index(9);
   context.set_current_subgraph(2, "body");
   context.RecordEvent({.action = RuntimeEventAction::kPersistentStorage,
@@ -302,10 +302,10 @@ TEST(RuntimeContext, ReplacementPreservesSingleValueCategory) {
   auto publish = [&](int category, const std::string &name) {
     switch (category) {
     case 0:
-      context.Put(name, Tensor::FromFloat(name, {1}, {42}));
+      context.Put(name, Tensor::FromFloat({1}, {42}));
       break;
     case 1:
-      context.PutValue(name, RuntimeValue(Tensor::FromFloat(name, {1}, {42})));
+      context.PutValue(name, RuntimeValue(Tensor::FromFloat({1}, {42})));
       break;
     case 2:
       context.PutValue(name, RuntimeValue{});
@@ -351,10 +351,10 @@ TEST(RuntimeContext, ReplacementPreservesSingleValueCategory) {
 
 TEST(RuntimeContext, SequenceInsertionOverwritesExistingSequence) {
   RuntimeContext context;
-  context.PutSequence("value", Sequence("value", static_cast<int32_t>(DataType::FLOAT),
-                                        {Tensor::FromFloat("", {1}, {1})}));
-  context.PutSequence("value", Sequence("value", static_cast<int32_t>(DataType::FLOAT),
-                                        {Tensor::FromFloat("", {1}, {2})}));
+  context.PutSequence(
+      "value", Sequence(static_cast<int32_t>(DataType::FLOAT), {Tensor::FromFloat({1}, {1})}));
+  context.PutSequence(
+      "value", Sequence(static_cast<int32_t>(DataType::FLOAT), {Tensor::FromFloat({1}, {2})}));
   EXPECT_TRUE(context.HasSequence("value"));
   ASSERT_EQ(context.GetSequence("value").values.size(), 1u);
   EXPECT_FLOAT_EQ(context.GetSequence("value").values[0].AsFloat()[0], 2);
@@ -363,7 +363,7 @@ TEST(RuntimeContext, SequenceInsertionOverwritesExistingSequence) {
 TEST(RuntimeContext, ReplacementPreservesAllocatorOwnershipAndTensorEvents) {
   SimpleRawBufferAllocator allocator(4);
   RuntimeContext context(RuntimeContextOptions{.allocator = &allocator, .events_enabled = true});
-  context.Set("value", Tensor::FromFloat("value", {1}, {42}));
+  context.Set("value", Tensor::FromFloat({1}, {42}));
   EXPECT_EQ(context.Get("value").allocation_owner(), &allocator);
   RuntimeValue structure;
   structure.fields.emplace("field", RuntimeValue(context.Get("value")));
@@ -387,16 +387,18 @@ TEST(RuntimeContext, ReplacementAndRemovalPreserveAliasedNames) {
   auto context = EventContext();
   const std::string name(80, 'x');
   context.PutSequence(name, Sequence{});
-  context.Put(context.GetSequence(name).name, Tensor::FromFloat(name, {1}, {42}));
+  context.Put(name, Tensor::FromFloat({1}, {42}));
   ASSERT_TRUE(context.Has(name));
   EXPECT_FLOAT_EQ(context.Get(name).AsFloat()[0], 42);
-  EXPECT_TRUE(context.Get(name).name.empty());
-  EXPECT_TRUE(context.Remove(context.ValueName(context.Get(name).slot)));
+  const uint32_t slot = context.Get(name).slot;
+  context.Put(context.ValueName(slot), Tensor::FromFloat({1}, {43}));
+  EXPECT_FLOAT_EQ(context.Get(name).AsFloat()[0], 43);
+  EXPECT_TRUE(context.Remove(context.ValueName(slot)));
   EXPECT_EQ(context.events().back().name, name);
   context.PutMap(name, Map{});
-  EXPECT_TRUE(context.Remove(context.GetMap(name).name));
+  EXPECT_TRUE(context.Remove(context.ValueName(slot)));
   EXPECT_FALSE(context.HasValue(name));
   context.PutSequence(name, Sequence{});
-  EXPECT_TRUE(context.Remove(context.GetSequence(name).name));
+  EXPECT_TRUE(context.Remove(context.ValueName(slot)));
   EXPECT_FALSE(context.HasValue(name));
 }

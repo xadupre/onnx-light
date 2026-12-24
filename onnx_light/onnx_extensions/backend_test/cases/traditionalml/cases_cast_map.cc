@@ -64,11 +64,10 @@ void RegisterCastMapCases(std::vector<TestCase> &registry, TestMode mode) {
                keys[static_cast<size_t>(i)] = i;
              }
              std::vector<float> values = Randn<float>({count}, 2001);
-             Map x("x", Tensor::FromInt64("", {count}, keys),
-                   Tensor::FromFloat("", {count}, values));
+             Map x(Tensor::FromInt64({count}, keys), Tensor::FromFloat({count}, values));
              Tensor y =
                  cast_map.template operator()<float, float>(keys, values, "TO_FLOAT", "DENSE", 0);
-             return IoData{{}, {std::move(y)}, {std::move(x)}};
+             return IoData{{}, {std::move(y)}, {std::move(x)}, {"x"}};
            });
     return;
   }
@@ -90,10 +89,10 @@ void RegisterCastMapCases(std::vector<TestCase> &registry, TestMode mode) {
 
              const std::vector<int64_t> keys{2, 0, 1};
              const std::vector<float> values{2.5f, 0.5f, 1.5f};
-             Map x("x", Tensor::FromInt64("", {3}, keys), Tensor::FromFloat("", {3}, values));
+             Map x(Tensor::FromInt64({3}, keys), Tensor::FromFloat({3}, values));
              Tensor y =
                  cast_map.template operator()<float, float>(keys, values, "TO_FLOAT", "DENSE", 0);
-             return IoData{{}, {std::move(y)}, {std::move(x)}};
+             return IoData{{}, {std::move(y)}, {std::move(x)}, {"x"}};
            });
   }
 
@@ -114,10 +113,10 @@ void RegisterCastMapCases(std::vector<TestCase> &registry, TestMode mode) {
 
              const std::vector<int64_t> keys{1, 3};
              const std::vector<float> values{10.0f, 30.0f};
-             Map x("x", Tensor::FromInt64("", {2}, keys), Tensor::FromFloat("", {2}, values));
+             Map x(Tensor::FromInt64({2}, keys), Tensor::FromFloat({2}, values));
              Tensor y =
                  cast_map.template operator()<float, float>(keys, values, "TO_FLOAT", "SPARSE", 5);
-             return IoData{{}, {std::move(y)}, {std::move(x)}};
+             return IoData{{}, {std::move(y)}, {std::move(x)}, {"x"}};
            });
   }
 
@@ -137,10 +136,10 @@ void RegisterCastMapCases(std::vector<TestCase> &registry, TestMode mode) {
 
              const std::vector<int64_t> keys{1, 0};
              const std::vector<std::string> values{"b", "a"};
-             Map x("x", Tensor::FromInt64("", {2}, keys), Tensor::FromStrings("", {2}, values));
+             Map x(Tensor::FromInt64({2}, keys), Tensor::FromStrings({2}, values));
              Tensor y = cast_map.template operator()<std::string, std::string>(
                  keys, values, "TO_STRING", "DENSE", 0);
-             return IoData{{}, {std::move(y)}, {std::move(x)}};
+             return IoData{{}, {std::move(y)}, {std::move(x)}, {"x"}};
            });
   }
 }

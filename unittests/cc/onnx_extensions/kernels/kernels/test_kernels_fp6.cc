@@ -19,11 +19,11 @@ TEST(KernelClass, Opset30PassThroughPreservesPackedFp6) {
   const onnx_kernels::kernel::Reshape reshape{ctx};
   const onnx_kernels::kernel::BitCast bit_cast{ctx};
   const std::vector<uint8_t> bytes{0x3f, 0x92, 0x86, 0x19};
-  const Tensor target_shape = Tensor::FromInt64("", {2}, {1, 5});
+  const Tensor target_shape = Tensor::FromInt64({2}, {1, 5});
   for (const auto from : {DataType::FLOAT6E2M3, DataType::FLOAT6E3M2}) {
     SCOPED_TRACE(from);
     const auto to = from == DataType::FLOAT6E2M3 ? DataType::FLOAT6E3M2 : DataType::FLOAT6E2M3;
-    const Tensor input("", from, {5}, bytes);
+    const Tensor input(from, {5}, bytes);
     const Tensor copied = identity(input);
     const Tensor reshaped = reshape(copied, target_shape);
     const Tensor reinterpreted = bit_cast(reshaped, to);

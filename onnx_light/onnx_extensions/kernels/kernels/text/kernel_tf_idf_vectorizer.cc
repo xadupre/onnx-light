@@ -378,7 +378,7 @@ Tensor TfIdfVectorizer::operator()(const Tensor &x, Mode mode, int64_t min_gram_
   std::vector<float> out_values(static_cast<size_t>(num_rows * output_size), 0.0f);
   ApplyMode(num_rows, output_size, mode, frequencies, weights, out_values.data());
   if (rt == nullptr) {
-    return Tensor::FromFloat("", out_shape, out_values, ctx_.allocator);
+    return Tensor::FromFloat(out_shape, out_values, ctx_.allocator);
   }
   Tensor output =
       rt->MakeOutputTensor(0, DataType::FLOAT, out_shape, out_values.size() * sizeof(float));

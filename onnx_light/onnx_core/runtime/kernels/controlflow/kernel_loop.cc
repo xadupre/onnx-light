@@ -322,14 +322,11 @@ Tensors Loop::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
   auto run_body = [&](int64_t iter, bool cond_in, const Tensors &state) -> Tensors {
     std::vector<std::pair<std::string, Tensor>> bindings;
     bindings.reserve(2 + n);
-    bindings.emplace_back(body.input(0).name(),
-                          MakeInt64Scalar(body.input(0).name(), iter, rt.execution_allocator()));
-    bindings.emplace_back(body.input(1).name(),
-                          MakeBoolScalar(body.input(1).name(), cond_in, rt.execution_allocator()));
+    bindings.emplace_back(body.input(0).name(), MakeInt64Scalar(iter, rt.execution_allocator()));
+    bindings.emplace_back(body.input(1).name(), MakeBoolScalar(cond_in, rt.execution_allocator()));
     for (std::size_t i = 0; i < n; ++i) {
       Tensor t = state[i].BorrowView();
-      t.name = body.input(static_cast<int>(2 + i)).name();
-      bindings.emplace_back(t.name, std::move(t));
+      bindings.emplace_back(body.input(static_cast<int>(2 + i)).name(), std::move(t));
     }
     return session.Run(std::move(bindings), rt, "body");
   };

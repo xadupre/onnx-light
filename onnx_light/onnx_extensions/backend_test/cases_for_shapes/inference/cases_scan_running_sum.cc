@@ -150,16 +150,14 @@ void RegisterScanRunningSumShapeInferenceCases(std::vector<TestCase> &registry, 
   //   Step 3: acc = [12+10,15+11,18+12]= [22, 26, 30]  → scan_out = [22, 26, 30]
   //   Y = Abs(stacked scan_out) = [[1,2,3],[5,7,9],[12,15,18],[22,26,30]]
   constexpr int64_t kT = 4;
-  Tensor x = Tensor::FromFloat("X", {kT, kD},
-                               {1.0f, 2.0f, 3.0f, //
-                                4.0f, 5.0f, 6.0f, //
-                                7.0f, 8.0f, 9.0f, //
-                                10.0f, 11.0f, 12.0f});
-  Tensor y = Tensor::FromFloat("Y", {kT, kD},
-                               {1.0f, 2.0f, 3.0f,    //
-                                5.0f, 7.0f, 9.0f,    //
-                                12.0f, 15.0f, 18.0f, //
-                                22.0f, 26.0f, 30.0f});
+  Tensor x = Tensor::FromFloat({kT, kD}, {1.0f, 2.0f, 3.0f, //
+                                          4.0f, 5.0f, 6.0f, //
+                                          7.0f, 8.0f, 9.0f, //
+                                          10.0f, 11.0f, 12.0f});
+  Tensor y = Tensor::FromFloat({kT, kD}, {1.0f, 2.0f, 3.0f,    //
+                                          5.0f, 7.0f, 9.0f,    //
+                                          12.0f, 15.0f, 18.0f, //
+                                          22.0f, 26.0f, 30.0f});
   AppendDataSet(tc, {std::move(x)}, {std::move(y)});
 
   registry.emplace_back(std::move(tc));

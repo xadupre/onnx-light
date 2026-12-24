@@ -280,14 +280,16 @@ std::pair<ModelProto, std::vector<DataSet>> BuildThreeLevelNestedLocalFunctionCa
   call->add_input("x");
   call->add_output("y");
 
-  Tensor x = Tensor::FromFloat("x", {3}, {1.0f, 2.5f, -3.0f});
-  Tensor y = Tensor::FromFloat("y", {3}, {8.0f, 20.0f, -24.0f});
-  FillValueInfo(x, *graph.add_input());
-  FillValueInfo(y, *graph.add_output());
+  Tensor x = Tensor::FromFloat({3}, {1.0f, 2.5f, -3.0f});
+  Tensor y = Tensor::FromFloat({3}, {8.0f, 20.0f, -24.0f});
+  FillValueInfo("x", x, *graph.add_input());
+  FillValueInfo("y", y, *graph.add_output());
 
   DataSet ds;
   ds.inputs = {x};
+  ds.input_names = {"x"};
   ds.outputs = {y};
+  ds.output_names = {"y"};
   std::vector<DataSet> data_sets;
   data_sets.push_back(std::move(ds));
   return {std::move(model), std::move(data_sets)};
@@ -352,19 +354,23 @@ std::pair<ModelProto, std::vector<DataSet>> BuildLinkedAttributeLocalFunctionCas
   else_attr->set_type(AttributeProto::AttributeType::GRAPH);
   fill_branch(*else_attr->mutable_g(), "else_g", "e", 1.0f);
 
-  Tensor cond_true = Tensor::FromBool("cond", {}, {1});
-  Tensor cond_false = Tensor::FromBool("cond", {}, {0});
-  Tensor out_true = Tensor::FromFloat("out", {}, {20.0f});
-  Tensor out_false = Tensor::FromFloat("out", {}, {2.0f});
-  FillValueInfo(cond_true, *graph.add_input());
-  FillValueInfo(out_true, *graph.add_output());
+  Tensor cond_true = Tensor::FromBool({}, {1});
+  Tensor cond_false = Tensor::FromBool({}, {0});
+  Tensor out_true = Tensor::FromFloat({}, {20.0f});
+  Tensor out_false = Tensor::FromFloat({}, {2.0f});
+  FillValueInfo("cond", cond_true, *graph.add_input());
+  FillValueInfo("out", out_true, *graph.add_output());
 
   DataSet ds_true;
   ds_true.inputs = {cond_true};
+  ds_true.input_names = {"cond"};
   ds_true.outputs = {out_true};
+  ds_true.output_names = {"out"};
   DataSet ds_false;
   ds_false.inputs = {cond_false};
+  ds_false.input_names = {"cond"};
   ds_false.outputs = {out_false};
+  ds_false.output_names = {"out"};
   std::vector<DataSet> data_sets;
   data_sets.push_back(std::move(ds_true));
   data_sets.push_back(std::move(ds_false));
@@ -375,11 +381,11 @@ void ExpectModelOutputsMatchDataSet(const ModelProto &model, const DataSet &ds) 
   RuntimeContext rt;
   const GraphProto &graph = model.ref_graph();
   RegisterModelFunctions(model, rt);
-  for (const Tensor &t : ds.inputs) {
-    rt.Put(t.name, t, core::runtime::RuntimeEventKind::kInput);
+  for (size_t i = 0; i < ds.inputs.size(); ++i) {
+    rt.Put(ds.input_names[i], ds.inputs[i], core::runtime::RuntimeEventKind::kInput);
   }
-  for (const Map &m : ds.maps) {
-    rt.PutMap(m.name, m);
+  for (size_t i = 0; i < ds.maps.size(); ++i) {
+    rt.PutMap(ds.map_names[i], ds.maps[i]);
   }
   for (const TensorProto &tp : graph.initializer()) {
     if (!rt.Has(tp.name())) {
@@ -520,12 +526,12 @@ TEST(BackendRunModelAllCases, RunEveryModelTwiceWithStableMemoryPeak) {
       // must survive between the two runs; every other tensor a run produces is
       // cleared afterwards so the second run replays from the identical state.
       std::unordered_set<std::string> seeded_names;
-      for (const Tensor &t : ds.inputs) {
-        rt.Put(t.name, t, core::runtime::RuntimeEventKind::kInput);
-        seeded_names.insert(t.name);
+      for (size_t i = 0; i < ds.inputs.size(); ++i) {
+        rt.Put(ds.input_names[i], ds.inputs[i], core::runtime::RuntimeEventKind::kInput);
+        seeded_names.insert(ds.input_names[i]);
       }
-      for (const Map &m : ds.maps) {
-        rt.PutMap(m.name, m);
+      for (size_t i = 0; i < ds.maps.size(); ++i) {
+        rt.PutMap(ds.map_names[i], ds.maps[i]);
       }
       for (const TensorProto &tp : graph.initializer()) {
         if (!rt.Has(tp.name())) {

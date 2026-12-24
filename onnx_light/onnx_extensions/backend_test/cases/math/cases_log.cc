@@ -20,7 +20,7 @@ Tensor PositiveRandFloat(const std::vector<int64_t> &shape, uint64_t seed) {
   for (float &v : values) {
     v += 1.0e-6f;
   }
-  return Tensor::FromFloat("", shape, values);
+  return Tensor::FromFloat(shape, values);
 }
 
 } // namespace
@@ -50,7 +50,7 @@ void RegisterLogCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext log_kernel_ctx{opset};
       const onnx_kernels::kernel::Log log_kernel{log_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {0.1f, 0.5f, 1.0f, 2.0f, 4.0f, 10.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {0.1f, 0.5f, 1.0f, 2.0f, 4.0f, 10.0f});
       Tensor y = log_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -68,7 +68,7 @@ void RegisterLogCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext log_kernel_ctx{opset};
       const onnx_kernels::kernel::Log log_kernel{log_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2}, {1.0f, 10.0f});
+      Tensor x = Tensor::FromFloat({2}, {1.0f, 10.0f});
       Tensor y = log_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -103,7 +103,7 @@ void RegisterLogCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext log_kernel_ctx{opset};
       const onnx_kernels::kernel::Log log_kernel{log_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f});
       Tensor y = log_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -126,7 +126,7 @@ void RegisterLogCases(std::vector<TestCase> &registry, TestMode mode) {
       auto *dst = reinterpret_cast<uint16_t *>(raw.data());
       for (size_t i = 0; i < vals.size(); ++i)
         dst[i] = FloatToBfloat16Bits(vals[i]);
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
       Tensor y = log_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

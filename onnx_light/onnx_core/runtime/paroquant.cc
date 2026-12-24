@@ -196,13 +196,12 @@ EncodedValueProto AwqValue(const Geometry &g, const std::vector<const uint8_t *>
       if (!native) {
         std::vector<uint8_t> bytes(field.bytes);
         CopyWords(bytes.data(), data[i], field.bytes, field.width);
-        weights.tensors.emplace(field.name,
-                                Tensor(field.name, field.type, field.shape, std::move(bytes)));
+        weights.tensors.emplace(field.name, Tensor(field.type, field.shape, std::move(bytes)));
         continue;
       }
     }
-    weights.tensors.emplace(
-        field.name, Tensor::Borrow(field.name, field.type, field.shape, data[i], field.bytes));
+    weights.tensors.emplace(field.name,
+                            Tensor::Borrow(field.type, field.shape, data[i], field.bytes));
   }
   auto result = ImportAwqWeights(weights, limit);
   // Releases any big-endian conversion buffers before allocating FLOAT workspace.
@@ -336,8 +335,7 @@ ParoQuantWeights ExportParoQuantWeights(const EncodedValueProto &value, size_t m
     const auto &field = g.fields[i];
     std::vector<uint8_t> bytes(field.bytes);
     CopyWords(bytes.data(), raw + field.offset, field.bytes, field.width);
-    result.tensors.emplace(field.name,
-                           Tensor(field.name, field.type, field.shape, std::move(bytes)));
+    result.tensors.emplace(field.name, Tensor(field.type, field.shape, std::move(bytes)));
   }
   return result;
 }
@@ -346,7 +344,6 @@ Tensor UnpackParoQuantCodes(const EncodedValueProto &value, size_t max_bytes,
                             const StructTypeCatalogue &catalogue) {
   const auto parsed = Parse(value, max_bytes, catalogue);
   auto result = UnpackAwqCodes(parsed.awq, max_bytes);
-  result.name = value.name().value();
   return result;
 }
 
@@ -354,7 +351,6 @@ Tensor ReconstructParoQuantWeights(const EncodedValueProto &value, size_t max_by
                                    const StructTypeCatalogue &catalogue) {
   const auto parsed = Parse(value, max_bytes, catalogue);
   auto result = MaterializedWeights(parsed.awq, parsed.geometry.fields[2].type, max_bytes);
-  result.name = value.name().value();
   return result;
 }
 
@@ -415,8 +411,7 @@ Tensor ApplyParoQuantLinear(const EncodedValueProto &value, const Tensor &input,
   }
   Shape shape = input.shape;
   shape.back() = g.n;
-  Tensor output(std::string(value.name().value()), TensorProto::FLOAT, std::move(shape),
-                std::vector<uint8_t>(output_bytes));
+  Tensor output(TensorProto::FLOAT, std::move(shape), std::vector<uint8_t>(output_bytes));
   for (size_t row = 0; row < rows; ++row)
     for (size_t column = 0; column < n; ++column) {
       float sum = 0;

@@ -77,10 +77,9 @@ void RegisterSequenceConstructCases(std::vector<TestCase> &registry, TestMode mo
              const KernelContext ctx_2{opset};
              const onnx_kernels::kernel::SequenceConstruct kernel_2{ctx_2};
 
-             Tensor a =
-                 Tensor::FromFloat("", elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
-             Tensor b = Tensor::FromFloat("", elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-             Tensor c = Tensor::FromFloat("", elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
+             Tensor a = Tensor::FromFloat(elem_shape, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+             Tensor b = Tensor::FromFloat(elem_shape, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+             Tensor c = Tensor::FromFloat(elem_shape, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f});
 
              Tensor output = kernel_2(std::vector<Tensor>{a, b, c});
 
@@ -104,7 +103,7 @@ void RegisterSequenceConstructCases(std::vector<TestCase> &registry, TestMode mo
              const KernelContext ctx_3{opset};
              const onnx_kernels::kernel::SequenceConstruct kernel_3{ctx_3};
 
-             Tensor a = Tensor::FromInt64("", elem_shape, {-1, 0, 1, 2});
+             Tensor a = Tensor::FromInt64(elem_shape, {-1, 0, 1, 2});
 
              Tensor output = kernel_3(std::vector<Tensor>{a});
 

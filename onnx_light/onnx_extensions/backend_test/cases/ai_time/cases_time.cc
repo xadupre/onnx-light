@@ -10,7 +10,7 @@ using namespace core::backend_test;
 using namespace core::runtime;
 namespace {
 Tensor TimeTensor(int32_t type, Shape shape, std::vector<int64_t> values) {
-  Tensor tensor = Tensor::FromInt64("", shape, values);
+  Tensor tensor = Tensor::FromInt64(shape, values);
   tensor.data_type = type;
   return tensor;
 }
@@ -123,8 +123,8 @@ void CollectTimeTestCases(std::vector<TestCase> &registry, const std::string &op
         node.add_input("x");
         node.add_input("z");
         node.add_output("y");
-        Tensor factor = type == DataType::FLOAT ? Tensor::FromFloat("", {}, {0.5f})
-                                                : Tensor::FromDouble("", {}, {0.5});
+        Tensor factor =
+            type == DataType::FLOAT ? Tensor::FromFloat({}, {0.5f}) : Tensor::FromDouble({}, {0.5});
         Tensor duration = TimeTensor(DataType::DURATION, {2}, {9, -9});
         Tensors inputs = reversed ? Tensors{factor, duration} : Tensors{duration, factor};
         const std::vector<int64_t> expected =
@@ -157,11 +157,11 @@ void CollectTimeTestCases(std::vector<TestCase> &registry, const std::string &op
       }
       Tensors outputs;
       if (to == DataType::DOUBLE)
-        outputs.push_back(Tensor::FromDouble("", {2}, {4.5, -4.5}));
+        outputs.push_back(Tensor::FromDouble({2}, {4.5, -4.5}));
       else if (to == DataType::INT64)
-        outputs.push_back(Tensor::FromInt64("", {2}, {4, -4}));
+        outputs.push_back(Tensor::FromInt64({2}, {4, -4}));
       else
-        outputs.push_back(Tensor::FromFloat("", {2}, {4.5f, -4.5f}));
+        outputs.push_back(Tensor::FromFloat({2}, {4.5f, -4.5f}));
       Expect(
           node,
           {TimeTensor(DataType::DURATION, {2}, {9, -9}), TimeTensor(DataType::DURATION, {}, {2})},

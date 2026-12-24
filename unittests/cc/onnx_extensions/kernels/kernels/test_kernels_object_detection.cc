@@ -35,7 +35,7 @@ Tensor MakeFeatureMap() {
   for (int i = 0; i < 100; ++i) {
     values[i] = static_cast<float>(i) / 100.0f;
   }
-  return Tensor::FromFloat("", {1, 1, 10, 10}, values);
+  return Tensor::FromFloat({1, 1, 10, 10}, values);
 }
 
 } // namespace
@@ -44,8 +44,8 @@ TEST(KernelClass, RoiAlignAvgProducesExpectedShapeAndRange) {
   const KernelContext ctx{DefaultOpset(16)};
   RoiAlign roialign{ctx};
   Tensor x = MakeFeatureMap();
-  Tensor rois = Tensor::FromFloat("", {2, 4}, {0.0f, 0.0f, 9.0f, 9.0f, 2.0f, 2.0f, 7.0f, 7.0f});
-  Tensor batch_indices = Tensor::FromInt64("", {2}, {0, 0});
+  Tensor rois = Tensor::FromFloat({2, 4}, {0.0f, 0.0f, 9.0f, 9.0f, 2.0f, 2.0f, 7.0f, 7.0f});
+  Tensor batch_indices = Tensor::FromInt64({2}, {0, 0});
 
   RoiAlign::Attributes attrs;
   attrs.mode = "avg";
@@ -84,8 +84,8 @@ TEST(KernelClass, RoiAlignMaxProducesNonNegativeOutput) {
   const KernelContext ctx{DefaultOpset(16)};
   RoiAlign roialign{ctx};
   Tensor x = MakeFeatureMap();
-  Tensor rois = Tensor::FromFloat("", {1, 4}, {0.0f, 0.0f, 9.0f, 9.0f});
-  Tensor batch_indices = Tensor::FromInt64("", {1}, {0});
+  Tensor rois = Tensor::FromFloat({1, 4}, {0.0f, 0.0f, 9.0f, 9.0f});
+  Tensor batch_indices = Tensor::FromInt64({1}, {0});
 
   RoiAlign::Attributes attrs_max;
   attrs_max.mode = "max";
@@ -108,22 +108,22 @@ TEST(KernelClass, RoiAlignRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(16)};
   RoiAlign roialign{ctx};
   Tensor x = MakeFeatureMap();
-  Tensor rois = Tensor::FromFloat("", {1, 4}, {0.0f, 0.0f, 9.0f, 9.0f});
-  Tensor batch_indices = Tensor::FromInt64("", {1}, {0});
+  Tensor rois = Tensor::FromFloat({1, 4}, {0.0f, 0.0f, 9.0f, 9.0f});
+  Tensor batch_indices = Tensor::FromInt64({1}, {0});
   RoiAlign::Attributes attrs;
   attrs.output_height = 2;
   attrs.output_width = 2;
 
   // X must be FLOAT.
-  Tensor bad_x = Tensor::FromInt32("", {1, 1, 10, 10}, std::vector<int32_t>(100, 0));
+  Tensor bad_x = Tensor::FromInt32({1, 1, 10, 10}, std::vector<int32_t>(100, 0));
   EXPECT_THROW(roialign(bad_x, rois, batch_indices, attrs), std::invalid_argument);
 
   // rois must be 2-D with shape (num_rois, 4).
-  Tensor bad_rois = Tensor::FromFloat("", {1, 3}, {0.0f, 0.0f, 9.0f});
+  Tensor bad_rois = Tensor::FromFloat({1, 3}, {0.0f, 0.0f, 9.0f});
   EXPECT_THROW(roialign(x, bad_rois, batch_indices, attrs), std::invalid_argument);
 
   // batch_indices length must match num_rois.
-  Tensor bad_bi = Tensor::FromInt64("", {2}, {0, 0});
+  Tensor bad_bi = Tensor::FromInt64({2}, {0, 0});
   EXPECT_THROW(roialign(x, rois, bad_bi, attrs), std::invalid_argument);
 
   // Unknown mode.
@@ -132,11 +132,11 @@ TEST(KernelClass, RoiAlignRejectsBadInputs) {
   EXPECT_THROW(roialign(x, rois, batch_indices, bad_mode), std::invalid_argument);
 
   // Out-of-range batch index.
-  Tensor oob_bi = Tensor::FromInt64("", {1}, {5});
+  Tensor oob_bi = Tensor::FromInt64({1}, {5});
   EXPECT_THROW(roialign(x, rois, oob_bi, attrs), std::invalid_argument);
 
   // Mismatched preallocated output shape.
-  Tensor bad_out("", static_cast<int32_t>(core::runtime::DataType::FLOAT), {1, 1, 3, 3},
+  Tensor bad_out(static_cast<int32_t>(core::runtime::DataType::FLOAT), {1, 1, 3, 3},
                  std::vector<uint8_t>(9 * sizeof(float)));
   EXPECT_THROW(roialign(x, rois, batch_indices, attrs, bad_out), std::invalid_argument);
 }
@@ -145,13 +145,13 @@ TEST(KernelClass, NonMaxSuppressionSuppressByIoU) {
   const KernelContext ctx{core::backend_test::DefaultOpset(11)};
   NonMaxSuppression nms{ctx};
   // Mirror the upstream test_nonmaxsuppression_suppress_by_IOU fixture.
-  Tensor boxes = Tensor::FromFloat("", {1, 6, 4}, {0.f, 0.f,   1.f, 1.f,   0.f, 0.1f,  1.f, 1.1f,
-                                                   0.f, -0.1f, 1.f, 0.9f,  0.f, 10.f,  1.f, 11.f,
-                                                   0.f, 10.1f, 1.f, 11.1f, 0.f, 100.f, 1.f, 101.f});
-  Tensor scores = Tensor::FromFloat("", {1, 1, 6}, {0.9f, 0.75f, 0.6f, 0.95f, 0.5f, 0.3f});
-  Tensor max_out = Tensor::FromInt64("", {1}, {3});
-  Tensor iou = Tensor::FromFloat("", {1}, {0.5f});
-  Tensor score = Tensor::FromFloat("", {1}, {0.0f});
+  Tensor boxes = Tensor::FromFloat({1, 6, 4}, {0.f, 0.f,   1.f, 1.f,   0.f, 0.1f,  1.f, 1.1f,
+                                               0.f, -0.1f, 1.f, 0.9f,  0.f, 10.f,  1.f, 11.f,
+                                               0.f, 10.1f, 1.f, 11.1f, 0.f, 100.f, 1.f, 101.f});
+  Tensor scores = Tensor::FromFloat({1, 1, 6}, {0.9f, 0.75f, 0.6f, 0.95f, 0.5f, 0.3f});
+  Tensor max_out = Tensor::FromInt64({1}, {3});
+  Tensor iou = Tensor::FromFloat({1}, {0.5f});
+  Tensor score = Tensor::FromFloat({1}, {0.0f});
   NonMaxSuppression::Attributes attrs;
   Tensor y = nms(boxes, scores, &max_out, &iou, &score, attrs);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::INT64));
@@ -168,9 +168,8 @@ TEST(KernelClass, NonMaxSuppressionDefaultsAndOptionalInputs) {
   NonMaxSuppression nms{ctx};
   // Two non-overlapping boxes; with no max_output_boxes_per_class (default 0)
   // the output must be empty.
-  Tensor boxes =
-      Tensor::FromFloat("", {1, 2, 4}, {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 10.0f, 1.0f, 11.0f});
-  Tensor scores = Tensor::FromFloat("", {1, 1, 2}, {0.9f, 0.8f});
+  Tensor boxes = Tensor::FromFloat({1, 2, 4}, {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 10.0f, 1.0f, 11.0f});
+  Tensor scores = Tensor::FromFloat({1, 1, 2}, {0.9f, 0.8f});
   NonMaxSuppression::Attributes attrs;
 
   Tensor y_empty = nms(boxes, scores, /*max_out=*/nullptr, /*iou=*/nullptr,
@@ -178,7 +177,7 @@ TEST(KernelClass, NonMaxSuppressionDefaultsAndOptionalInputs) {
   EXPECT_EQ(y_empty.shape, (std::vector<int64_t>{0, 3}));
 
   // With max=10 both boxes must be selected (they don't overlap).
-  Tensor max_out = Tensor::FromInt64("", {1}, {10});
+  Tensor max_out = Tensor::FromInt64({1}, {10});
   Tensor y_two = nms(boxes, scores, &max_out, /*iou=*/nullptr, /*score=*/nullptr, attrs);
   EXPECT_EQ(y_two.shape, (std::vector<int64_t>{2, 3}));
   const int64_t *py = y_two.AsInt64();
@@ -194,45 +193,45 @@ TEST(KernelClass, NonMaxSuppressionDefaultsAndOptionalInputs) {
 TEST(KernelClass, NonMaxSuppressionRejectsBadInputs) {
   const KernelContext ctx{core::backend_test::DefaultOpset(11)};
   NonMaxSuppression nms{ctx};
-  Tensor boxes = Tensor::FromFloat("", {1, 1, 4}, {0.0f, 0.0f, 1.0f, 1.0f});
-  Tensor scores = Tensor::FromFloat("", {1, 1, 1}, {0.9f});
+  Tensor boxes = Tensor::FromFloat({1, 1, 4}, {0.0f, 0.0f, 1.0f, 1.0f});
+  Tensor scores = Tensor::FromFloat({1, 1, 1}, {0.9f});
   NonMaxSuppression::Attributes attrs;
 
   // boxes must be 3-D with last dim == 4.
-  Tensor bad_boxes = Tensor::FromFloat("", {1, 1, 3}, {0.0f, 0.0f, 1.0f});
+  Tensor bad_boxes = Tensor::FromFloat({1, 1, 3}, {0.0f, 0.0f, 1.0f});
   EXPECT_THROW(nms(bad_boxes, scores, nullptr, nullptr, nullptr, attrs), std::invalid_argument);
 
   // boxes and scores must agree on batch.
-  Tensor mismatch_scores = Tensor::FromFloat("", {2, 1, 1}, {0.9f, 0.8f});
+  Tensor mismatch_scores = Tensor::FromFloat({2, 1, 1}, {0.9f, 0.8f});
   EXPECT_THROW(nms(boxes, mismatch_scores, nullptr, nullptr, nullptr, attrs),
                std::invalid_argument);
 
   // boxes must be FLOAT.
-  Tensor int_boxes = Tensor::FromInt32("", {1, 1, 4}, std::vector<int32_t>(4, 0));
+  Tensor int_boxes = Tensor::FromInt32({1, 1, 4}, std::vector<int32_t>(4, 0));
   EXPECT_THROW(nms(int_boxes, scores, nullptr, nullptr, nullptr, attrs), std::invalid_argument);
 
   // max_output_boxes_per_class must be INT64.
-  Tensor bad_max = Tensor::FromInt32("", {1}, {1});
+  Tensor bad_max = Tensor::FromInt32({1}, {1});
   EXPECT_THROW(nms(boxes, scores, &bad_max, nullptr, nullptr, attrs), std::invalid_argument);
 
-  Tensor empty_bad_max = Tensor::FromInt32("", {0}, {});
+  Tensor empty_bad_max = Tensor::FromInt32({0}, {});
   EXPECT_THROW(nms(boxes, scores, &empty_bad_max, nullptr, nullptr, attrs), std::invalid_argument);
-  Tensor bad_threshold = Tensor::FromInt64("", {0}, {});
+  Tensor bad_threshold = Tensor::FromInt64({0}, {});
   EXPECT_THROW(nms(boxes, scores, nullptr, &bad_threshold, nullptr, attrs), std::invalid_argument);
   EXPECT_THROW(nms(boxes, scores, nullptr, nullptr, &bad_threshold, attrs), std::invalid_argument);
 
-  Tensor multiple_max = Tensor::FromInt64("", {2}, {1, 2});
+  Tensor multiple_max = Tensor::FromInt64({2}, {1, 2});
   EXPECT_THROW(nms(boxes, scores, &multiple_max, nullptr, nullptr, attrs), std::invalid_argument);
-  Tensor multiple_threshold = Tensor::FromFloat("", {2}, {0.4f, 0.5f});
+  Tensor multiple_threshold = Tensor::FromFloat({2}, {0.4f, 0.5f});
   EXPECT_THROW(nms(boxes, scores, nullptr, &multiple_threshold, nullptr, attrs),
                std::invalid_argument);
   EXPECT_THROW(nms(boxes, scores, nullptr, nullptr, &multiple_threshold, attrs),
                std::invalid_argument);
 
-  Tensor negative_max = Tensor::FromInt64("", {1}, {1});
+  Tensor negative_max = Tensor::FromInt64({1}, {1});
   negative_max.shape[0] = -1;
   EXPECT_THROW(nms(boxes, scores, &negative_max, nullptr, nullptr, attrs), std::invalid_argument);
-  Tensor negative_threshold = Tensor::FromFloat("", {1}, {0.5f});
+  Tensor negative_threshold = Tensor::FromFloat({1}, {0.5f});
   negative_threshold.shape[0] = -1;
   EXPECT_THROW(nms(boxes, scores, nullptr, &negative_threshold, nullptr, attrs),
                std::invalid_argument);
@@ -243,19 +242,19 @@ TEST(KernelClass, NonMaxSuppressionRejectsBadInputs) {
 TEST(KernelClass, NonMaxSuppressionScalarAndAbsentOptionalInputs) {
   const KernelContext ctx{DefaultOpset(11)};
   NonMaxSuppression nms{ctx};
-  Tensor boxes = Tensor::FromFloat("", {1, 6, 4}, {0.f, 0.f,   1.f, 1.f,   0.f, 0.1f,  1.f, 1.1f,
-                                                   0.f, -0.1f, 1.f, 0.9f,  0.f, 10.f,  1.f, 11.f,
-                                                   0.f, 10.1f, 1.f, 11.1f, 0.f, 100.f, 1.f, 101.f});
-  Tensor scores = Tensor::FromFloat("", {1, 1, 6}, {0.9f, 0.75f, 0.6f, 0.95f, 0.5f, 0.3f});
-  Tensor empty_max = Tensor::FromInt64("", {0}, {});
-  Tensor empty_threshold = Tensor::FromFloat("", {0}, {});
+  Tensor boxes = Tensor::FromFloat({1, 6, 4}, {0.f, 0.f,   1.f, 1.f,   0.f, 0.1f,  1.f, 1.1f,
+                                               0.f, -0.1f, 1.f, 0.9f,  0.f, 10.f,  1.f, 11.f,
+                                               0.f, 10.1f, 1.f, 11.1f, 0.f, 100.f, 1.f, 101.f});
+  Tensor scores = Tensor::FromFloat({1, 1, 6}, {0.9f, 0.75f, 0.6f, 0.95f, 0.5f, 0.3f});
+  Tensor empty_max = Tensor::FromInt64({0}, {});
+  Tensor empty_threshold = Tensor::FromFloat({0}, {});
   NonMaxSuppression::Attributes attrs;
   for (const std::vector<int64_t> &shape :
        {std::vector<int64_t>{}, std::vector<int64_t>{1}, std::vector<int64_t>{1, 1}}) {
     SCOPED_TRACE(shape.size());
-    Tensor max_out = Tensor::FromInt64("", shape, {3});
-    Tensor iou = Tensor::FromFloat("", shape, {0.5f});
-    Tensor score = Tensor::FromFloat("", shape, {0.4f});
+    Tensor max_out = Tensor::FromInt64(shape, {3});
+    Tensor iou = Tensor::FromFloat(shape, {0.5f});
+    Tensor score = Tensor::FromFloat(shape, {0.4f});
     for (bool use_empty : {false, true}) {
       SCOPED_TRACE(use_empty);
       for (int mask = 0; mask < 8; ++mask) {
@@ -285,12 +284,12 @@ TEST(KernelClass, NonMaxSuppressionScalarAndAbsentOptionalInputs) {
 TEST(KernelClass, NonMaxSuppressionNonPositiveLimitProducesEmptyOutput) {
   const KernelContext ctx{DefaultOpset(11)};
   NonMaxSuppression nms{ctx};
-  Tensor boxes = Tensor::FromFloat("", {2, 1, 4}, {0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f, 1.f});
-  Tensor scores = Tensor::FromFloat("", {2, 1, 1}, {0.9f, 0.8f});
+  Tensor boxes = Tensor::FromFloat({2, 1, 4}, {0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f, 1.f});
+  Tensor scores = Tensor::FromFloat({2, 1, 1}, {0.9f, 0.8f});
   NonMaxSuppression::Attributes attrs;
   for (int64_t limit : {int64_t{0}, int64_t{-1}, std::numeric_limits<int64_t>::min()}) {
     SCOPED_TRACE(limit);
-    Tensor max_out = Tensor::FromInt64("", {}, {limit});
+    Tensor max_out = Tensor::FromInt64({}, {limit});
     Tensor y = nms(boxes, scores, &max_out, nullptr, nullptr, attrs);
     EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::INT64));
     EXPECT_EQ(y.shape, (std::vector<int64_t>{0, 3}));
@@ -301,10 +300,9 @@ TEST(KernelClass, NonMaxSuppressionNonPositiveLimitProducesEmptyOutput) {
 TEST(KernelClass, NonMaxSuppressionUsesAllocatorWhenRuntimeContextHasOne) {
   const KernelContext ctx{core::backend_test::DefaultOpset(11)};
   NonMaxSuppression nms{ctx};
-  Tensor boxes =
-      Tensor::FromFloat("", {1, 2, 4}, {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 10.0f, 1.0f, 11.0f});
-  Tensor scores = Tensor::FromFloat("", {1, 1, 2}, {0.9f, 0.8f});
-  Tensor max_out = Tensor::FromInt64("", {1}, {10});
+  Tensor boxes = Tensor::FromFloat({1, 2, 4}, {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 10.0f, 1.0f, 11.0f});
+  Tensor scores = Tensor::FromFloat({1, 1, 2}, {0.9f, 0.8f});
+  Tensor max_out = Tensor::FromInt64({1}, {10});
   NonMaxSuppression::Attributes attrs;
 
   // The kernel now draws its per-invocation working buffers (corner boxes,

@@ -61,7 +61,7 @@ void RegisterNonZeroChainCase(const std::string &name, std::vector<TestCase> &re
     const std::vector<float> x_values = {1.0f, 0.0f, 2.0f, 0.0f, //
                                          0.0f, 3.0f, 0.0f, 4.0f, //
                                          5.0f, 0.0f, 6.0f, 0.0f};
-    Tensor x = Tensor::FromFloat("X", input_shape, x_values);
+    Tensor x = Tensor::FromFloat(input_shape, x_values);
 
     // Reference computation:
     //   abs_out         = |X|
@@ -75,17 +75,14 @@ void RegisterNonZeroChainCase(const std::string &name, std::vector<TestCase> &re
     //   nz_float        = Abs(nz_float_pre_abs)
     Tensor abs_out = kernel_1(x);
     Tensor relu_out = abs_out;
-    relu_out.name = "";
     Tensor double_out = kernel_2(relu_out, relu_out);
     Tensor mul_out = kernel_3(double_out, relu_out);
     // NonZero output is non-negative, so Abs is identity on it; reuse the same
     // tensor under the post-Abs name ``nz`` directly.
     Tensor nz = kernel_4(mul_out);
-    nz.name = "nz";
     Tensor transposed_nz = kernel_5(nz, /*perm=*/{});
     Tensor nz_float_pre_abs = kernel_6(transposed_nz, static_cast<int32_t>(DataType::FLOAT));
     Tensor nz_float = kernel_7(nz_float_pre_abs);
-    nz_float.name = "nz_float";
 
     TestCase tc(name, name, TestCaseKind::MODEL, TestCaseTag::INFERENCE);
     tc.rtol = 1e-3;
@@ -143,9 +140,7 @@ void RegisterNonZeroChainCase(const std::string &name, std::vector<TestCase> &re
 
     // Provide a concrete DataSet so the case is executable end-to-end.
     Tensor nz_out = nz;
-    nz_out.name = "nz";
     Tensor nz_float_out = nz_float;
-    nz_float_out.name = "nz_float";
     AppendDataSet(tc, {x}, {std::move(nz_out), std::move(nz_float_out)});
 
     return tc.take_materialized();
@@ -186,14 +181,13 @@ void RegisterDimensionExpressionShapeInferenceCase(std::vector<TestCase> &regist
 
   // Provide a concrete DataSet so the case is executable end-to-end.
 
-  Tensor x = Tensor::FromFloat("X", {3, 4},
-                               {1.0f, 0.0f, 2.0f, 0.0f, //
-                                0.0f, 3.0f, 0.0f, 4.0f, //
-                                5.0f, 0.0f, 6.0f, 0.0f});
+  Tensor x = Tensor::FromFloat({3, 4}, {1.0f, 0.0f, 2.0f, 0.0f, //
+                                        0.0f, 3.0f, 0.0f, 4.0f, //
+                                        5.0f, 0.0f, 6.0f, 0.0f});
   // ``Y_pre_abs = Neg(Reshape(NonZero(|X|), [-1]))`` is non-positive (NonZero
   // returns indices); ``Y = Abs(Y_pre_abs)`` flips the sign back so the
   // reference values are the original NonZero-flattened indices.
-  Tensor y = Tensor::FromInt64("Y", {12}, {0, 0, 1, 1, 2, 2, 0, 2, 1, 3, 0, 2});
+  Tensor y = Tensor::FromInt64({12}, {0, 0, 1, 1, 2, 2, 0, 2, 1, 3, 0, 2});
   AppendDataSet(tc, {std::move(x)}, {std::move(y)});
   registry.emplace_back(std::move(tc));
 }

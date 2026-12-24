@@ -41,8 +41,8 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
                x_values[i] = (i % 2 == 0) ? "abc" : "hello ";
                y_values[i] = (i % 2 == 0) ? "def" : "world";
              }
-             Tensor x = Tensor::FromStrings("", {count}, x_values);
-             Tensor y = Tensor::FromStrings("", {count}, y_values);
+             Tensor x = Tensor::FromStrings({count}, x_values);
+             Tensor y = Tensor::FromStrings({count}, y_values);
              Tensor z = string_concat(x, y);
              return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
            });
@@ -63,8 +63,8 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext string_concat_ctx{opset};
       const onnx_kernels::kernel::StringConcat string_concat{string_concat_ctx};
 
-      Tensor x = Tensor::FromStrings("", {3}, {"abc", "", "hello "});
-      Tensor y = Tensor::FromStrings("", {3}, {"def", "xyz", "world"});
+      Tensor x = Tensor::FromStrings({3}, {"abc", "", "hello "});
+      Tensor y = Tensor::FromStrings({3}, {"def", "xyz", "world"});
       Tensor z = string_concat(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -84,8 +84,8 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext string_concat_ctx{opset};
       const onnx_kernels::kernel::StringConcat string_concat{string_concat_ctx};
 
-      Tensor x = Tensor::FromStrings("", {2, 2}, {"a", "b", "c", "d"});
-      Tensor y = Tensor::FromStrings("", {}, {"!"});
+      Tensor x = Tensor::FromStrings({2, 2}, {"a", "b", "c", "d"});
+      Tensor y = Tensor::FromStrings({}, {"!"});
       Tensor z = string_concat(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -107,8 +107,8 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext string_concat_ctx{opset};
              const onnx_kernels::kernel::StringConcat string_concat{string_concat_ctx};
 
-             Tensor x = Tensor::FromStrings("", {}, {"cat"});
-             Tensor y = Tensor::FromStrings("", {}, {"s"});
+             Tensor x = Tensor::FromStrings({}, {"cat"});
+             Tensor y = Tensor::FromStrings({}, {"s"});
              Tensor z = string_concat(x, y);
 
              return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -129,8 +129,8 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext string_concat_ctx{opset};
       const onnx_kernels::kernel::StringConcat string_concat{string_concat_ctx};
 
-      Tensor x = Tensor::FromStrings("", {2}, {"\xe7\x9a\x84", "\xe4\xb8\xad"});
-      Tensor y = Tensor::FromStrings("", {2}, {"\xe7\x9a\x84", "\xe4\xb8\xad"});
+      Tensor x = Tensor::FromStrings({2}, {"\xe7\x9a\x84", "\xe4\xb8\xad"});
+      Tensor y = Tensor::FromStrings({2}, {"\xe7\x9a\x84", "\xe4\xb8\xad"});
       Tensor z = string_concat(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -153,8 +153,8 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext string_concat_ctx{opset};
              const onnx_kernels::kernel::StringConcat string_concat{string_concat_ctx};
 
-             Tensor x = Tensor::FromStrings("", {3}, {"cat", "dog", "snake"});
-             Tensor y = Tensor::FromStrings("", {1}, {"s"});
+             Tensor x = Tensor::FromStrings({3}, {"cat", "dog", "snake"});
+             Tensor y = Tensor::FromStrings({1}, {"s"});
              Tensor z = string_concat(x, y);
 
              return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -177,8 +177,8 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext string_concat_ctx{opset};
              const onnx_kernels::kernel::StringConcat string_concat{string_concat_ctx};
 
-             Tensor x = Tensor::FromStrings("", {2}, {"abc", ""});
-             Tensor y = Tensor::FromStrings("", {2}, {"", "abc"});
+             Tensor x = Tensor::FromStrings({2}, {"abc", ""});
+             Tensor y = Tensor::FromStrings({2}, {"", "abc"});
              Tensor z = string_concat(x, y);
 
              return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -227,19 +227,17 @@ void RegisterStringConcatCases(std::vector<TestCase> &registry, TestMode mode) {
       node2->add_input("z");
       node2->add_output("w");
 
-      Tensor x = Tensor::FromStrings("x", {3}, {"abc", "def", "ghi"});
-      Tensor y = Tensor::FromStrings("y", {3}, {"-", "/", "."});
-      Tensor z = Tensor::FromStrings("z", {3}, {"123", "456", "789"});
+      Tensor x = Tensor::FromStrings({3}, {"abc", "def", "ghi"});
+      Tensor y = Tensor::FromStrings({3}, {"-", "/", "."});
+      Tensor z = Tensor::FromStrings({3}, {"123", "456", "789"});
       Tensor tmp = string_concat(x, y);
-      tmp.name = "tmp";
       Tensor w = string_concat(tmp, z);
-      w.name = "w";
 
-      FillValueInfo(x, *graph->add_input());
-      FillValueInfo(y, *graph->add_input());
-      FillValueInfo(z, *graph->add_input());
-      FillValueInfo(w, *graph->add_output());
-      FillValueInfo(tmp, *graph->add_value_info());
+      FillValueInfo("x", x, *graph->add_input());
+      FillValueInfo("y", y, *graph->add_input());
+      FillValueInfo("z", z, *graph->add_input());
+      FillValueInfo("w", w, *graph->add_output());
+      FillValueInfo("tmp", tmp, *graph->add_value_info());
 
       DataSet ds;
       ds.inputs = {x, y, z};

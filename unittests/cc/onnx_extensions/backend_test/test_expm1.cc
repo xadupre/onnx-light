@@ -37,10 +37,10 @@ TEST(BackendExpm1, RegisteredCasesRunThroughNativeSessionAtOpset29) {
       const Tensor &expected = data.outputs[0];
       dtypes.insert(input.data_type);
       RuntimeContext rt;
-      rt.Set(input.name, input);
+      rt.Set(data.input_names[0], input);
       RuntimeSession session(model);
       session.Run(rt);
-      const Tensor &actual = rt.Get(expected.name);
+      const Tensor &actual = rt.Get(data.output_names[0]);
       EXPECT_EQ(actual.data_type, expected.data_type);
       EXPECT_EQ(actual.shape, expected.shape);
       core::backend_test::ExpectBackendCaseTensorEqual(actual, expected, test_case);

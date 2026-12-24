@@ -111,7 +111,7 @@ not comparative performance claims:
    Inputs, retained state and returned views can share the same payload.
    Callers and kernels must not modify that payload while shared or retained.
    ``state.values`` is a shared view, not an independently mutable snapshot.
-   Metadata such as a returned tensor's name and shape is independent.
+   Metadata such as a returned tensor's shape is independent.
 
 The model is immutable for the entire bound session lifetime. State creation
 and execution do not serialize, clone or hash the model to check for changes.

@@ -128,28 +128,25 @@ void RegisterResizeTileShapeInferenceCases(std::vector<TestCase> &registry, Test
     for (size_t i = 0; i < x_values.size(); ++i) {
       x_values[i] = static_cast<float>(i) + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("X", {kH, kW}, x_values);
+    Tensor x = Tensor::FromFloat({kH, kW}, x_values);
 
     // Resize with scales=[0.5, 0.5], asymmetric + nearest:
     //   floor(H * 0.5) = 5, floor(W * 0.5) = 3  →  resized_out shape [5, 3].
-    const Tensor scales_tensor = Tensor::FromFloat("", {2}, {0.5f, 0.5f});
+    const Tensor scales_tensor = Tensor::FromFloat({2}, {0.5f, 0.5f});
     onnx_kernels::kernel::Resize::Attributes resize_attrs;
     resize_attrs.mode = "nearest";
     resize_attrs.coordinate_transformation_mode = "asymmetric";
     Tensor resized_out = kernel_1(x, scales_tensor, resize_attrs);
-    resized_out.name = "resized_out";
 
     // Tile with repeats=[2, 2]:  [5, 3] → [10, 6].
-    const Tensor repeats_tensor = Tensor::FromInt64("", {2}, {int64_t{2}, int64_t{2}});
+    const Tensor repeats_tensor = Tensor::FromInt64({2}, {int64_t{2}, int64_t{2}});
     Tensor tile_out = kernel_2(resized_out, repeats_tensor);
-    tile_out.name = "tile_out";
 
     // Max(tile_out, zeros_scalar): all x_values > 0 so Max is identity → [10, 6].
-    const Tensor zeros_scalar = Tensor::FromFloat("zeros_scalar", {}, {0.0f});
+    const Tensor zeros_scalar = Tensor::FromFloat({}, {0.0f});
     const KernelContext max_kernel_ctx{opset};
     const onnx_kernels::kernel::Max max_kernel{max_kernel_ctx};
     Tensor output = max_kernel({tile_out, zeros_scalar});
-    output.name = "output";
 
     AppendDataSet(tc, {std::move(x)}, {std::move(output)});
 

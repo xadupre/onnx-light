@@ -32,8 +32,7 @@ Tensor Run(const Tensor &data, const std::vector<int64_t> &axes, bool omit_axes,
   if (omit_axes) {
     return kernel(data, keepdims, noop);
   }
-  return kernel(data, Tensor::FromInt64("", {static_cast<int64_t>(axes.size())}, axes), keepdims,
-                noop);
+  return kernel(data, Tensor::FromInt64({static_cast<int64_t>(axes.size())}, axes), keepdims, noop);
 }
 
 void Check(Op op, const Shape &shape, const std::vector<float> &values, unsigned reduction_mask,
@@ -140,7 +139,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size) {
       values[i] = (static_cast<int>(bytes[header_size + i % payload_size]) - 128) * 0.25f;
     }
   }
-  const Tensor input = Tensor::FromFloat("", shape, values);
+  const Tensor input = Tensor::FromFloat(shape, values);
   const Tensor result = [&] {
     switch (op) {
     case Op::Sum:

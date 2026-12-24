@@ -313,7 +313,7 @@ void RunGraph(const ModelProto &model, RuntimeContext &invocation, RuntimeValueM
         tensors.push_back(element.tensor.BorrowView());
       }
       invocation.PutSequence(
-          name, Sequence(name, input.type().sequence_type().elem_type().tensor_type().elem_type(),
+          name, Sequence(input.type().sequence_type().elem_type().tensor_type().elem_type(),
                          std::move(tensors)));
     } else {
       invocation.PutValue(name, value->second.BorrowView(), RuntimeEventKind::kInput);
@@ -1519,7 +1519,7 @@ GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContext &context,
     }
   }
   if (options.max_new_tokens == 0 && !prepare_only)
-    return Tensor::From<int64_t>(options.input_ids_name, prompt.shape, tokens);
+    return Tensor::From<int64_t>(prompt.shape, tokens);
 
   // New requests must seed their own initializers, not treat a previous request's
   // remaining tensors as caller overrides that disable immutable preparations.
@@ -1687,7 +1687,7 @@ GenerateImpl(const GenerationPipelineView &pipeline, RuntimeContext &context,
     }
     state->session->Prepare(context);
     *retained = std::move(state);
-    return Tensor::From<int64_t>(options.input_ids_name, prompt.shape, (*retained)->tokens);
+    return Tensor::From<int64_t>(prompt.shape, (*retained)->tokens);
   }
   if (retained) {
     *retained = std::move(state);
@@ -1787,7 +1787,7 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
         Shape empty_shape = prefill.shape;
         empty_shape[0] = 0;
         embedding_current.insert_or_assign(
-            name, RuntimeValue(Tensor(name, prefill.data_type, std::move(empty_shape), {})));
+            name, RuntimeValue(Tensor(prefill.data_type, std::move(empty_shape), {})));
       }
     }
     const Shape shape{batch, decode ? 1 : length};
@@ -1799,19 +1799,15 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
     };
     const Shape position_shape = multi_axis ? Shape{axes, batch, decode ? 1 : length} : shape;
     if (has_mask)
-      put_control(
-          options.attention_mask_name,
-          RuntimeValue(Tensor::From<int64_t>(options.attention_mask_name, {batch, length}, mask)
-                           .RetainStorage()));
+      put_control(options.attention_mask_name,
+                  RuntimeValue(Tensor::From<int64_t>({batch, length}, mask).RetainStorage()));
     if (has_positions)
-      put_control(options.position_ids_name,
-                  RuntimeValue(Tensor::From<int64_t>(options.position_ids_name, position_shape,
-                                                     decode ? next_positions : positions)
-                                   .RetainStorage()));
-    put_control(
-        options.input_ids_name,
-        RuntimeValue(Tensor::From<int64_t>(options.input_ids_name, shape, decode ? next : tokens)
-                         .RetainStorage()));
+      put_control(
+          options.position_ids_name,
+          RuntimeValue(Tensor::From<int64_t>(position_shape, decode ? next_positions : positions)
+                           .RetainStorage()));
+    put_control(options.input_ids_name,
+                RuntimeValue(Tensor::From<int64_t>(shape, decode ? next : tokens).RetainStorage()));
     if (embedded) {
       RunGraph(*pipeline.embedding, context, embedding_current, *embedding_session);
       for (const ValueInfoProto &output : pipeline.embedding->graph().output())
@@ -1851,8 +1847,7 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
             tensors.push_back(element.tensor.BorrowView());
           context.PutSequence(
               input.name(),
-              Sequence(input.name(),
-                       input.type().sequence_type().elem_type().tensor_type().elem_type(),
+              Sequence(input.type().sequence_type().elem_type().tensor_type().elem_type(),
                        std::move(tensors)));
         } else {
           context.PutValue(input.name(), value.BorrowView(), RuntimeEventKind::kInput);
@@ -1916,7 +1911,6 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
       if (capture_logits) {
         const size_t snapshot_bytes = row_bytes * static_cast<size_t>(batch);
         Tensor snapshot;
-        snapshot.name = options.logits_name;
         snapshot.data_type = logits.data_type;
         snapshot.shape = {batch, vocabulary};
         snapshot.data.resize(snapshot_bytes);
@@ -1931,7 +1925,7 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
         break;
     }
   }
-  return Tensor::From<int64_t>(options.input_ids_name, {batch, length}, tokens);
+  return Tensor::From<int64_t>({batch, length}, tokens);
 }
 
 } // namespace

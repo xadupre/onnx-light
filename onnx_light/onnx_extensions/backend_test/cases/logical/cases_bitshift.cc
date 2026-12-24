@@ -36,9 +36,9 @@ void RegisterSignedBitShiftCase(std::vector<TestCase> &registry, const char *nam
   Expect(registry, std::move(node), name, {DefaultOpset(28)},
          [x_values = std::move(x_values), y_values = std::move(y_values),
           z_values = std::move(z_values)]() mutable -> IoData {
-           Tensor x = Tensor::From<T>("", {static_cast<int64_t>(x_values.size())}, x_values);
-           Tensor y = Tensor::From<T>("", {static_cast<int64_t>(y_values.size())}, y_values);
-           Tensor z = Tensor::From<T>("", {static_cast<int64_t>(z_values.size())}, z_values);
+           Tensor x = Tensor::From<T>({static_cast<int64_t>(x_values.size())}, x_values);
+           Tensor y = Tensor::From<T>({static_cast<int64_t>(y_values.size())}, y_values);
+           Tensor z = Tensor::From<T>({static_cast<int64_t>(z_values.size())}, z_values);
            return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
          });
 }
@@ -63,10 +63,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext k_ctx{opset};
              const onnx_kernels::kernel::BitShift k{k_ctx};
 
-             Tensor x =
-                 Tensor::FromUint8("", {count}, RandUint<uint8_t>(256, {count}, /*seed=*/9501));
-             Tensor y =
-                 Tensor::FromUint8("", {count}, RandUint<uint8_t>(8, {count}, /*seed=*/9502));
+             Tensor x = Tensor::FromUint8({count}, RandUint<uint8_t>(256, {count}, /*seed=*/9501));
+             Tensor y = Tensor::FromUint8({count}, RandUint<uint8_t>(8, {count}, /*seed=*/9502));
              Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kRight);
              return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
            });
@@ -83,8 +81,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint8("", {2}, {1, 4});
-      Tensor y = Tensor::FromUint8("", {2}, {1, 1});
+      Tensor x = Tensor::FromUint8({2}, {1, 4});
+      Tensor y = Tensor::FromUint8({2}, {1, 1});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kRight);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -97,8 +95,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint8("", {2}, {1, 2});
-      Tensor y = Tensor::FromUint8("", {2}, {1, 2});
+      Tensor x = Tensor::FromUint8({2}, {1, 2});
+      Tensor y = Tensor::FromUint8({2}, {1, 2});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kLeft);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -115,8 +113,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint8("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint8("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint8({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint8({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kRight);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -130,8 +128,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint16("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint16("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint16({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint16({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kRight);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -145,8 +143,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint32("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint32("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint32({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint32({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kRight);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -160,8 +158,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint64("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint64("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint64({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint64({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kRight);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -175,8 +173,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint8("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint8("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint8({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint8({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kLeft);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -190,8 +188,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint16("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint16("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint16({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint16({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kLeft);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -205,8 +203,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint32("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint32("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint32({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint32({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kLeft);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -220,8 +218,8 @@ void RegisterBitShiftCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitShift k{k_ctx};
 
-      Tensor x = Tensor::FromUint64("", {3}, {16, 4, 1});
-      Tensor y = Tensor::FromUint64("", {3}, {1, 2, 3});
+      Tensor x = Tensor::FromUint64({3}, {16, 4, 1});
+      Tensor y = Tensor::FromUint64({3}, {1, 2, 3});
       Tensor z = k(x, y, onnx_kernels::kernel::BitShift::Direction::kLeft);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });

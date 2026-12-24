@@ -37,7 +37,7 @@ void RegisterCeluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext celu_kernel_ctx{opset};
       const onnx_kernels::kernel::Celu celu_kernel{celu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = celu_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -55,7 +55,7 @@ void RegisterCeluCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Celu celu_kernel{celu_kernel_ctx};
 
       // No alpha attribute: defaults to 1.0.
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = celu_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -82,7 +82,7 @@ void RegisterCeluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext celu_kernel_ctx{opset};
       const onnx_kernels::kernel::Celu celu_kernel{celu_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = celu_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -106,7 +106,7 @@ void RegisterCeluCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext celu_kernel_ctx{opset};
       const onnx_kernels::kernel::Celu celu_kernel{celu_kernel_ctx};
 
-      Tensor x = MakeBfloat16Tensor("", {2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = MakeBfloat16Tensor({2, 3}, {-3.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = celu_kernel(x, 1.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

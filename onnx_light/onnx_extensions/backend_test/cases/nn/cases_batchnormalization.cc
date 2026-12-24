@@ -55,8 +55,7 @@ void RegisterBatchNormalizationCases(std::vector<TestCase> &registry, TestMode m
              Tensor scale = RandnTensor(DataType::FLOAT, {C}, 1202);
              Tensor bias = RandnTensor(DataType::FLOAT, {C}, 1203);
              Tensor mean = RandnTensor(DataType::FLOAT, {C}, 1204);
-             Tensor var =
-                 Tensor::FromFloat("", {C}, std::vector<float>(static_cast<size_t>(C), 1.0f));
+             Tensor var = Tensor::FromFloat({C}, std::vector<float>(static_cast<size_t>(C), 1.0f));
              Tensor y = batchnorm_kernel(x, scale, bias, mean, var);
              return IoData{
                  {std::move(x), std::move(scale), std::move(bias), std::move(mean), std::move(var)},
@@ -82,34 +81,33 @@ void RegisterBatchNormalizationCases(std::vector<TestCase> &registry, TestMode m
       if (explicit_momentum) {
         AddAttribute<float>(node, "momentum", 0.5f);
       }
-      Expect(
-          registry, std::move(node),
-          std::string(training ? "test_cc_batchnorm_opset9_training"
-                               : "test_cc_batchnorm_opset9_inference") +
-              (explicit_momentum ? "_explicit_momentum" : "_default_momentum"),
-          {DefaultOpset(9)}, [training, explicit_momentum]() -> IoData {
-            const Shape x_shape{1, 2, 4};
-            // Batch mean/variance are {3, 12}/{4, 16}, not the running inputs.
-            // With zero epsilon, the normalized values are exactly representable.
-            const std::vector<float> y =
-                training ? std::vector<float>{-1.5f, 2.5f, 2.5f, -1.5f, -2, 0, 0, -2}
-                         : std::vector<float>{-4, -2, -2, -4, 3, 7, 7, 3};
-            IoData data{{Tensor::FromFloat("", x_shape, {1, 5, 5, 1, 8, 16, 16, 8}),
-                         Tensor::FromFloat("", {2}, {2, 1}), Tensor::FromFloat("", {2}, {0.5f, -1}),
-                         Tensor::FromFloat("", {2}, {10, 0}), Tensor::FromFloat("", {2}, {16, 4})},
-                        {Tensor::FromFloat("", x_shape, y)}};
-            if (training) {
-              const float momentum = explicit_momentum ? 0.5f : 0.9f;
-              const float batch_weight = 1.0f - momentum;
-              data.outputs.push_back(Tensor::FromFloat(
-                  "", {2}, {10 * momentum + 3 * batch_weight, 12 * batch_weight}));
-              data.outputs.push_back(Tensor::FromFloat(
-                  "", {2}, {16 * momentum + 4 * batch_weight, 4 * momentum + 16 * batch_weight}));
-              data.outputs.push_back(Tensor::FromFloat("", {2}, {3, 12}));
-              data.outputs.push_back(Tensor::FromFloat("", {2}, {4, 16}));
-            }
-            return data;
-          });
+      Expect(registry, std::move(node),
+             std::string(training ? "test_cc_batchnorm_opset9_training"
+                                  : "test_cc_batchnorm_opset9_inference") +
+                 (explicit_momentum ? "_explicit_momentum" : "_default_momentum"),
+             {DefaultOpset(9)}, [training, explicit_momentum]() -> IoData {
+               const Shape x_shape{1, 2, 4};
+               // Batch mean/variance are {3, 12}/{4, 16}, not the running inputs.
+               // With zero epsilon, the normalized values are exactly representable.
+               const std::vector<float> y =
+                   training ? std::vector<float>{-1.5f, 2.5f, 2.5f, -1.5f, -2, 0, 0, -2}
+                            : std::vector<float>{-4, -2, -2, -4, 3, 7, 7, 3};
+               IoData data{{Tensor::FromFloat(x_shape, {1, 5, 5, 1, 8, 16, 16, 8}),
+                            Tensor::FromFloat({2}, {2, 1}), Tensor::FromFloat({2}, {0.5f, -1}),
+                            Tensor::FromFloat({2}, {10, 0}), Tensor::FromFloat({2}, {16, 4})},
+                           {Tensor::FromFloat(x_shape, y)}};
+               if (training) {
+                 const float momentum = explicit_momentum ? 0.5f : 0.9f;
+                 const float batch_weight = 1.0f - momentum;
+                 data.outputs.push_back(
+                     Tensor::FromFloat({2}, {10 * momentum + 3 * batch_weight, 12 * batch_weight}));
+                 data.outputs.push_back(Tensor::FromFloat(
+                     {2}, {16 * momentum + 4 * batch_weight, 4 * momentum + 16 * batch_weight}));
+                 data.outputs.push_back(Tensor::FromFloat({2}, {3, 12}));
+                 data.outputs.push_back(Tensor::FromFloat({2}, {4, 16}));
+               }
+               return data;
+             });
     }
   }
 
@@ -130,11 +128,11 @@ void RegisterBatchNormalizationCases(std::vector<TestCase> &registry, TestMode m
       const KernelContext batchnorm_kernel_ctx{opset};
       const onnx_kernels::kernel::BatchNormalization batchnorm_kernel{batchnorm_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
-      Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
-      Tensor mean = Tensor::FromFloat("", {2}, {0.0f, 3.0f});
-      Tensor var = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
+      Tensor x = Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor scale = Tensor::FromFloat({2}, {1.0f, 1.5f});
+      Tensor bias = Tensor::FromFloat({2}, {0.0f, 1.0f});
+      Tensor mean = Tensor::FromFloat({2}, {0.0f, 3.0f});
+      Tensor var = Tensor::FromFloat({2}, {1.0f, 1.5f});
 
       Tensor y = batchnorm_kernel(x, scale, bias, mean, var);
 
@@ -174,11 +172,11 @@ void RegisterBatchNormalizationCases(std::vector<TestCase> &registry, TestMode m
         // platforms and easy to inspect.
         x_data[static_cast<size_t>(i)] = static_cast<float>(i) * 0.1f - 1.0f;
       }
-      Tensor x = Tensor::FromFloat("", {N, C, H, W}, x_data);
-      Tensor scale = Tensor::FromFloat("", {C}, {1.0f, 1.5f, 2.0f});
-      Tensor bias = Tensor::FromFloat("", {C}, {0.0f, -0.5f, 0.5f});
-      Tensor mean = Tensor::FromFloat("", {C}, {0.5f, 1.0f, -0.25f});
-      Tensor var = Tensor::FromFloat("", {C}, {0.25f, 0.5f, 1.0f});
+      Tensor x = Tensor::FromFloat({N, C, H, W}, x_data);
+      Tensor scale = Tensor::FromFloat({C}, {1.0f, 1.5f, 2.0f});
+      Tensor bias = Tensor::FromFloat({C}, {0.0f, -0.5f, 0.5f});
+      Tensor mean = Tensor::FromFloat({C}, {0.5f, 1.0f, -0.25f});
+      Tensor var = Tensor::FromFloat({C}, {0.25f, 0.5f, 1.0f});
 
       Tensor y = batchnorm_kernel(x, scale, bias, mean, var, /*epsilon=*/1e-2f);
 
@@ -211,11 +209,11 @@ void RegisterBatchNormalizationCases(std::vector<TestCase> &registry, TestMode m
              const KernelContext batchnorm_kernel_ctx{opset};
              const onnx_kernels::kernel::BatchNormalization batchnorm_kernel{batchnorm_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
-             Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
-             Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
-             Tensor mean = Tensor::FromFloat("", {2}, {0.0f, 3.0f});
-             Tensor var = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
+             Tensor x = Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor scale = Tensor::FromFloat({2}, {1.0f, 1.5f});
+             Tensor bias = Tensor::FromFloat({2}, {0.0f, 1.0f});
+             Tensor mean = Tensor::FromFloat({2}, {0.0f, 3.0f});
+             Tensor var = Tensor::FromFloat({2}, {1.0f, 1.5f});
 
              auto [y, output_mean, output_var] =
                  batchnorm_kernel.TrainingForward(x, scale, bias, mean, var);
@@ -258,11 +256,11 @@ void RegisterBatchNormalizationCases(std::vector<TestCase> &registry, TestMode m
              for (int64_t i = 0; i < total; ++i) {
                x_data[static_cast<size_t>(i)] = static_cast<float>(i) * 0.1f - 1.0f;
              }
-             Tensor x = Tensor::FromFloat("", {N, C, H, W}, x_data);
-             Tensor scale = Tensor::FromFloat("", {C}, {1.0f, 1.5f, 2.0f});
-             Tensor bias = Tensor::FromFloat("", {C}, {0.0f, -0.5f, 0.5f});
-             Tensor mean = Tensor::FromFloat("", {C}, {0.5f, 1.0f, -0.25f});
-             Tensor var = Tensor::FromFloat("", {C}, {0.25f, 0.5f, 1.0f});
+             Tensor x = Tensor::FromFloat({N, C, H, W}, x_data);
+             Tensor scale = Tensor::FromFloat({C}, {1.0f, 1.5f, 2.0f});
+             Tensor bias = Tensor::FromFloat({C}, {0.0f, -0.5f, 0.5f});
+             Tensor mean = Tensor::FromFloat({C}, {0.5f, 1.0f, -0.25f});
+             Tensor var = Tensor::FromFloat({C}, {0.25f, 0.5f, 1.0f});
 
              auto [y, output_mean, output_var] =
                  batchnorm_kernel.TrainingForward(x, scale, bias, mean, var, /*epsilon=*/1e-2f);

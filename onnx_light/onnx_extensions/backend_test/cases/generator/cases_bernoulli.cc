@@ -47,7 +47,6 @@ void RegisterOneBernoulli(const std::string &case_name, const Tensor &input, int
     const onnx_kernels::kernel::Bernoulli kernel_1{ctx_1};
 
     Tensor input_named = input;
-    input_named.name = "x";
     Tensor y = kernel_1(input_named, seed, dtype);
 
     return IoData{{std::move(input_named)}, {std::move(y)}};
@@ -87,7 +86,7 @@ void RegisterBernoulliCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext bernoulli_kernel_ctx{opset};
              const onnx_kernels::kernel::Bernoulli bernoulli_kernel{bernoulli_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("x", /*shape=*/{kBenchmarkElementwiseSize},
+             Tensor x = Tensor::FromFloat(/*shape=*/{kBenchmarkElementwiseSize},
                                           std::vector<float>(kBenchmarkElementwiseSize, 0.5f));
              Tensor y = bernoulli_kernel(x, onnx_kernels::kernel::Bernoulli::kNoSeed,
                                          /*dtype=*/0);
@@ -98,21 +97,21 @@ void RegisterBernoulliCases(std::vector<TestCase> &registry, TestMode mode) {
 
   // Default attributes: no seed, dtype matches input (FLOAT).
   {
-    const Tensor x = Tensor::FromFloat("", /*shape=*/{static_cast<int64_t>(probs.size())}, probs);
+    const Tensor x = Tensor::FromFloat(/*shape=*/{static_cast<int64_t>(probs.size())}, probs);
     RegisterOneBernoulli("test_cc_bernoulli", x, onnx_kernels::kernel::Bernoulli::kNoSeed,
                          /*dtype=*/0, registry, opset);
   }
 
   // dtype = DOUBLE: output element type is overridden by the attribute.
   {
-    const Tensor x = Tensor::FromFloat("", /*shape=*/{static_cast<int64_t>(probs.size())}, probs);
+    const Tensor x = Tensor::FromFloat(/*shape=*/{static_cast<int64_t>(probs.size())}, probs);
     RegisterOneBernoulli("test_cc_bernoulli_double", x, onnx_kernels::kernel::Bernoulli::kNoSeed,
                          /*dtype=*/static_cast<int32_t>(DataType::DOUBLE), registry, opset);
   }
 
   // seed = 0: explicit ``seed`` attribute.
   {
-    const Tensor x = Tensor::FromFloat("", /*shape=*/{static_cast<int64_t>(probs.size())}, probs);
+    const Tensor x = Tensor::FromFloat(/*shape=*/{static_cast<int64_t>(probs.size())}, probs);
     RegisterOneBernoulli("test_cc_bernoulli_seed", x, /*seed=*/0, /*dtype=*/0, registry, opset);
   }
 }

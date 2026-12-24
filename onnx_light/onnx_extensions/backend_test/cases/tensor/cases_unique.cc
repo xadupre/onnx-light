@@ -67,7 +67,7 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int64_t i = 0; i < kUniqueBenchmarkSize; ++i) {
                values[static_cast<std::size_t>(i)] = static_cast<float>(i % kDistinctValues);
              }
-             Tensor x = Tensor::FromFloat("X", {kUniqueBenchmarkSize}, values);
+             Tensor x = Tensor::FromFloat({kUniqueBenchmarkSize}, values);
              onnx_kernels::kernel::Unique::Attributes attrs;
              attrs.sorted = false;
              auto out = unique_kernel(x, attrs);
@@ -82,11 +82,11 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeUniqueNode(/*sorted_attr=*/1, /*axis_attr=*/std::nullopt);
     Expect(registry, std::move(node), "test_unique_bfloat16_sorted_without_axis",
            {DefaultOpset(28)}, []() -> IoData {
-             return IoData{{MakeBfloat16Tensor("X", {6}, {2, 1, 1, 3, 4, 3})},
-                           {MakeBfloat16Tensor("Y", {4}, {1, 2, 3, 4}),
-                            Tensor::FromInt64("indices", {4}, {1, 0, 3, 4}),
-                            Tensor::FromInt64("inverse_indices", {6}, {1, 0, 0, 2, 3, 2}),
-                            Tensor::FromInt64("counts", {4}, {2, 1, 2, 1})}};
+             return IoData{{MakeBfloat16Tensor({6}, {2, 1, 1, 3, 4, 3})},
+                           {MakeBfloat16Tensor({4}, {1, 2, 3, 4}),
+                            Tensor::FromInt64({4}, {1, 0, 3, 4}),
+                            Tensor::FromInt64({6}, {1, 0, 0, 2, 3, 2}),
+                            Tensor::FromInt64({4}, {2, 1, 2, 1})}};
            });
   }
 
@@ -100,7 +100,7 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext unique_kernel_ctx{opset};
              const onnx_kernels::kernel::Unique unique_kernel{unique_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat("X", {6}, {2.f, 1.f, 1.f, 3.f, 4.f, 3.f});
+             const Tensor x = Tensor::FromFloat({6}, {2.f, 1.f, 1.f, 3.f, 4.f, 3.f});
              onnx_kernels::kernel::Unique::Attributes attrs;
              attrs.sorted = false;
              auto out = unique_kernel(x, attrs);
@@ -119,8 +119,8 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<int64_t>(node, "sorted", 0);
     Expect(registry, std::move(node), "test_cc_unique_not_sorted_single_output", {opset},
            []() -> IoData {
-             return IoData{{Tensor::FromFloat("X", {6}, {2.f, 1.f, 1.f, 3.f, 4.f, 3.f})},
-                           {Tensor::FromFloat("Y", {4}, {2.f, 1.f, 3.f, 4.f})}};
+             return IoData{{Tensor::FromFloat({6}, {2.f, 1.f, 1.f, 3.f, 4.f, 3.f})},
+                           {Tensor::FromFloat({4}, {2.f, 1.f, 3.f, 4.f})}};
            });
   }
 
@@ -128,11 +128,10 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeUniqueNode(/*sorted_attr=*/0, /*axis_attr=*/std::nullopt);
     Expect(registry, std::move(node), "test_cc_unique_not_sorted_without_axis_2d", {opset},
            []() -> IoData {
-             return IoData{{Tensor::FromFloat("X", {2, 2}, {2.f, 1.f, 1.f, 3.f})},
-                           {Tensor::FromFloat("Y", {3}, {2.f, 1.f, 3.f}),
-                            Tensor::FromInt64("indices", {3}, {0, 1, 3}),
-                            Tensor::FromInt64("inverse_indices", {4}, {0, 1, 1, 2}),
-                            Tensor::FromInt64("counts", {3}, {1, 2, 1})}};
+             return IoData{{Tensor::FromFloat({2, 2}, {2.f, 1.f, 1.f, 3.f})},
+                           {Tensor::FromFloat({3}, {2.f, 1.f, 3.f}),
+                            Tensor::FromInt64({3}, {0, 1, 3}), Tensor::FromInt64({4}, {0, 1, 1, 2}),
+                            Tensor::FromInt64({3}, {1, 2, 1})}};
            });
   }
 
@@ -141,11 +140,10 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
     const std::string name = axis == 1 ? "test_cc_unique_not_sorted_with_axis"
                                        : "test_cc_unique_not_sorted_with_negative_axis";
     Expect(registry, std::move(node), name, {opset}, []() -> IoData {
-      return IoData{{Tensor::FromFloat("X", {2, 3}, {3.f, 1.f, 3.f, 4.f, 2.f, 4.f})},
-                    {Tensor::FromFloat("Y", {2, 2}, {3.f, 1.f, 4.f, 2.f}),
-                     Tensor::FromInt64("indices", {2}, {0, 1}),
-                     Tensor::FromInt64("inverse_indices", {3}, {0, 1, 0}),
-                     Tensor::FromInt64("counts", {2}, {2, 1})}};
+      return IoData{{Tensor::FromFloat({2, 3}, {3.f, 1.f, 3.f, 4.f, 2.f, 4.f})},
+                    {Tensor::FromFloat({2, 2}, {3.f, 1.f, 4.f, 2.f}),
+                     Tensor::FromInt64({2}, {0, 1}), Tensor::FromInt64({3}, {0, 1, 0}),
+                     Tensor::FromInt64({2}, {2, 1})}};
     });
   }
 
@@ -153,11 +151,10 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeUniqueNode(/*sorted_attr=*/1, /*axis_attr=*/-1);
     Expect(registry, std::move(node), "test_cc_unique_sorted_with_negative_axis_reordering",
            {opset}, []() -> IoData {
-             return IoData{{Tensor::FromFloat("X", {2, 3}, {3.f, 1.f, 3.f, 4.f, 2.f, 4.f})},
-                           {Tensor::FromFloat("Y", {2, 2}, {1.f, 3.f, 2.f, 4.f}),
-                            Tensor::FromInt64("indices", {2}, {1, 0}),
-                            Tensor::FromInt64("inverse_indices", {3}, {1, 0, 1}),
-                            Tensor::FromInt64("counts", {2}, {1, 2})}};
+             return IoData{{Tensor::FromFloat({2, 3}, {3.f, 1.f, 3.f, 4.f, 2.f, 4.f})},
+                           {Tensor::FromFloat({2, 2}, {1.f, 3.f, 2.f, 4.f}),
+                            Tensor::FromInt64({2}, {1, 0}), Tensor::FromInt64({3}, {1, 0, 1}),
+                            Tensor::FromInt64({2}, {1, 2})}};
            });
   }
 
@@ -171,7 +168,7 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext unique_kernel_ctx{opset};
              const onnx_kernels::kernel::Unique unique_kernel{unique_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat("X", {6}, {2.f, 1.f, 1.f, 3.f, 4.f, 3.f});
+             const Tensor x = Tensor::FromFloat({6}, {2.f, 1.f, 1.f, 3.f, 4.f, 3.f});
              auto out = unique_kernel(x);
              return IoData{{std::move(x)},
                            {std::move(out.y), std::move(out.indices),
@@ -188,7 +185,7 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext unique_kernel_ctx{opset};
       const onnx_kernels::kernel::Unique unique_kernel{unique_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("X", {1}, {7.f});
+      const Tensor x = Tensor::FromFloat({1}, {7.f});
       auto out = unique_kernel(x);
       return IoData{{std::move(x)},
                     {std::move(out.y), std::move(out.indices), std::move(out.inverse_indices),
@@ -205,8 +202,7 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext unique_kernel_ctx{opset};
       const onnx_kernels::kernel::Unique unique_kernel{unique_kernel_ctx};
 
-      const Tensor x =
-          Tensor::FromFloat("X", {3, 3}, {1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 2.f, 3.f, 4.f});
+      const Tensor x = Tensor::FromFloat({3, 3}, {1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 2.f, 3.f, 4.f});
       onnx_kernels::kernel::Unique::Attributes attrs;
       attrs.sorted = true;
       attrs.axis = 0;
@@ -228,8 +224,7 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext unique_kernel_ctx{opset};
              const onnx_kernels::kernel::Unique unique_kernel{unique_kernel_ctx};
 
-             const Tensor x =
-                 Tensor::FromFloat("X", {2, 4}, {1.f, 1.f, 0.f, 2.f, 1.f, 1.f, 0.f, 2.f});
+             const Tensor x = Tensor::FromFloat({2, 4}, {1.f, 1.f, 0.f, 2.f, 1.f, 1.f, 0.f, 2.f});
              onnx_kernels::kernel::Unique::Attributes attrs;
              attrs.sorted = true;
              attrs.axis = -1;
@@ -243,24 +238,23 @@ void RegisterUniqueCases(std::vector<TestCase> &registry, TestMode mode) {
   // test_cc_unique_sorted_with_axis_3d — 3-D float input, sorted=1, axis=1.
   {
     NodeProto node = MakeUniqueNode(/*sorted_attr=*/1, /*axis_attr=*/1);
-    Expect(registry, std::move(node), "test_cc_unique_sorted_with_axis_3d", {opset},
-           []() -> IoData {
-             const OpsetId opset = DefaultOpset(11);
+    Expect(
+        registry, std::move(node), "test_cc_unique_sorted_with_axis_3d", {opset}, []() -> IoData {
+          const OpsetId opset = DefaultOpset(11);
 
-             const KernelContext unique_kernel_ctx{opset};
-             const onnx_kernels::kernel::Unique unique_kernel{unique_kernel_ctx};
+          const KernelContext unique_kernel_ctx{opset};
+          const onnx_kernels::kernel::Unique unique_kernel{unique_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat(
-                 "X", {2, 4, 2},
-                 {1.f, 1.f, 0.f, 1.f, 2.f, 1.f, 0.f, 1.f, 1.f, 1.f, 0.f, 1.f, 2.f, 1.f, 0.f, 1.f});
-             onnx_kernels::kernel::Unique::Attributes attrs;
-             attrs.sorted = true;
-             attrs.axis = 1;
-             auto out = unique_kernel(x, attrs);
-             return IoData{{std::move(x)},
-                           {std::move(out.y), std::move(out.indices),
-                            std::move(out.inverse_indices), std::move(out.counts)}};
-           });
+          const Tensor x = Tensor::FromFloat({2, 4, 2}, {1.f, 1.f, 0.f, 1.f, 2.f, 1.f, 0.f, 1.f,
+                                                         1.f, 1.f, 0.f, 1.f, 2.f, 1.f, 0.f, 1.f});
+          onnx_kernels::kernel::Unique::Attributes attrs;
+          attrs.sorted = true;
+          attrs.axis = 1;
+          auto out = unique_kernel(x, attrs);
+          return IoData{{std::move(x)},
+                        {std::move(out.y), std::move(out.indices), std::move(out.inverse_indices),
+                         std::move(out.counts)}};
+        });
   }
 }
 

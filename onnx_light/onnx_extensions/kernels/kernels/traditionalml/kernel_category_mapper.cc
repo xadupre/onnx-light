@@ -89,7 +89,7 @@ Tensor CategoryMapper::operator()(const Tensor &x, const ParamStrings &cats_stri
         x, cats_strings, cats_int64s, default_value,
         [&sd](int64_t i, const std::string &v) { sd[static_cast<size_t>(i)] = v; });
     if (rt == nullptr) {
-      return Tensor::MakeString("", x.shape, std::move(sd));
+      return Tensor::MakeString(x.shape, std::move(sd));
     }
     Tensor out = rt->MakeOutputTensor(0, static_cast<int32_t>(DataType::STRING), x.shape, 0);
     out.string_data = std::move(sd);

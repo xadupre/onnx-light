@@ -52,7 +52,7 @@ public:
   }
 
   void Run(RuntimeContext &rt) override {
-    rt.Put(node_->output(0), Tensor::FromInt64(node_->output(0), {}, {prepared_}));
+    rt.Put(node_->output(0), Tensor::FromInt64({}, {prepared_}));
   }
 
 private:
@@ -108,8 +108,8 @@ TEST(RuntimeSessionConstants, ResumesPreparationWhenTuningInputArrives) {
     EXPECT_EQ(prepared, 0);
 
     ASSERT_TRUE(rt.Has("weight"));
-    rt.Put("weight", Tensor::FromInt64("weight", {}, {-1}));
-    rt.Set("input", Tensor::FromFloat("input", {}, {1}));
+    rt.Put("weight", Tensor::FromInt64({}, {-1}));
+    rt.Set("input", Tensor::FromFloat({}, {1}));
     if (incremental) {
       const std::string changed[] = {"input"};
       session.ExecutePreparations(rt, 0, changed);
@@ -151,7 +151,7 @@ TEST(RuntimeSessionConstants, PreparesAndReseedsLiteralsWithoutDispatch) {
   EXPECT_EQ(model.graph().initializer_size(), 0);
 
   RuntimeContext second;
-  second.Set("scalar", Tensor::FromInt64("scalar", {}, {-1}));
+  second.Set("scalar", Tensor::FromInt64({}, {-1}));
   session.Run(second);
   EXPECT_EQ(second.Get("scalar").AsInt64()[0], 7);
   EXPECT_TRUE(second.Get("value").is_borrowed());
@@ -166,7 +166,7 @@ TEST(RuntimeSessionConstants, PreservesCustomConstantDispatch) {
 
   RuntimeContext rt;
   rt.RegisterCustomKernel("", "Constant", [](const NodeProto &node, RuntimeContext &ctx) {
-    ctx.Set(node.output(0), Tensor::FromInt64(node.output(0), {}, {9}));
+    ctx.Set(node.output(0), Tensor::FromInt64({}, {9}));
   });
   RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
   session.Prepare(rt);
@@ -203,7 +203,7 @@ TEST(RuntimeSessionConstants, PreservesConstantFunctionFallback) {
       rt.functions().emplace("ai.onnx:Constant:", &context_function);
     rt.RegisterCustomKernel("test.constants", "FunctionResult",
                             [](const NodeProto &node, RuntimeContext &ctx) {
-                              ctx.Put(node.output(0), Tensor::FromInt64(node.output(0), {}, {9}));
+                              ctx.Put(node.output(0), Tensor::FromInt64({}, {9}));
                             });
 
     RuntimeSession session(model);
@@ -536,10 +536,10 @@ TEST(KernelUsage, NestedFunctionAndSubgraphDispatchBelongsToSession) {
   core::runtime::RegisterModelFunctions(model, second);
   first.set_kernel_usage_enabled(true);
   second.set_kernel_usage_enabled(true);
-  first.Set("condition", Tensor::FromBool("condition", {}, {true}));
-  second.Set("condition", Tensor::FromBool("condition", {}, {false}));
-  first.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
-  second.Set("x", Tensor::FromFloat("x", {1}, {2.0f}));
+  first.Set("condition", Tensor::FromBool({}, {true}));
+  second.Set("condition", Tensor::FromBool({}, {false}));
+  first.Set("x", Tensor::FromFloat({1}, {1.0f}));
+  second.Set("x", Tensor::FromFloat({1}, {2.0f}));
   RuntimeSession first_session(first.GetExecutionPlan(*graph));
   RuntimeSession second_session(second.GetExecutionPlan(*graph));
   first_session.Run(first);

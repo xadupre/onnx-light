@@ -67,12 +67,11 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
                                  std::to_string(axis);
         Expect(registry, std::move(node), name, {opset}, [p, magnitude, axis]() -> IoData {
           const float value = p == 1 ? 0.5f : static_cast<float>(std::sqrt(0.5));
-          Tensor x = Tensor::FromFloat("", {2, 2},
+          Tensor x = Tensor::FromFloat({2, 2},
                                        axis != 0 ? std::vector<float>{magnitude, -magnitude, 0, 0}
                                                  : std::vector<float>{magnitude, 0, -magnitude, 0});
-          Tensor y = Tensor::FromFloat("", {2, 2},
-                                       axis != 0 ? std::vector<float>{value, -value, 0, 0}
-                                                 : std::vector<float>{value, 0, -value, 0});
+          Tensor y = Tensor::FromFloat({2, 2}, axis != 0 ? std::vector<float>{value, -value, 0, 0}
+                                                         : std::vector<float>{value, 0, -value, 0});
           return IoData{{std::move(x)}, {std::move(y)}};
         });
       }
@@ -89,14 +88,14 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
            {opset}, [p]() -> IoData {
              constexpr int64_t n = 65520;
              const float value = static_cast<float>(p == 1 ? 1.0 / n : 1.0 / std::sqrt(n));
-             Tensor x = Tensor::FromFloat("", {1, n}, std::vector<float>(n, 1.0f));
-             Tensor y = Tensor::FromFloat("", {1, n}, std::vector<float>(n, value));
+             Tensor x = Tensor::FromFloat({1, n}, std::vector<float>(n, 1.0f));
+             Tensor y = Tensor::FromFloat({1, n}, std::vector<float>(n, value));
              return IoData{{std::move(x)}, {std::move(y)}};
            });
   }
 
   Tensor x = Tensor::FromFloat(
-      "", {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
+      {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
 
   // Default attributes — axis=-1, p=2.
   {
@@ -106,7 +105,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     node.add_output("y");
     Expect(registry, std::move(node), "test_cc_lpnormalization_default", {opset}, []() -> IoData {
       Tensor x = Tensor::FromFloat(
-          "", {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
+          {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -128,7 +127,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "p", 1);
     Expect(registry, std::move(node), "test_cc_lpnormalization_axis0_p1", {opset}, []() -> IoData {
       Tensor x = Tensor::FromFloat(
-          "", {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
+          {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -150,7 +149,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "p", 2);
     Expect(registry, std::move(node), "test_l2normalization_axis_0", {opset}, []() -> IoData {
       Tensor x = Tensor::FromFloat(
-          "", {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
+          {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -163,7 +162,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
   }
 
   // Upstream ONNX cases use a (2, 2) input for axis_1 variants.
-  Tensor x22 = Tensor::FromFloat("", {2, 2}, {3.0f, 4.0f, 6.0f, 8.0f});
+  Tensor x22 = Tensor::FromFloat({2, 2}, {3.0f, 4.0f, 6.0f, 8.0f});
 
   // Upstream ONNX case: L2 normalization on axis=1 over a (2, 2) input.
   {
@@ -174,7 +173,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "axis", 1);
     AddAttribute<int64_t>(node, "p", 2);
     Expect(registry, std::move(node), "test_l2normalization_axis_1", {opset}, []() -> IoData {
-      Tensor x22 = Tensor::FromFloat("", {2, 2}, {3.0f, 4.0f, 6.0f, 8.0f});
+      Tensor x22 = Tensor::FromFloat({2, 2}, {3.0f, 4.0f, 6.0f, 8.0f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -188,7 +187,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
 
   // Upstream ONNX case: L1 normalization on axis=0 over a 1-D input.
   {
-    Tensor x1 = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+    Tensor x1 = Tensor::FromFloat({2}, {3.0f, 4.0f});
     NodeProto node;
     node.set_op_type("LpNormalization");
     node.add_input("x");
@@ -196,7 +195,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "axis", 0);
     AddAttribute<int64_t>(node, "p", 1);
     Expect(registry, std::move(node), "test_l1normalization_axis_0", {opset}, []() -> IoData {
-      Tensor x1 = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+      Tensor x1 = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -218,8 +217,8 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "p", 1);
     Expect(registry, std::move(node), "test_l1normalization_negative_values", {opset},
            []() -> IoData {
-             Tensor x = Tensor::FromFloat("", {2}, {1.0f, -1.0f});
-             Tensor y = Tensor::FromFloat("", {2}, {0.5f, -0.5f});
+             Tensor x = Tensor::FromFloat({2}, {1.0f, -1.0f});
+             Tensor y = Tensor::FromFloat({2}, {0.5f, -0.5f});
              return IoData{{std::move(x)}, {std::move(y)}};
            });
   }
@@ -233,7 +232,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "axis", 1);
     AddAttribute<int64_t>(node, "p", 1);
     Expect(registry, std::move(node), "test_l1normalization_axis_1", {opset}, []() -> IoData {
-      Tensor x22 = Tensor::FromFloat("", {2, 2}, {3.0f, 4.0f, 6.0f, 8.0f});
+      Tensor x22 = Tensor::FromFloat({2, 2}, {3.0f, 4.0f, 6.0f, 8.0f});
 
       const OpsetId opset = DefaultOpset(22);
 
@@ -255,7 +254,7 @@ void RegisterLpNormalizationCases(std::vector<TestCase> &registry, TestMode mode
     AddAttribute<int64_t>(node, "p", 1);
     Expect(registry, std::move(node), "test_l1normalization_axis_last", {opset}, []() -> IoData {
       Tensor x = Tensor::FromFloat(
-          "", {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
+          {2, 2, 3}, {1.0f, 2.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 5.0f, 5.0f, 6.0f, 8.0f, 0.0f});
 
       const OpsetId opset = DefaultOpset(22);
 

@@ -56,7 +56,7 @@ void RegisterThresholdedReluCases(std::vector<TestCase> &registry, TestMode mode
       const onnx_kernels::kernel::ThresholdedRelu thresholdedrelu_kernel{
           thresholdedrelu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3, 4, 5}, std::vector<float>(60, 3.0f));
+      Tensor x = Tensor::FromFloat({3, 4, 5}, std::vector<float>(60, 3.0f));
       Tensor y = thresholdedrelu_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -80,7 +80,7 @@ void RegisterThresholdedReluCases(std::vector<TestCase> &registry, TestMode mode
       const onnx_kernels::kernel::ThresholdedRelu thresholdedrelu_kernel{
           thresholdedrelu_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 2.5f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 2.5f, 3.0f});
       Tensor y = thresholdedrelu_kernel(x, 2.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -99,7 +99,7 @@ void RegisterThresholdedReluCases(std::vector<TestCase> &registry, TestMode mode
           thresholdedrelu_kernel_ctx};
 
       // No alpha attribute: defaults to 1.0.
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-1.0f, 0.0f, 0.5f, 1.0f, 1.5f, 2.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-1.0f, 0.0f, 0.5f, 1.0f, 1.5f, 2.0f});
       Tensor y = thresholdedrelu_kernel(x, 1.0f);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

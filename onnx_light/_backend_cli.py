@@ -17,8 +17,13 @@ def _backend_test_map_to_dict(value: Any) -> dict[Any, Any]:
 
 def _backend_test_data_set_feed(data_set: Any) -> dict[str, Any]:
     """Builds a name-keyed evaluator feed from one backend-test data set."""
-    feed = {tensor.name: tensor for tensor in data_set.inputs}
-    feed.update({value.name: _backend_test_map_to_dict(value) for value in data_set.maps})
+    feed = dict(zip(data_set.input_names, data_set.inputs))
+    feed.update(
+        {
+            name: _backend_test_map_to_dict(value)
+            for name, value in zip(data_set.map_names, data_set.maps)
+        }
+    )
     return feed
 
 
@@ -42,7 +47,8 @@ def _measure_backend_test_case(
     data_sets = list(case.data_sets)
     feeds = [_backend_test_data_set_feed(data_set) for data_set in data_sets]
     input_shapes = [
-        {tensor.name: list(tensor.shape) for tensor in data_set.inputs} for data_set in data_sets
+        {name: list(tensor.shape) for name, tensor in zip(data_set.input_names, data_set.inputs)}
+        for data_set in data_sets
     ]
     materialization_seconds = time.perf_counter() - materialization_start
 

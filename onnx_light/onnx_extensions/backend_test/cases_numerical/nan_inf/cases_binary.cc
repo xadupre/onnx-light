@@ -50,14 +50,14 @@ void RegisterBinaryNanInf(std::vector<TestCase> &registry, const char *op_type, 
   {
     NodeProto node = MakeNode(op_type, {"x", "y"}, {"z"});
 
-    Tensor x = Tensor::FromFloat("x", kBinaryShape, kXValues);
-    Tensor y = Tensor::FromFloat("y", kBinaryShape, kYValues);
+    Tensor x = Tensor::FromFloat(kBinaryShape, kXValues);
+    Tensor y = Tensor::FromFloat(kBinaryShape, kYValues);
     const std::string name = "test_cc_" + test_name_stem + "_nan_inf";
     Expect(
         registry, std::move(node), name, {opset},
         [opset]() -> IoData {
-          Tensor x = Tensor::FromFloat("x", kBinaryShape, kXValues);
-          Tensor y = Tensor::FromFloat("y", kBinaryShape, kYValues);
+          Tensor x = Tensor::FromFloat(kBinaryShape, kXValues);
+          Tensor y = Tensor::FromFloat(kBinaryShape, kYValues);
 
           const KernelContext kk_ctx{opset};
           const Kernel kk{kk_ctx};
@@ -73,14 +73,14 @@ void RegisterBinaryNanInf(std::vector<TestCase> &registry, const char *op_type, 
   {
     NodeProto node = MakeNode(op_type, {"x", "y"}, {"z"});
 
-    Tensor x = Tensor::FromFloat("x", {4}, {1.0f, -1.0f, 2.0f, -2.0f});
-    Tensor y = Tensor::FromFloat("y", {}, {kNan});
+    Tensor x = Tensor::FromFloat({4}, {1.0f, -1.0f, 2.0f, -2.0f});
+    Tensor y = Tensor::FromFloat({}, {kNan});
     const std::string name = "test_cc_" + test_name_stem + "_nan_inf_bcast_nan_scalar";
     Expect(
         registry, std::move(node), name, {opset},
         [opset]() -> IoData {
-          Tensor x = Tensor::FromFloat("x", {4}, {1.0f, -1.0f, 2.0f, -2.0f});
-          Tensor y = Tensor::FromFloat("y", {}, {kNan});
+          Tensor x = Tensor::FromFloat({4}, {1.0f, -1.0f, 2.0f, -2.0f});
+          Tensor y = Tensor::FromFloat({}, {kNan});
 
           const KernelContext kk_ctx{opset};
           const Kernel kk{kk_ctx};
@@ -97,14 +97,14 @@ void RegisterBinaryNanInf(std::vector<TestCase> &registry, const char *op_type, 
   {
     NodeProto node = MakeNode(op_type, {"x", "y"}, {"z"});
 
-    Tensor x = Tensor::FromFloat("x", {4}, {1.0f, -1.0f, 2.0f, -2.0f});
-    Tensor y = Tensor::FromFloat("y", {}, {kPosInf});
+    Tensor x = Tensor::FromFloat({4}, {1.0f, -1.0f, 2.0f, -2.0f});
+    Tensor y = Tensor::FromFloat({}, {kPosInf});
     const std::string name = "test_cc_" + test_name_stem + "_nan_inf_bcast_inf_scalar";
     Expect(
         registry, std::move(node), name, {opset},
         [opset]() -> IoData {
-          Tensor x = Tensor::FromFloat("x", {4}, {1.0f, -1.0f, 2.0f, -2.0f});
-          Tensor y = Tensor::FromFloat("y", {}, {kPosInf});
+          Tensor x = Tensor::FromFloat({4}, {1.0f, -1.0f, 2.0f, -2.0f});
+          Tensor y = Tensor::FromFloat({}, {kPosInf});
 
           const KernelContext kk_ctx{opset};
           const Kernel kk{kk_ctx};

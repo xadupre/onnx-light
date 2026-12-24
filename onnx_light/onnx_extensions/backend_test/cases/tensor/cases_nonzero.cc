@@ -51,7 +51,7 @@ void RegisterNonZeroCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext nonzero_kernel_ctx{opset};
       const onnx_kernels::kernel::NonZero nonzero_kernel{nonzero_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("X", {2, 2}, {1.0f, 0.0f, 1.0f, 1.0f});
+      const Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 0.0f, 1.0f, 1.0f});
       const Tensor y = nonzero_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -65,7 +65,7 @@ void RegisterNonZeroCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext nonzero_kernel_ctx{opset};
       const onnx_kernels::kernel::NonZero nonzero_kernel{nonzero_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("X", {5}, {0.0f, 1.0f, 0.0f, -1.0f, 2.0f});
+      const Tensor x = Tensor::FromFloat({5}, {0.0f, 1.0f, 0.0f, -1.0f, 2.0f});
       const Tensor y = nonzero_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -79,7 +79,7 @@ void RegisterNonZeroCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext nonzero_kernel_ctx{opset};
       const onnx_kernels::kernel::NonZero nonzero_kernel{nonzero_kernel_ctx};
 
-      const Tensor x = Tensor::FromBool("X", {2, 3}, {1, 0, 1, 0, 1, 0});
+      const Tensor x = Tensor::FromBool({2, 3}, {1, 0, 1, 0, 1, 0});
       const Tensor y = nonzero_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -93,7 +93,7 @@ void RegisterNonZeroCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext nonzero_kernel_ctx{opset};
       const onnx_kernels::kernel::NonZero nonzero_kernel{nonzero_kernel_ctx};
 
-      const Tensor x = Tensor::FromInt64("X", {2, 3}, {0, 1, 2, 0, 0, 3});
+      const Tensor x = Tensor::FromInt64({2, 3}, {0, 1, 2, 0, 0, 3});
       const Tensor y = nonzero_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -104,13 +104,13 @@ void RegisterNonZeroCases(std::vector<TestCase> &registry, TestMode mode) {
   //   condition = [[1, 0], [1, 1]] as bool
   //   result    = [[0, 1, 1], [0, 0, 1]] (np.nonzero stacked, int64)
   {
-    const Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 1});
+    const Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 1});
     NodeProto node;
     node.set_op_type("NonZero");
     node.add_input("condition");
     node.add_output("result");
     Expect(registry, std::move(node), "test_cc_nonzero_example", {opset}, []() -> IoData {
-      const Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 1});
+      const Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 1});
 
       const OpsetId opset = DefaultOpset(13);
 
@@ -118,7 +118,6 @@ void RegisterNonZeroCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::NonZero nonzero_kernel{nonzero_kernel_ctx};
 
       Tensor result = nonzero_kernel(condition);
-      result.name = "result";
       return IoData{{std::move(condition)}, {std::move(result)}};
     });
   }

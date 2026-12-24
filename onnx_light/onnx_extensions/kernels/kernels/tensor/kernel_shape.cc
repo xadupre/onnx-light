@@ -66,7 +66,7 @@ Tensor Shape::operator()(const Tensor &data, const Attributes &attrs, RuntimeCon
   const onnx_kernels::Shape out_shape{static_cast<int64_t>(values.size())};
   Tensor out =
       rt ? rt->MakeHostOutputTensor(0, DataType::INT64, out_shape, values.size() * sizeof(int64_t))
-         : Tensor::FromInt64("", out_shape, values, ctx_.allocator);
+         : Tensor::FromInt64(out_shape, values, ctx_.allocator);
   if (rt != nullptr && !values.empty()) {
     std::copy(values.begin(), values.end(), out.AsInt64());
   }

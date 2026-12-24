@@ -16,17 +16,17 @@ namespace {
 
 Exl3Weights Fixture(uint32_t bits = 3, uint32_t book = 0) {
   Exl3Weights result;
-  result.tensors.emplace("trellis", Tensor("trellis", TensorProto::INT16, {8, 8, 16 * bits},
+  result.tensors.emplace("trellis", Tensor(TensorProto::INT16, {8, 8, 16 * bits},
                                            std::vector<uint8_t>(2048 * bits, 0)));
-  result.tensors.emplace("suh", MakeFloat16Tensor("suh", {128}, std::vector<float>(128, -0.5f)));
-  result.tensors.emplace("svh", MakeFloat16Tensor("svh", {128}, std::vector<float>(128, 2)));
+  result.tensors.emplace("suh", MakeFloat16Tensor({128}, std::vector<float>(128, -0.5f)));
+  result.tensors.emplace("svh", MakeFloat16Tensor({128}, std::vector<float>(128, 2)));
   if (book) {
     const uint32_t marker = book == 1 ? 0xcbac1fedu : 0x83dcd12du;
     std::vector<uint8_t> bytes(4);
     for (size_t i = 0; i < 4; ++i)
       bytes[i] = static_cast<uint8_t>(marker >> (8 * i));
     const char *name = book == 1 ? "mcg" : "mul1";
-    result.tensors.emplace(name, Tensor(name, TensorProto::INT32, {}, std::move(bytes)));
+    result.tensors.emplace(name, Tensor(TensorProto::INT32, {}, std::move(bytes)));
   }
   return result;
 }
@@ -112,8 +112,8 @@ TEST(Exl3Weights, RejectsMalformedInputsBeforeAllocation) {
   checkpoint.tensors.at("trellis").shape[2] = 17;
   EXPECT_ANY_THROW(ImportExl3Weights(checkpoint));
   checkpoint = Fixture();
-  checkpoint.tensors.at("suh") = MakeFloat16Tensor(
-      "suh", {128}, std::vector<float>(128, std::numeric_limits<float>::infinity()));
+  checkpoint.tensors.at("suh") =
+      MakeFloat16Tensor({128}, std::vector<float>(128, std::numeric_limits<float>::infinity()));
   EXPECT_ANY_THROW(ImportExl3Weights(checkpoint));
   checkpoint = Fixture(3, 1);
   checkpoint.tensors.at("mcg").mutable_bytes()[0] ^= 1;

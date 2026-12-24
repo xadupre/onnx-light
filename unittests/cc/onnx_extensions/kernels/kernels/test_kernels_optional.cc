@@ -22,7 +22,7 @@ namespace Test {
 TEST(KernelClass, OptionalPassthroughCopiesInput) {
   const KernelContext ctx{DefaultOpset(15)};
   OptionalKernel opt{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
+  Tensor x = Tensor::FromFloat({2, 3}, {-1.0f, 0.0f, 1.5f, -2.25f, 3.5f, -4.75f});
   Tensor y = opt(x);
   ASSERT_EQ(y.element_count(), 6);
   EXPECT_EQ(y.data_type, x.data_type);
@@ -35,18 +35,18 @@ TEST(KernelClass, OptionalPassthroughCopiesInput) {
 TEST(KernelClass, OptionalRejectsBadInputsAndMismatchedOutput) {
   const KernelContext ctx{DefaultOpset(15)};
   OptionalKernel opt{ctx};
-  Tensor x = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
+  Tensor x = Tensor::FromFloat({2}, {1.0f, 2.0f});
 
   // Undefined input element type is rejected.
   Tensor bad_input;
   EXPECT_THROW(opt(bad_input), std::invalid_argument);
 
   // In-place overload with a mismatched output buffer is rejected.
-  Tensor bad_dtype("", static_cast<int32_t>(core::runtime::DataType::INT32), x.shape,
+  Tensor bad_dtype(static_cast<int32_t>(core::runtime::DataType::INT32), x.shape,
                    std::vector<uint8_t>(x.element_count() * sizeof(int32_t)));
   EXPECT_THROW(opt(x, bad_dtype), std::invalid_argument);
 
-  Tensor bad_shape("", x.data_type, {3}, std::vector<uint8_t>(3 * sizeof(float)));
+  Tensor bad_shape(x.data_type, {3}, std::vector<uint8_t>(3 * sizeof(float)));
   EXPECT_THROW(opt(x, bad_shape), std::invalid_argument);
 }
 
@@ -57,7 +57,7 @@ TEST(KernelClass, OptionalInPlaceAliasingInputAndOutput) {
   ASSERT_TRUE(OptionalKernel::CanRunInPlace());
   const KernelContext ctx{DefaultOpset(15)};
   OptionalKernel opt{ctx};
-  Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 2.5f});
+  Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 2.5f});
   const std::vector<uint8_t> before = x.data;
   opt(x, x);
   EXPECT_EQ(x.data, before);

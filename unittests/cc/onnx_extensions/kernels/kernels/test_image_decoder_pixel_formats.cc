@@ -103,7 +103,7 @@ TEST(KernelClass, ImageDecoderNormalizesPngSourceModes) {
   const ImageDecoder decoder{KernelContext{DefaultOpset(20)}};
   for (const auto &tc : PixelFormatCases()) {
     SCOPED_TRACE(tc.mode);
-    Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(tc.encoded.size())}, tc.encoded);
+    Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(tc.encoded.size())}, tc.encoded);
     for (const std::string format : {"", "RGB", "BGR", "Grayscale"}) {
       SCOPED_TRACE(format);
       std::vector<uint8_t> expected;
@@ -123,7 +123,7 @@ TEST(KernelClass, ImageDecoderNormalizesPngSourceModes) {
       ASSERT_EQ(actual.shape, shape);
       EXPECT_EQ(actual.data, expected);
       EXPECT_EQ(encoded.data, tc.encoded);
-      Tensor output = Tensor::FromUint8("", shape, std::vector<uint8_t>(expected.size()));
+      Tensor output = Tensor::FromUint8(shape, std::vector<uint8_t>(expected.size()));
       decoder(encoded, format.empty() ? "RGB" : format, output);
       EXPECT_EQ(output.data, expected);
     }
@@ -158,7 +158,7 @@ TEST(KernelClass, ImageDecoderRejectsMalformedPngSourceModes) {
     oversized_dimensions[i] = (i == 16 || i == 20) ? 0x7f : 0xff;
   invalid.push_back(oversized_dimensions);
   for (const auto &bytes : invalid) {
-    Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(bytes.size())}, bytes);
+    Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(bytes.size())}, bytes);
     for (const std::string format : {"RGB", "BGR", "Grayscale"}) {
       const Tensor actual = decoder(encoded, format);
       EXPECT_EQ(actual.shape, (std::vector<int64_t>{0, 0, format == "Grayscale" ? 1 : 3}));
@@ -188,7 +188,7 @@ TEST(KernelClass, ImageDecoderNormalizesPnmSourceModes) {
     SCOPED_TRACE(tc.header.substr(0, 2));
     std::vector<uint8_t> bytes(tc.header.begin(), tc.header.end());
     bytes.insert(bytes.end(), tc.samples.begin(), tc.samples.end());
-    Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(bytes.size())}, bytes);
+    Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(bytes.size())}, bytes);
     for (const std::string format : {"", "RGB", "BGR", "Grayscale"}) {
       SCOPED_TRACE(format);
       const int64_t channels = format == "Grayscale" ? 1 : 3;

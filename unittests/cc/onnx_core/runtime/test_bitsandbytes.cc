@@ -43,8 +43,7 @@ BitsAndBytesWeights Fixture(bool nested = false, const std::string &offset = "2.
   for (size_t i = 0; i < codes.size(); ++i)
     codes[i] = static_cast<uint8_t>(((2 * i % 16) << 4) | ((2 * i + 1) % 16));
   codes.back() = 0x0d; // Nonzero padding must survive export, but not become a logical code.
-  weights.tensors.emplace("weight",
-                          Tensor("weight", TensorProto::UINT8, {17, 1}, std::move(codes)));
+  weights.tensors.emplace("weight", Tensor(TensorProto::UINT8, {17, 1}, std::move(codes)));
   const auto table = MakeQuantizationPlan(QuantizationFormat::kNf4, 16).runs[0].blocks[0].codebook;
   std::vector<float> quant_map(table.size());
   for (size_t i = 0; i < table.size(); ++i)
@@ -53,8 +52,8 @@ BitsAndBytesWeights Fixture(bool nested = false, const std::string &offset = "2.
   std::string json = R"({"quant_type":"nf4","blocksize":32,"dtype":"float16","shape":[3,11])";
   if (nested) {
     json += R"(,"nested_blocksize":256,"nested_dtype":"float32","nested_offset":)" + offset;
-    weights.tensors.emplace(
-        "weight_absmax", Tensor("absmax", TensorProto::UINT8, {2}, std::vector<uint8_t>{0, 255}));
+    weights.tensors.emplace("weight_absmax",
+                            Tensor(TensorProto::UINT8, {2}, std::vector<uint8_t>{0, 255}));
     weights.tensors.emplace("weight_nested_absmax", FloatTensor("max", {1}, {0.5f}));
     std::vector<float> map(256, 0);
     map.front() = -1;
@@ -64,7 +63,7 @@ BitsAndBytesWeights Fixture(bool nested = false, const std::string &offset = "2.
     weights.tensors.emplace("weight_absmax", FloatTensor("absmax", {2}, {2.f, 0.f}));
   json += "}";
   weights.tensors.emplace("weight_quant_state",
-                          Tensor("json", TensorProto::UINT8, {static_cast<int64_t>(json.size())},
+                          Tensor(TensorProto::UINT8, {static_cast<int64_t>(json.size())},
                                  std::vector<uint8_t>(json.begin(), json.end())));
   return weights;
 }
@@ -122,8 +121,8 @@ TEST(BitsAndBytesWeights, NativeNibblesPartialBlocksAndNestedState) {
 
 TEST(BitsAndBytesWeights, Int8SignedCodesAndRowScales) {
   BitsAndBytesWeights weights;
-  weights.tensors.emplace("weight", Tensor("weight", TensorProto::INT8, {2, 3},
-                                           std::vector<uint8_t>{128, 129, 255, 0, 1, 127}));
+  weights.tensors.emplace(
+      "weight", Tensor(TensorProto::INT8, {2, 3}, std::vector<uint8_t>{128, 129, 255, 0, 1, 127}));
   weights.tensors.emplace("weight_scb", FloatTensor("scb", {2}, {127.f, 254.f}));
   const auto encoded = ImportBitsAndBytesWeights(weights);
   SameCheckpoint(weights, ExportBitsAndBytesWeights(encoded));
@@ -176,8 +175,7 @@ TEST(BitsAndBytesWeights, PreservesLittleEndianProtoBytes) {
   const std::string scale("\x00\x00\xfe\x42", 4); // 127.f in canonical little-endian order.
   proto.set_raw_data(scale);
   BitsAndBytesWeights weights;
-  weights.tensors.emplace("weight",
-                          Tensor("weight", TensorProto::INT8, {1, 1}, std::vector<uint8_t>{1}));
+  weights.tensors.emplace("weight", Tensor(TensorProto::INT8, {1, 1}, std::vector<uint8_t>{1}));
   weights.tensors.emplace("weight_scb", TensorFromProto(proto));
   const auto encoded = ImportBitsAndBytesWeights(weights);
   EXPECT_EQ(encoded.raw_data(), std::string("\x01", 1) + scale);
@@ -279,7 +277,7 @@ TEST(BitsAndBytesWeights, ResolvesCatalogueAndKeepsPortableNf4Separate) {
   const auto expected = ReconstructBitsAndBytesWeights(encoded);
   EXPECT_EQ(std::memcmp(actual.bytes(), expected.bytes(), actual.size_bytes()), 0);
   const auto plan = MakeQuantizationPlan(QuantizationFormat::kNf4, 2);
-  const auto portable = QuantizeTensor(Tensor::FromFloat("x", {2}, {-1.f, 1.f}), plan);
+  const auto portable = QuantizeTensor(Tensor::FromFloat({2}, {-1.f, 1.f}), plan);
   EXPECT_ANY_THROW(ExportBitsAndBytesWeights(portable.Encoded()));
   EXPECT_NE(portable.Encoded().struct_type().name().value(), encoded.struct_type().name().value());
 }

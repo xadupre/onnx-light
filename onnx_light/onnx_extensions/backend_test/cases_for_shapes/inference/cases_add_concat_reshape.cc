@@ -44,7 +44,7 @@ void RegisterAddConcatReshapeShapeInferenceCases(std::vector<TestCase> &registry
                                                  TestMode /*mode*/) {
   const OpsetId opset = DefaultOpset(18);
 
-  Tensor reshape_shape = Tensor::FromInt64("reshape_shape", {3}, {0, 0, -1});
+  Tensor reshape_shape = Tensor::FromInt64({3}, {0, 0, -1});
 
   const std::string name = "test_cc_shape_inference_add_concat_reshape";
   TestCase lazy_case(name, name, TestCaseKind::MODEL, TestCaseTag::INFERENCE);
@@ -109,9 +109,9 @@ void RegisterAddConcatReshapeShapeInferenceCases(std::vector<TestCase> &registry
       x_values[i] = static_cast<float>(i) * 0.1f;
       y_values[i] = static_cast<float>(i) * 0.01f + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("X", data_shape, x_values);
-    Tensor y = Tensor::FromFloat("Y", data_shape, y_values);
-    const Tensor new_shape = Tensor::FromInt64("", {3}, {0, 0, -1});
+    Tensor x = Tensor::FromFloat(data_shape, x_values);
+    Tensor y = Tensor::FromFloat(data_shape, y_values);
+    const Tensor new_shape = Tensor::FromInt64({3}, {0, 0, -1});
     const KernelContext ctx{opset};
     const onnx_kernels::kernel::Add add_kernel{ctx};
     const onnx_kernels::kernel::Concat concat_kernel{ctx};
@@ -121,7 +121,6 @@ void RegisterAddConcatReshapeShapeInferenceCases(std::vector<TestCase> &registry
     Tensor concatenated = concat_kernel({added, x}, /*axis=*/2);
     Tensor z_pre_abs = reshape_kernel(concatenated, new_shape);
     Tensor z = abs_kernel(z_pre_abs);
-    z.name = "Z";
 
     AppendDataSet(tc, {x, y}, {z});
 

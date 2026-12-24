@@ -70,8 +70,8 @@ void RegisterMomentumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext momentum_ctx{opset};
              const onnx_kernels::kernel::Momentum momentum{momentum_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
              Tensor X = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654321ULL);
              Tensor G = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654322ULL);
              Tensor V = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654323ULL);
@@ -105,11 +105,11 @@ void RegisterMomentumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext momentum_ctx{opset};
              const onnx_kernels::kernel::Momentum momentum{momentum_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X = Tensor::FromFloat("", {2}, {1.2f, 2.8f});
-             Tensor G = Tensor::FromFloat("", {2}, {-0.94f, -2.5f});
-             Tensor V = Tensor::FromFloat("", {2}, {1.7f, 3.6f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X = Tensor::FromFloat({2}, {1.2f, 2.8f});
+             Tensor G = Tensor::FromFloat({2}, {-0.94f, -2.5f});
+             Tensor V = Tensor::FromFloat({2}, {1.7f, 3.6f});
 
              std::vector<Tensor> outs = momentum(R, T, {X}, {G}, {V}, alpha, beta, norm_coefficient,
                                                  onnx_kernels::kernel::Momentum::Mode::kStandard);
@@ -140,11 +140,11 @@ void RegisterMomentumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext momentum_ctx{opset};
              const onnx_kernels::kernel::Momentum momentum{momentum_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X = Tensor::FromFloat("", {2}, {1.2f, 2.8f});
-             Tensor G = Tensor::FromFloat("", {2}, {-0.94f, -2.5f});
-             Tensor V = Tensor::FromFloat("", {2}, {1.7f, 3.6f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X = Tensor::FromFloat({2}, {1.2f, 2.8f});
+             Tensor G = Tensor::FromFloat({2}, {-0.94f, -2.5f});
+             Tensor V = Tensor::FromFloat({2}, {1.7f, 3.6f});
 
              std::vector<Tensor> outs = momentum(R, T, {X}, {G}, {V}, alpha, beta, norm_coefficient,
                                                  onnx_kernels::kernel::Momentum::Mode::kNesterov);
@@ -182,14 +182,14 @@ void RegisterMomentumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext momentum_ctx{opset};
              const onnx_kernels::kernel::Momentum momentum{momentum_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X1 = Tensor::FromFloat("", {1}, {1.0f});
-             Tensor X2 = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-             Tensor G1 = Tensor::FromFloat("", {1}, {-1.0f});
-             Tensor G2 = Tensor::FromFloat("", {2}, {-1.0f, -3.0f});
-             Tensor V1 = Tensor::FromFloat("", {1}, {2.0f});
-             Tensor V2 = Tensor::FromFloat("", {2}, {4.0f, 1.0f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X1 = Tensor::FromFloat({1}, {1.0f});
+             Tensor X2 = Tensor::FromFloat({2}, {1.0f, 2.0f});
+             Tensor G1 = Tensor::FromFloat({1}, {-1.0f});
+             Tensor G2 = Tensor::FromFloat({2}, {-1.0f, -3.0f});
+             Tensor V1 = Tensor::FromFloat({1}, {2.0f});
+             Tensor V2 = Tensor::FromFloat({2}, {4.0f, 1.0f});
 
              std::vector<Tensor> outs =
                  momentum(R, T, {X1, X2}, {G1, G2}, {V1, V2}, alpha, beta, norm_coefficient,

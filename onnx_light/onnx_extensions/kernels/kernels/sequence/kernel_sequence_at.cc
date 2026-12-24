@@ -36,7 +36,6 @@ Tensor SequenceAt::operator()(const Sequence &input_sequence, const Tensor &posi
   const Tensor &input = input_sequence.values[static_cast<std::size_t>(idx)];
   if (input.is_device_resident()) {
     Tensor output = input.BorrowView();
-    output.name.clear();
     return output;
   }
   const std::size_t n_bytes =

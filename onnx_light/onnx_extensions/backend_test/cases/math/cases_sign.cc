@@ -37,7 +37,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-2.5f, -1.0f, 0.0f, 0.5f, 1.0f, 3.25f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-2.5f, -1.0f, 0.0f, 0.5f, 1.0f, 3.25f});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -56,7 +56,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
       Tensor x = Tensor::FromFloat(
-          "", {11}, {-5.0f, -4.0f, -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+          {11}, {-5.0f, -4.0f, -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -73,7 +73,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {-3.0f, -0.5f, 0.0f, 0.5f, 2.0f, -1.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {-3.0f, -0.5f, 0.0f, 0.5f, 2.0f, -1.0f});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -96,7 +96,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       auto *dst = reinterpret_cast<uint16_t *>(raw.data());
       for (size_t i = 0; i < vals.size(); ++i)
         dst[i] = FloatToBfloat16Bits(vals[i]);
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -114,7 +114,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromUint8("", {2, 3}, {0, 1, 2, 0, 5, 255});
+      Tensor x = Tensor::FromUint8({2, 3}, {0, 1, 2, 0, 5, 255});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -132,7 +132,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromUint16("", {2, 3}, {0, 1, 1000, 0, 5, 65535});
+      Tensor x = Tensor::FromUint16({2, 3}, {0, 1, 1000, 0, 5, 65535});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -150,7 +150,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromUint32("", {2, 3}, {0, 1, 1000000, 0, 5, 4294967295u});
+      Tensor x = Tensor::FromUint32({2, 3}, {0, 1, 1000000, 0, 5, 4294967295u});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -169,7 +169,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
       Tensor x =
-          Tensor::FromUint64("", {2, 3}, {0, 1, 1000000000000ULL, 0, 5, 18446744073709551615ULL});
+          Tensor::FromUint64({2, 3}, {0, 1, 1000000000000ULL, 0, 5, 18446744073709551615ULL});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -187,7 +187,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromInt8("", {2, 3}, {-1, 0, 2, -127, 3, -5});
+      Tensor x = Tensor::FromInt8({2, 3}, {-1, 0, 2, -127, 3, -5});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -205,7 +205,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromInt16("", {2, 3}, {-1, 0, 2, -1000, 3, -5});
+      Tensor x = Tensor::FromInt16({2, 3}, {-1, 0, 2, -1000, 3, -5});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -223,7 +223,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {2, 3}, {-1, 0, 2, -100000, 3, -5});
+      Tensor x = Tensor::FromInt32({2, 3}, {-1, 0, 2, -100000, 3, -5});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -241,7 +241,7 @@ void RegisterSignCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sign_kernel_ctx{opset};
       const onnx_kernels::kernel::Sign sign_kernel{sign_kernel_ctx};
 
-      Tensor x = Tensor::FromInt64("", {2, 3}, {-1, 0, 2, -1000000000000LL, 3, -5});
+      Tensor x = Tensor::FromInt64({2, 3}, {-1, 0, 2, -1000000000000LL, 3, -5});
       Tensor y = sign_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

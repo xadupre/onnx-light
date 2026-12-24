@@ -47,7 +47,7 @@ void RegisterTensorScatterCases(std::vector<TestCase> &registry, TestMode mode) 
 
              Tensor past_cache = RandnTensor(DataType::FLOAT, {2, 1, 4096, 512}, 2001);
              Tensor update = RandnTensor(DataType::FLOAT, {2, 1, 1, 512}, 2002);
-             Tensor write_indices = Tensor::FromInt64("write_indices", {2}, {2048, 3072});
+             Tensor write_indices = Tensor::FromInt64({2}, {2048, 3072});
              onnx_kernels::kernel::TensorScatter::Attributes attrs;
              Tensor present_cache = ts_kernel(past_cache, update, &write_indices, attrs);
              return IoData{{std::move(past_cache), std::move(update), std::move(write_indices)},
@@ -66,13 +66,11 @@ void RegisterTensorScatterCases(std::vector<TestCase> &registry, TestMode mode) 
              const KernelContext ts_kernel_ctx{opset};
              const onnx_kernels::kernel::TensorScatter ts_kernel{ts_kernel_ctx};
 
-             const Tensor past_cache =
-                 Tensor::FromFloat("past_cache", {2, 1, 4, 5},
-                                   {1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0,
-                                    1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0});
-             const Tensor update =
-                 Tensor::FromFloat("update", {2, 1, 1, 5}, {5, 5, 5, 5, 5, 1, 1, 1, 1, 1});
-             const Tensor write_indices = Tensor::FromInt64("write_indices", {2}, {1, 2});
+             const Tensor past_cache = Tensor::FromFloat(
+                 {2, 1, 4, 5}, {1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0,
+                                1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0});
+             const Tensor update = Tensor::FromFloat({2, 1, 1, 5}, {5, 5, 5, 5, 5, 1, 1, 1, 1, 1});
+             const Tensor write_indices = Tensor::FromInt64({2}, {1, 2});
              onnx_kernels::kernel::TensorScatter::Attributes attrs;
              const Tensor present_cache = ts_kernel(past_cache, update, &write_indices, attrs);
              return IoData{{std::move(past_cache), std::move(update), std::move(write_indices)},
@@ -91,14 +89,12 @@ void RegisterTensorScatterCases(std::vector<TestCase> &registry, TestMode mode) 
              const KernelContext ts_kernel_ctx{opset};
              const onnx_kernels::kernel::TensorScatter ts_kernel{ts_kernel_ctx};
 
-             const Tensor past_cache =
-                 Tensor::FromFloat("past_cache", {2, 1, 4, 5},
-                                   {1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0,
-                                    1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0});
-             const Tensor update =
-                 Tensor::FromFloat("update", {2, 1, 2, 5},
-                                   {5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2});
-             const Tensor write_indices = Tensor::FromInt64("write_indices", {2}, {1, 3});
+             const Tensor past_cache = Tensor::FromFloat(
+                 {2, 1, 4, 5}, {1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0,
+                                1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 4, 3, 2, 1, 0});
+             const Tensor update = Tensor::FromFloat(
+                 {2, 1, 2, 5}, {5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2});
+             const Tensor write_indices = Tensor::FromInt64({2}, {1, 3});
              onnx_kernels::kernel::TensorScatter::Attributes attrs;
              attrs.mode = "circular";
              const Tensor present_cache = ts_kernel(past_cache, update, &write_indices, attrs);
@@ -117,15 +113,14 @@ void RegisterTensorScatterCases(std::vector<TestCase> &registry, TestMode mode) 
              const KernelContext ts_kernel_ctx{opset};
              const onnx_kernels::kernel::TensorScatter ts_kernel{ts_kernel_ctx};
 
-             const Tensor past_cache =
-                 Tensor::FromFloat("past_cache", {3, 4, 5},
-                                   {1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 4, 3, 2, 1,
-                                    1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 4, 3, 2, 1,
-                                    1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 4, 3, 2, 1});
-             const Tensor update = Tensor::FromFloat("update", {3, 2, 5},
-                                                     {4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6,
-                                                      7, 7, 7, 7, 7, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3});
-             const Tensor write_indices = Tensor::FromInt64("write_indices", {3}, {1, 2, 0});
+             const Tensor past_cache = Tensor::FromFloat(
+                 {3, 4, 5}, {1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 4, 3, 2, 1,
+                             1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 4, 3, 2, 1,
+                             1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 4, 3, 2, 1});
+             const Tensor update =
+                 Tensor::FromFloat({3, 2, 5}, {4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6,
+                                               7, 7, 7, 7, 7, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3});
+             const Tensor write_indices = Tensor::FromInt64({3}, {1, 2, 0});
              onnx_kernels::kernel::TensorScatter::Attributes attrs;
              const Tensor present_cache = ts_kernel(past_cache, update, &write_indices, attrs);
              return IoData{{std::move(past_cache), std::move(update), std::move(write_indices)},

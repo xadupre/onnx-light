@@ -60,14 +60,11 @@ TEST(CompressedTensorsAdapter, ImportsAndExportsIntegerWeightsInNativeCode) {
     std::memcpy(bytes.data(), values.data(), bytes.size());
     return bytes;
   };
-  checkpoint.tensors.emplace("weight_packed",
-                             Tensor("weight_packed", TensorProto::INT32, {2, 2}, raw(packed)));
-  checkpoint.tensors.emplace("weight_shape",
-                             Tensor("weight_shape", TensorProto::INT64, {2}, raw(shape)));
-  checkpoint.tensors.emplace("weight_scale",
-                             Tensor("weight_scale", TensorProto::FLOAT, {2, 1}, raw(scales)));
-  checkpoint.tensors.emplace("weight_zero_point", Tensor("weight_zero_point", TensorProto::INT32,
-                                                         {1, 1}, raw(zero_points)));
+  checkpoint.tensors.emplace("weight_packed", Tensor(TensorProto::INT32, {2, 2}, raw(packed)));
+  checkpoint.tensors.emplace("weight_shape", Tensor(TensorProto::INT64, {2}, raw(shape)));
+  checkpoint.tensors.emplace("weight_scale", Tensor(TensorProto::FLOAT, {2, 1}, raw(scales)));
+  checkpoint.tensors.emplace("weight_zero_point",
+                             Tensor(TensorProto::INT32, {1, 1}, raw(zero_points)));
 
   const auto encoded = ImportCompressedTensorsWeights(checkpoint);
   const std::string parameters("\0\0\0\0\0\0\xe0\x3f"
@@ -105,14 +102,11 @@ TEST(CompressedTensorsAdapter, RejectsTransformProfilesBeforeSchemaComparison) {
     std::memcpy(bytes.data(), values.data(), bytes.size());
     return bytes;
   };
-  checkpoint.tensors.emplace("weight_packed",
-                             Tensor("weight_packed", TensorProto::INT32, {2, 2}, raw(packed)));
-  checkpoint.tensors.emplace("weight_shape",
-                             Tensor("weight_shape", TensorProto::INT64, {2}, raw(shape)));
-  checkpoint.tensors.emplace("weight_scale",
-                             Tensor("weight_scale", TensorProto::FLOAT, {2, 1}, raw(scales)));
-  checkpoint.tensors.emplace("weight_zero_point", Tensor("weight_zero_point", TensorProto::INT32,
-                                                         {1, 1}, raw(zero_points)));
+  checkpoint.tensors.emplace("weight_packed", Tensor(TensorProto::INT32, {2, 2}, raw(packed)));
+  checkpoint.tensors.emplace("weight_shape", Tensor(TensorProto::INT64, {2}, raw(shape)));
+  checkpoint.tensors.emplace("weight_scale", Tensor(TensorProto::FLOAT, {2, 1}, raw(scales)));
+  checkpoint.tensors.emplace("weight_zero_point",
+                             Tensor(TensorProto::INT32, {1, 1}, raw(zero_points)));
   auto encoded = ImportCompressedTensorsWeights(checkpoint);
   for (const std::string prefix : {"onnx_light.quantization.v1/", "onnx_light.quantization.v2/"}) {
     for (const std::string profile : {"quarot", "quip_sharp", "smoothquant"}) {
@@ -134,7 +128,7 @@ TEST(CompressedTensorsAdapter, RejectsUnsignedAffineSourcesWithoutChangingCodes)
     SCOPED_TRACE(QuantizationFormatName(format));
     auto plan = MakeQuantizationPlan(format, 1, 1);
     plan.runs[0].blocks[0].zero_point = 0;
-    const auto encoded = QuantizeTensor(Tensor::FromFloat("weights", {1, 1}, {15}), plan);
+    const auto encoded = QuantizeTensor(Tensor::FromFloat({1, 1}, {15}), plan);
     EXPECT_EQ(DequantizeTensor(encoded).AsFloat()[0], 15);
     EXPECT_THROW(ExportCompressedTensorsWeights(encoded.Encoded(), "pack-quantized", args),
                  std::invalid_argument);
@@ -264,7 +258,7 @@ TEST(Quantization, Mxfp4WeightsPinnedPackingAndLosslessImport) {
                                   -0.f, -.5f, -1.f, -1.5f, -2.f, -3.f, -4.f, -6.f};
   auto row = values;
   row.insert(row.end(), values.begin(), values.end());
-  const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat("weight", {1, 32}, row));
+  const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, row));
   EXPECT_EQ(encoded.struct_type().name().value(), "onnx_light.mxfp4_weights.v1");
   const auto weights = ExportMxfp4Weights(encoded);
   const std::vector<uint8_t> expected{0x10, 0x32, 0x54, 0x76, 0x90, 0xba, 0xdc, 0xfe,
@@ -278,7 +272,7 @@ TEST(Quantization, Mxfp4WeightsPinnedPackingAndLosslessImport) {
   EXPECT_EQ(ImportMxfp4Weights(weights).raw_data(), encoded.raw_data());
 
   const auto unit = ExportMxfp4Weights(
-      QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32, 1.f))));
+      QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32, 1.f))));
   EXPECT_EQ(unit.weight_scale.bytes()[0], 125);
   EXPECT_EQ(std::vector<uint8_t>(unit.weight_packed.bytes(),
                                  unit.weight_packed.bytes() + unit.weight_packed.size_bytes()),
@@ -303,7 +297,7 @@ TEST(Quantization, Mxfp4WeightsPinnedScaleRoundingBoundary) {
     SCOPED_TRACE(fixture.maximum);
     std::vector<float> values{fixture.maximum, -fixture.maximum, 1, -1, 2, -2, 3, -3};
     values.resize(32, 0.f);
-    const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, values));
+    const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, values));
     const auto weights = ExportMxfp4Weights(encoded);
     ASSERT_EQ(weights.weight_scale.size_bytes(), 1u);
     EXPECT_EQ(weights.weight_scale.bytes()[0], fixture.scale);
@@ -322,7 +316,7 @@ TEST(Quantization, Mxfp4WeightsPinnedScaleRoundingBoundary) {
 TEST(Quantization, Mxfp4WeightsTiesSaturationAndZeroGroups) {
   std::vector<float> values{.25f, .75f, 1.25f, 1.75f, 2.5f, 3.5f, 5.f, -.25f, -0.f, 6.f};
   values.resize(32, 0.f);
-  auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, values));
+  auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, values));
   const auto weights = ExportMxfp4Weights(encoded);
   const std::vector<uint8_t> expected{0x20, 0x42, 0x64, 0x86, 0x70};
   EXPECT_EQ(std::vector<uint8_t>(weights.weight_packed.bytes(),
@@ -334,7 +328,7 @@ TEST(Quantization, Mxfp4WeightsTiesSaturationAndZeroGroups) {
   EXPECT_TRUE(std::signbit(decoded.AsFloat()[7]));
 
   values.assign(32, 0.f);
-  encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, values));
+  encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, values));
   const auto zero_weights = ExportMxfp4Weights(encoded);
   EXPECT_EQ(zero_weights.weight_scale.bytes()[0], 127);
   EXPECT_EQ(std::vector<uint8_t>(zero_weights.weight_packed.bytes(),
@@ -346,21 +340,21 @@ TEST(Quantization, Mxfp4WeightsTiesSaturationAndZeroGroups) {
   values[0] = 100.f;
   values[1] = -100.f;
   values[2] = -std::numeric_limits<float>::denorm_min();
-  encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, values));
+  encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, values));
   const auto saturated_weights = ExportMxfp4Weights(encoded);
   EXPECT_EQ(saturated_weights.weight_packed.bytes()[0], 0xf7);
   EXPECT_EQ(saturated_weights.weight_packed.bytes()[1], 0x00);
 
   values.assign(32, 0.f);
   values[0] = 6.f * std::ldexp(1.f, -127);
-  encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, values));
+  encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, values));
   EXPECT_EQ(ExportMxfp4Weights(encoded).weight_scale.bytes()[0], 0);
   EXPECT_EQ(ExportMxfp4Weights(encoded).weight_packed.bytes()[0], 7);
   ExpectValues(DequantizeTensor(encoded), values);
 
   values.assign(32, 0.f);
   values[0] = std::numeric_limits<float>::max();
-  encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, values));
+  encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, values));
   EXPECT_EQ(ExportMxfp4Weights(encoded).weight_scale.bytes()[0], 252);
   EXPECT_TRUE(std::isfinite(DequantizeTensor(encoded).AsFloat()[0]));
 }
@@ -372,7 +366,7 @@ TEST(Quantization, Mxfp4WeightsPinnedRowMajorGroups) {
     values.insert(values.end(), 32, value);
   for (float value : {1.f, -8.f, 2.f, 16.f})
     reconstructed.insert(reconstructed.end(), 32, value);
-  const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {2, 64}, values));
+  const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat({2, 64}, values));
   const auto weights = ExportMxfp4Weights(encoded);
   EXPECT_EQ(weights.weight_packed.shape, (Shape{2, 32}));
   EXPECT_EQ(weights.weight_scale.shape, (Shape{2, 2}));
@@ -393,22 +387,22 @@ TEST(Quantization, Mxfp4WeightsPinnedRowMajorGroups) {
 }
 
 TEST(Quantization, Mxfp4WeightsRejectsInvalidLayoutsAndScaleBytes) {
-  EXPECT_THROW(QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 31}, std::vector<float>(31))),
+  EXPECT_THROW(QuantizeMxfp4Weights(Tensor::FromFloat({1, 31}, std::vector<float>(31))),
                std::invalid_argument);
-  EXPECT_THROW(QuantizeMxfp4Weights(Tensor::FromFloat("", {0, 32}, {})), std::invalid_argument);
-  auto nonfinite = Tensor::FromFloat("", {1, 32}, std::vector<float>(32));
+  EXPECT_THROW(QuantizeMxfp4Weights(Tensor::FromFloat({0, 32}, {})), std::invalid_argument);
+  auto nonfinite = Tensor::FromFloat({1, 32}, std::vector<float>(32));
   const float nan = std::numeric_limits<float>::quiet_NaN();
   std::memcpy(nonfinite.mutable_bytes(), &nan, sizeof(nan));
   EXPECT_THROW(QuantizeMxfp4Weights(nonfinite), std::invalid_argument);
 
-  auto weights = ExportMxfp4Weights(
-      QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32))));
+  auto weights =
+      ExportMxfp4Weights(QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32))));
   weights.weight_scale.mutable_bytes()[0] = 0xff;
   EXPECT_THROW(ImportMxfp4Weights(weights), std::invalid_argument);
 }
 
 TEST(Quantization, Mxfp4WeightsRejectsMalformedStorageAndOverflow) {
-  const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32)));
+  const auto encoded = QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32)));
   auto rejects = [](const EncodedValueProto &value) {
     EXPECT_THROW(ExportMxfp4Weights(value), std::invalid_argument);
     EXPECT_THROW(DequantizeTensor(value), std::invalid_argument);
@@ -435,20 +429,19 @@ TEST(Quantization, Mxfp4WeightsRejectsMalformedStorageAndOverflow) {
   rejects(malformed);
 
   auto weights = ExportMxfp4Weights(encoded);
-  weights.weight_scale = Tensor("weight_scale", TensorProto::UINT8, {1, 2}, {127, 127});
+  weights.weight_scale = Tensor(TensorProto::UINT8, {1, 2}, {127, 127});
   EXPECT_THROW(ImportMxfp4Weights(weights), std::invalid_argument);
-  weights.weight_scale = Tensor("weight_scale", TensorProto::INT8, {1, 1}, {127});
+  weights.weight_scale = Tensor(TensorProto::INT8, {1, 1}, {127});
   EXPECT_THROW(ImportMxfp4Weights(weights), std::invalid_argument);
   weights.weight_packed.shape[1] = std::numeric_limits<int64_t>::max();
   EXPECT_THROW(ImportMxfp4Weights(weights), std::invalid_argument);
   EXPECT_THROW(QuantizeMxfp4Weights(
-                   Tensor("", TensorProto::FLOAT, {std::numeric_limits<int64_t>::max(), 32}, {})),
+                   Tensor(TensorProto::FLOAT, {std::numeric_limits<int64_t>::max(), 32}, {})),
                std::invalid_argument);
   for (float value :
        {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()})
-    EXPECT_THROW(
-        QuantizeMxfp4Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32, value))),
-        std::invalid_argument);
+    EXPECT_THROW(QuantizeMxfp4Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32, value))),
+                 std::invalid_argument);
 }
 
 TEST(Quantization, Mxfp6E2m3PinnedPackingAndVersionedRoundTrip) {
@@ -460,7 +453,7 @@ TEST(Quantization, Mxfp6E2m3PinnedPackingAndVersionedRoundTrip) {
     values.insert(values.end(), {1, -.125f, 7.5f, 0});
     bytes.insert(bytes.end(), {0x48, 0xf8, 0x01});
   }
-  const auto source = Tensor::FromFloat("weight", {1, 32}, values);
+  const auto source = Tensor::FromFloat({1, 32}, values);
   const auto encoded = QuantizeMxfp6E2m3Weights(source);
   EXPECT_EQ(encoded.struct_type().name().value(), "onnx_light.mxfp6_e2m3_weights.v1");
   const auto weights = ExportMxfp6E2m3Weights(encoded);
@@ -508,7 +501,7 @@ TEST(Quantization, Mxfp6E2m3PinnedScaleThresholdRowsAndSaturation) {
     values.insert(values.end(), 32, maxima[i]);
     expected.insert(expected.end(), 32, reconstructed[i]);
   }
-  const auto encoded = QuantizeMxfp6E2m3Weights(Tensor::FromFloat("", {4, 64}, values));
+  const auto encoded = QuantizeMxfp6E2m3Weights(Tensor::FromFloat({4, 64}, values));
   const auto weights = ExportMxfp6E2m3Weights(encoded);
   EXPECT_EQ(weights.weight_scale.shape, (Shape{4, 2}));
   for (size_t i = 0; i < scales.size(); ++i) {
@@ -525,7 +518,7 @@ TEST(Quantization, Mxfp6E2m3TiesSignedZerosAndScaleExtremes) {
                                 -.1875f, -1.9375f, -3.875f, 7.5f,   -0.f};
   std::copy(ties.begin(), ties.end(), values.begin());
   const std::vector<uint8_t> codes{0, 2, 16, 24, 32, 34, 48, 56, 31, 32};
-  const auto encoded = QuantizeMxfp6E2m3Weights(Tensor::FromFloat("", {1, 32}, values));
+  const auto encoded = QuantizeMxfp6E2m3Weights(Tensor::FromFloat({1, 32}, values));
   const auto weights = ExportMxfp6E2m3Weights(encoded);
   EXPECT_EQ(weights.weight_scale.bytes()[0], 127);
   for (size_t i = 0; i < codes.size(); ++i)
@@ -534,7 +527,7 @@ TEST(Quantization, Mxfp6E2m3TiesSignedZerosAndScaleExtremes) {
   EXPECT_TRUE(std::signbit(decoded.AsFloat()[4]));
   EXPECT_TRUE(std::signbit(decoded.AsFloat()[9]));
   const auto negative_zero =
-      QuantizeMxfp6E2m3Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32, -0.f)));
+      QuantizeMxfp6E2m3Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32, -0.f)));
   const auto zero_weights = ExportMxfp6E2m3Weights(negative_zero);
   EXPECT_EQ(zero_weights.weight_scale.bytes()[0], 0);
   for (int i = 0; i < 32; ++i)
@@ -545,8 +538,8 @@ TEST(Quantization, Mxfp6E2m3TiesSignedZerosAndScaleExtremes) {
   std::vector<uint8_t> packed(48, 0);
   for (int i = 0; i < 64; ++i)
     Write6BitElement(packed.data(), i, i);
-  Mxfp6E2m3Weights native{Tensor("", TensorProto::UINT8, {2, 24}, packed),
-                          Tensor("", TensorProto::UINT8, {2, 1}, std::vector<uint8_t>{127, 0})};
+  Mxfp6E2m3Weights native{Tensor(TensorProto::UINT8, {2, 24}, packed),
+                          Tensor(TensorProto::UINT8, {2, 1}, std::vector<uint8_t>{127, 0})};
   const auto imported = ImportMxfp6E2m3Weights(native);
   const auto restored = ExportMxfp6E2m3Weights(imported);
   EXPECT_EQ(std::memcmp(restored.weight_packed.bytes(), packed.data(), packed.size()), 0);
@@ -558,8 +551,8 @@ TEST(Quantization, Mxfp6E2m3TiesSignedZerosAndScaleExtremes) {
   std::memset(native.weight_packed.mutable_bytes(), 0, 48);
   Write6BitElement(native.weight_packed.mutable_bytes(), 0, 8);
   EXPECT_FLOAT_EQ(DequantizeTensor(ImportMxfp6E2m3Weights(native)).AsFloat()[0], 0x1p127f);
-  const auto tiny = QuantizeMxfp6E2m3Weights(Tensor::FromFloat(
-      "", {1, 32}, std::vector<float>(32, std::numeric_limits<float>::denorm_min())));
+  const auto tiny = QuantizeMxfp6E2m3Weights(
+      Tensor::FromFloat({1, 32}, std::vector<float>(32, std::numeric_limits<float>::denorm_min())));
   EXPECT_EQ(ExportMxfp6E2m3Weights(tiny).weight_scale.bytes()[0], 0);
   ExpectValues(DequantizeTensor(tiny), std::vector<float>(32, 0));
 }
@@ -570,7 +563,7 @@ TEST(Quantization, Mxfp6LegacyE3m2PayloadCompatibility) {
   for (auto format : {QuantizationFormat::kMxfp6, QuantizationFormat::kFp6Llm}) {
     const auto plan = MakeQuantizationPlan(format, 4);
     auto encoded =
-        QuantizeTensor(Tensor::FromFloat("", {4}, {.125f, -.125f, 1.125f, 7.5f}), plan).Encoded();
+        QuantizeTensor(Tensor::FromFloat({4}, {.125f, -.125f, 1.125f, 7.5f}), plan).Encoded();
     EXPECT_EQ(encoded.struct_type().name().value(),
               "onnx_light.quantization.v1/" + std::string(QuantizationFormatName(format)));
     const std::array<uint8_t, 3> old_codes{0x82, 0xc8, 0x5c};
@@ -589,23 +582,23 @@ TEST(Quantization, Mxfp6E2m3RejectsInvalidInputsPlansAndPayloads) {
     EXPECT_THROW(MakeQuantizationPlan(QuantizationFormat::kMxfp6E2m3, count),
                  std::invalid_argument);
   EXPECT_THROW(MakeQuantizationPlan(QuantizationFormat::kMxfp6E2m3, 32, 64), std::invalid_argument);
-  const auto source = Tensor::FromFloat("", {1, 32}, std::vector<float>(32, 1));
+  const auto source = Tensor::FromFloat({1, 32}, std::vector<float>(32, 1));
   const auto plan = MakeQuantizationPlan(QuantizationFormat::kMxfp6E2m3, 32, 32);
   EXPECT_THROW(MakeQuantizationType(plan), std::invalid_argument);
   for (const Shape &shape : {Shape{}, Shape{32}, Shape{1, 31}, Shape{0, 32}, Shape{32, 1},
                              Shape{1, 1, 32}, Shape{-1, 32}}) {
-    EXPECT_THROW(QuantizeMxfp6E2m3Weights(Tensor("", TensorProto::FLOAT, shape, {})),
+    EXPECT_THROW(QuantizeMxfp6E2m3Weights(Tensor(TensorProto::FLOAT, shape, {})),
                  std::invalid_argument);
   }
-  EXPECT_THROW(QuantizeMxfp6E2m3Weights(Tensor::FromDouble("", {1, 32}, std::vector<double>(32))),
+  EXPECT_THROW(QuantizeMxfp6E2m3Weights(Tensor::FromDouble({1, 32}, std::vector<double>(32))),
                std::invalid_argument);
-  EXPECT_THROW(QuantizeMxfp6E2m3Weights(Tensor("", TensorProto::FLOAT, {1, 32}, {})),
+  EXPECT_THROW(QuantizeMxfp6E2m3Weights(Tensor(TensorProto::FLOAT, {1, 32}, {})),
                std::invalid_argument);
   EXPECT_THROW(QuantizeMxfp6E2m3Weights(
-                   Tensor("", TensorProto::FLOAT, {std::numeric_limits<int64_t>::max(), 32}, {})),
+                   Tensor(TensorProto::FLOAT, {std::numeric_limits<int64_t>::max(), 32}, {})),
                std::invalid_argument);
   for (float value : {INFINITY, -INFINITY, NAN}) {
-    auto bad = Tensor::FromFloat("", {1, 32}, std::vector<float>(32, value));
+    auto bad = Tensor::FromFloat({1, 32}, std::vector<float>(32, value));
     EXPECT_THROW(QuantizeTensor(bad, plan), std::invalid_argument);
   }
   auto bad_plan = plan;
@@ -617,7 +610,7 @@ TEST(Quantization, Mxfp6E2m3RejectsInvalidInputsPlansAndPayloads) {
   bad_plan = plan;
   bad_plan.outliers = {0};
   EXPECT_THROW(QuantizeTensor(source, bad_plan), std::invalid_argument);
-  EXPECT_THROW(QuantizeTensor(Tensor::FromFloat("", {2, 32}, std::vector<float>(64)), plan),
+  EXPECT_THROW(QuantizeTensor(Tensor::FromFloat({2, 32}, std::vector<float>(64)), plan),
                std::invalid_argument);
   const auto encoded = QuantizeMxfp6E2m3Weights(source);
   auto rejects = [](const EncodedValueProto &bad) {
@@ -670,7 +663,7 @@ TEST(Quantization, Mxfp6E2m3RejectsInvalidInputsPlansAndPayloads) {
   native.weight_packed.shape = {1, std::numeric_limits<int64_t>::max() - 1};
   EXPECT_THROW(ImportMxfp6E2m3Weights(native), std::invalid_argument);
   native = ExportMxfp6E2m3Weights(
-      QuantizeMxfp6E2m3Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32))));
+      QuantizeMxfp6E2m3Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32))));
   native.weight_scale.mutable_bytes()[0] = 255;
   EXPECT_THROW(ImportMxfp6E2m3Weights(native), std::invalid_argument);
 }
@@ -683,7 +676,7 @@ TEST(Quantization, Mxfp8WeightsPinnedRoundingBoundaryAndRows) {
     values.insert(values.end(), 32, value);
   for (float value : {7.f, 7.f, -1.f, 2.f})
     expected.insert(expected.end(), 32, value);
-  const auto source = Tensor::FromFloat("weight", {2, 64}, values);
+  const auto source = Tensor::FromFloat({2, 64}, values);
   const auto encoded = QuantizeMxfp8Weights(source);
   const auto weights = ExportMxfp8Weights(encoded);
   EXPECT_EQ(weights.weight.data_type, TensorProto::FLOAT8E4M3FN);
@@ -739,7 +732,7 @@ TEST(Quantization, Mxfp8WeightsFullBlockSourceDerivedFixture) {
     values.push_back(value * 0x1p-8f);
   for (float value : reconstructed)
     expected.push_back(value * 0x1p-8f);
-  const auto encoded = QuantizeMxfp8Weights(Tensor::FromFloat("", {2, 32}, values));
+  const auto encoded = QuantizeMxfp8Weights(Tensor::FromFloat({2, 32}, values));
   const auto weights = ExportMxfp8Weights(encoded);
   EXPECT_EQ(weights.weight_scale.bytes()[0], 127);
   EXPECT_EQ(weights.weight_scale.bytes()[1], 119);
@@ -754,8 +747,8 @@ TEST(Quantization, Mxfp8WeightsNativeScaleExtremesAndCatalogueReferences) {
   std::vector<uint8_t> codes(64, 0);
   codes[0] = 1;
   codes[32] = 0x38;
-  const Mxfp8Weights native{Tensor("weight", TensorProto::FLOAT8E4M3FN, {2, 32}, codes),
-                            Tensor("weight_scale", TensorProto::UINT8, {2, 1}, {0, 254})};
+  const Mxfp8Weights native{Tensor(TensorProto::FLOAT8E4M3FN, {2, 32}, codes),
+                            Tensor(TensorProto::UINT8, {2, 1}, {0, 254})};
   auto encoded = ImportMxfp8Weights(native);
   std::vector<float> expected(64, 0);
   expected[0] = 0x1p-136f;
@@ -782,7 +775,7 @@ TEST(Quantization, Mxfp8WeightsNearestEvenAndSignedZero) {
   std::vector<float> values{256,      1.0625f,   1.1875f,   -1.0625f, -1.1875f,
                             0x1p-10f, 0x1.8p-9f, -0x1p-10f, -0.f,     0x1p-9f};
   values.resize(32, 0);
-  const auto encoded = QuantizeMxfp8Weights(Tensor::FromFloat("", {1, 32}, values));
+  const auto encoded = QuantizeMxfp8Weights(Tensor::FromFloat({1, 32}, values));
   const auto weights = ExportMxfp8Weights(encoded);
   EXPECT_EQ(weights.weight_scale.bytes()[0], 127);
   const std::vector<uint8_t> codes{0x78, 0x38, 0x3a, 0xb8, 0xba, 0, 2, 0x80, 0x80, 1};
@@ -814,8 +807,8 @@ TEST(Quantization, Mxfp8WeightsScaleExtensionsAndFiniteMaximum) {
   };
   for (const auto &fixture : fixtures) {
     SCOPED_TRACE(fixture.source);
-    const auto encoded = QuantizeMxfp8Weights(
-        Tensor::FromFloat("", {1, 32}, std::vector<float>(32, fixture.source)));
+    const auto encoded =
+        QuantizeMxfp8Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32, fixture.source)));
     const auto weights = ExportMxfp8Weights(encoded);
     EXPECT_EQ(weights.weight_scale.bytes()[0], fixture.scale);
     for (size_t j = 0; j < 32; ++j)
@@ -834,9 +827,8 @@ TEST(Quantization, Mxfp8WeightsIndependentNativeImportPreservesAllFiniteCodes) {
     if (code != 127 && code != 255)
       codes.push_back(static_cast<uint8_t>(code));
   codes.resize(256, 0);
-  Mxfp8Weights native{
-      Tensor("weight", TensorProto::FLOAT8E4M3FN, {2, 128}, codes),
-      Tensor("weight_scale", TensorProto::UINT8, {2, 4}, std::vector<uint8_t>(8, 127))};
+  Mxfp8Weights native{Tensor(TensorProto::FLOAT8E4M3FN, {2, 128}, codes),
+                      Tensor(TensorProto::UINT8, {2, 4}, std::vector<uint8_t>(8, 127))};
   const auto encoded = ImportMxfp8Weights(native);
   const auto parsed = WireRoundTrip(RuntimeValue(encoded)).Encoded();
   const auto exported = ExportMxfp8Weights(parsed);
@@ -853,7 +845,7 @@ TEST(Quantization, Mxfp8WeightsIndependentNativeImportPreservesAllFiniteCodes) {
 }
 
 TEST(Quantization, Mxfp8WeightsRejectsInvalidSourcesAndPlans) {
-  const auto source = Tensor::FromFloat("", {1, 32}, std::vector<float>(32, 1));
+  const auto source = Tensor::FromFloat({1, 32}, std::vector<float>(32, 1));
   const auto plan = MakeQuantizationPlan(QuantizationFormat::kMxfp8, 32);
   EXPECT_EQ(ParseQuantizationFormat("mxfp8"), QuantizationFormat::kMxfp8);
   for (uint64_t count : {0, 1, 31, 33})
@@ -863,15 +855,15 @@ TEST(Quantization, Mxfp8WeightsRejectsInvalidSourcesAndPlans) {
   EXPECT_THROW(MakeQuantizationType(plan), std::invalid_argument);
   for (const Shape &shape : {Shape{32}, Shape{1, 1, 32}, Shape{0, 32}, Shape{1, 31}, Shape{-1, 32},
                              Shape{std::numeric_limits<int64_t>::max(), 32}})
-    EXPECT_THROW(QuantizeMxfp8Weights(Tensor("", TensorProto::FLOAT, shape, {})),
+    EXPECT_THROW(QuantizeMxfp8Weights(Tensor(TensorProto::FLOAT, shape, {})),
                  std::invalid_argument);
-  EXPECT_THROW(QuantizeMxfp8Weights(Tensor::FromDouble("", {1, 32}, std::vector<double>(32))),
+  EXPECT_THROW(QuantizeMxfp8Weights(Tensor::FromDouble({1, 32}, std::vector<double>(32))),
                std::invalid_argument);
-  EXPECT_THROW(QuantizeMxfp8Weights(Tensor("", TensorProto::FLOAT, {1, 32}, {})),
+  EXPECT_THROW(QuantizeMxfp8Weights(Tensor(TensorProto::FLOAT, {1, 32}, {})),
                std::invalid_argument);
   for (float bad : {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
                     std::numeric_limits<float>::quiet_NaN()})
-    EXPECT_THROW(QuantizeTensor(Tensor::FromFloat("", {1, 32}, std::vector<float>(32, bad)), plan),
+    EXPECT_THROW(QuantizeTensor(Tensor::FromFloat({1, 32}, std::vector<float>(32, bad)), plan),
                  std::invalid_argument);
   TensorProto proto;
   proto.set_data_type(TensorProto::FLOAT);
@@ -957,8 +949,7 @@ TEST(Quantization, Mxfp8WeightsRejectsInvalidSourcesAndPlans) {
 }
 
 TEST(Quantization, Mxfp8WeightsRejectsMalformedSchemaScalesAndStorage) {
-  const auto encoded =
-      QuantizeMxfp8Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32, 1)));
+  const auto encoded = QuantizeMxfp8Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32, 1)));
   auto rejects = [](const EncodedValueProto &bad) {
     EXPECT_THROW(ExportMxfp8Weights(bad), std::invalid_argument);
     EXPECT_THROW(DequantizeTensor(bad), std::invalid_argument);
@@ -1027,8 +1018,8 @@ TEST(Quantization, Mxfp8WeightsRejectsMalformedSchemaScalesAndStorage) {
 TEST(Quantization, Nvfp4WeightsGoldenPackingAndLosslessImport) {
   const std::vector<float> values{0,    .5f,  1,  1.5f,  2,  3,  4,  6,
                                   -0.f, -.5f, -1, -1.5f, -2, -3, -4, -6};
-  const auto source = Tensor::FromFloat("weight", {1, 16}, values);
-  const auto encoded = QuantizeNvfp4Weights(source, Tensor::FromFloat("", {1, 1}, {2}), 2);
+  const auto source = Tensor::FromFloat({1, 16}, values);
+  const auto encoded = QuantizeNvfp4Weights(source, Tensor::FromFloat({1, 1}, {2}), 2);
   EXPECT_EQ(encoded.struct_type().name().value(), "onnx_light.nvfp4_weights.v1");
   EXPECT_EQ(encoded.logical_type().tensor_type().elem_type(), TensorProto::FLOAT);
   const auto weights = ExportNvfp4Weights(encoded);
@@ -1054,10 +1045,10 @@ TEST(Quantization, Nvfp4WeightsGoldenPackingAndLosslessImport) {
 }
 
 TEST(Quantization, Nvfp4WeightsRoundingAndSignedZero) {
-  const auto source = Tensor::FromFloat("", {1, 16},
-                                        {.25f, .75f, 1.25f, 1.75f, 2.5f, 3.5f, 5, -.25f, -.75f,
-                                         -1.25f, -1.75f, -2.5f, -3.5f, -5, -0.f, -.001f});
-  const auto encoded = QuantizeNvfp4Weights(source, Tensor::FromFloat("", {1, 1}, {1}), 1);
+  const auto source =
+      Tensor::FromFloat({1, 16}, {.25f, .75f, 1.25f, 1.75f, 2.5f, 3.5f, 5, -.25f, -.75f, -1.25f,
+                                  -1.75f, -2.5f, -3.5f, -5, -0.f, -.001f});
+  const auto encoded = QuantizeNvfp4Weights(source, Tensor::FromFloat({1, 1}, {1}), 1);
   const auto weights = ExportNvfp4Weights(encoded);
   const std::vector<uint8_t> expected{0x20, 0x42, 0x64, 0x86, 0xaa, 0xcc, 0xee, 0x80};
   EXPECT_EQ(std::vector<uint8_t>(weights.weight_packed.bytes(),
@@ -1069,11 +1060,10 @@ TEST(Quantization, Nvfp4WeightsRoundingAndSignedZero) {
   EXPECT_FALSE(std::signbit(decoded.AsFloat()[14]));
   EXPECT_TRUE(std::signbit(decoded.AsFloat()[15]));
 
-  const auto underflow =
-      QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 16},
-                                             {-std::numeric_limits<float>::denorm_min(), -0.f, -1,
-                                              1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}),
-                           Tensor::FromFloat("", {1, 1}, {1}), std::numeric_limits<float>::min());
+  const auto underflow = QuantizeNvfp4Weights(
+      Tensor::FromFloat({1, 16}, {-std::numeric_limits<float>::denorm_min(), -0.f, -1, 1, 0, 0, 0,
+                                  0, 0, 0, 0, 0, 0, 0, 0, 0}),
+      Tensor::FromFloat({1, 1}, {1}), std::numeric_limits<float>::min());
   const auto underflow_weights = ExportNvfp4Weights(underflow);
   EXPECT_EQ(underflow_weights.weight_packed.bytes()[0], 0x00);
   EXPECT_EQ(underflow_weights.weight_packed.bytes()[1], 0x08);
@@ -1083,9 +1073,9 @@ TEST(Quantization, Nvfp4WeightsRoundingAndSignedZero) {
   EXPECT_TRUE(std::signbit(underflow_decoded.AsFloat()[2]));
   EXPECT_FALSE(std::signbit(underflow_decoded.AsFloat()[3]));
 
-  const auto zeros = Tensor::FromFloat("", {2, 32}, std::vector<float>(64, 0));
+  const auto zeros = Tensor::FromFloat({2, 32}, std::vector<float>(64, 0));
   const auto rounded = ExportNvfp4Weights(QuantizeNvfp4Weights(
-      zeros, Tensor::FromFloat("", {2, 2}, {1.0625f, 1.1875f, 449, 1.f / 512}), 3));
+      zeros, Tensor::FromFloat({2, 2}, {1.0625f, 1.1875f, 449, 1.f / 512}), 3));
   const std::vector<uint8_t> scale_bytes{0x38, 0x3a, 0x7e, 0x01};
   EXPECT_EQ(std::vector<uint8_t>(rounded.weight_scale.bytes(), rounded.weight_scale.bytes() + 4),
             scale_bytes);
@@ -1099,8 +1089,8 @@ TEST(Quantization, Nvfp4WeightsSourceDerivedCalibrationGolden) {
   for (float scale : {2.f, .5f})
     for (float value : q)
       values.push_back(value * scale);
-  const auto encoded = QuantizeNvfp4Weights(Tensor::FromFloat("", {2, 16}, values),
-                                            Tensor::FromFloat("", {2, 1}, {448, 112}), 224);
+  const auto encoded = QuantizeNvfp4Weights(Tensor::FromFloat({2, 16}, values),
+                                            Tensor::FromFloat({2, 1}, {448, 112}), 224);
   const auto weights = ExportNvfp4Weights(encoded);
   const std::vector<uint8_t> expected{0x10, 0x32, 0x54, 0x76, 0x90, 0xba, 0xdc, 0xfe,
                                       0x10, 0x32, 0x54, 0x76, 0x90, 0xba, 0xdc, 0xfe};
@@ -1118,9 +1108,9 @@ TEST(Quantization, Nvfp4WeightsSourceDerivedCalibrationGolden) {
 }
 
 TEST(Quantization, Nvfp4WeightsUsesRoundedLocalDividedByGlobal) {
-  const auto source = Tensor::FromFloat("", {2, 32}, std::vector<float>(64, 1));
+  const auto source = Tensor::FromFloat({2, 32}, std::vector<float>(64, 1));
   const auto encoded =
-      QuantizeNvfp4Weights(source, Tensor::FromFloat("", {2, 2}, {1.0625f, 2, 4, 8}), 2);
+      QuantizeNvfp4Weights(source, Tensor::FromFloat({2, 2}, {1.0625f, 2, 4, 8}), 2);
   const auto weights = ExportNvfp4Weights(encoded);
   EXPECT_EQ(weights.weight_packed.bytes()[0], 0x44);
   EXPECT_EQ(weights.weight_packed.bytes()[8], 0x22);
@@ -1132,14 +1122,13 @@ TEST(Quantization, Nvfp4WeightsUsesRoundedLocalDividedByGlobal) {
   for (size_t i = 48; i < 64; ++i)
     EXPECT_EQ(reconstructed.AsFloat()[i], 0);
 
-  Tensor fp8("", TensorProto::FLOAT8E4M3FN, {2, 2}, {0x38, 0x40, 0x48, 0x50});
+  Tensor fp8(TensorProto::FLOAT8E4M3FN, {2, 2}, {0x38, 0x40, 0x48, 0x50});
   const auto exact = ExportNvfp4Weights(QuantizeNvfp4Weights(source, fp8, 2));
   EXPECT_EQ(std::vector<uint8_t>(exact.weight_scale.bytes(), exact.weight_scale.bytes() + 4),
             std::vector<uint8_t>({0x38, 0x40, 0x48, 0x50}));
 
-  const auto rounded =
-      QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 16}, std::vector<float>(16, .43f)),
-                           Tensor::FromFloat("", {1, 1}, {1}), 7);
+  const auto rounded = QuantizeNvfp4Weights(
+      Tensor::FromFloat({1, 16}, std::vector<float>(16, .43f)), Tensor::FromFloat({1, 1}, {1}), 7);
   volatile float effective = 1.f / 7.f;
   const float expected = 3.f * effective;
   EXPECT_NE(expected, 3.f / 7.f);
@@ -1147,8 +1136,8 @@ TEST(Quantization, Nvfp4WeightsUsesRoundedLocalDividedByGlobal) {
   EXPECT_EQ(ExportNvfp4Weights(rounded).weight_global_scale, 7);
 
   const auto order_sensitive =
-      QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 16}, std::vector<float>(16, 1.f / 2048)),
-                           Tensor("", TensorProto::FLOAT8E4M3FN, {1, 1}, {0x01}), 7);
+      QuantizeNvfp4Weights(Tensor::FromFloat({1, 16}, std::vector<float>(16, 1.f / 2048)),
+                           Tensor(TensorProto::FLOAT8E4M3FN, {1, 1}, {0x01}), 7);
   const auto order_weights = ExportNvfp4Weights(order_sensitive);
   for (size_t i = 0; i < order_weights.weight_packed.size_bytes(); ++i)
     EXPECT_EQ(order_weights.weight_packed.bytes()[i], 0x33);
@@ -1158,8 +1147,8 @@ TEST(Quantization, Nvfp4WeightsUsesRoundedLocalDividedByGlobal) {
 }
 
 TEST(Quantization, Nvfp4WeightsResolvesCatalogueReferences) {
-  auto encoded = QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 16}, std::vector<float>(16, 1)),
-                                      Tensor::FromFloat("", {1, 1}, {1}), 1);
+  auto encoded = QuantizeNvfp4Weights(Tensor::FromFloat({1, 16}, std::vector<float>(16, 1)),
+                                      Tensor::FromFloat({1, 1}, {1}), 1);
   ModelProto model;
   *model.add_struct_types() = encoded.struct_type();
   model.mutable_struct_types(0)->set_type_id(71);
@@ -1175,32 +1164,31 @@ TEST(Quantization, Nvfp4WeightsResolvesCatalogueReferences) {
 }
 
 TEST(Quantization, Nvfp4WeightsRejectsInvalidInputsAndScales) {
-  const auto source = Tensor::FromFloat("", {1, 16}, std::vector<float>(16, 0));
-  const auto scales = Tensor::FromFloat("", {1, 1}, {1});
+  const auto source = Tensor::FromFloat({1, 16}, std::vector<float>(16, 0));
+  const auto scales = Tensor::FromFloat({1, 1}, {1});
   for (float scale : {0.f, -0.f, -1.f, std::numeric_limits<float>::infinity(),
                       std::numeric_limits<float>::quiet_NaN(), 1.f / 1024}) {
-    EXPECT_THROW(QuantizeNvfp4Weights(source, Tensor::FromFloat("", {1, 1}, {scale}), 1),
+    EXPECT_THROW(QuantizeNvfp4Weights(source, Tensor::FromFloat({1, 1}, {scale}), 1),
                  std::invalid_argument);
   }
   for (uint8_t scale : {uint8_t{0}, uint8_t{0x80}, uint8_t{0xb8}, uint8_t{0x7f}, uint8_t{0xff}})
     EXPECT_THROW(
-        QuantizeNvfp4Weights(source, Tensor("", TensorProto::FLOAT8E4M3FN, {1, 1}, {scale}), 1),
+        QuantizeNvfp4Weights(source, Tensor(TensorProto::FLOAT8E4M3FN, {1, 1}, {scale}), 1),
         std::invalid_argument);
   for (float global :
        {0.f, -1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
     EXPECT_THROW(QuantizeNvfp4Weights(source, scales, global), std::invalid_argument);
   EXPECT_THROW(QuantizeNvfp4Weights(source, scales, std::numeric_limits<float>::denorm_min()),
                std::invalid_argument);
-  EXPECT_NO_THROW(QuantizeNvfp4Weights(source, Tensor::FromFloat("", {1, 1}, {1.f / 512}),
+  EXPECT_NO_THROW(QuantizeNvfp4Weights(source, Tensor::FromFloat({1, 1}, {1.f / 512}),
                                        std::numeric_limits<float>::max()));
   for (const Shape &shape : {Shape{16}, Shape{0, 16}, Shape{1, 15}, Shape{1, -16}})
-    EXPECT_THROW(QuantizeNvfp4Weights(Tensor("", TensorProto::FLOAT, shape, {}), scales, 1),
+    EXPECT_THROW(QuantizeNvfp4Weights(Tensor(TensorProto::FLOAT, shape, {}), scales, 1),
                  std::invalid_argument);
-  EXPECT_THROW(QuantizeNvfp4Weights(Tensor("", TensorProto::DOUBLE, {1, 16}, {}), scales, 1),
+  EXPECT_THROW(QuantizeNvfp4Weights(Tensor(TensorProto::DOUBLE, {1, 16}, {}), scales, 1),
                std::invalid_argument);
-  EXPECT_THROW(QuantizeNvfp4Weights(source, Tensor::FromFloat("", {}, {1}), 1),
-               std::invalid_argument);
-  EXPECT_THROW(QuantizeNvfp4Weights(source, Tensor("", TensorProto::FLOAT, {1, 1}, {}), 1),
+  EXPECT_THROW(QuantizeNvfp4Weights(source, Tensor::FromFloat({}, {1}), 1), std::invalid_argument);
+  EXPECT_THROW(QuantizeNvfp4Weights(source, Tensor(TensorProto::FLOAT, {1, 1}, {}), 1),
                std::invalid_argument);
   auto nonfinite = source;
   const auto infinity = std::numeric_limits<float>::infinity();
@@ -1209,7 +1197,7 @@ TEST(Quantization, Nvfp4WeightsRejectsInvalidInputsAndScales) {
 }
 
 TEST(Quantization, Nvfp4WeightsReportsScaleFailureStageAndGroup) {
-  const auto source = Tensor::FromFloat("", {1, 32}, std::vector<float>(32, 0));
+  const auto source = Tensor::FromFloat({1, 32}, std::vector<float>(32, 0));
   auto rejects = [&](const Tensor &scales, float global, const char *message) {
     try {
       QuantizeNvfp4Weights(source, scales, global);
@@ -1219,14 +1207,14 @@ TEST(Quantization, Nvfp4WeightsReportsScaleFailureStageAndGroup) {
     }
   };
   rejects(
-      Tensor::FromFloat("", {1, 2}, {1, 1.f / 1024}), 1,
+      Tensor::FromFloat({1, 2}, {1, 1.f / 1024}), 1,
       "NVFP4 WEIGHT local scale rounds to zero or a nonfinite value after FP8 rounding in group 1");
-  rejects(Tensor::FromFloat("", {1, 2}, {1, 448}), std::numeric_limits<float>::min(),
+  rejects(Tensor::FromFloat({1, 2}, {1, 448}), std::numeric_limits<float>::min(),
           "NVFP4 WEIGHT effective scale overflow or nonfinite value in group 1");
 }
 
 TEST(Quantization, Nvfp4WeightsValidatesEmittedCodesAndReportsWirePosition) {
-  const auto scales = Tensor::FromFloat("", {1, 2}, {1, 1});
+  const auto scales = Tensor::FromFloat({1, 2}, {1, 1});
   std::vector<float> values(32, 0);
   values[19] = std::numeric_limits<float>::max();
   auto rejects = [](auto operation) {
@@ -1243,14 +1231,14 @@ TEST(Quantization, Nvfp4WeightsValidatesEmittedCodesAndReportsWirePosition) {
     }
   };
   rejects([&] {
-    QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 32}, values), scales,
+    QuantizeNvfp4Weights(Tensor::FromFloat({1, 32}, values), scales,
                          std::numeric_limits<float>::min());
   });
   values[19] = std::numeric_limits<float>::max() / 2;
-  EXPECT_NO_THROW(QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 32}, values), scales,
+  EXPECT_NO_THROW(QuantizeNvfp4Weights(Tensor::FromFloat({1, 32}, values), scales,
                                        std::numeric_limits<float>::min()));
-  auto encoded = QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 32}, std::vector<float>(32, 0)),
-                                      scales, std::numeric_limits<float>::min());
+  auto encoded = QuantizeNvfp4Weights(Tensor::FromFloat({1, 32}, std::vector<float>(32, 0)), scales,
+                                      std::numeric_limits<float>::min());
   auto weights = ExportNvfp4Weights(encoded);
   weights.weight_packed.mutable_bytes()[9] = 0x70;
   rejects([&] { ImportNvfp4Weights(weights); });
@@ -1261,11 +1249,10 @@ TEST(Quantization, Nvfp4WeightsValidatesEmittedCodesAndReportsWirePosition) {
 }
 
 TEST(Quantization, Nvfp4WeightsExtremeScalingAndReconstruction) {
-  const auto source =
-      Tensor::FromFloat("", {1, 16},
-                        {std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), 0,
-                         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
-  const auto encoded = QuantizeNvfp4Weights(source, Tensor::FromFloat("", {1, 1}, {1}),
+  const auto source = Tensor::FromFloat({1, 16}, {std::numeric_limits<float>::max(),
+                                                  -std::numeric_limits<float>::max(), 0, 0, 0, 0, 0,
+                                                  0, 0, 0, 0, 0, 0, 0, 0, 0});
+  const auto encoded = QuantizeNvfp4Weights(source, Tensor::FromFloat({1, 1}, {1}),
                                             std::numeric_limits<float>::max());
   EXPECT_EQ(ExportNvfp4Weights(encoded).weight_packed.bytes()[0], 0xf7);
   const auto result = DequantizeTensor(encoded);
@@ -1273,9 +1260,8 @@ TEST(Quantization, Nvfp4WeightsExtremeScalingAndReconstruction) {
   EXPECT_EQ(result.AsFloat()[0], 6.f * effective);
   EXPECT_EQ(result.AsFloat()[1], -6.f * effective);
 
-  auto weights = ExportNvfp4Weights(
-      QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 16}, std::vector<float>(16, 0)),
-                           Tensor::FromFloat("", {1, 1}, {1}), 1));
+  auto weights = ExportNvfp4Weights(QuantizeNvfp4Weights(
+      Tensor::FromFloat({1, 16}, std::vector<float>(16, 0)), Tensor::FromFloat({1, 1}, {1}), 1));
   const auto original = weights;
   Nvfp4Weights missing_global;
   missing_global.weight_packed = original.weight_packed;
@@ -1302,8 +1288,8 @@ TEST(Quantization, Nvfp4WeightsExtremeScalingAndReconstruction) {
 }
 
 TEST(Quantization, Nvfp4WeightsRejectsMalformedWire) {
-  const auto valid = QuantizeNvfp4Weights(Tensor::FromFloat("", {1, 16}, std::vector<float>(16, 1)),
-                                          Tensor::FromFloat("", {1, 1}, {1}), 1);
+  const auto valid = QuantizeNvfp4Weights(Tensor::FromFloat({1, 16}, std::vector<float>(16, 1)),
+                                          Tensor::FromFloat({1, 1}, {1}), 1);
   auto rejects = [](const EncodedValueProto &value) {
     EXPECT_THROW(ExportNvfp4Weights(value), std::invalid_argument);
     EXPECT_THROW(DequantizeTensor(value), std::invalid_argument);
@@ -1372,7 +1358,7 @@ TEST(Quantization, Nvfp4WeightsRejectsMalformedWire) {
 }
 
 TEST(Quantization, FloatReconstructionSurvivesSharedParametersAndOutputOverride) {
-  const auto source = Tensor::FromFloat("X", {16}, std::vector<float>(16, 2.f));
+  const auto source = Tensor::FromFloat({16}, std::vector<float>(16, 2.f));
   for (auto format : QuantizationFormats()) {
     if (format >= QuantizationFormat::kOrtMatmulnbitsInt2)
       continue;
@@ -1422,7 +1408,7 @@ TEST(Quantization, PagedCacheRetainsSharedParametersAcrossSerialization) {
   RuntimeValue retained;
   Tensor expected;
   {
-    const auto source = Tensor::FromFloat("K", {1, 1, 4, 4}, std::vector<float>(16, 2.f));
+    const auto source = Tensor::FromFloat({1, 1, 4, 4}, std::vector<float>(16, 2.f));
     const auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 16, 4);
     const auto full = QuantizeTensor(source, plan);
     auto model = SharedModel(plan, full.Encoded());
@@ -1457,9 +1443,9 @@ TEST(Quantization, SharedParametersEveryFormatAndLifetime) {
       continue; // Native codecs do not support portable shared numerical parameters.
     SCOPED_TRACE(std::string(QuantizationFormatName(format)));
     auto plan = WithTables(format, 16);
-    auto source = Tensor::FromFloat(
-        "X", format >= QuantizationFormat::kOrtMatmulnbitsInt2 ? Shape{8, 2} : Shape{16},
-        std::vector<float>(16, 1));
+    auto source = Tensor::FromFloat(format >= QuantizationFormat::kOrtMatmulnbitsInt2 ? Shape{8, 2}
+                                                                                      : Shape{16},
+                                    std::vector<float>(16, 1));
     const auto full = QuantizeTensor(source, plan);
     RuntimeValue shared;
     {
@@ -1523,7 +1509,7 @@ TEST(Quantization, SharedCatalogueDoesNotMaterializeLogicalTensorOrCodes) {
     logical->mutable_shape()->add_dim()->set_dim_value(count);
     if (ort) {
       logical->mutable_shape()->add_dim()->set_dim_value(1);
-      const auto small = QuantizeTensor(Tensor::FromFloat("", {16, 1}, std::vector<float>(16, 0)),
+      const auto small = QuantizeTensor(Tensor::FromFloat({16, 1}, std::vector<float>(16, 0)),
                                         MakeMatMulNBitsPlan(format, 16, 1, 16));
       *descriptor.mutable_struct_type() = small.Encoded().struct_type();
       auto *fields = descriptor.mutable_struct_type()->mutable_structure();
@@ -1554,12 +1540,14 @@ TEST(Quantization, SharedInitializerRetainsParametersAndRespectsExistingValues) 
   RuntimeValue retained;
   {
     auto plan = WithTables(QuantizationFormat::kInt4, 16);
-    const auto source = Tensor::FromFloat("X", {16}, std::vector<float>(16, 1));
+    const auto source = Tensor::FromFloat({16}, std::vector<float>(16, 1));
     const auto full = QuantizeTensor(source, plan);
     auto model = SharedModel(plan, full.Encoded());
     auto parameters = QuantizationParameterCatalogue::Build(model);
     auto shared = QuantizeTensorShared(source, full.Encoded().struct_type(), "weights", parameters);
-    *model.mutable_graph()->add_extended_initializer()->mutable_encoded_value() = shared.Encoded();
+    auto *initializer = model.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
+    *initializer = shared.Encoded();
+    initializer->set_name("X");
     RuntimeSession session(model);
     RuntimeContext context;
     session.Run(context);
@@ -1574,7 +1562,7 @@ TEST(Quantization, SharedInitializerRetainsParametersAndRespectsExistingValues) 
     EXPECT_TRUE(context.GetValue("X").Encoded().has_parameter_ref());
     EXPECT_EQ(context.GetValue("X").quantization_parameters, retained.quantization_parameters);
 
-    context.Put("X", Tensor::FromFloat("X", {1}, {42}));
+    context.Put("X", Tensor::FromFloat({1}, {42}));
     session.Run(context);
     EXPECT_TRUE(context.Has("X"));
     EXPECT_EQ(context.HasStructuredValue("X"), 0u);
@@ -1585,7 +1573,7 @@ TEST(Quantization, SharedInitializerRetainsParametersAndRespectsExistingValues) 
 
 TEST(Quantization, SharedInitializerSeedingRejectsInvalidCompactValues) {
   const auto plan = WithTables(QuantizationFormat::kInt4, 16);
-  const auto source = Tensor::FromFloat("X", {16}, std::vector<float>(16, 1));
+  const auto source = Tensor::FromFloat({16}, std::vector<float>(16, 1));
   const auto full = QuantizeTensor(source, plan);
   for (const auto &failure : {"reference", "logical_type", "payload", "reserved"}) {
     SCOPED_TRACE(failure);
@@ -1595,6 +1583,7 @@ TEST(Quantization, SharedInitializerSeedingRejectsInvalidCompactValues) {
         QuantizeTensorShared(source, full.Encoded().struct_type(), "weights", parameters);
     auto *encoded = model.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
     *encoded = shared.Encoded();
+    encoded->set_name("X");
     const std::string kind = failure;
     if (kind == "reference")
       encoded->set_parameter_ref("missing");
@@ -1618,7 +1607,7 @@ TEST(Quantization, SharedTransformsPermutationAndLocalOutliers) {
   plan.forward = {1, 0, 0, 1};
   plan.inverse = plan.forward;
   plan.outliers = {3, 8};
-  auto source = Tensor::FromFloat("X", {16}, std::vector<float>(16, 2));
+  auto source = Tensor::FromFloat({16}, std::vector<float>(16, 2));
   source.AsFloat()[3] = 100;
   auto full = QuantizeTensor(source, plan);
   auto model = SharedModel(plan, full.Encoded());
@@ -1639,7 +1628,7 @@ TEST(Quantization, SharedTransformsPermutationAndLocalOutliers) {
 }
 
 TEST(Quantization, AffineGoldenBytesRoundingClippingAndOwnership) {
-  auto source = Tensor::FromFloat("weights", {7}, {-9, -7.5f, -0.5f, 0.5f, 1.5f, 6.5f, 8});
+  auto source = Tensor::FromFloat({7}, {-9, -7.5f, -0.5f, 0.5f, 1.5f, 6.5f, 8});
   auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 7);
   auto encoded = QuantizeTensor(source, plan);
   source.AsFloat()[0] = 99;
@@ -1650,12 +1639,11 @@ TEST(Quantization, AffineGoldenBytesRoundingClippingAndOwnership) {
   EXPECT_EQ(static_cast<uint8_t>(raw[raw.size() - 2]), 0x62);
   EXPECT_EQ(static_cast<uint8_t>(raw[raw.size() - 1]), 7);
   const auto decoded = DequantizeTensor(WireRoundTrip(encoded));
-  EXPECT_EQ(decoded.name, "weights");
   ExpectValues(decoded, {-8, -8, 0, 0, 2, 6, 7});
 }
 
 TEST(Quantization, EveryCatalogueProfileProducesSelfContainedValues) {
-  const auto tensor = Tensor::FromFloat("", {4, 2}, {-1, -1, 0, 0, 1, 1, 1, 1});
+  const auto tensor = Tensor::FromFloat({4, 2}, {-1, -1, 0, 0, 1, 1, 1, 1});
   TensorProto proto;
   proto.set_data_type(TensorProto::FLOAT);
   proto.add_dims(4);
@@ -1700,7 +1688,7 @@ TEST(Quantization, MixedPrecisionOffsetsAndIndependentBlockScales) {
   plan.runs[0].blocks[0].offset = 1.125;
   plan.runs[1].layout.bits = 5;
   plan.runs[1].blocks[0].scale = 2;
-  const auto tensor = Tensor::FromFloat("", {2, 3}, {0.625, 1.125, 1.375, -32, 0, 30});
+  const auto tensor = Tensor::FromFloat({2, 3}, {0.625, 1.125, 1.375, -32, 0, 30});
   ExpectValues(DequantizeTensor(WireRoundTrip(QuantizeTensor(tensor, plan))),
                {0.625, 1.125, 1.375, -32, 0, 30});
 }
@@ -1715,14 +1703,14 @@ TEST(Quantization, ConstantProfileTablesRemainIndependent) {
   plan.runs[0].blocks[0].codebook[0] = 99;
   EXPECT_EQ(plan.runs[0].blocks[1].codebook, expected);
   EXPECT_EQ(MakeQuantizationPlan(QuantizationFormat::kLog, 1).runs[0].blocks[0].codebook, expected);
-  ExpectValues(DequantizeTensor(QuantizeTensor(Tensor::FromFloat("", {4}, {0.125f, -0.25f, 4, -8}),
+  ExpectValues(DequantizeTensor(QuantizeTensor(Tensor::FromFloat({4}, {0.125f, -0.25f, 4, -8}),
                                                MakeQuantizationPlan(QuantizationFormat::kLog, 4))),
                {0.125f, -0.25f, 4, -8});
 }
 
 TEST(Quantization, Base3GoldenBytesAndShortTail) {
   auto plan = MakeQuantizationPlan(QuantizationFormat::kTernary, 7);
-  auto encoded = QuantizeTensor(Tensor::FromFloat("", {7}, {-1, 0, 1, -1, 1, 1, 0}), plan);
+  auto encoded = QuantizeTensor(Tensor::FromFloat({7}, {-1, 0, 1, -1, 1, 1, 0}), plan);
   const auto raw = std::string(encoded.Encoded().raw_data());
   EXPECT_EQ(static_cast<uint8_t>(raw[raw.size() - 2]), 183);
   EXPECT_EQ(static_cast<uint8_t>(raw.back()), 5);
@@ -1736,7 +1724,7 @@ TEST(Quantization, AdditiveVectorCodebooksAndPartialVectors) {
   plan.runs[0].layout.bits = 1;
   plan.runs[0].layout.vector_size = 2;
   block.codebook = {0, 0, 10, 20, 0, 0, 1, 2};
-  const auto source = Tensor::FromFloat("", {3}, {11, 22, 1});
+  const auto source = Tensor::FromFloat({3}, {11, 22, 1});
   auto encoded = QuantizeTensor(source, plan);
   EXPECT_EQ(static_cast<uint8_t>(std::string(encoded.Encoded().raw_data()).back()), 11);
   ExpectValues(DequantizeTensor(WireRoundTrip(encoded)), {11, 22, 1});
@@ -1749,7 +1737,7 @@ TEST(Quantization, PermutationRotationAndSparseOutliers) {
   plan.forward = {1, 1, 1, -1};
   plan.inverse = {0.5, 0.5, 0.5, -0.5};
   plan.outliers = {1};
-  const auto source = Tensor::FromFloat("", {2, 2}, {1, 1000, 2, 3});
+  const auto source = Tensor::FromFloat({2, 2}, {1, 1000, 2, 3});
   auto encoded = QuantizeTensor(source, plan);
   plan = {};
   ExpectValues(DequantizeTensor(WireRoundTrip(encoded)), {1, 1000, 2, 3});
@@ -1762,7 +1750,7 @@ TEST(Quantization, FloatProfilesUseExpectedRepresentableValues) {
     SCOPED_TRACE(QuantizationFormatName(format));
     auto plan = MakeQuantizationPlan(format, 6);
     plan.runs[0].blocks[0].scale = 2;
-    const auto encoded = QuantizeTensor(Tensor::FromFloat("", {6}, {-12, -3, -1, 0, 1, 12}), plan);
+    const auto encoded = QuantizeTensor(Tensor::FromFloat({6}, {-12, -3, -1, 0, 1, 12}), plan);
     ExpectValues(DequantizeTensor(WireRoundTrip(encoded)), {-12, -3, -1, 0, 1, 12});
   }
 }
@@ -1771,8 +1759,7 @@ TEST(Quantization, PreservesScalarEmptyTensorAndSourceDtypes) {
   for (const Shape &shape : {Shape{}, Shape{0}, Shape{2, 0}}) {
     const size_t count = shape.empty() ? 1 : 0;
     auto plan = MakeQuantizationPlan(QuantizationFormat::kInt8, count);
-    auto source =
-        Tensor::FromFloat("", shape, count ? std::vector<float>{2} : std::vector<float>{});
+    auto source = Tensor::FromFloat(shape, count ? std::vector<float>{2} : std::vector<float>{});
     auto decoded = DequantizeTensor(WireRoundTrip(QuantizeTensor(source, plan)));
     EXPECT_EQ(decoded.shape, shape);
     EXPECT_EQ(decoded.element_count(), static_cast<int64_t>(count));
@@ -1789,13 +1776,13 @@ TEST(Quantization, PreservesScalarEmptyTensorAndSourceDtypes) {
     SCOPED_TRACE(dtype);
     Tensor source;
     if (dtype == TensorProto::FLOAT)
-      source = Tensor::FromFloat("", {3}, {-2, 0, 2});
+      source = Tensor::FromFloat({3}, {-2, 0, 2});
     else if (dtype == TensorProto::DOUBLE)
-      source = Tensor::FromDouble("", {3}, {-2, 0, 2});
+      source = Tensor::FromDouble({3}, {-2, 0, 2});
     else if (dtype == TensorProto::FLOAT16)
-      source = MakeFloat16Tensor("", {3}, {-2, 0, 2});
+      source = MakeFloat16Tensor({3}, {-2, 0, 2});
     else
-      source = MakeBfloat16Tensor("", {3}, {-2, 0, 2});
+      source = MakeBfloat16Tensor({3}, {-2, 0, 2});
     const auto encoded = WireRoundTrip(QuantizeTensor(source, plan));
     const auto result = DequantizeTensor(encoded);
     EXPECT_EQ(result.data_type, dtype);
@@ -1839,7 +1826,7 @@ TEST(Quantization, ProtoRoundTripPreservesNameShapeAndDocumentation) {
 }
 
 TEST(Quantization, ResolvesRootCatalogueReferenceAndUsesAllocator) {
-  auto encoded = QuantizeTensor(Tensor::FromFloat("", {2}, {1, 2}),
+  auto encoded = QuantizeTensor(Tensor::FromFloat({2}, {1, 2}),
                                 MakeQuantizationPlan(QuantizationFormat::kInt8, 2))
                      .Encoded();
   ModelProto model;
@@ -1857,7 +1844,7 @@ TEST(Quantization, ResolvesRootCatalogueReferenceAndUsesAllocator) {
 }
 
 TEST(Quantization, DirectMessageDecodingOwnsOutputsAfterSourceRelease) {
-  auto encoded = QuantizeTensor(Tensor::FromFloat("", {3}, {-1, 0, 1}),
+  auto encoded = QuantizeTensor(Tensor::FromFloat({3}, {-1, 0, 1}),
                                 MakeQuantizationPlan(QuantizationFormat::kInt4, 3))
                      .Encoded();
   const auto *payload = encoded.raw_data().data();
@@ -1873,7 +1860,7 @@ TEST(Quantization, DirectMessageDecodingOwnsOutputsAfterSourceRelease) {
 }
 
 TEST(Quantization, RejectsIncompleteAndInvalidPlans) {
-  const auto source = Tensor::FromFloat("", {2}, {1, 2});
+  const auto source = Tensor::FromFloat({2}, {1, 2});
   EXPECT_THROW(MakeQuantizationPlan(static_cast<QuantizationFormat>(-1), 2), std::invalid_argument);
   EXPECT_THROW(MakeQuantizationPlan(QuantizationFormat::kInt4, 2, 0), std::invalid_argument);
   EXPECT_THROW(QuantizeTensor(source, MakeQuantizationPlan(QuantizationFormat::kAqlm, 2)),
@@ -1908,7 +1895,7 @@ TEST(Quantization, RejectsIncompleteAndInvalidPlans) {
 }
 
 TEST(Quantization, RejectsUnknownProfilesInMutablePlansAndEncodedLayouts) {
-  const auto source = Tensor::FromFloat("", {2}, {1, 2});
+  const auto source = Tensor::FromFloat({2}, {1, 2});
   const auto valid =
       QuantizeTensor(source, MakeQuantizationPlan(QuantizationFormat::kInt4, 2)).Encoded();
   for (const std::string name : {"", "unknown", "QUAROT"}) {
@@ -1942,7 +1929,6 @@ TEST(Quantization, OptionalNamesAndDocumentationMayBeAbsent) {
   ASSERT_FALSE(loaded.has_name());
   ASSERT_FALSE(loaded.has_doc_string());
   auto tensor = DequantizeTensor(RuntimeValue(loaded));
-  EXPECT_TRUE(tensor.name.empty());
   ExpectValues(tensor, {1, 2});
   const auto decoded = DequantizeTensorProto(loaded);
   EXPECT_FALSE(decoded.has_name());
@@ -2027,7 +2013,7 @@ TEST(Quantization, AcceptsLoadedExternalRawDataWithoutChangingMetadata) {
 }
 
 TEST(Quantization, ValidatesCastTypeForEveryPortableMethod) {
-  const auto source = Tensor::FromFloat("", {3}, {-1, 0, 1});
+  const auto source = Tensor::FromFloat({3}, {-1, 0, 1});
   for (auto format :
        {QuantizationFormat::kInt4, QuantizationFormat::kNf4, QuantizationFormat::kTiledFloat}) {
     SCOPED_TRACE(QuantizationFormatName(format));
@@ -2068,7 +2054,7 @@ TEST(Quantization, ValidatesCastTypeForEveryPortableMethod) {
 }
 
 TEST(Quantization, RejectsCorruptPayloadAndSchema) {
-  const auto source = Tensor::FromFloat("", {3}, {1, 0, -1});
+  const auto source = Tensor::FromFloat({3}, {1, 0, -1});
   auto valid = QuantizeTensor(source, MakeQuantizationPlan(QuantizationFormat::kInt4, 3)).Encoded();
   auto corrupt = valid;
   auto raw = std::string(valid.raw_data());
@@ -2103,12 +2089,12 @@ TEST(Quantization, RejectsAffineReconstructionOverflowDuringEncoding) {
                                                                       : 127);
     const auto source = [type](double value) {
       if (type == TensorProto::DOUBLE)
-        return Tensor::FromDouble("", {1, 1}, {value});
+        return Tensor::FromDouble({1, 1}, {value});
       if (type == TensorProto::FLOAT)
-        return Tensor::FromFloat("", {1, 1}, {static_cast<float>(value)});
+        return Tensor::FromFloat({1, 1}, {static_cast<float>(value)});
       if (type == TensorProto::FLOAT16)
-        return MakeFloat16Tensor("", {1, 1}, {static_cast<float>(value)});
-      return MakeBfloat16Tensor("", {1, 1}, {static_cast<float>(value)});
+        return MakeFloat16Tensor({1, 1}, {static_cast<float>(value)});
+      return MakeBfloat16Tensor({1, 1}, {static_cast<float>(value)});
     };
     for (double sign : {-1., 1.}) {
       auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 1);
@@ -2136,7 +2122,7 @@ TEST(Quantization, RejectsAffineReconstructionOverflowDuringEncoding) {
 }
 
 TEST(Quantization, ChecksReconstructionAfterInverseTransformsAndOutlierRestoration) {
-  const auto input = MakeFloat16Tensor("", {1}, {49152});
+  const auto input = MakeFloat16Tensor({1}, {49152});
   auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 1);
   plan.runs[0].blocks[0].scale = 32768;
   plan.transform_size = 1;
@@ -2148,7 +2134,7 @@ TEST(Quantization, ChecksReconstructionAfterInverseTransformsAndOutlierRestorati
   const auto decoded = DequantizeTensor(QuantizeTensor(input, plan));
   EXPECT_EQ(std::memcmp(decoded.bytes(), input.bytes(), input.size_bytes()), 0);
 
-  const auto outlier_input = MakeFloat16Tensor("", {2}, {49152, 1});
+  const auto outlier_input = MakeFloat16Tensor({2}, {49152, 1});
   plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 2, 1);
   plan.permutation = {1, 0};
   plan.outliers = {0};
@@ -2159,7 +2145,7 @@ TEST(Quantization, ChecksReconstructionAfterInverseTransformsAndOutlierRestorati
 }
 
 TEST(Quantization, RejectsNonfiniteInputsAndUnloadedExternalData) {
-  const auto source = Tensor::FromFloat("", {1}, {std::numeric_limits<float>::quiet_NaN()});
+  const auto source = Tensor::FromFloat({1}, {std::numeric_limits<float>::quiet_NaN()});
   EXPECT_THROW(QuantizeTensor(source, MakeQuantizationPlan(QuantizationFormat::kInt4, 1)),
                std::invalid_argument);
   TensorProto external;
@@ -2185,7 +2171,7 @@ TEST(Quantization, EveryIndexWidthPacksAcrossByteBoundaries) {
       numbers.push_back(static_cast<float>(code) * 0.25f);
       expected_codes.push_back(static_cast<uint32_t>(code) & ((uint32_t{1} << bits) - 1));
     }
-    auto encoded = QuantizeTensor(Tensor::FromFloat("", {19}, numbers), plan);
+    auto encoded = QuantizeTensor(Tensor::FromFloat({19}, numbers), plan);
     const auto raw = std::string(encoded.Encoded().raw_data());
     const size_t bytes = (19 * bits + 7) / 8;
     ASSERT_EQ(raw.size(), 25 + bytes);
@@ -2203,12 +2189,12 @@ TEST(Quantization, EveryIndexWidthPacksAcrossByteBoundaries) {
 
 TEST(Quantization, ScalarCodebookGoldenIndicesAndTieBreaking) {
   auto plan = MakeQuantizationPlan(QuantizationFormat::kNf4, 3);
-  const auto encoded = QuantizeTensor(Tensor::FromFloat("", {3}, {-1, 0, 1}), plan);
+  const auto encoded = QuantizeTensor(Tensor::FromFloat({3}, {-1, 0, 1}), plan);
   const auto raw = std::string(encoded.Encoded().raw_data());
   EXPECT_EQ(static_cast<uint8_t>(raw[raw.size() - 2]), 0x70);
   EXPECT_EQ(static_cast<uint8_t>(raw.back()), 0x0f);
   plan = MakeQuantizationPlan(QuantizationFormat::kBinary, 4);
-  const auto binary = QuantizeTensor(Tensor::FromFloat("", {4}, {-1, 1, 0, 1}), plan);
+  const auto binary = QuantizeTensor(Tensor::FromFloat({4}, {-1, 1, 0, 1}), plan);
   EXPECT_EQ(static_cast<uint8_t>(std::string(binary.Encoded().raw_data()).back()), 0x0a);
   ExpectValues(DequantizeTensor(binary), {-1, 1, -1, 1});
 }
@@ -2233,7 +2219,7 @@ TEST(Quantization, LearnedProfilesAcceptTheirDefaultTableDimensions) {
     }
     std::vector<float> values(17, 7);
     ExpectValues(
-        DequantizeTensor(WireRoundTrip(QuantizeTensor(Tensor::FromFloat("", {17}, values), plan))),
+        DequantizeTensor(WireRoundTrip(QuantizeTensor(Tensor::FromFloat({17}, values), plan))),
         values);
   }
 }
@@ -2243,23 +2229,23 @@ TEST(Quantization, CastProfilesRetainRequestedStoragePrecision) {
        {TensorProto::FLOAT16, TensorProto::BFLOAT16, TensorProto::FLOAT, TensorProto::DOUBLE}) {
     auto plan = MakeQuantizationPlan(QuantizationFormat::kTiledFloat, 4);
     plan.runs[0].layout.cast_type = type;
-    const auto input = Tensor::FromFloat("", {4}, {-2, 0.5, 1.5, 4});
+    const auto input = Tensor::FromFloat({4}, {-2, 0.5, 1.5, 4});
     ExpectValues(DequantizeTensor(WireRoundTrip(QuantizeTensor(input, plan))), {-2, 0.5, 1.5, 4});
   }
   auto plan = MakeQuantizationPlan(QuantizationFormat::kTiledFloat, 1);
   plan.runs[0].layout.cast_type = TensorProto::FLOAT16;
-  EXPECT_THROW(QuantizeTensor(Tensor::FromFloat("", {1}, {1e10f}), plan), std::invalid_argument);
+  EXPECT_THROW(QuantizeTensor(Tensor::FromFloat({1}, {1e10f}), plan), std::invalid_argument);
 }
 
 TEST(Quantization, RejectsOutOfRangeIndicesAndAlteredDescriptorGeometry) {
   auto plan = MakeQuantizationPlan(QuantizationFormat::kTernary, 1);
   plan.runs[0].layout.base3 = false;
-  auto valid = QuantizeTensor(Tensor::FromFloat("", {1}, {1}), plan).Encoded();
+  auto valid = QuantizeTensor(Tensor::FromFloat({1}, {1}), plan).Encoded();
   auto raw = std::string(valid.raw_data());
   raw.back() = 3;
   valid.set_raw_data(raw);
   EXPECT_THROW(DequantizeTensor(RuntimeValue(valid)), std::invalid_argument);
-  valid = QuantizeTensor(Tensor::FromFloat("", {1}, {1}),
+  valid = QuantizeTensor(Tensor::FromFloat({1}, {1}),
                          MakeQuantizationPlan(QuantizationFormat::kInt4, 1))
               .Encoded();
   valid.mutable_logical_type()
@@ -2278,9 +2264,9 @@ TEST(Quantization, RepeatedBlockLayoutsShareOneDescriptor) {
   ASSERT_EQ(large_plan.runs[0].blocks.size(), 100u);
   for (size_t i = 0; i < large_plan.runs[0].blocks.size(); ++i)
     large_plan.runs[0].blocks[i].scale = double(i + 1);
-  auto small = QuantizeTensor(Tensor::FromFloat("", {128}, std::vector<float>(128, 0)), small_plan);
-  auto large = QuantizeTensor(Tensor::FromFloat("", {128 * 100}, std::vector<float>(128 * 100, 0)),
-                              large_plan);
+  auto small = QuantizeTensor(Tensor::FromFloat({128}, std::vector<float>(128, 0)), small_plan);
+  auto large =
+      QuantizeTensor(Tensor::FromFloat({128 * 100}, std::vector<float>(128 * 100, 0)), large_plan);
   EXPECT_LT(large.Encoded().struct_type().SerializeAsString().size(),
             small.Encoded().struct_type().SerializeAsString().size() + 32);
   const auto &runs = large.Encoded().struct_type().structure().field(6).type().struct_type();
@@ -2324,7 +2310,7 @@ TEST(Quantization, FactoryRunsMirrorArrayDimensionsAndShortTail) {
   plan.runs[0].blocks[1].scale = 2;
   plan.runs[1].blocks[0].scale = 4;
   const std::vector<float> values{0.5, 1, 1.5, 2, 2, 4, 6, 8, 4, 8};
-  const auto encoded = QuantizeTensor(Tensor::FromFloat("", {10}, values), plan);
+  const auto encoded = QuantizeTensor(Tensor::FromFloat({10}, values), plan);
   const auto &fields =
       encoded.Encoded().struct_type().structure().field(6).type().struct_type().structure().field();
   ASSERT_EQ(fields.size(), 3u);
@@ -2349,7 +2335,7 @@ TEST(Quantization, AdjacentCompatibleRunsKeepCanonicalWireLayout) {
   auto plan = MakeQuantizationPlan(QuantizationFormat::kBinary, 6, 2);
   plan.runs[0].blocks[1].scale = 2;
   plan.runs[0].blocks[2].codebook = {-3, 3};
-  const auto source = Tensor::FromFloat("", {6}, {-1, 1, -2, 2, -3, 3});
+  const auto source = Tensor::FromFloat({6}, {-1, 1, -2, 2, -3, 3});
   const auto original = QuantizeTensor(source, plan);
   auto second = plan.runs[0];
   second.blocks.erase(second.blocks.begin());
@@ -2361,7 +2347,7 @@ TEST(Quantization, AdjacentCompatibleRunsKeepCanonicalWireLayout) {
 }
 
 TEST(Quantization, RejectsEmptyRunsInvalidLayoutsAndIncompleteCoverage) {
-  const auto source = Tensor::FromFloat("", {2}, {1, 2});
+  const auto source = Tensor::FromFloat({2}, {1, 2});
   auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 2);
   plan.runs[0].blocks.clear();
   EXPECT_THROW(QuantizeTensor(source, plan), std::invalid_argument);
@@ -2404,12 +2390,11 @@ TEST(Quantization, OrtMatMulNBitsGoldenInputsAndColumnPadding) {
             float(((row + column) & mask) - block.zero_point) * float(block.scale);
       }
     }
-    auto encoded = WireRoundTrip(QuantizeTensor(Tensor::FromFloat("", {k, n}, values), plan));
+    auto encoded = WireRoundTrip(QuantizeTensor(Tensor::FromFloat({k, n}, values), plan));
     const auto model = SharedModel(plan, encoded.Encoded());
     const auto parameters = QuantizationParameterCatalogue::Build(model);
-    const auto shared =
-        QuantizeTensorShared(Tensor::FromFloat("", {k, n}, values), encoded.Encoded().struct_type(),
-                             "weights", parameters);
+    const auto shared = QuantizeTensorShared(
+        Tensor::FromFloat({k, n}, values), encoded.Encoded().struct_type(), "weights", parameters);
     EXPECT_EQ(MaterializeQuantizedValue(shared).raw_data(), encoded.Encoded().raw_data());
     auto inputs = ExportMatMulNBitsInputs(encoded.Encoded());
     EXPECT_EQ(inputs.k, k);
@@ -2469,7 +2454,7 @@ TEST(Quantization, OrtMatMulNBitsRejectsEveryNonzeroPaddingBit) {
       const size_t weight_column_bytes = groups * block_size * bits / 8;
       const size_t zero_column_bytes = (groups * bits + 7) / 8;
       const std::vector<float> values(k * n, 1);
-      const auto encoded = QuantizeTensor(Tensor::FromFloat("", {int64_t(k), n}, values), plan);
+      const auto encoded = QuantizeTensor(Tensor::FromFloat({int64_t(k), n}, values), plan);
       const auto valid = encoded.Encoded();
       ExpectValues(DequantizeTensor(encoded), values);
       ExpectValues(TensorFromProto(DequantizeTensorProto(valid)), values);
@@ -2502,7 +2487,7 @@ TEST(Quantization, OrtMatMulNBitsRejectsEveryNonzeroPaddingBit) {
 TEST(Quantization, OrtMatMulNBitsImplicitAndFloatingZeroPoints) {
   const auto format = QuantizationFormat::kOrtMatmulnbitsInt4;
   auto plan = MakeMatMulNBitsPlan(format, 3, 2, 16);
-  const auto source = Tensor::FromFloat("", {3, 2}, {-1, 1, 0, 2, 1, 3});
+  const auto source = Tensor::FromFloat({3, 2}, {-1, 1, 0, 2, 1, 3});
   auto encoded = QuantizeTensor(source, plan);
   EXPECT_FALSE(ExportMatMulNBitsInputs(encoded.Encoded()).zero_points.has_value());
   ExpectValues(DequantizeTensor(encoded), {-1, 1, 0, 2, 1, 3});
@@ -2511,7 +2496,7 @@ TEST(Quantization, OrtMatMulNBitsImplicitAndFloatingZeroPoints) {
   plan.runs[0].blocks[1].scale = 0.5;
   plan.runs[0].blocks[1].zero_point = 4.5;
   const std::vector<float> values{1.625, -2.25, 0.125, 0.25, -1.875, 2.75};
-  encoded = QuantizeTensor(Tensor::FromFloat("", {3, 2}, values), plan);
+  encoded = QuantizeTensor(Tensor::FromFloat({3, 2}, values), plan);
   auto inputs = ExportMatMulNBitsInputs(encoded.Encoded());
   ASSERT_TRUE(inputs.zero_points.has_value());
   EXPECT_EQ(inputs.zero_points->data_type(), TensorProto::FLOAT);
@@ -2536,14 +2521,14 @@ TEST(Quantization, OrtMatMulNBitsRoundsParametersToSourceDtype) {
     auto plan = MakeMatMulNBitsPlan(QuantizationFormat::kOrtMatmulnbitsInt8, 3, 1, 16);
     plan.runs[0].blocks[0].scale = 0.10001;
     plan.runs[0].blocks[0].zero_point = 128.3;
-    const auto source = type == TensorProto::FLOAT16 ? MakeFloat16Tensor("", {3, 1}, {-1, 0, 1})
-                                                     : MakeBfloat16Tensor("", {3, 1}, {-1, 0, 1});
+    const auto source = type == TensorProto::FLOAT16 ? MakeFloat16Tensor({3, 1}, {-1, 0, 1})
+                                                     : MakeBfloat16Tensor({3, 1}, {-1, 0, 1});
     const auto encoded = QuantizeTensor(source, plan);
     const auto inputs = ExportMatMulNBitsInputs(encoded.Encoded());
     EXPECT_EQ(inputs.scales.data_type(), type);
     EXPECT_EQ(DequantizeTensor(encoded).data_type, type);
-    const auto expected = type == TensorProto::FLOAT16 ? MakeFloat16Tensor("", {1}, {0.10001f})
-                                                       : MakeBfloat16Tensor("", {1}, {0.10001f});
+    const auto expected = type == TensorProto::FLOAT16 ? MakeFloat16Tensor({1}, {0.10001f})
+                                                       : MakeBfloat16Tensor({1}, {0.10001f});
     const auto scales = TensorFromProto(inputs.scales);
     EXPECT_EQ(std::memcmp(scales.bytes(), expected.bytes(), 2), 0);
     auto model = SharedModel(plan, encoded.Encoded());
@@ -2562,9 +2547,9 @@ TEST(Quantization, OrtMatMulNBitsRejectsUnsupportedPlansAndMalformedValues) {
   for (uint64_t size : {0, 8, 24})
     EXPECT_THROW(MakeMatMulNBitsPlan(format, 2, 3, size), std::invalid_argument);
   auto plan = MakeMatMulNBitsPlan(format, 2, 1, 16);
-  const auto source = Tensor::FromFloat("", {2, 1}, {1, 2});
-  EXPECT_THROW(QuantizeTensor(Tensor::FromFloat("", {2}, {1, 2}), plan), std::invalid_argument);
-  EXPECT_THROW(QuantizeTensor(Tensor::FromDouble("", {2, 1}, {1, 2}), plan), std::invalid_argument);
+  const auto source = Tensor::FromFloat({2, 1}, {1, 2});
+  EXPECT_THROW(QuantizeTensor(Tensor::FromFloat({2}, {1, 2}), plan), std::invalid_argument);
+  EXPECT_THROW(QuantizeTensor(Tensor::FromDouble({2, 1}, {1, 2}), plan), std::invalid_argument);
   auto changed = plan;
   changed.runs[0].layout.bits = 2;
   EXPECT_THROW(QuantizeTensor(source, changed), std::invalid_argument);
@@ -2583,7 +2568,7 @@ TEST(Quantization, OrtMatMulNBitsRejectsUnsupportedPlansAndMalformedValues) {
   changed = plan;
   changed.runs[0].blocks[0].scale = 0;
   EXPECT_THROW(QuantizeTensor(source, changed), std::invalid_argument);
-  const auto zero = QuantizeTensor(Tensor::FromFloat("", {2, 1}, {0, 0}), changed);
+  const auto zero = QuantizeTensor(Tensor::FromFloat({2, 1}, {0, 0}), changed);
   ExpectValues(DequantizeTensor(zero), {0, 0});
   changed.runs[0].blocks[0].scale = 1e-100;
   EXPECT_THROW(QuantizeTensor(source, changed), std::invalid_argument);
@@ -2593,8 +2578,7 @@ TEST(Quantization, OrtMatMulNBitsRejectsUnsupportedPlansAndMalformedValues) {
   changed.runs[0].blocks[0].zero_point = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(QuantizeTensor(source, changed), std::invalid_argument);
   EXPECT_THROW(
-      QuantizeTensor(Tensor::FromFloat("", {2, 1}, {1, std::numeric_limits<float>::infinity()}),
-                     plan),
+      QuantizeTensor(Tensor::FromFloat({2, 1}, {1, std::numeric_limits<float>::infinity()}), plan),
       std::invalid_argument);
   const auto valid = QuantizeTensor(source, plan).Encoded();
   auto corrupt = valid;
@@ -2625,7 +2609,7 @@ TEST(Quantization, OrtMatMulNBitsRejectsUnsupportedPlansAndMalformedValues) {
 }
 
 TEST(Quantization, SchemaMismatchReportsFieldPath) {
-  const auto source = Tensor::FromFloat("", {2, 1}, {1, 2});
+  const auto source = Tensor::FromFloat({2, 1}, {1, 2});
   for (auto format : {QuantizationFormat::kInt4, QuantizationFormat::kOrtMatmulnbitsInt4}) {
     const auto plan = format == QuantizationFormat::kInt4 ? MakeQuantizationPlan(format, 2)
                                                           : MakeMatMulNBitsPlan(format, 2, 1, 16);

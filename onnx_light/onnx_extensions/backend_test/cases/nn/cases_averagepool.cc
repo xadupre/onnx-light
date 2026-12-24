@@ -132,8 +132,8 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              {DefaultOpset(version)}, [pad]() -> IoData {
                // The full window sum (68600) overflows FLOAT16, but its average does not.
                const int64_t side = 1 + 2 * pad;
-               return IoData{{MakeFloat16Tensor("", {1, 1, 7, 7}, std::vector<float>(49, 1400.0f))},
-                             {MakeFloat16Tensor("", {1, 1, side, side},
+               return IoData{{MakeFloat16Tensor({1, 1, 7, 7}, std::vector<float>(49, 1400.0f))},
+                             {MakeFloat16Tensor({1, 1, side, side},
                                                 std::vector<float>(side * side, 1400.0f))}};
              });
     }
@@ -152,9 +152,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2, 2});
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -175,7 +175,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 5, 5},
+      Tensor x = Tensor::FromFloat({1, 1, 5, 5},
                                    {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
                                     10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
                                     19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
@@ -203,9 +203,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
              Tensor x = Tensor::FromFloat(
-                 "", {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
-                                    10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
-                                    19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
+                 {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
+                                10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
+                                19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
              Tensor y = average_pool_kernel(x, /*kernel_shape=*/{3, 3}, /*strides=*/{1, 1},
                                             /*pads=*/{1, 1, 1, 1}, /*ceil_mode=*/false,
                                             /*count_include_pad=*/true);
@@ -228,7 +228,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 8}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+      Tensor x = Tensor::FromFloat({1, 1, 8}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2});
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -256,7 +256,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
           const KernelContext average_pool_kernel18_ctx{opset18};
           const onnx_kernels::kernel::AveragePool average_pool_kernel18{average_pool_kernel18_ctx};
 
-          Tensor x = Tensor::FromFloat("", {1, 2, 9},
+          Tensor x = Tensor::FromFloat({1, 2, 9},
                                        {2.0903f, 4.6493f, 1.6320f, -3.2051f, 4.6975f, 4.7296f,
                                         3.3653f, -1.5815f, -2.3832f, 0.9628f, -1.5899f, -2.6820f,
                                         5.7529f, 7.7346f, -0.8910f, -2.0151f, 0.1313f, -0.5374f});
@@ -284,9 +284,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2},
                                      /*pads=*/{}, /*ceil_mode=*/true,
                                      /*count_include_pad=*/false);
@@ -307,23 +307,23 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "pads", {1, 1, 1, 1});
     AddAttribute<int64_t>(node, "ceil_mode", 1);
     AddAttribute<int64_t>(node, "count_include_pad", 1);
-    Expect(registry, std::move(node), "test_cc_averagepool_18_ceil_count_include_pad_2d", {opset18},
-           []() -> IoData {
-             const OpsetId opset18 = DefaultOpset(18);
+    Expect(
+        registry, std::move(node), "test_cc_averagepool_18_ceil_count_include_pad_2d", {opset18},
+        []() -> IoData {
+          const OpsetId opset18 = DefaultOpset(18);
 
-             const KernelContext average_pool_kernel18_ctx{opset18};
-             const onnx_kernels::kernel::AveragePool average_pool_kernel18{
-                 average_pool_kernel18_ctx};
+          const KernelContext average_pool_kernel18_ctx{opset18};
+          const onnx_kernels::kernel::AveragePool average_pool_kernel18{average_pool_kernel18_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                          {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
-                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             Tensor y = average_pool_kernel18(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2},
-                                              /*pads=*/{1, 1, 1, 1}, /*ceil_mode=*/true,
-                                              /*count_include_pad=*/true);
+          Tensor x =
+              Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                               10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+          Tensor y = average_pool_kernel18(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2},
+                                           /*pads=*/{1, 1, 1, 1}, /*ceil_mode=*/true,
+                                           /*count_include_pad=*/true);
 
-             return IoData{{std::move(x)}, {std::move(y)}};
-           });
+          return IoData{{std::move(x)}, {std::move(y)}};
+        });
   }
 
   // No-regression opset-18 ceil_mode case: excluding padding must remain
@@ -338,23 +338,23 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "pads", {1, 1, 1, 1});
     AddAttribute<int64_t>(node, "ceil_mode", 1);
     AddAttribute<int64_t>(node, "count_include_pad", 0);
-    Expect(registry, std::move(node), "test_cc_averagepool_18_ceil_count_exclude_pad_2d", {opset18},
-           []() -> IoData {
-             const OpsetId opset18 = DefaultOpset(18);
+    Expect(
+        registry, std::move(node), "test_cc_averagepool_18_ceil_count_exclude_pad_2d", {opset18},
+        []() -> IoData {
+          const OpsetId opset18 = DefaultOpset(18);
 
-             const KernelContext average_pool_kernel18_ctx{opset18};
-             const onnx_kernels::kernel::AveragePool average_pool_kernel18{
-                 average_pool_kernel18_ctx};
+          const KernelContext average_pool_kernel18_ctx{opset18};
+          const onnx_kernels::kernel::AveragePool average_pool_kernel18{average_pool_kernel18_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                          {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
-                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             Tensor y = average_pool_kernel18(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2},
-                                              /*pads=*/{1, 1, 1, 1}, /*ceil_mode=*/true,
-                                              /*count_include_pad=*/false);
+          Tensor x =
+              Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                               10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+          Tensor y = average_pool_kernel18(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2},
+                                           /*pads=*/{1, 1, 1, 1}, /*ceil_mode=*/true,
+                                           /*count_include_pad=*/false);
 
-             return IoData{{std::move(x)}, {std::move(y)}};
-           });
+          return IoData{{std::move(x)}, {std::move(y)}};
+        });
   }
 
   // 3x3 kernel, strides (3, 3), pads (1, 1, 1, 1), ``ceil_mode = 1`` and
@@ -377,7 +377,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext average_pool_kernel_ctx{opset};
              const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor x = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              Tensor y = average_pool_kernel(x, /*kernel_shape=*/{3, 3}, /*strides=*/{3, 3},
                                             /*pads=*/{1, 1, 1, 1}, /*ceil_mode=*/true,
                                             /*count_include_pad=*/true);
@@ -401,9 +401,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{3, 3}, /*strides=*/{1, 1},
                                      /*pads=*/{2, 2, 2, 2}, /*ceil_mode=*/false,
                                      /*count_include_pad=*/false);
@@ -429,9 +429,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
              Tensor x = Tensor::FromFloat(
-                 "", {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
-                                    10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
-                                    19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
+                 {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
+                                10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
+                                19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
              Tensor y = average_pool_kernel(x, /*kernel_shape=*/{5, 5}, /*strides=*/{1, 1},
                                             /*pads=*/{2, 2, 2, 2}, /*ceil_mode=*/false,
                                             /*count_include_pad=*/false);
@@ -458,9 +458,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
              Tensor x = Tensor::FromFloat(
-                 "", {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
-                                    10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
-                                    19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
+                 {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
+                                10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
+                                19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
              Tensor y = average_pool_kernel(x, /*kernel_shape=*/{5, 5}, /*strides=*/{1, 1},
                                             /*pads=*/{2, 2, 2, 2}, /*ceil_mode=*/false,
                                             /*count_include_pad=*/true);
@@ -486,9 +486,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
              Tensor x = Tensor::FromFloat(
-                 "", {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
-                                    10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
-                                    19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
+                 {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
+                                10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
+                                19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
              Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2, 2}, /*strides=*/{2, 2});
 
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -513,7 +513,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       for (size_t i = 0; i < data.size(); ++i) {
         data[i] = static_cast<float>(i + 1);
       }
-      Tensor x = Tensor::FromFloat("", {1, 1, 3, 3, 3}, data);
+      Tensor x = Tensor::FromFloat({1, 1, 3, 3, 3}, data);
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2, 2, 2});
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -544,7 +544,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              for (size_t i = 0; i < data.size(); ++i) {
                data[i] = static_cast<float>(i + 1);
              }
-             Tensor x = Tensor::FromFloat("", {1, 1, 3, 3, 3}, data);
+             Tensor x = Tensor::FromFloat({1, 1, 3, 3, 3}, data);
              Tensor y = average_pool_kernel18(x, /*kernel_shape=*/{3, 3, 3}, /*strides=*/{2, 2, 2},
                                               /*pads=*/{1, 1, 1, 1, 1, 1}, /*ceil_mode=*/true,
                                               /*count_include_pad=*/true);
@@ -571,9 +571,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
              Tensor x = Tensor::FromFloat(
-                 "", {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
-                                    10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
-                                    19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
+                 {1, 1, 5, 5}, {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,
+                                10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
+                                19.0f, 20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f});
              Tensor y =
                  average_pool_kernel(x, /*kernel_shape=*/{3, 3}, /*strides=*/{2, 2}, /*pads=*/{},
                                      /*ceil_mode=*/false, /*count_include_pad=*/false,
@@ -598,9 +598,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2, 2}, /*strides=*/{}, /*pads=*/{},
                                      /*ceil_mode=*/false, /*count_include_pad=*/false,
                                      /*dilations=*/{}, /*auto_pad=*/AutoPad::kSameUpper);
@@ -624,9 +624,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2, 2}, /*strides=*/{}, /*pads=*/{},
                                      /*ceil_mode=*/false, /*count_include_pad=*/false,
                                      /*dilations=*/{}, /*auto_pad=*/AutoPad::kSameLower);
@@ -647,8 +647,8 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::string>(node, "auto_pad", std::string("SAME_UPPER"));
     Expect(registry, std::move(node), "test_cc_averagepool_1d_dilations_same_upper", {opset},
            []() -> IoData {
-             Tensor x = Tensor::FromFloat("", {1, 1, 6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-             Tensor y = Tensor::FromFloat("", {1, 1, 3}, {3.0f, 4.0f, 5.0f});
+             Tensor x = Tensor::FromFloat({1, 1, 6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+             Tensor y = Tensor::FromFloat({1, 1, 3}, {3.0f, 4.0f, 5.0f});
 
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -666,8 +666,8 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::string>(node, "auto_pad", std::string("SAME_LOWER"));
     Expect(registry, std::move(node), "test_cc_averagepool_1d_dilations_same_lower", {opset},
            []() -> IoData {
-             Tensor x = Tensor::FromFloat("", {1, 1, 6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-             Tensor y = Tensor::FromFloat("", {1, 1, 3}, {2.0f, 3.0f, 4.0f});
+             Tensor x = Tensor::FromFloat({1, 1, 6}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+             Tensor y = Tensor::FromFloat({1, 1, 3}, {2.0f, 3.0f, 4.0f});
 
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -690,9 +690,9 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext average_pool_kernel_ctx{opset};
       const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
       Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2, 2}, /*strides=*/{1, 1}, /*pads=*/{},
                                      /*ceil_mode=*/true, /*count_include_pad=*/false,
                                      /*dilations=*/{2, 2});
@@ -714,10 +714,10 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<int64_t>(node, "count_include_pad", 1);
     Expect(registry, std::move(node), "test_cc_averagepool_2d_dilations_count_include_pad", {opset},
            []() -> IoData {
-             Tensor x = Tensor::FromFloat("", {1, 1, 3, 3},
+             Tensor x = Tensor::FromFloat({1, 1, 3, 3},
                                           {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
              Tensor y = Tensor::FromFloat(
-                 "", {1, 1, 3, 3}, {1.25f, 2.5f, 1.25f, 2.5f, 5.0f, 2.5f, 1.25f, 2.5f, 1.25f});
+                 {1, 1, 3, 3}, {1.25f, 2.5f, 1.25f, 2.5f, 5.0f, 2.5f, 1.25f, 2.5f, 1.25f});
 
              return IoData{{std::move(x)}, {std::move(y)}};
            });
@@ -743,7 +743,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::AveragePool average_pool_kernel{average_pool_kernel_ctx};
 
              Tensor x = Tensor::FromFloat(
-                 "", {1, 1, 7, 7},
+                 {1, 1, 7, 7},
                  {1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,  10.0f,
                   11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f,
                   21.0f, 22.0f, 23.0f, 24.0f, 25.0f, 26.0f, 27.0f, 28.0f, 29.0f, 30.0f,
@@ -785,7 +785,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
                  data.push_back(static_cast<float>(i));
                }
              }
-             Tensor x = Tensor::FromFloat("", {1, 1, 4, 4, 4}, data);
+             Tensor x = Tensor::FromFloat({1, 1, 4, 4, 4}, data);
              Tensor y = average_pool_kernel(x, /*kernel_shape=*/{2, 2, 2}, /*strides=*/{1, 1, 1},
                                             /*pads=*/{}, /*ceil_mode=*/true,
                                             /*count_include_pad=*/false, /*dilations=*/{2, 2, 2});
@@ -806,8 +806,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<int64_t>(node, "ceil_mode", 1);
     Expect(registry, std::move(node), "test_cc_averagepool_3d_dilated_ceil_padding_divisor",
            {opset}, []() -> IoData {
-             Tensor x =
-                 Tensor::FromFloat("", {1, 1, 32, 32, 32}, std::vector<float>(32 * 32 * 32, 1));
+             Tensor x = Tensor::FromFloat({1, 1, 32, 32, 32}, std::vector<float>(32 * 32 * 32, 1));
              std::vector<float> expected;
              expected.reserve(9 * 9 * 9);
              for (int d = 0; d < 9; ++d) {
@@ -818,7 +817,7 @@ void RegisterAveragePoolCases(std::vector<TestCase> &registry, TestMode mode) {
                  }
                }
              }
-             Tensor y = Tensor::FromFloat("", {1, 1, 9, 9, 9}, expected);
+             Tensor y = Tensor::FromFloat({1, 1, 9, 9, 9}, expected);
              return IoData{{std::move(x)}, {std::move(y)}};
            });
   }

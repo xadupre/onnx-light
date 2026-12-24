@@ -154,50 +154,41 @@ void RegisterUnsqueezeVasReshapeShapeInferenceCases(std::vector<TestCase> &regis
     for (size_t i = 0; i < x_values.size(); ++i) {
       x_values[i] = static_cast<float>(i) * 0.1f + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("x", {kD1, kD2}, x_values);
+    Tensor x = Tensor::FromFloat({kD1, kD2}, x_values);
 
     std::vector<float> y_values(static_cast<size_t>(kM * kD1));
     for (size_t i = 0; i < y_values.size(); ++i) {
       y_values[i] = static_cast<float>(i) * 0.2f + 0.5f;
     }
-    Tensor y = Tensor::FromFloat("y", {kM, kD1}, y_values);
+    Tensor y = Tensor::FromFloat({kM, kD1}, y_values);
 
     std::vector<float> z_values(static_cast<size_t>(kK * kD2));
     for (size_t i = 0; i < z_values.size(); ++i) {
       z_values[i] = static_cast<float>(i) * 0.05f + 2.0f;
     }
-    Tensor z = Tensor::FromFloat("z", {kK, kD2}, z_values);
+    Tensor z = Tensor::FromFloat({kK, kD2}, z_values);
 
     // Concrete execution.
-    const Tensor idx_t = Tensor::FromInt64("idx", {}, {int64_t{1}});
+    const Tensor idx_t = Tensor::FromInt64({}, {int64_t{1}});
     const std::vector<int64_t> axes0 = {0};
 
     Tensor shape_y = kernel_1(y, onnx_kernels::kernel::Shape::Attributes{});
-    shape_y.name = "shape_y";
 
     Tensor shape_z = kernel_2(z, onnx_kernels::kernel::Shape::Attributes{});
-    shape_z.name = "shape_z";
 
     Tensor d1 = kernel_3(shape_y, idx_t, 0);
-    d1.name = "d1";
 
     Tensor d2 = kernel_4(shape_z, idx_t, 0);
-    d2.name = "d2";
 
     Tensor u1 = kernel_5(d1, axes0);
-    u1.name = "u1";
 
     Tensor u2 = kernel_6(d2, axes0);
-    u2.name = "u2";
 
     Tensor new_shape_t = kernel_7({u1, u2}, 0);
-    new_shape_t.name = "new_shape";
 
     Tensor reshaped = kernel_8(x, new_shape_t);
-    reshaped.name = "reshaped";
 
     Tensor out = kernel_9(reshaped);
-    out.name = "out";
 
     AppendDataSet(tc, {std::move(x), std::move(y), std::move(z)}, {std::move(out)});
 

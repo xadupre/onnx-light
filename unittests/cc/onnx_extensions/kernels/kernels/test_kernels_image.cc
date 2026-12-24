@@ -177,7 +177,7 @@ TEST(KernelClass, ImageDecoderReturnsEmptyMatrixForRGB) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
 
-  Tensor encoded = Tensor::FromUint8("", {4}, std::vector<uint8_t>{0x00, 0x01, 0x02, 0x03});
+  Tensor encoded = Tensor::FromUint8({4}, std::vector<uint8_t>{0x00, 0x01, 0x02, 0x03});
   Tensor out = decoder(encoded, "RGB");
 
   EXPECT_EQ(out.data_type, static_cast<int32_t>(DataType::UINT8));
@@ -191,7 +191,7 @@ TEST(KernelClass, ImageDecoderReturnsEmptyMatrixForGrayscale) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
 
-  Tensor encoded = Tensor::FromUint8("", {3}, std::vector<uint8_t>{0xff, 0xd8, 0xff});
+  Tensor encoded = Tensor::FromUint8({3}, std::vector<uint8_t>{0xff, 0xd8, 0xff});
   Tensor out = decoder(encoded, "Grayscale");
 
   const std::vector<int64_t> expected_shape = {0, 0, 1};
@@ -202,7 +202,7 @@ TEST(KernelClass, ImageDecoderReturnsEmptyMatrixForGrayscale) {
 TEST(KernelClass, ImageDecoderDefaultsToRGBPixelFormat) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {0}, std::vector<uint8_t>{});
+  Tensor encoded = Tensor::FromUint8({0}, std::vector<uint8_t>{});
   Tensor out = decoder(encoded);
   const std::vector<int64_t> expected_shape = {0, 0, 3};
   EXPECT_EQ(out.shape, expected_shape);
@@ -240,7 +240,7 @@ TEST(KernelClass, ImageDecoderDecodesBmpRgb) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(bmp_bytes.size())}, bmp_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(bmp_bytes.size())}, bmp_bytes);
 
   Tensor out = decoder(encoded, "RGB");
 
@@ -271,7 +271,7 @@ TEST(KernelClass, ImageDecoderDecodesBmpBgr) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(bmp_bytes.size())}, bmp_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(bmp_bytes.size())}, bmp_bytes);
 
   Tensor out = decoder(encoded, "BGR");
 
@@ -302,7 +302,7 @@ TEST(KernelClass, ImageDecoderDecodesBmpGrayscale) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(bmp_bytes.size())}, bmp_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(bmp_bytes.size())}, bmp_bytes);
 
   Tensor out = decoder(encoded, "Grayscale");
 
@@ -340,7 +340,7 @@ TEST(KernelClass, ImageDecoderDecodesPngRgb) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(png_bytes.size())}, png_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(png_bytes.size())}, png_bytes);
 
   Tensor out = decoder(encoded, "RGB");
 
@@ -364,7 +364,7 @@ TEST(KernelClass, ImageDecoderDecodesPngBgr) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(png_bytes.size())}, png_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(png_bytes.size())}, png_bytes);
 
   Tensor out = decoder(encoded, "BGR");
 
@@ -387,7 +387,7 @@ TEST(KernelClass, ImageDecoderDecodesPngGrayscaleFromRgb) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(png_bytes.size())}, png_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(png_bytes.size())}, png_bytes);
 
   Tensor out = decoder(encoded, "Grayscale");
 
@@ -412,7 +412,7 @@ TEST(KernelClass, ImageDecoderDecodesPngGrayscale) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(png_bytes.size())}, png_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(png_bytes.size())}, png_bytes);
 
   Tensor out = decoder(encoded, "Grayscale");
 
@@ -426,39 +426,39 @@ TEST(KernelClass, ImageDecoderDecodesPngGrayscale) {
 TEST(KernelClass, ImageDecoderRejectsNonUint8Input) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromInt32("", {4}, {0, 1, 2, 3});
+  Tensor encoded = Tensor::FromInt32({4}, {0, 1, 2, 3});
   EXPECT_THROW(decoder(encoded, "RGB"), std::exception);
 }
 
 TEST(KernelClass, ImageDecoderRejectsNonOneDimensionalInput) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {2, 2}, std::vector<uint8_t>{0, 0, 0, 0});
+  Tensor encoded = Tensor::FromUint8({2, 2}, std::vector<uint8_t>{0, 0, 0, 0});
   EXPECT_THROW(decoder(encoded, "RGB"), std::exception);
 }
 
 TEST(KernelClass, ImageDecoderRejectsUnknownPixelFormat) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {1}, std::vector<uint8_t>{0});
+  Tensor encoded = Tensor::FromUint8({1}, std::vector<uint8_t>{0});
   EXPECT_THROW(decoder(encoded, "rgba"), std::invalid_argument);
 }
 
 TEST(KernelClass, ImageDecoderInPlaceOverloadValidatesOutput) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {2}, std::vector<uint8_t>{0xaa, 0xbb});
+  Tensor encoded = Tensor::FromUint8({2}, std::vector<uint8_t>{0xaa, 0xbb});
 
   // Empty-matrix output with matching channel count succeeds.
-  Tensor out_ok = Tensor::FromUint8("", {0, 0, 3}, {});
+  Tensor out_ok = Tensor::FromUint8({0, 0, 3}, {});
   EXPECT_NO_THROW(decoder(encoded, "RGB", out_ok));
 
   // Channel count mismatch with ``pixel_format`` is rejected.
-  Tensor out_bad_channels = Tensor::FromUint8("", {0, 0, 1}, {});
+  Tensor out_bad_channels = Tensor::FromUint8({0, 0, 1}, {});
   EXPECT_THROW(decoder(encoded, "RGB", out_bad_channels), std::exception);
 
   // Non-3-D output is rejected.
-  Tensor out_bad_rank = Tensor::FromUint8("", {0}, {});
+  Tensor out_bad_rank = Tensor::FromUint8({0}, {});
   EXPECT_THROW(decoder(encoded, "RGB", out_bad_rank), std::exception);
 }
 
@@ -467,7 +467,7 @@ TEST(KernelClass, ImageDecoderDecodesJpegRgb) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
   Tensor encoded =
-      Tensor::FromUint8("", {static_cast<int64_t>(sizeof(k_jpeg_rgb_in))},
+      Tensor::FromUint8({static_cast<int64_t>(sizeof(k_jpeg_rgb_in))},
                         std::vector<uint8_t>(k_jpeg_rgb_in, k_jpeg_rgb_in + sizeof(k_jpeg_rgb_in)));
 
   Tensor out = decoder(encoded, "RGB");
@@ -484,7 +484,7 @@ TEST(KernelClass, ImageDecoderDecodesJpegBgr) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
   Tensor encoded =
-      Tensor::FromUint8("", {static_cast<int64_t>(sizeof(k_jpeg_rgb_in))},
+      Tensor::FromUint8({static_cast<int64_t>(sizeof(k_jpeg_rgb_in))},
                         std::vector<uint8_t>(k_jpeg_rgb_in, k_jpeg_rgb_in + sizeof(k_jpeg_rgb_in)));
 
   Tensor out = decoder(encoded, "BGR");
@@ -506,7 +506,7 @@ TEST(KernelClass, ImageDecoderDecodesJpegGrayscale) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
   Tensor encoded = Tensor::FromUint8(
-      "", {static_cast<int64_t>(sizeof(k_jpeg_gray_in))},
+      {static_cast<int64_t>(sizeof(k_jpeg_gray_in))},
       std::vector<uint8_t>(k_jpeg_gray_in, k_jpeg_gray_in + sizeof(k_jpeg_gray_in)));
 
   Tensor out = decoder(encoded, "Grayscale");
@@ -545,7 +545,7 @@ TEST(KernelClass, ImageDecoderDecodesPnmBinaryPpmAndConvertsToBgrAndGrayscale) {
   std::vector<uint8_t> ppm = header;
   const std::vector<uint8_t> body = {10, 20, 30, 40, 50, 60};
   ppm.insert(ppm.end(), body.begin(), body.end());
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(ppm.size())}, ppm);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(ppm.size())}, ppm);
 
   Tensor rgb = decoder(encoded, "RGB");
   const std::vector<int64_t> rgb_shape = {1, 2, 3};
@@ -571,7 +571,7 @@ TEST(KernelClass, ImageDecoderDecodesAsciiPgmGraymap) {
   const ImageDecoder decoder{ctx};
   const std::string pgm = "P2\n# sample graymap\n2 2\n255\n0 64\n128 255\n";
   std::vector<uint8_t> bytes(pgm.begin(), pgm.end());
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(bytes.size())}, bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(bytes.size())}, bytes);
 
   Tensor out = decoder(encoded, "Grayscale");
   const std::vector<int64_t> expected_shape = {2, 2, 1};
@@ -600,7 +600,7 @@ TEST(KernelClass, ImageDecoderPngUsesAllocatorForInternalBuffers) {
   // clang-format on
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(png_bytes.size())}, png_bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(png_bytes.size())}, png_bytes);
 
   SimpleRawBufferAllocator alloc(kAllocatorTestCapacity);
   RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &alloc});
@@ -626,7 +626,7 @@ TEST(KernelClass, ImageDecoderJpegUsesAllocatorForInternalBuffers) {
   const KernelContext ctx{DefaultOpset(20)};
   const ImageDecoder decoder{ctx};
   Tensor encoded =
-      Tensor::FromUint8("", {static_cast<int64_t>(sizeof(k_jpeg_rgb_in))},
+      Tensor::FromUint8({static_cast<int64_t>(sizeof(k_jpeg_rgb_in))},
                         std::vector<uint8_t>(k_jpeg_rgb_in, k_jpeg_rgb_in + sizeof(k_jpeg_rgb_in)));
 
   SimpleRawBufferAllocator alloc(kAllocatorTestCapacity);
@@ -653,7 +653,7 @@ TEST(KernelClass, ImageDecoderPnmUsesAllocatorForInternalBuffers) {
   const ImageDecoder decoder{ctx};
   const std::string pgm = "P2\n# graymap\n2 2\n255\n0 64\n128 255\n";
   std::vector<uint8_t> bytes(pgm.begin(), pgm.end());
-  Tensor encoded = Tensor::FromUint8("", {static_cast<int64_t>(bytes.size())}, bytes);
+  Tensor encoded = Tensor::FromUint8({static_cast<int64_t>(bytes.size())}, bytes);
 
   SimpleRawBufferAllocator alloc(kAllocatorTestCapacity);
   RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &alloc});

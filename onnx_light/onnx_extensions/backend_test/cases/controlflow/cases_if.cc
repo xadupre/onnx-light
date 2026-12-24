@@ -47,9 +47,7 @@ void BuildConstantBranch(GraphProto &g, const std::string &graph_name,
   // layout used by ``Tensor::data``).
   t->set_raw_data(utils::ByteSpan(value.data));
 
-  Tensor out = value;
-  out.name = output_name;
-  FillValueInfo(out, *g.add_output());
+  FillValueInfo(output_name, value, *g.add_output());
 }
 
 } // namespace
@@ -106,15 +104,15 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext if_kernel_ctx{opset};
       const If if_kernel{if_kernel_ctx};
 
-      Tensor cond("", DataType::BOOL, {}, {1});
+      Tensor cond(DataType::BOOL, {}, {1});
       Tensor res = if_kernel(cond, then_value, else_value);
       return IoData{{std::move(cond)}, {std::move(res)}};
     });
     return;
   }
 
-  const Tensor then_value = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  const Tensor else_value = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  const Tensor then_value = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  const Tensor else_value = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
   auto make_node = [&then_value, &else_value]() {
     NodeProto node;
@@ -139,15 +137,15 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     NodeProto node = make_node();
     Expect(registry, std::move(node), "test_cc_if", {opset}, []() -> IoData {
-      const Tensor then_value = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-      const Tensor else_value = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+      const Tensor then_value = Tensor::FromFloat({2}, {1.0f, 2.0f});
+      const Tensor else_value = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
       const OpsetId opset = DefaultOpset(13);
 
       const KernelContext if_kernel_ctx{opset};
       const If if_kernel{if_kernel_ctx};
 
-      Tensor cond("", DataType::BOOL, {}, {1});
+      Tensor cond(DataType::BOOL, {}, {1});
       Tensor res = if_kernel(cond, then_value, else_value);
       return IoData{{std::move(cond)}, {std::move(res)}};
     });
@@ -157,15 +155,15 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
   {
     NodeProto node = make_node();
     Expect(registry, std::move(node), "test_cc_if_else", {opset}, []() -> IoData {
-      const Tensor then_value = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-      const Tensor else_value = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+      const Tensor then_value = Tensor::FromFloat({2}, {1.0f, 2.0f});
+      const Tensor else_value = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
       const OpsetId opset = DefaultOpset(13);
 
       const KernelContext if_kernel_ctx{opset};
       const If if_kernel{if_kernel_ctx};
 
-      Tensor cond("", DataType::BOOL, {}, {0});
+      Tensor cond(DataType::BOOL, {}, {0});
       Tensor res = if_kernel(cond, then_value, else_value);
       return IoData{{std::move(cond)}, {std::move(res)}};
     });
@@ -175,10 +173,10 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
   // overload now executes the selected branch graph, so the expected
   // outputs are obtained by running the kernel itself.
   {
-    const Tensor then_a = Tensor::From<int64_t>("", {3}, {1, 2, 3});
-    const Tensor then_b = Tensor::FromFloat("", {2, 2}, {0.1f, 0.2f, 0.3f, 0.4f});
-    const Tensor else_a = Tensor::From<int64_t>("", {3}, {-1, -2, -3});
-    const Tensor else_b = Tensor::FromFloat("", {2, 2}, {1.1f, 1.2f, 1.3f, 1.4f});
+    const Tensor then_a = Tensor::From<int64_t>({3}, {1, 2, 3});
+    const Tensor then_b = Tensor::FromFloat({2, 2}, {0.1f, 0.2f, 0.3f, 0.4f});
+    const Tensor else_a = Tensor::From<int64_t>({3}, {-1, -2, -3});
+    const Tensor else_b = Tensor::FromFloat({2, 2}, {1.1f, 1.2f, 1.3f, 1.4f});
 
     NodeProto node;
     node.set_op_type("If");
@@ -217,12 +215,8 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
         t->add_dims(static_cast<uint64_t>(d));
       t->set_raw_data(utils::ByteSpan(then_b.data));
     }
-    Tensor a_info = then_a;
-    a_info.name = "then_a";
-    FillValueInfo(a_info, *then_g.add_output());
-    Tensor b_info = then_b;
-    b_info.name = "then_b";
-    FillValueInfo(b_info, *then_g.add_output());
+    FillValueInfo("then_a", then_a, *then_g.add_output());
+    FillValueInfo("then_b", then_b, *then_g.add_output());
 
     AttributeProto *else_attr = node.add_attribute();
     else_attr->set_name("else_branch");
@@ -255,19 +249,15 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
         t->add_dims(static_cast<uint64_t>(d));
       t->set_raw_data(utils::ByteSpan(else_b.data));
     }
-    Tensor ea_info = else_a;
-    ea_info.name = "else_a";
-    FillValueInfo(ea_info, *else_g.add_output());
-    Tensor eb_info = else_b;
-    eb_info.name = "else_b";
-    FillValueInfo(eb_info, *else_g.add_output());
+    FillValueInfo("else_a", else_a, *else_g.add_output());
+    FillValueInfo("else_b", else_b, *else_g.add_output());
 
-    Tensor cond("", DataType::BOOL, {}, {1});
+    Tensor cond(DataType::BOOL, {}, {1});
     // cond = true → outputs come from the then-branch.
     Expect(registry, std::move(node), "test_cc_if_multi_output", {opset}, []() -> IoData {
-      const Tensor then_a = Tensor::From<int64_t>("", {3}, {1, 2, 3});
-      const Tensor then_b = Tensor::FromFloat("", {2, 2}, {0.1f, 0.2f, 0.3f, 0.4f});
-      Tensor cond("", DataType::BOOL, {}, {1});
+      const Tensor then_a = Tensor::From<int64_t>({3}, {1, 2, 3});
+      const Tensor then_b = Tensor::FromFloat({2, 2}, {0.1f, 0.2f, 0.3f, 0.4f});
+      Tensor cond(DataType::BOOL, {}, {1});
       return IoData{{cond}, {then_a, then_b}};
     });
   }
@@ -283,8 +273,8 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
     const std::string name = "test_cc_if_seq";
     const OpsetId opset13 = DefaultOpset(13);
 
-    Tensor cond_in("cond", DataType::BOOL, {}, {1});
-    Tensor expected = Tensor::FromFloat("res", {1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+    Tensor cond_in(DataType::BOOL, {}, {1});
+    Tensor expected = Tensor::FromFloat({1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 
     TestCase tc(name, name);
     ModelProto &model = tc.emplace_model();
@@ -381,8 +371,8 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
       AddAttribute<int64_t>(*n, "new_axis", 1);
     }
 
-    FillValueInfo(cond_in, *graph->add_input());
-    FillValueInfo(expected, *graph->add_output());
+    FillValueInfo("cond", cond_in, *graph->add_input());
+    FillValueInfo("res", expected, *graph->add_output());
 
     DataSet ds;
     ds.inputs.push_back(cond_in);
@@ -403,8 +393,8 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
     const std::string name = "test_cc_if_opt";
     const OpsetId opset16 = DefaultOpset(16);
 
-    Tensor cond_in("cond", DataType::BOOL, {}, {0}); // false → else branch
-    Tensor expected = Tensor::FromFloat("res", {1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+    Tensor cond_in(DataType::BOOL, {}, {0}); // false → else branch
+    Tensor expected = Tensor::FromFloat({1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
 
     TestCase tc(name, name);
     ModelProto &model = tc.emplace_model();
@@ -516,8 +506,8 @@ void RegisterIfCases(std::vector<TestCase> &registry, TestMode mode) {
       AddAttribute<int64_t>(*n, "new_axis", 1);
     }
 
-    FillValueInfo(cond_in, *graph->add_input());
-    FillValueInfo(expected, *graph->add_output());
+    FillValueInfo("cond", cond_in, *graph->add_input());
+    FillValueInfo("res", expected, *graph->add_output());
 
     DataSet ds;
     ds.inputs.push_back(cond_in);

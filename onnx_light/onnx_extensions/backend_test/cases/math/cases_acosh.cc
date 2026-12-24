@@ -23,7 +23,7 @@ Tensor RandFloatInRange(const std::vector<int64_t> &shape, float low, float high
   for (float &v : values) {
     v = low + (high - low) * v;
   }
-  return Tensor::FromFloat("", shape, values);
+  return Tensor::FromFloat(shape, values);
 }
 
 } // namespace
@@ -55,7 +55,7 @@ void RegisterAcoshCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext acosh_kernel_ctx{opset};
       const onnx_kernels::kernel::Acosh acosh_kernel{acosh_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 1.25f, 1.5f, 2.0f, 3.5f, 10.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 1.25f, 1.5f, 2.0f, 3.5f, 10.0f});
       Tensor y = acosh_kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -77,7 +77,7 @@ void RegisterAcoshCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext acosh_kernel_ctx{opset};
       const onnx_kernels::kernel::Acosh acosh_kernel{acosh_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {10.0f, static_cast<float>(std::exp(1.0)), 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {10.0f, static_cast<float>(std::exp(1.0)), 1.0f});
       Tensor y = acosh_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

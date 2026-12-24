@@ -37,7 +37,7 @@ NodeProto MakeUpsampleNode(const std::string &mode) {
 
 // Builds a 1-D FLOAT ``scales`` tensor from the given values.
 Tensor MakeScalesTensor(const std::vector<float> &scales) {
-  return Tensor::FromFloat("", {static_cast<int64_t>(scales.size())}, scales);
+  return Tensor::FromFloat({static_cast<int64_t>(scales.size())}, scales);
 }
 
 } // namespace
@@ -75,7 +75,7 @@ void RegisterUpsampleCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext upsample_kernel_ctx{opset};
              const onnx_kernels::kernel::Upsample upsample_kernel{upsample_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor scales = MakeScalesTensor({1.0f, 1.0f, 2.0f, 3.0f});
              onnx_kernels::kernel::Upsample::Attributes attrs;
              attrs.mode = "nearest";
@@ -94,7 +94,7 @@ void RegisterUpsampleCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext upsample_kernel_ctx{opset};
              const onnx_kernels::kernel::Upsample upsample_kernel{upsample_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor scales = MakeScalesTensor({1.0f, 1.0f, 2.0f, 2.0f});
              onnx_kernels::kernel::Upsample::Attributes attrs;
              attrs.mode = "nearest";
@@ -113,7 +113,7 @@ void RegisterUpsampleCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext upsample_kernel_ctx{opset};
              const onnx_kernels::kernel::Upsample upsample_kernel{upsample_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {3}, {10.0f, 20.0f, 30.0f});
+             const Tensor X = Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f});
              const Tensor scales = MakeScalesTensor({2.0f});
              onnx_kernels::kernel::Upsample::Attributes attrs;
              attrs.mode = "nearest";
@@ -134,7 +134,7 @@ void RegisterUpsampleCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext upsample_kernel_ctx{opset};
              const onnx_kernels::kernel::Upsample upsample_kernel{upsample_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor scales = MakeScalesTensor({1.0f, 1.0f, 2.0f, 2.0f});
              onnx_kernels::kernel::Upsample::Attributes attrs;
              attrs.mode = "linear";

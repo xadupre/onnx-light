@@ -70,10 +70,7 @@ def _shared_value(model, name, values):
     """Quantizes values into a retained model-local shared runtime value."""
     array = numpy.asarray(values, dtype=numpy.float32)
     tensor = runtime.tensor_from_numpy(
-        name,
-        TensorProto.FLOAT,
-        list(array.shape),
-        numpy.frombuffer(array.tobytes(), dtype=numpy.uint8),
+        TensorProto.FLOAT, list(array.shape), numpy.frombuffer(array.tobytes(), dtype=numpy.uint8)
     )
     return runtime.quantize_tensor_shared(tensor, model, name)
 
@@ -886,7 +883,7 @@ class TestGeneration(ExtTestCase):
             )
         for shape in [[-1, 3], [2**62, 4], [1, 3]]:
             invalid = runtime.tensor_from_numpy(
-                "image_features", TensorProto.FLOAT, shape, numpy.empty(0, numpy.uint8)
+                TensorProto.FLOAT, shape, numpy.empty(0, numpy.uint8)
             )
             with (
                 self.subTest(invalid_shape=shape),

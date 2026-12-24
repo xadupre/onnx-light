@@ -20,7 +20,7 @@ Tensor MakeAxesTensor(const std::vector<int64_t> &axes) {
   if (!axes.empty()) {
     std::memcpy(data.data(), axes.data(), data.size());
   }
-  return Tensor("", DataType::INT64, {static_cast<int64_t>(axes.size())}, std::move(data));
+  return Tensor(DataType::INT64, {static_cast<int64_t>(axes.size())}, std::move(data));
 }
 
 NodeProto MakeUnsqueezeNode() {
@@ -56,7 +56,7 @@ void RegisterUnsqueezeOneAxisCase(std::vector<TestCase> &registry, const OpsetId
     const KernelContext ctx{opset};
     const onnx_kernels::kernel::Unsqueeze unsqueeze_kernel{ctx};
 
-    const Tensor x = Tensor::FromFloat("", {3, 4, 5}, Iota(60));
+    const Tensor x = Tensor::FromFloat({3, 4, 5}, Iota(60));
     const std::vector<int64_t> axes{axis};
     const Tensor axes_tensor = MakeAxesTensor(axes);
     const Tensor y = unsqueeze_kernel(x, axes);
@@ -95,7 +95,7 @@ void RegisterUnsqueezeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext unsqueeze_kernel_ctx{opset};
       const onnx_kernels::kernel::Unsqueeze unsqueeze_kernel{unsqueeze_kernel_ctx};
 
-      const Tensor data = Tensor::FromFloat("", {2, 3}, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f});
+      const Tensor data = Tensor::FromFloat({2, 3}, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f});
       const std::vector<int64_t> axes{0, 2};
       const Tensor axes_tensor = MakeAxesTensor(axes);
       const Tensor expanded = unsqueeze_kernel(data, axes);
@@ -119,7 +119,7 @@ void RegisterUnsqueezeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext unsqueeze_kernel_ctx{opset};
       const onnx_kernels::kernel::Unsqueeze unsqueeze_kernel{unsqueeze_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("", {3, 4, 5}, Iota(60));
+      const Tensor x = Tensor::FromFloat({3, 4, 5}, Iota(60));
       const std::vector<int64_t> axes{1, 4};
       const Tensor axes_tensor = MakeAxesTensor(axes);
       const Tensor y = unsqueeze_kernel(x, axes);
@@ -135,7 +135,7 @@ void RegisterUnsqueezeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext unsqueeze_kernel_ctx{opset};
       const onnx_kernels::kernel::Unsqueeze unsqueeze_kernel{unsqueeze_kernel_ctx};
 
-      const Tensor x = Tensor::FromFloat("", {3, 4, 5}, Iota(60));
+      const Tensor x = Tensor::FromFloat({3, 4, 5}, Iota(60));
       const std::vector<int64_t> axes{2, 4, 5};
       const Tensor axes_tensor = MakeAxesTensor(axes);
       const Tensor y = unsqueeze_kernel(x, axes);
@@ -152,7 +152,7 @@ void RegisterUnsqueezeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext unsqueeze_kernel_ctx{opset};
              const onnx_kernels::kernel::Unsqueeze unsqueeze_kernel{unsqueeze_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat("", {3, 4, 5}, Iota(60));
+             const Tensor x = Tensor::FromFloat({3, 4, 5}, Iota(60));
              // ONNX exports the axes in unsorted order; kernel sorts them internally,
              // so the output is identical to test_unsqueeze_three_axes.
              const std::vector<int64_t> axes{5, 4, 2};
@@ -171,7 +171,7 @@ void RegisterUnsqueezeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext unsqueeze_kernel_ctx{opset};
              const onnx_kernels::kernel::Unsqueeze unsqueeze_kernel{unsqueeze_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat("", {1, 3, 1, 5}, Iota(15));
+             const Tensor x = Tensor::FromFloat({1, 3, 1, 5}, Iota(15));
              const std::vector<int64_t> axes{-2};
              const Tensor axes_tensor = MakeAxesTensor(axes);
              const Tensor y = unsqueeze_kernel(x, axes);

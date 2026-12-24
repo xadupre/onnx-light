@@ -46,7 +46,7 @@ void RegisterEyeLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::EyeLike kernel_2{ctx_2};
 
       const Tensor x = Tensor::FromFloat(
-          "x", {3, 4}, {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
+          {3, 4}, {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
       const Tensor y = kernel_2(x, /*k=*/0, /*dtype=*/0);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -73,8 +73,7 @@ void RegisterEyeLikeCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext ctx_3{opset};
       const onnx_kernels::kernel::EyeLike kernel_3{ctx_3};
 
-      const Tensor x =
-          Tensor::FromFloat("x", {2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+      const Tensor x = Tensor::FromFloat({2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
       const Tensor y = kernel_3(x, /*k=*/1, static_cast<int32_t>(DataType::INT64));
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -102,9 +101,9 @@ void RegisterEyeLikeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext ctx_4{opset};
              const onnx_kernels::kernel::EyeLike kernel_4{ctx_4};
 
-             const Tensor x = Tensor::FromFloat(
-                 "x", {4, 5}, {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                               0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
+             const Tensor x = Tensor::FromFloat({4, 5}, {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
              const Tensor y = kernel_4(x, /*k=*/1, static_cast<int32_t>(DataType::FLOAT));
              return IoData{{std::move(x)}, {std::move(y)}};
            });

@@ -259,12 +259,11 @@ void RegisterLpPoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "dilations", {2, 2});
     AddAttribute<int64_t>(node, "p", 2);
     Expect(registry, std::move(node), "test_cc_lppool_2d_dilations", {opset}, []() -> IoData {
-      Tensor x = Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-      Tensor y = Tensor::FromFloat(
-          "", {1, 1, 2, 2},
-          {14.560219778561036f, 16.24807680927192f, 21.633307652783937f, 23.49468024894146f});
+      Tensor x =
+          Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                           10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+      Tensor y = Tensor::FromFloat({1, 1, 2, 2}, {14.560219778561036f, 16.24807680927192f,
+                                                  21.633307652783937f, 23.49468024894146f});
 
       return IoData{{std::move(x)}, {std::move(y)}};
     });

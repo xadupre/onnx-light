@@ -62,10 +62,10 @@ void RegisterTopKNanInfCases(std::vector<TestCase> &registry, TestMode /*mode*/)
   // order, per the schema's "lower index appears first" tie-break).
   {
     NodeProto node = MakeTopKNode(/*axis=*/1, /*largest=*/1, /*sorted_attr=*/1);
-    Tensor x = Tensor::FromFloat("x", {1, 5}, {1.0f, kPosInf, 3.0f, kPosInf, 2.0f});
-    Tensor k = Tensor::FromInt64("k", {1}, {3});
-    Tensor values = Tensor::FromFloat("values", {1, 3}, {kPosInf, kPosInf, 3.0f});
-    Tensor indices = Tensor::FromInt64("indices", {1, 3}, {1, 3, 2});
+    Tensor x = Tensor::FromFloat({1, 5}, {1.0f, kPosInf, 3.0f, kPosInf, 2.0f});
+    Tensor k = Tensor::FromInt64({1}, {3});
+    Tensor values = Tensor::FromFloat({1, 3}, {kPosInf, kPosInf, 3.0f});
+    Tensor indices = Tensor::FromInt64({1, 3}, {1, 3, 2});
     Expect(node, {x, k}, {std::move(values), std::move(indices)}, "test_cc_top_k_pos_inf", {opset},
            "backend-test", registry, TestCaseTag::NAN_INF);
   }
@@ -75,10 +75,10 @@ void RegisterTopKNanInfCases(std::vector<TestCase> &registry, TestMode /*mode*/)
   // selected first.
   {
     NodeProto node = MakeTopKNode(/*axis=*/1, /*largest=*/0, /*sorted_attr=*/1);
-    Tensor x = Tensor::FromFloat("x", {1, 5}, {1.0f, kNegInf, -3.0f, kNegInf, 2.0f});
-    Tensor k = Tensor::FromInt64("k", {1}, {3});
-    Tensor values = Tensor::FromFloat("values", {1, 3}, {kNegInf, kNegInf, -3.0f});
-    Tensor indices = Tensor::FromInt64("indices", {1, 3}, {1, 3, 2});
+    Tensor x = Tensor::FromFloat({1, 5}, {1.0f, kNegInf, -3.0f, kNegInf, 2.0f});
+    Tensor k = Tensor::FromInt64({1}, {3});
+    Tensor values = Tensor::FromFloat({1, 3}, {kNegInf, kNegInf, -3.0f});
+    Tensor indices = Tensor::FromInt64({1, 3}, {1, 3, 2});
     Expect(node, {x, k}, {std::move(values), std::move(indices)}, "test_cc_top_k_neg_inf", {opset},
            "backend-test", registry, TestCaseTag::NAN_INF);
   }
@@ -88,10 +88,10 @@ void RegisterTopKNanInfCases(std::vector<TestCase> &registry, TestMode /*mode*/)
   // ``-Inf`` is never picked.
   {
     NodeProto node = MakeTopKNode(/*axis=*/0, /*largest=*/1, /*sorted_attr=*/1);
-    Tensor x = Tensor::FromFloat("x", {5}, {kPosInf, -1.0f, kNegInf, 2.0f, 0.0f});
-    Tensor k = Tensor::FromInt64("k", {1}, {3});
-    Tensor values = Tensor::FromFloat("values", {3}, {kPosInf, 2.0f, 0.0f});
-    Tensor indices = Tensor::FromInt64("indices", {3}, {0, 3, 4});
+    Tensor x = Tensor::FromFloat({5}, {kPosInf, -1.0f, kNegInf, 2.0f, 0.0f});
+    Tensor k = Tensor::FromInt64({1}, {3});
+    Tensor values = Tensor::FromFloat({3}, {kPosInf, 2.0f, 0.0f});
+    Tensor indices = Tensor::FromInt64({3}, {0, 3, 4});
     Expect(node, {x, k}, {std::move(values), std::move(indices)}, "test_cc_top_k_pos_neg_inf",
            {opset}, "backend-test", registry, TestCaseTag::NAN_INF);
   }

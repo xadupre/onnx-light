@@ -624,8 +624,8 @@ PagedAttention::Result PagedAttention::operator()(const Tensor &q, const Tensor 
     const int64_t chunk = std::min(options.block_size, length - begin);
     RuntimeValue page;
     page.fields.emplace("start",
-                        RuntimeValue(Tensor::FromInt64("", {}, {past_length + begin})).Retain());
-    page.fields.emplace("length", RuntimeValue(Tensor::FromInt64("", {}, {chunk})).Retain());
+                        RuntimeValue(Tensor::FromInt64({}, {past_length + begin})).Retain());
+    page.fields.emplace("length", RuntimeValue(Tensor::FromInt64({}, {chunk})).Retain());
     page.fields.emplace("key", NewPage(k, begin, chunk, formats.key, rt, result.statistics));
     page.fields.emplace("value", NewPage(v, begin, chunk, formats.value, rt, result.statistics));
     present_pages.push_back(std::move(page));

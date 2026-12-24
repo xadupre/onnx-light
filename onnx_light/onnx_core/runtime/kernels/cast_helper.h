@@ -92,28 +92,23 @@ std::vector<std::uint8_t> Pack2Bit(const std::vector<std::int8_t> &values);
 
 // Builds a FLOAT16 tensor of the requested shape from a flattened list of
 // float32 sample values rounded via :cpp:func:`FloatToFloat16Bits`.
-Tensor MakeFloat16Tensor(const std::string &name, const Shape &shape,
-                         const std::vector<float> &values, RawBufferAllocator *allocator = nullptr);
+Tensor MakeFloat16Tensor(const Shape &shape, const std::vector<float> &values,
+                         RawBufferAllocator *allocator = nullptr);
 
 // Builds a FLOAT16 scalar tensor from a ``float`` sample value.
-Tensor MakeFloat16Scalar(const std::string &name, float value,
-                         RawBufferAllocator *allocator = nullptr);
+Tensor MakeFloat16Scalar(float value, RawBufferAllocator *allocator = nullptr);
 
 // Builds a BFLOAT16 tensor of the requested shape from a flattened list of
 // float32 sample values rounded via :cpp:func:`FloatToBfloat16Bits`.
-Tensor MakeBfloat16Tensor(const std::string &name, const Shape &shape,
-                          const std::vector<float> &values,
+Tensor MakeBfloat16Tensor(const Shape &shape, const std::vector<float> &values,
                           RawBufferAllocator *allocator = nullptr);
 
 // Builds a BFLOAT16 scalar tensor from a ``float`` sample value.
-Tensor MakeBfloat16Scalar(const std::string &name, float value,
-                          RawBufferAllocator *allocator = nullptr);
+Tensor MakeBfloat16Scalar(float value, RawBufferAllocator *allocator = nullptr);
 
 // Encodes a FLOAT tensor as a FLOAT16 tensor by round-tripping every
-// element through :cpp:func:`FloatToFloat16Bits`. The caller-provided
-// ``name`` becomes the tensor name on the resulting ``Tensor``.
-Tensor FloatToFloat16Tensor(const std::string &name, const Tensor &f,
-                            RawBufferAllocator *allocator = nullptr);
+// element through :cpp:func:`FloatToFloat16Bits`.
+Tensor FloatToFloat16Tensor(const Tensor &f, RawBufferAllocator *allocator = nullptr);
 
 // Round-trips every element of a FLOAT tensor through
 // :cpp:func:`FloatToFloat16Bits` / :cpp:func:`Float16BitsToFloat` and

@@ -22,13 +22,12 @@ BitblasWeights Fixture(bool symmetric = false) {
   result.bits = 2;
   result.symmetric = symmetric;
   // Pinned mlx_packing.repack_gptq_bitblas decodes E4 as raw codes 0,1,2,3.
-  result.tensors.emplace(
-      "qweight", Tensor("qweight", TensorProto::INT8, {32, 8}, std::vector<uint8_t>(256, 0xe4)));
-  result.tensors.emplace("scales",
-                         MakeFloat16Tensor("scales", {32, 1}, std::vector<float>(32, 0.5f)));
-  result.tensors.emplace("qzeros", Tensor::FromRawBytes("qzeros", TensorProto::INT8,
-                                                        symmetric ? Shape{0} : Shape{1, 8},
-                                                        RawByteBuffer(symmetric ? 0 : 8, 0x55)));
+  result.tensors.emplace("qweight",
+                         Tensor(TensorProto::INT8, {32, 8}, std::vector<uint8_t>(256, 0xe4)));
+  result.tensors.emplace("scales", MakeFloat16Tensor({32, 1}, std::vector<float>(32, 0.5f)));
+  result.tensors.emplace("qzeros",
+                         Tensor::FromRawBytes(TensorProto::INT8, symmetric ? Shape{0} : Shape{1, 8},
+                                              RawByteBuffer(symmetric ? 0 : 8, 0x55)));
   return result;
 }
 
@@ -90,8 +89,7 @@ TEST(BitblasWeights, RejectsInvalidExtentsAndMetadataBeforeAllocation) {
   checkpoint.tensors.at("qweight").shape = {4, 64};
   EXPECT_THROW(ImportBitblasWeights(checkpoint), std::invalid_argument);
   checkpoint = Fixture();
-  checkpoint.tensors.at("qweight") =
-      Tensor::Borrow("qweight", TensorProto::INT8, {32, 8}, nullptr, 256);
+  checkpoint.tensors.at("qweight") = Tensor::Borrow(TensorProto::INT8, {32, 8}, nullptr, 256);
   EXPECT_THROW(ImportBitblasWeights(checkpoint), std::invalid_argument);
 }
 

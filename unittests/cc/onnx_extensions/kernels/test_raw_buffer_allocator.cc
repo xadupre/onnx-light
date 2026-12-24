@@ -289,7 +289,7 @@ TEST(ExecutionArena, WorksThroughAllocatorInterfaceAndRuntimeContext) {
   RawBufferAllocator *allocator = &arena;
   RuntimeContext ctx(RuntimeContextOptions{.allocator = allocator});
 
-  ctx.Set("x", core::runtime::Tensor::FromInt32("", {2}, {1, 2}));
+  ctx.Set("x", core::runtime::Tensor::FromInt32({2}, {1, 2}));
   EXPECT_EQ(ctx.allocator(), allocator);
   EXPECT_EQ(arena.allocated_count(), 1u);
   EXPECT_TRUE(ctx.Remove("x"));
@@ -881,7 +881,7 @@ TEST(IOArenaExportHandle, RejectsForeignBufferWithoutConsumingHandle) {
 // which is exactly what an exported NumPy output requires.
 TEST(IOArenaExportHandle, ExportedTensorOutputOutlivesArenaOwner) {
   auto arena = IOArena::Create(1);
-  Tensor tensor = Tensor::FromFloat("y", {2}, {1.0f, 2.0f}, arena.get());
+  Tensor tensor = Tensor::FromFloat({2}, {1.0f, 2.0f}, arena.get());
   ASSERT_TRUE(tensor.has_allocation());
 
   // Transfer the allocation out of the tensor and re-export it as a self-owning
@@ -1050,7 +1050,7 @@ GraphProto AbsChain(int nodes) {
 // Runs ``graph`` on ``ctx`` through a custom executor, which switches the
 // context's execution allocator to its scheduled arena.
 void RunWithCustomExecutor(const GraphProto &graph, RuntimeContext &ctx) {
-  ctx.Set("x", Tensor::FromFloat("x", {1}, {-1.0f}));
+  ctx.Set("x", Tensor::FromFloat({1}, {-1.0f}));
   core::runtime::RuntimeSession session(
       graph, {.execution_executor = [](const core::runtime::ExecutionPlan &plan,
                                        core::runtime::RuntimeDispatch &dispatch) {
@@ -1209,7 +1209,7 @@ TEST(RuntimeContextAllocator, SetStoresAllocatorBackedTensorData) {
   SimpleRawBufferAllocator alloc(2);
   RuntimeContext ctx(RuntimeContextOptions{.allocator = &alloc});
 
-  ctx.Set("x", core::runtime::Tensor::FromInt32("", {2}, {1, 2}));
+  ctx.Set("x", core::runtime::Tensor::FromInt32({2}, {1, 2}));
   const auto &stored = ctx.Get("x");
   EXPECT_TRUE(stored.has_allocation());
   EXPECT_EQ(stored.data.size(), 0u);
@@ -1224,7 +1224,7 @@ TEST(RuntimeContextAllocator, SetPreservesBorrowedInputWithoutAllocation) {
   const auto *bytes = reinterpret_cast<const uint8_t *>(values);
 
   ctx.Set("x",
-          Tensor::Borrow("", static_cast<int32_t>(core::runtime::DataType::INT32), {2}, bytes,
+          Tensor::Borrow(static_cast<int32_t>(core::runtime::DataType::INT32), {2}, bytes,
                          sizeof(values)),
           core::runtime::RuntimeEventKind::kInput);
 
@@ -1241,7 +1241,7 @@ TEST(RuntimeContextAllocator, PutMaterializesBorrowedIntermediate) {
   const auto *bytes = reinterpret_cast<const uint8_t *>(values);
 
   ctx.Put("x",
-          Tensor::Borrow("", static_cast<int32_t>(core::runtime::DataType::INT32), {2}, bytes,
+          Tensor::Borrow(static_cast<int32_t>(core::runtime::DataType::INT32), {2}, bytes,
                          sizeof(values)),
           core::runtime::RuntimeEventKind::kIntermediate);
 
@@ -1256,9 +1256,9 @@ TEST(RuntimeContextAllocator, PutReplacesAndReleasesPreviousAllocation) {
   SimpleRawBufferAllocator alloc(2);
   RuntimeContext ctx(RuntimeContextOptions{.allocator = &alloc});
 
-  ctx.Put("x", core::runtime::Tensor::FromInt32("", {2}, {1, 2}));
+  ctx.Put("x", core::runtime::Tensor::FromInt32({2}, {1, 2}));
   const uint8_t *first = ctx.Get("x").bytes();
-  ctx.Put("x", core::runtime::Tensor::FromInt32("", {2}, {3, 4}));
+  ctx.Put("x", core::runtime::Tensor::FromInt32({2}, {3, 4}));
   const uint8_t *second = ctx.Get("x").bytes();
 
   EXPECT_NE(first, second);
@@ -1269,7 +1269,7 @@ TEST(RuntimeContextAllocator, RemoveReleasesAllocatorBackedTensorData) {
   SimpleRawBufferAllocator alloc(1);
   RuntimeContext ctx(RuntimeContextOptions{.allocator = &alloc});
 
-  ctx.Set("x", core::runtime::Tensor::FromInt32("", {1}, {7}));
+  ctx.Set("x", core::runtime::Tensor::FromInt32({1}, {7}));
   EXPECT_EQ(alloc.allocated_count(), 1u);
   EXPECT_TRUE(ctx.Remove("x"));
   EXPECT_EQ(alloc.allocated_count(), 0u);
@@ -1279,7 +1279,7 @@ TEST(RuntimeContextAllocator, DestroyingContextReleasesAllocatorBackedTensorData
   SimpleRawBufferAllocator alloc(1);
   {
     RuntimeContext ctx(RuntimeContextOptions{.allocator = &alloc});
-    ctx.Set("x", core::runtime::Tensor::FromInt32("", {1}, {7}));
+    ctx.Set("x", core::runtime::Tensor::FromInt32({1}, {7}));
     EXPECT_EQ(alloc.allocated_count(), 1u);
   }
   EXPECT_EQ(alloc.allocated_count(), 0u);

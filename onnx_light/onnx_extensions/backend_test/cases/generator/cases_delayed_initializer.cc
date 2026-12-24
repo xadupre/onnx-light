@@ -178,13 +178,13 @@ void RegisterDelayedInitializerCases(std::vector<TestCase> &registry, TestMode m
     return;
   }
 
-  RegisterDelayedInitializerCase(
-      registry, "test_cc_delayedinitializer_file", "onnx_light_backend_delayedinitializer_file.bin",
-      "file", 8, std::vector<uint8_t>(8, 0), Tensor::FromFloat("", {2}, {1.5f, -2.0f}));
+  RegisterDelayedInitializerCase(registry, "test_cc_delayedinitializer_file",
+                                 "onnx_light_backend_delayedinitializer_file.bin", "file", 8,
+                                 std::vector<uint8_t>(8, 0), Tensor::FromFloat({2}, {1.5f, -2.0f}));
 
   RegisterDelayedInitializerCase(registry, "test_cc_delayedinitializer_cpu",
                                  "onnx_light_backend_delayedinitializer_cpu.bin", "cpu", 0, {},
-                                 Tensor::FromFloat("", {3}, {3.0f, 4.0f, 5.0f}));
+                                 Tensor::FromFloat({3}, {3.0f, 4.0f, 5.0f}));
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_backend_test

@@ -121,8 +121,8 @@ std::vector<TestCase> EncodedCases() {
         AddAttribute<int64_t>(*node, "bits", bits);
       }
       DataSet data;
-      data.inputs.push_back(Tensor::FromInt64("count", {}, {count}));
-      data.outputs.push_back(Tensor::FromUint8("Y", output_shape, expected));
+      data.inputs.push_back(Tensor::FromInt64({}, {count}));
+      data.outputs.push_back(Tensor::FromUint8(output_shape, expected));
       result.data_sets.push_back(std::move(data));
       return result;
     };
@@ -143,8 +143,8 @@ TEST(BackendUnpackEncoded, LazyModelsExecuteInlineLayoutsAndCatalogueReferences)
     ASSERT_NO_THROW(checker::check_model(test.model(), /*full_check=*/false));
     for (const auto &data : test.data_sets()) {
       RuntimeContext context;
-      for (const auto &input : data.inputs)
-        context.Set(input.name, input);
+      for (size_t i = 0; i < data.inputs.size(); ++i)
+        context.Set(data.input_names[i], data.inputs[i]);
       RuntimeSession session(test.model());
       session.Run(context);
       const auto &actual = context.Get("Y");

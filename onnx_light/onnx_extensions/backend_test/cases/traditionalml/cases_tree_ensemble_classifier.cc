@@ -194,7 +194,7 @@ void RegisterTreeEnsembleClassifierCases(std::vector<TestCase> &registry, TestMo
             nodes_modes,   nodes_truenodeids, nodes_falsenodeids, nodes_missing,    class_treeids,
             class_nodeids, class_ids,         class_weights};
 
-        Tensor x = Tensor::FromFloat("", {2, 1}, {0.0f, 1.0f});
+        Tensor x = Tensor::FromFloat({2, 1}, {0.0f, 1.0f});
         auto yz = cls.template operator()<float>(x,
                                                  /*classlabels_int64s=*/std::vector<int64_t>{0, 1},
                                                  /*base_values=*/{}, /*post_transform=*/"NONE");

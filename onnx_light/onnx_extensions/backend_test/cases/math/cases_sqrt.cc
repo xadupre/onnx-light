@@ -23,7 +23,7 @@ Tensor NonNegativeRandFloat(const std::vector<int64_t> &shape, uint64_t seed) {
       v = -v;
     }
   }
-  return Tensor::FromFloat("", shape, values);
+  return Tensor::FromFloat(shape, values);
 }
 
 } // namespace
@@ -53,7 +53,7 @@ void RegisterSqrtCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sqrt_kernel_ctx{opset};
       const onnx_kernels::kernel::Sqrt sqrt_kernel{sqrt_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {0.0f, 0.25f, 1.0f, 2.0f, 4.0f, 9.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {0.0f, 0.25f, 1.0f, 2.0f, 4.0f, 9.0f});
       Tensor y = sqrt_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -71,7 +71,7 @@ void RegisterSqrtCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sqrt_kernel_ctx{opset};
       const onnx_kernels::kernel::Sqrt sqrt_kernel{sqrt_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {1.0f, 4.0f, 9.0f});
+      Tensor x = Tensor::FromFloat({3}, {1.0f, 4.0f, 9.0f});
       Tensor y = sqrt_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -106,7 +106,7 @@ void RegisterSqrtCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext sqrt_kernel_ctx{opset};
       const onnx_kernels::kernel::Sqrt sqrt_kernel{sqrt_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {0.0f, 0.25f, 1.0f, 2.25f, 4.0f, 9.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {0.0f, 0.25f, 1.0f, 2.25f, 4.0f, 9.0f});
       Tensor y = sqrt_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -129,7 +129,7 @@ void RegisterSqrtCases(std::vector<TestCase> &registry, TestMode mode) {
       auto *dst = reinterpret_cast<uint16_t *>(raw.data());
       for (size_t i = 0; i < vals.size(); ++i)
         dst[i] = FloatToBfloat16Bits(vals[i]);
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
       Tensor y = sqrt_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

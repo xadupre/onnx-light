@@ -61,12 +61,12 @@ void RegisterShapeIdentityUnsqueezeShapeInferenceCases(std::vector<TestCase> &re
   for (int64_t i = 0; i < kAxisCount; ++i) {
     axes_values[static_cast<size_t>(i)] = i;
   }
-  const Tensor axes_tensor = Tensor::FromInt64("unsq_axes", {kAxisCount}, axes_values);
+  const Tensor axes_tensor = Tensor::FromInt64({kAxisCount}, axes_values);
 
   const std::string name = "test_cc_shape_inference_shape_identity_unsqueeze";
   TestCase lazy_case(name, name, TestCaseKind::MODEL, TestCaseTag::INFERENCE);
   lazy_case.build = [name, input_shape, axes_values](bool) -> BuiltCase {
-    const Tensor axes_tensor = Tensor::FromInt64("unsq_axes", {kAxisCount}, axes_values);
+    const Tensor axes_tensor = Tensor::FromInt64({kAxisCount}, axes_values);
 
     const OpsetId opset = DefaultOpset(18);
 
@@ -142,16 +142,14 @@ void RegisterShapeIdentityUnsqueezeShapeInferenceCases(std::vector<TestCase> &re
     // Build the reference DataSet so the case is executable end-to-end.
     std::vector<float> input_values(static_cast<size_t>(1));
     input_values[0] = 0.0f;
-    Tensor input_tensor = Tensor::FromFloat("input", input_shape, input_values);
+    Tensor input_tensor = Tensor::FromFloat(input_shape, input_values);
 
     // Shape(input) -> [1, 1, ..., 1] (kAxisCount INT64 entries)
     Tensor shape_out = kernel_1(input_tensor, onnx_kernels::kernel::Shape::Attributes{});
     // Identity is a no-op other than renaming the output.
     Tensor identity_out = shape_out;
-    identity_out.name = "identity_out";
     // Unsqueeze along all axes => shape becomes ``[1] * kAxisCount + [kAxisCount]``.
     Tensor output_tensor = kernel_2(identity_out, axes_values);
-    output_tensor.name = "output";
 
     AppendDataSet(tc, {input_tensor}, {output_tensor});
 

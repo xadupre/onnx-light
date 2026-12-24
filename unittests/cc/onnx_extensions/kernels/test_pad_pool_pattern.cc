@@ -84,13 +84,13 @@ TEST(PadPoolPattern, NumericallyPreservesAsymmetricPaddingDilationAndCeilMode) {
             AddAttribute<int64_t>(pool, "ceil_mode", 1);
           builder.MakeNode(op, {"padded"}, {"out"}, "", "", pool.attribute());
           builder.MakeOutput("out");
-          const std::vector<core::runtime::Tensor> feeds{
-              average ? core::runtime::Tensor::FromFloat(
-                            "x", {1, 1, 4, 5},
-                            {-2, 3, -4, 1, 5, -6, 7, -8, 2, 0, 3, -1, 4, -5, 6, -7, 8, -2, 1, 9})
-                      : core::runtime::Tensor::FromUint8(
-                            "x", {1, 1, 4, 5},
-                            {0, 3, 4, 1, 5, 6, 7, 8, 2, 0, 3, 1, 4, 5, 6, 7, 8, 2, 1, 9})};
+          const core::runtime::NamedTensors feeds{
+              {"x", average ? core::runtime::Tensor::FromFloat({1, 1, 4, 5},
+                                                               {-2, 3,  -4, 1,  5, -6, 7, -8, 2, 0,
+                                                                3,  -1, 4,  -5, 6, -7, 8, -2, 1, 9})
+                            : core::runtime::Tensor::FromUint8(
+                                  {1, 1, 4, 5},
+                                  {0, 3, 4, 1, 5, 6, 7, 8, 2, 0, 3, 1, 4, 5, 6, 7, 8, 2, 1, 9})}};
           const auto expected = core::runtime::RunModel(builder.ToModel(), feeds);
           std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;
           patterns.push_back(onnx_patterns::CreatePattern("PadPool"));
@@ -140,8 +140,8 @@ TEST(PadPoolPattern, NumericallyPreservesRefusedNegativeMaximaDivisorsAndIndices
     builder.MakeOutput("out");
     if (test == "indices")
       builder.MakeOutput("indices");
-    const std::vector<core::runtime::Tensor> feeds{
-        core::runtime::Tensor::FromFloat("x", {1, 1, 4}, {-2, -4, -6, -8})};
+    const core::runtime::NamedTensors feeds{
+        {"x", core::runtime::Tensor::FromFloat({1, 1, 4}, {-2, -4, -6, -8})}};
     const auto before = builder.ToModel();
     const auto expected = core::runtime::RunModel(before, feeds);
     std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;

@@ -44,7 +44,7 @@ using run_nodes_test::RunGraphViaSession;
 TEST(RunNodes, RuntimeContextSetGetHas) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   EXPECT_FALSE(rt.Has("x"));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {7.0f}));
+  rt.Set("x", Tensor::FromFloat({1}, {7.0f}));
   EXPECT_TRUE(rt.Has("x"));
   EXPECT_FLOAT_EQ(rt.Get("x").AsFloat()[0], 7.0f);
   EXPECT_THROW(rt.Get("missing"), std::out_of_range);
@@ -52,7 +52,7 @@ TEST(RunNodes, RuntimeContextSetGetHas) {
 
 TEST(RunNodes, RuntimeContextRemove) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {7.0f}));
+  rt.Set("x", Tensor::FromFloat({1}, {7.0f}));
   EXPECT_TRUE(rt.Remove("x"));
   EXPECT_FALSE(rt.Has("x"));
   EXPECT_THROW(rt.Get("x"), std::out_of_range);
@@ -68,7 +68,7 @@ TEST(RunNodes, RuntimeContextEventLogSetReplaceRemove) {
 
   // Set -> add event with values populated (element_count <= 8). Default
   // kind for Set is "input".
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, -2.0f, 3.5f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, -2.0f, 3.5f}));
   ASSERT_EQ(rt.events().size(), 1u);
   const auto &add_ev = rt.events()[0];
   EXPECT_EQ(add_ev.action, RuntimeEventAction::kAdd);
@@ -90,7 +90,7 @@ TEST(RunNodes, RuntimeContextEventLogSetReplaceRemove) {
 
   // Put on the same name -> replace event. Default kind for Put is
   // "intermediate".
-  rt.Put("x", Tensor::FromInt32("x", {2}, {7, 8}));
+  rt.Put("x", Tensor::FromInt32({2}, {7, 8}));
   ASSERT_EQ(rt.events().size(), 2u);
   EXPECT_EQ(rt.events()[1].action, RuntimeEventAction::kReplace);
   EXPECT_EQ(rt.events()[1].kind, RuntimeEventKind::kIntermediate);
@@ -113,7 +113,7 @@ TEST(RunNodes, RuntimeContextEventLogSetReplaceRemove) {
 
   // Large tensor (> kRuntimeEventValueLimit) -> data_type = -1, empty shape,
   // values truncated to the first kRuntimeEventValueLimit entries.
-  rt.Put("big", Tensor::FromInt32("big", {9}, {0, 1, 2, 3, 4, 5, 6, 7, 8}));
+  rt.Put("big", Tensor::FromInt32({9}, {0, 1, 2, 3, 4, 5, 6, 7, 8}));
   ASSERT_EQ(rt.events().size(), 4u);
   EXPECT_EQ(rt.events()[3].action, RuntimeEventAction::kAdd);
   EXPECT_EQ(rt.events()[3].data_type, -1);
@@ -125,7 +125,7 @@ TEST(RunNodes, RuntimeContextEventLogSetReplaceRemove) {
 
   // String tensor values land in string_values (numeric values buffer stays
   // zero-initialised).
-  rt.Put("s", Tensor::FromStrings("s", {2}, {"a", "bc"}));
+  rt.Put("s", Tensor::FromStrings({2}, {"a", "bc"}));
   ASSERT_EQ(rt.events().size(), 5u);
   EXPECT_EQ(rt.events()[4].data_type, static_cast<int32_t>(DataType::STRING));
   EXPECT_EQ(rt.events()[4].value_count, 2);
@@ -145,8 +145,8 @@ TEST(RunNodes, RuntimeContextEventLogCapturesRunGraphMutations) {
   using core::runtime::RuntimeEventKind;
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
-  rt.Set("z", Tensor::FromFloat("z", {2}, {10.0f, 20.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
+  rt.Set("z", Tensor::FromFloat({2}, {10.0f, 20.0f}));
   rt.ClearEvents();
 
   std::vector<NodeProto> nodes;
@@ -192,8 +192,8 @@ TEST(RunNodes, RuntimeContextEventLogCapturesAllocatorMemory) {
   RuntimeContext rt(
       KernelContext(DefaultOpset(18)),
       core::runtime::RuntimeContextOptions{.allocator = &alloc, .events_enabled = true});
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
-  rt.Set("z", Tensor::FromFloat("z", {2}, {10.0f, 20.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
+  rt.Set("z", Tensor::FromFloat({2}, {10.0f, 20.0f}));
   rt.ClearEvents();
 
   std::vector<NodeProto> nodes;
@@ -259,7 +259,6 @@ TEST(TensorFromProto, FloatTypedField) {
   tp.add_float_data(2.0f);
 
   Tensor t = TensorFromProto(tp);
-  EXPECT_EQ(t.name, "w");
   EXPECT_EQ(t.shape, (std::vector<int64_t>{2}));
   EXPECT_EQ(t.data_type, static_cast<int32_t>(TensorProto::DataType::FLOAT));
   ASSERT_EQ(t.element_count(), 2);
@@ -277,7 +276,6 @@ TEST(TensorFromProto, FloatRawData) {
   tp.ref_raw_data() = std::vector<uint8_t>(raw_ptr, raw_ptr + sizeof(vals));
 
   Tensor t = TensorFromProto(tp);
-  EXPECT_EQ(t.name, "r");
   ASSERT_EQ(t.element_count(), 3);
   EXPECT_FLOAT_EQ(t.AsFloat()[0], 3.0f);
   EXPECT_FLOAT_EQ(t.AsFloat()[1], 4.0f);
@@ -329,7 +327,7 @@ TEST(TensorFromProto, ScalarNoShape) {
 
 TEST(RunNodes, SliceTensorAlongAxisKeepsInputAllocator) {
   core::runtime::SimpleRawBufferAllocator alloc(2);
-  const Tensor input = Tensor::FromFloat("x", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}, &alloc);
+  const Tensor input = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}, &alloc);
 
   ASSERT_TRUE(input.has_allocation());
   EXPECT_EQ(alloc.allocated_count(), 1u);
@@ -347,14 +345,13 @@ TEST(RunNodes, SliceTensorAlongAxisKeepsInputAllocator) {
 }
 
 TEST(RunNodes, SliceTensorAlongAxisUsesInlineStorageWithoutAllocator) {
-  const Tensor input = Tensor::FromFloat("x", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  const Tensor input = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
 
   ASSERT_FALSE(input.has_allocation());
 
   const Tensor slice = SliceTensorAlongAxis(input, 0, 0, "slice_row");
 
   EXPECT_FALSE(slice.has_allocation());
-  EXPECT_EQ(slice.name, "x_slice");
   ASSERT_EQ(slice.shape, (std::vector<int64_t>{3}));
   EXPECT_EQ(slice.data.size(), 3u * sizeof(float));
   const float *values = slice.AsFloat();
@@ -605,8 +602,8 @@ TEST(RunNodes, RunGraphReleaseIntermediatesRemovesUnusedAndEmitsEvent) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
   rt.set_release_intermediates(true);
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
-  rt.Set("z", Tensor::FromFloat("z", {2}, {10.0f, 20.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
+  rt.Set("z", Tensor::FromFloat({2}, {10.0f, 20.0f}));
 
   RunGraphViaSession(graph, rt);
 
@@ -629,8 +626,8 @@ TEST(RunNodes, RunGraphReleaseIntermediatesRemovesUnusedAndEmitsEvent) {
   // Default behaviour (release disabled) keeps the intermediate around so
   // callers can still fetch it after run.
   RuntimeContext rt2(KernelContext(DefaultOpset(18)));
-  rt2.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
-  rt2.Set("z", Tensor::FromFloat("z", {2}, {10.0f, 20.0f}));
+  rt2.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
+  rt2.Set("z", Tensor::FromFloat({2}, {10.0f, 20.0f}));
   RunGraphViaSession(graph, rt2);
   EXPECT_TRUE(rt2.Has("t"));
   EXPECT_TRUE(rt2.Has("y"));
@@ -660,12 +657,12 @@ TEST(RunNodes, ExecutionPlanIsCachedAcrossRunGraphInvocations) {
   EXPECT_TRUE(plan1.keep().count("y"));
 
   // Two successive RunGraph calls both reuse the cached plan.
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
   RunGraphViaSession(graph, rt);
   EXPECT_FALSE(rt.Has("t"));
   EXPECT_TRUE(rt.Has("y"));
   rt.Remove("y");
-  rt.Put("x", Tensor::FromFloat("x", {2}, {-3.0f, 4.0f}));
+  rt.Put("x", Tensor::FromFloat({2}, {-3.0f, 4.0f}));
   RunGraphViaSession(graph, rt);
   EXPECT_FALSE(rt.Has("t"));
   EXPECT_TRUE(rt.Has("y"));
@@ -827,7 +824,7 @@ TEST(RunNodes, ReusesPreparedSlotsForThousandNodeAbsChain) {
   RuntimeSession session(graph, core::runtime::RuntimeSessionOptions{});
   RuntimeContext first(KernelContext(DefaultOpset(18)));
   RuntimeContext second(KernelContext(DefaultOpset(18)));
-  second.Set("unrelated", Tensor::FromFloat("", {1}, {99}));
+  second.Set("unrelated", Tensor::FromFloat({1}, {99}));
 
   for (RuntimeContext *context : {&first, &first, &second, &first}) {
     auto &rt = *context;
@@ -836,7 +833,7 @@ TEST(RunNodes, ReusesPreparedSlotsForThousandNodeAbsChain) {
     const auto input = session.FindInvocationSlot(rt, "x");
     const auto middle = session.FindInvocationSlot(rt, "v500");
     const auto output = session.FindInvocationSlot(rt, "v1000");
-    rt.Set(input, Tensor::FromFloat("", {2}, {-3, 5}));
+    rt.Set(input, Tensor::FromFloat({2}, {-3, 5}));
     session.Run(rt);
     ASSERT_TRUE(rt.Has(output));
     EXPECT_EQ(rt.GetTensor(output).AsFloat()[0], 3);
@@ -859,9 +856,9 @@ TEST(RunNodes, IfPassThroughOutputDoesNotConsumeCapturedSlot) {
     *attr->mutable_g() = branch;
   }
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("cond", Tensor::FromBool("", {}, {true}));
+  rt.Set("cond", Tensor::FromBool({}, {true}));
   const auto captured = core::runtime::BindValueSlot(rt, "captured");
-  rt.Set(captured, Tensor::FromFloat("", {1}, {7}));
+  rt.Set(captured, Tensor::FromFloat({1}, {7}));
 
   RunNode(node, rt);
   EXPECT_EQ(rt.GetTensor(captured).AsFloat()[0], 7);
@@ -1003,8 +1000,8 @@ std::vector<float> RunInPlaceChain(const GraphProto &graph, CountingAllocator &a
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{
                         .allocator = &alloc, .release_intermediates = release_intermediates});
-  rt.Set("x", allocator_input ? Tensor::From<float>("x", {3}, {-1.0f, 2.0f, -3.0f}, &alloc)
-                              : Tensor::FromFloat("x", {3}, {-1.0f, 2.0f, -3.0f}));
+  rt.Set("x", allocator_input ? Tensor::From<float>({3}, {-1.0f, 2.0f, -3.0f}, &alloc)
+                              : Tensor::FromFloat({3}, {-1.0f, 2.0f, -3.0f}));
   alloc.allocations = 0;
   session.Run(rt);
   const Tensor &x = rt.Get("x");
@@ -1066,9 +1063,9 @@ ModelProto MakeAddInitializerModel(float weight) {
 float RunAddInitializer(RuntimeSession &session, RuntimeContext &rt,
                         std::optional<float> weight = std::nullopt) {
   rt.ResetInvocation();
-  rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  rt.Set("x", Tensor::FromFloat({1}, {1.0f}));
   if (weight)
-    rt.Set("w", Tensor::FromFloat("w", {1}, {*weight}));
+    rt.Set("w", Tensor::FromFloat({1}, {*weight}));
   session.Run(rt);
   return rt.Get("y").AsFloat()[0];
 }

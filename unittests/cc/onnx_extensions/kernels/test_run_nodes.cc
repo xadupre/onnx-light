@@ -164,13 +164,12 @@ TEST(RunNodes, DispatchTableContainsRegisteredOps) {
 
 TEST(RunNodes, RunNodeSingleAdd) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
   NodeProto node = MakeNode("Add", {"x", "y"}, {"z"});
   RunNode(node, rt);
   ASSERT_TRUE(rt.Has("z"));
   const Tensor &z = rt.Get("z");
-  EXPECT_TRUE(z.name.empty());
   EXPECT_EQ(rt.ValueName(z.slot), "z");
   EXPECT_EQ(z.shape, std::vector<int64_t>({3}));
   ASSERT_EQ(z.element_count(), 3);
@@ -186,8 +185,8 @@ TEST(RunNodes, RunNodeNonCpuDeviceWithoutKernelThrows) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.device = gpu});
   EXPECT_EQ(rt.device(), gpu);
-  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
   NodeProto node = MakeNode("Add", {"x", "y"}, {"z"});
   try {
     RunNode(node, rt);
@@ -215,7 +214,7 @@ TEST(RunNodes, RunNodeRestoresValueSlotsWhenKernelThrows) {
                    });
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {1}));
+  rt.Set("x", Tensor::FromFloat({1}, {1}));
   const std::vector<uint32_t> outer_inputs{7};
   const std::vector<uint32_t> outer_outputs{11};
   rt.SetCurrentNodeValueSlots(&outer_inputs, &outer_outputs);
@@ -259,7 +258,7 @@ TEST(RunNodes, RunNodeDispatchesDeviceQualifiedKernel) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.device = gpu});
-  rt.Put("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
+  rt.Put("x", Tensor::FromFloat({2}, {1.0f, 2.0f}));
   NodeProto node = MakeNode("DeviceOp", {"x"}, {"y"}, domain);
   RunNode(node, rt);
   EXPECT_TRUE(gpu_invoked);
@@ -271,8 +270,8 @@ TEST(RunNodes, RunNodeClearResetsStateButKeepsSettings) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.events_enabled = true});
   rt.set_release_intermediates(true);
-  rt.Put("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {3}, {10.0f, 20.0f, 30.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
+  rt.Put("y", Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f}));
   NodeProto node = MakeNode("Add", {"x", "y"}, {"z"});
   RunNode(node, rt);
   ASSERT_FALSE((rt.Count<Tensor>() == 0));
@@ -290,8 +289,8 @@ TEST(RunNodes, RunNodeClearResetsStateButKeepsSettings) {
   EXPECT_TRUE(rt.release_intermediates());
 
   // The context can be reused for a fresh run after clearing.
-  rt.Put("x", Tensor::FromFloat("x", {3}, {4.0f, 5.0f, 6.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {3}, {40.0f, 50.0f, 60.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {4.0f, 5.0f, 6.0f}));
+  rt.Put("y", Tensor::FromFloat({3}, {40.0f, 50.0f, 60.0f}));
   RunNode(node, rt);
   ASSERT_TRUE(rt.Has("z"));
   const float *got = rt.Get("z").AsFloat();
@@ -348,9 +347,9 @@ TEST(RunNodes, RunNodesOnRepeatedProtoFieldChain) {
   // RepeatedProtoField<NodeProto> (mirroring how a caller would feed
   // ``graph.node()``) and driving it through a RuntimeSession.
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
-  rt.Put("y", Tensor::FromFloat("y", {2}, {3.0f, 4.0f}));
-  rt.Put("z", Tensor::FromFloat("z", {2}, {0.5f, 0.25f}));
+  rt.Put("x", Tensor::FromFloat({2}, {1.0f, 2.0f}));
+  rt.Put("y", Tensor::FromFloat({2}, {3.0f, 4.0f}));
+  rt.Put("z", Tensor::FromFloat({2}, {0.5f, 0.25f}));
 
   utils::RepeatedProtoField<NodeProto> nodes;
   *nodes.Add() = MakeNode("Mul", {"x", "y"}, {"t"});
@@ -375,8 +374,8 @@ TEST(RunNodes, RunNodesOnIteratorRangeFromVector) {
   // of NodeProto converts to) before building the ExecutionPlan / session,
   // so any container works.
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("a", Tensor::FromFloat("a", {1}, {6.0f}));
-  rt.Put("b", Tensor::FromFloat("b", {1}, {2.0f}));
+  rt.Put("a", Tensor::FromFloat({1}, {6.0f}));
+  rt.Put("b", Tensor::FromFloat({1}, {2.0f}));
 
   std::vector<NodeProto> nodes;
   nodes.push_back(MakeNode("Div", {"a", "b"}, {"q"})); // q = 3
@@ -394,7 +393,7 @@ TEST(RunNodes, RunNodesOnIteratorRangeFromVector) {
 
 TEST(RunNodes, RunNodeUnsupportedOpTypeThrows) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  rt.Put("x", Tensor::FromFloat({1}, {1.0f}));
   NodeProto node = MakeNode("ThisOpDoesNotExist", {"x"}, {"y"});
   EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
 }
@@ -407,7 +406,7 @@ TEST(RunNodes, RunNodeMissingInputThrows) {
 
 TEST(RunNodes, RunNodeWrongInputCountThrows) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  rt.Put("x", Tensor::FromFloat({1}, {1.0f}));
   // Add expects two inputs but we only declare one.
   NodeProto node = MakeNode("Add", {"x"}, {"y"});
   EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
@@ -421,28 +420,28 @@ TEST(RunNodes, RunNodeWrongInputCountThrows) {
 // is invoked by RunNode; its output is written back to the RuntimeContext.
 TEST(RunNodes, RunNodeDispatchesCustomKernelForUnknownOp) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
 
   int call_count = 0;
-  rt.RegisterCustomKernel(
-      "my.domain", "Scale", [&call_count](const NodeProto &node, RuntimeContext &ctx) {
-        ++call_count;
-        // Read the "factor" attribute (default 1.0f).
-        float factor = 1.0f;
-        for (int i = 0; i < node.attribute_size(); ++i) {
-          const AttributeProto &a = node.attribute(i);
-          if (a.name() == "factor") {
-            factor = a.f();
-          }
-        }
-        const Tensor &in = ctx.Get(node.input(0));
-        std::vector<float> out(static_cast<size_t>(in.element_count()));
-        const float *src = in.AsFloat();
-        for (size_t i = 0; i < out.size(); ++i) {
-          out[i] = src[i] * factor;
-        }
-        ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
-      });
+  rt.RegisterCustomKernel("my.domain", "Scale",
+                          [&call_count](const NodeProto &node, RuntimeContext &ctx) {
+                            ++call_count;
+                            // Read the "factor" attribute (default 1.0f).
+                            float factor = 1.0f;
+                            for (int i = 0; i < node.attribute_size(); ++i) {
+                              const AttributeProto &a = node.attribute(i);
+                              if (a.name() == "factor") {
+                                factor = a.f();
+                              }
+                            }
+                            const Tensor &in = ctx.Get(node.input(0));
+                            std::vector<float> out(static_cast<size_t>(in.element_count()));
+                            const float *src = in.AsFloat();
+                            for (size_t i = 0; i < out.size(); ++i) {
+                              out[i] = src[i] * factor;
+                            }
+                            ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
+                          });
 
   NodeProto node = MakeNode("Scale", {"x"}, {"y"}, "my.domain");
   AttributeProto *attr = node.add_attribute();
@@ -464,7 +463,7 @@ TEST(RunNodes, RunNodeDispatchesCustomKernelForUnknownOp) {
 // built-in dispatch-table entry with the same key.
 TEST(RunNodes, RunNodeCustomKernelOverridesBuiltin) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {-1.0f, -2.0f, -3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {-1.0f, -2.0f, -3.0f}));
 
   // Replace Abs with negation: a custom override must take precedence over
   // the entry that KernelDispatchTable() would otherwise resolve.
@@ -475,7 +474,7 @@ TEST(RunNodes, RunNodeCustomKernelOverridesBuiltin) {
     for (size_t i = 0; i < out.size(); ++i) {
       out[i] = -src[i];
     }
-    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
+    ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
   });
 
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
@@ -494,7 +493,7 @@ TEST(RunNodes, RunNodeCustomKernelOverridesBuiltin) {
 // again. UnregisterCustomKernel returns true when an entry was removed.
 TEST(RunNodes, UnregisterCustomKernelRestoresBuiltin) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {-1.0f, -2.0f, -3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {-1.0f, -2.0f, -3.0f}));
 
   // Override Abs with negation, then verify the override is used.
   rt.RegisterCustomKernel("", "Abs", [](const NodeProto &node, RuntimeContext &ctx) {
@@ -504,7 +503,7 @@ TEST(RunNodes, UnregisterCustomKernelRestoresBuiltin) {
     for (size_t i = 0; i < out.size(); ++i) {
       out[i] = -src[i];
     }
-    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
+    ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
   });
 
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
@@ -542,7 +541,7 @@ TEST(RunNodes, UnregisterCustomKernelRestoresBuiltin) {
 // behaviour.
 TEST(RunNodes, UnregisterCustomKernelForUnknownOpFailsAgain) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
 
   rt.RegisterCustomKernel("my.domain", "Scale", [](const NodeProto &node, RuntimeContext &ctx) {
     const Tensor &in = ctx.Get(node.input(0));
@@ -551,7 +550,7 @@ TEST(RunNodes, UnregisterCustomKernelForUnknownOpFailsAgain) {
     for (size_t i = 0; i < out.size(); ++i) {
       out[i] = src[i] * src[i];
     }
-    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
+    ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
   });
 
   NodeProto node = MakeNode("Scale", {"x"}, {"y"}, "my.domain");
@@ -601,7 +600,7 @@ TEST(RunModel, CustomKernelChainsWithBuiltinKernels) {
   attr->set_f(2.0f);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {-1.0f, -2.0f, -3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {-1.0f, -2.0f, -3.0f}));
   rt.RegisterCustomKernel("my.domain", "Scale", [](const NodeProto &node, RuntimeContext &ctx) {
     float factor = 1.0f;
     for (int i = 0; i < node.attribute_size(); ++i) {
@@ -615,7 +614,7 @@ TEST(RunModel, CustomKernelChainsWithBuiltinKernels) {
     for (size_t i = 0; i < out.size(); ++i) {
       out[i] = src[i] * factor;
     }
-    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
+    ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
   });
 
   RunModelViaSession(model, rt);
@@ -630,7 +629,7 @@ TEST(RunModel, CustomKernelChainsWithBuiltinKernels) {
 // Without a registered custom kernel, an unknown op fails as before.
 TEST(RunNodes, RunNodeUnknownOpWithoutCustomKernelThrows) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
   NodeProto node = MakeNode("Scale", {"x"}, {"y"}, "my.domain");
   EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
 }
@@ -659,7 +658,7 @@ TEST(RunNodes, RunNodeDispatchesGlobalCustomKernelForUnknownOp) {
         for (size_t i = 0; i < out.size(); ++i) {
           out[i] = src[i] * factor;
         }
-        ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
+        ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
       });
 
   NodeProto node = MakeNode("Scale", {"x"}, {"y"}, "my.domain");
@@ -671,7 +670,7 @@ TEST(RunNodes, RunNodeDispatchesGlobalCustomKernelForUnknownOp) {
   // A fresh context that never called RegisterCustomKernel still resolves the
   // globally registered kernel.
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
   ASSERT_EQ(y.element_count(), 3);
@@ -700,7 +699,7 @@ TEST(RunNodes, PerContextCustomKernelOverridesGlobalCustomKernel) {
         for (size_t i = 0; i < out.size(); ++i) {
           out[i] = src[i] * 10.0f;
         }
-        ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
+        ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
       });
 
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
@@ -708,7 +707,7 @@ TEST(RunNodes, PerContextCustomKernelOverridesGlobalCustomKernel) {
   // With only the global kernel registered, the global override applies.
   {
     RuntimeContext rt(KernelContext(DefaultOpset(18)));
-    rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+    rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
     RunNode(node, rt);
     const float *yp = rt.Get("y").AsFloat();
     EXPECT_FLOAT_EQ(yp[0], 10.0f);
@@ -719,7 +718,7 @@ TEST(RunNodes, PerContextCustomKernelOverridesGlobalCustomKernel) {
   // A per-context override (negation) takes precedence over the global one.
   {
     RuntimeContext rt(KernelContext(DefaultOpset(18)));
-    rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+    rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
     rt.RegisterCustomKernel("", "Abs", [](const NodeProto &node, RuntimeContext &ctx) {
       const Tensor &in = ctx.Get(node.input(0));
       std::vector<float> out(static_cast<size_t>(in.element_count()));
@@ -727,7 +726,7 @@ TEST(RunNodes, PerContextCustomKernelOverridesGlobalCustomKernel) {
       for (size_t i = 0; i < out.size(); ++i) {
         out[i] = -src[i];
       }
-      ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out));
+      ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out));
     });
     RunNode(node, rt);
     const float *yp = rt.Get("y").AsFloat();

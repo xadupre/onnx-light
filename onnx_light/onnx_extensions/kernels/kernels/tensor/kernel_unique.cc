@@ -377,7 +377,7 @@ Unique::Outputs Unique::operator()(const Tensor &x, const Attributes &attrs,
         out.y = rt->MakeOutputTensor(0, DataType::STRING, {n_unique}, 0);
         out.y.string_data = std::move(y_strs);
       } else {
-        out.y = Tensor::FromStrings("", {n_unique}, y_strs);
+        out.y = Tensor::FromStrings({n_unique}, y_strs);
       }
     } else {
       const size_t y_n_bytes = static_cast<std::size_t>(n_unique) * elem_size;
@@ -416,7 +416,7 @@ Unique::Outputs Unique::operator()(const Tensor &x, const Attributes &attrs,
         out.y = rt->MakeOutputTensor(0, DataType::STRING, y_shape, 0);
         out.y.string_data = std::move(y_strs);
       } else {
-        out.y = Tensor::FromStrings("", y_shape, y_strs);
+        out.y = Tensor::FromStrings(y_shape, y_strs);
       }
     } else {
       const std::size_t block_bytes = static_cast<std::size_t>(inner_elems) * elem_size;

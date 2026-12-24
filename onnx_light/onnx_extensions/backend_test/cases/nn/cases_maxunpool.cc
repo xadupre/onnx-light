@@ -48,15 +48,15 @@ void RegisterMaxUnpoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext maxunpool_kernel_ctx{opset};
              const onnx_kernels::kernel::MaxUnpool maxunpool_kernel{maxunpool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, pooled, pooled},
-                                          Randn<float>({pooled, pooled}, 2001));
+             Tensor x =
+                 Tensor::FromFloat({1, 1, pooled, pooled}, Randn<float>({pooled, pooled}, 2001));
              std::vector<int64_t> idx(static_cast<size_t>(pooled * pooled));
              for (int64_t i = 0; i < pooled; ++i) {
                for (int64_t j = 0; j < pooled; ++j) {
                  idx[static_cast<size_t>(i * pooled + j)] = (2 * i) * out + (2 * j);
                }
              }
-             Tensor indices = Tensor::FromInt64("", {1, 1, pooled, pooled}, idx);
+             Tensor indices = Tensor::FromInt64({1, 1, pooled, pooled}, idx);
              Tensor y = maxunpool_kernel(x, indices, /*kernel_shape=*/{2, 2}, /*strides=*/{2, 2});
              return IoData{{std::move(x), std::move(indices)}, {std::move(y)}};
            });
@@ -76,11 +76,11 @@ void RegisterMaxUnpoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2});
     Expect(registry, std::move(node), "test_cc_maxunpool_export_with_output_shape", {opset},
            []() -> IoData {
-             Tensor x = Tensor::FromFloat("", {1, 1, 2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
-             Tensor indices = Tensor::FromInt64("", {1, 1, 2, 2}, {6, 8, 16, 18});
-             Tensor output_shape = Tensor::FromInt64("", {4}, {1, 1, 5, 5});
-             Tensor y = Tensor::FromFloat("", {1, 1, 5, 5}, {0, 0, 0, 0, 0, 0, 5, 0, 6, 0, 0, 0, 0,
-                                                             0, 0, 0, 7, 0, 8, 0, 0, 0, 0, 0, 0});
+             Tensor x = Tensor::FromFloat({1, 1, 2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
+             Tensor indices = Tensor::FromInt64({1, 1, 2, 2}, {6, 8, 16, 18});
+             Tensor output_shape = Tensor::FromInt64({4}, {1, 1, 5, 5});
+             Tensor y = Tensor::FromFloat({1, 1, 5, 5}, {0, 0, 0, 0, 0, 0, 5, 0, 6, 0, 0, 0, 0,
+                                                         0, 0, 0, 7, 0, 8, 0, 0, 0, 0, 0, 0});
 
              return IoData{{std::move(x), std::move(indices), std::move(output_shape)},
                            {std::move(y)}};
@@ -96,9 +96,9 @@ void RegisterMaxUnpoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "kernel_shape", {2});
     AddAttribute<std::vector<int64_t>>(node, "strides", {2});
     Expect(registry, std::move(node), "test_cc_maxunpool_export_1d", {opset}, []() -> IoData {
-      Tensor x = Tensor::FromFloat("", {1, 1, 2}, {1, 2});
-      Tensor indices = Tensor::FromInt64("", {1, 1, 2}, {1, 3});
-      Tensor y = Tensor::FromFloat("", {1, 1, 4}, {0, 1, 0, 2});
+      Tensor x = Tensor::FromFloat({1, 1, 2}, {1, 2});
+      Tensor indices = Tensor::FromInt64({1, 1, 2}, {1, 3});
+      Tensor y = Tensor::FromFloat({1, 1, 4}, {0, 1, 0, 2});
       return IoData{{std::move(x), std::move(indices)}, {std::move(y)}};
     });
   }
@@ -112,12 +112,12 @@ void RegisterMaxUnpoolCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::vector<int64_t>>(node, "kernel_shape", {2, 2, 2, 2});
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2, 2, 2});
     Expect(registry, std::move(node), "test_cc_maxunpool_export_4d", {opset}, []() -> IoData {
-      Tensor x = Tensor::FromFloat("", {1, 1, 1, 1, 1, 2}, {1, 2});
-      Tensor indices = Tensor::FromInt64("", {1, 1, 1, 1, 1, 2}, {0, 31});
+      Tensor x = Tensor::FromFloat({1, 1, 1, 1, 1, 2}, {1, 2});
+      Tensor indices = Tensor::FromInt64({1, 1, 1, 1, 1, 2}, {0, 31});
       std::vector<float> expected(32, 0.0f);
       expected.front() = 1;
       expected.back() = 2;
-      Tensor y = Tensor::FromFloat("", {1, 1, 2, 2, 2, 4}, expected);
+      Tensor y = Tensor::FromFloat({1, 1, 2, 2, 2, 4}, expected);
       return IoData{{std::move(x), std::move(indices)}, {std::move(y)}};
     });
   }
@@ -139,8 +139,8 @@ void RegisterMaxUnpoolCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext maxunpool_kernel_ctx{opset};
              const onnx_kernels::kernel::MaxUnpool maxunpool_kernel{maxunpool_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-             Tensor indices = Tensor::FromInt64("", {1, 1, 2, 2}, {5, 7, 13, 15});
+             Tensor x = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor indices = Tensor::FromInt64({1, 1, 2, 2}, {5, 7, 13, 15});
              Tensor y = maxunpool_kernel(x, indices, /*kernel_shape=*/{2, 2}, /*strides=*/{2, 2});
 
              return IoData{{std::move(x), std::move(indices)}, {std::move(y)}};

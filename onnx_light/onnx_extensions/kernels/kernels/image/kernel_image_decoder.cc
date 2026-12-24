@@ -1505,8 +1505,7 @@ Tensor ImageDecoder::operator()(const Tensor &encoded_stream, const std::string 
       TryDecodeJpeg(raw, raw_size, pixel_format, height, width, pixels, allocator) ||
       TryDecodePnm(raw, raw_size, pixel_format, height, width, pixels, allocator)) {
     if (rt == nullptr) {
-      return Tensor::FromRawBytes("", DataType::UINT8, {height, width, channels},
-                                  std::move(pixels));
+      return Tensor::FromRawBytes(DataType::UINT8, {height, width, channels}, std::move(pixels));
     }
     Tensor output =
         rt->MakeOutputTensor(0, DataType::UINT8, {height, width, channels}, pixels.size());
@@ -1517,7 +1516,7 @@ Tensor ImageDecoder::operator()(const Tensor &encoded_stream, const std::string 
   // Per the ONNX schema, fall back to an empty ``(0, 0, C)`` matrix when
   // the bytestream cannot be decoded.
   return rt ? rt->MakeOutputTensor(0, DataType::UINT8, {0, 0, channels}, 0)
-            : Tensor::FromUint8("", {0, 0, channels}, {});
+            : Tensor::FromUint8({0, 0, channels}, {});
 }
 
 void ImageDecoder::operator()(const Tensor &encoded_stream, const std::string &pixel_format,

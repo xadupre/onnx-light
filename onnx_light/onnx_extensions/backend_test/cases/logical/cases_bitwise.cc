@@ -71,8 +71,8 @@ void RegisterBitwiseBinUint64Case(const std::string &name, const char *op,
            const KernelContext ctx{opset};
            const TKernel k{ctx};
 
-           Tensor x = Tensor::FromUint64("", x_shape, RandUint<uint64_t>(1 << 16, x_shape, x_seed));
-           Tensor y = Tensor::FromUint64("", y_shape, RandUint<uint64_t>(1 << 16, y_shape, y_seed));
+           Tensor x = Tensor::FromUint64(x_shape, RandUint<uint64_t>(1 << 16, x_shape, x_seed));
+           Tensor y = Tensor::FromUint64(y_shape, RandUint<uint64_t>(1 << 16, y_shape, y_seed));
            Tensor z = k(x, y);
            return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
          });
@@ -89,8 +89,8 @@ void RegisterBitwiseBinUint8Case(const std::string &name, const char *op,
            const KernelContext ctx{opset};
            const TKernel k{ctx};
 
-           Tensor x = Tensor::FromUint8("", x_shape, RandUint<uint8_t>(256, x_shape, x_seed));
-           Tensor y = Tensor::FromUint8("", y_shape, RandUint<uint8_t>(256, y_shape, y_seed));
+           Tensor x = Tensor::FromUint8(x_shape, RandUint<uint8_t>(256, x_shape, x_seed));
+           Tensor y = Tensor::FromUint8(y_shape, RandUint<uint8_t>(256, y_shape, y_seed));
            Tensor z = k(x, y);
            return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
          });
@@ -143,8 +143,8 @@ void RegisterBitwiseBinUint32Case(const std::string &name, const char *op,
            const KernelContext ctx{opset};
            const TKernel k{ctx};
 
-           Tensor x = Tensor::FromUint32("", x_shape, RandUint<uint32_t>(1 << 16, x_shape, x_seed));
-           Tensor y = Tensor::FromUint32("", y_shape, RandUint<uint32_t>(1 << 16, y_shape, y_seed));
+           Tensor x = Tensor::FromUint32(x_shape, RandUint<uint32_t>(1 << 16, x_shape, x_seed));
+           Tensor y = Tensor::FromUint32(y_shape, RandUint<uint32_t>(1 << 16, y_shape, y_seed));
            Tensor z = k(x, y);
            return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
          });
@@ -187,8 +187,8 @@ void RegisterBitwiseAndCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitwiseAnd k{k_ctx};
 
-      Tensor x = Tensor::FromInt32("", {4}, {0b1100, 0b1010, -1, 0});
-      Tensor y = Tensor::FromInt32("", {4}, {0b1010, 0b0110, 0xFF, -1});
+      Tensor x = Tensor::FromInt32({4}, {0b1100, 0b1010, -1, 0});
+      Tensor y = Tensor::FromInt32({4}, {0b1010, 0b0110, 0xFF, -1});
       Tensor z = k(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -248,8 +248,8 @@ void RegisterBitwiseOrCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitwiseOr k{k_ctx};
 
-      Tensor x = Tensor::FromInt32("", {4}, {0b1100, 0b1010, 0, 0});
-      Tensor y = Tensor::FromInt32("", {4}, {0b0011, 0b0110, 0xFF, 0});
+      Tensor x = Tensor::FromInt32({4}, {0b1100, 0b1010, 0, 0});
+      Tensor y = Tensor::FromInt32({4}, {0b0011, 0b0110, 0xFF, 0});
       Tensor z = k(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -309,8 +309,8 @@ void RegisterBitwiseXorCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitwiseXor k{k_ctx};
 
-      Tensor x = Tensor::FromInt32("", {4}, {0b1100, 0b1010, -1, 0});
-      Tensor y = Tensor::FromInt32("", {4}, {0b1010, 0b0110, 0xFF, 0});
+      Tensor x = Tensor::FromInt32({4}, {0b1100, 0b1010, -1, 0});
+      Tensor y = Tensor::FromInt32({4}, {0b1010, 0b0110, 0xFF, 0});
       Tensor z = k(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -371,7 +371,7 @@ void RegisterBitwiseNotCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitwiseNot k{k_ctx};
 
-      Tensor x = Tensor::FromInt32("", {4}, {0, -1, 1, 0x12345});
+      Tensor x = Tensor::FromInt32({4}, {0, -1, 1, 0x12345});
       Tensor y = k(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -401,7 +401,7 @@ void RegisterBitwiseNotCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitwiseNot k{k_ctx};
 
-      Tensor x = Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(1 << 15, {3, 4, 5}, 1302));
+      Tensor x = Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(1 << 15, {3, 4, 5}, 1302));
       Tensor y = k(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -414,7 +414,7 @@ void RegisterBitwiseNotCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext k_ctx{opset};
       const onnx_kernels::kernel::BitwiseNot k{k_ctx};
 
-      Tensor x = Tensor::FromUint8("", {3, 4, 5, 6}, RandUint<uint8_t>(256, {3, 4, 5, 6}, 1303));
+      Tensor x = Tensor::FromUint8({3, 4, 5, 6}, RandUint<uint8_t>(256, {3, 4, 5, 6}, 1303));
       Tensor y = k(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

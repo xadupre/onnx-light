@@ -190,7 +190,7 @@ Sequence SplitToSequence::operator()(const Tensor &input, const Tensor *split, i
     offset += out_row_bytes;
     outputs.push_back(std::move(out));
   }
-  return Sequence("", input.data_type, std::move(outputs));
+  return Sequence(input.data_type, std::move(outputs));
 }
 
 void SplitToSequence::Run(RuntimeContext &rt) {

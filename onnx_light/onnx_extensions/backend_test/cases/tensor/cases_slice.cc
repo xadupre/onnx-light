@@ -38,7 +38,7 @@ Tensor MakeInt64VectorTensor(const std::vector<int64_t> &values) {
   if (!values.empty()) {
     std::memcpy(data.data(), values.data(), data.size());
   }
-  return Tensor("", static_cast<int32_t>(DataType::INT64), {static_cast<int64_t>(values.size())},
+  return Tensor(static_cast<int32_t>(DataType::INT64), {static_cast<int64_t>(values.size())},
                 std::move(data));
 }
 
@@ -51,7 +51,7 @@ Tensor MakeRangeTensor20x10x5() {
   for (std::size_t i = 0; i < values.size(); ++i) {
     values[i] = static_cast<float>(i);
   }
-  return Tensor::FromFloat("", {20, 10, 5}, values);
+  return Tensor::FromFloat({20, 10, 5}, values);
 }
 
 } // namespace
@@ -89,17 +89,16 @@ void RegisterSliceCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext slice_kernel_ctx{opset};
              const onnx_kernels::kernel::Slice slice_kernel{slice_kernel_ctx};
 
-             const Tensor data = Tensor::FromFloat("", {2, 4},
-                                                   {
-                                                       1.0f,
-                                                       2.0f,
-                                                       3.0f,
-                                                       4.0f,
-                                                       5.0f,
-                                                       6.0f,
-                                                       7.0f,
-                                                       8.0f,
-                                                   });
+             const Tensor data = Tensor::FromFloat({2, 4}, {
+                                                               1.0f,
+                                                               2.0f,
+                                                               3.0f,
+                                                               4.0f,
+                                                               5.0f,
+                                                               6.0f,
+                                                               7.0f,
+                                                               8.0f,
+                                                           });
              const Tensor starts = MakeInt64VectorTensor({1, 0});
              const Tensor ends = MakeInt64VectorTensor({2, 3});
              const Tensor axes = MakeInt64VectorTensor({0, 1});
@@ -119,17 +118,16 @@ void RegisterSliceCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext slice_kernel_ctx{opset};
              const onnx_kernels::kernel::Slice slice_kernel{slice_kernel_ctx};
 
-             const Tensor data = Tensor::FromFloat("", {2, 4},
-                                                   {
-                                                       1.0f,
-                                                       2.0f,
-                                                       3.0f,
-                                                       4.0f,
-                                                       5.0f,
-                                                       6.0f,
-                                                       7.0f,
-                                                       8.0f,
-                                                   });
+             const Tensor data = Tensor::FromFloat({2, 4}, {
+                                                               1.0f,
+                                                               2.0f,
+                                                               3.0f,
+                                                               4.0f,
+                                                               5.0f,
+                                                               6.0f,
+                                                               7.0f,
+                                                               8.0f,
+                                                           });
              const Tensor starts = MakeInt64VectorTensor({0, 1});
              const Tensor ends = MakeInt64VectorTensor({-1, 1000});
              const Tensor output = slice_kernel(data, starts, ends);

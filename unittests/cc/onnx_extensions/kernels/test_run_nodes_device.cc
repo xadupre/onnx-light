@@ -53,10 +53,10 @@ TEST(SubgraphSession, PassThroughBindingPreservesExternalDeviceStorage) {
   graph.add_input()->set_name("value");
   graph.add_output()->set_name("value");
   core::runtime::SubgraphSession session(graph);
-  rt.Set("value", Tensor::FromFloat("", {1}, {9}));
+  rt.Set("value", Tensor::FromFloat({1}, {9}));
 
   std::vector<std::pair<std::string, Tensor>> bindings;
-  bindings.emplace_back("value", Tensor::FromDeviceStorage("", DataType::FLOAT, {1}, storage));
+  bindings.emplace_back("value", Tensor::FromDeviceStorage(DataType::FLOAT, {1}, storage));
   const auto outputs = session.Run(std::move(bindings), rt);
 
   ASSERT_EQ(outputs.size(), 1u);
@@ -71,18 +71,18 @@ TEST(RunNodes, IfPassThroughCapturesPreserveExternalDeviceStorage) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.device = storage->device()});
   auto make_device_tensor = [&] {
-    return Tensor::FromDeviceStorage("", DataType::FLOAT, {1}, storage);
+    return Tensor::FromDeviceStorage(DataType::FLOAT, {1}, storage);
   };
   float host = 7;
   std::vector<RuntimeValue> elements;
   elements.emplace_back(make_device_tensor());
-  elements.emplace_back(Tensor::Borrow("", DataType::FLOAT, {1},
-                                       reinterpret_cast<const uint8_t *>(&host), sizeof(host)));
+  elements.emplace_back(
+      Tensor::Borrow(DataType::FLOAT, {1}, reinterpret_cast<const uint8_t *>(&host), sizeof(host)));
   RuntimeValue capture;
   capture.fields.emplace("sequence", RuntimeValue(std::move(elements)));
   rt.PutValue("capture", std::move(capture));
-  rt.PutMap("map", Map("", Tensor::FromInt64("", {1}, {1}), make_device_tensor()));
-  rt.Set("cond", Tensor::FromBool("", {}, {true}));
+  rt.PutMap("map", Map(Tensor::FromInt64({1}, {1}), make_device_tensor()));
+  rt.Set("cond", Tensor::FromBool({}, {true}));
   NodeProto node = MakeNode("If", {"cond"}, {"result", "map_result"});
   for (const char *name : {"then_branch", "else_branch"}) {
     auto *attribute = node.add_attribute();
@@ -173,10 +173,10 @@ TEST(RuntimeSession, DeviceAgnosticKernelsShareGpuStorage) {
             .device_arena = use_arena ? std::make_shared<NoAllocationArena>() : nullptr,
             .allow_host_tensors = use_arena,
         });
-    rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {1, 2, 3}, storage));
-    rt.Set("axes", Tensor::FromInt64("axes", {1}, {0}));
-    rt.Set("index", Tensor::FromInt64("index", {}, {0}));
-    rt.Set("expand_shape", Tensor::FromInt64("expand_shape", {3}, {1, 2, 3}));
+    rt.Set("x", Tensor::FromDeviceStorage(DataType::FLOAT, {1, 2, 3}, storage));
+    rt.Set("axes", Tensor::FromInt64({1}, {0}));
+    rt.Set("index", Tensor::FromInt64({}, {0}));
+    rt.Set("expand_shape", Tensor::FromInt64({3}, {1, 2, 3}));
     RuntimeSession session(model);
     session.Run(rt);
 
@@ -291,7 +291,7 @@ TEST(RuntimeSession, DeviceKernelsReusePlannedDeviceBuffersInPlace) {
           [&](const NodeProto &node, RuntimeContext &, const KernelContext &ctx) {
             return std::make_unique<DeviceAddOneKernel>(node, ctx, in_place, shared);
           }));
-      Tensor x = Tensor::FromDeviceStorage("x", DataType::FLOAT, {3}, arena->Allocate(12));
+      Tensor x = Tensor::FromDeviceStorage(DataType::FLOAT, {3}, arena->Allocate(12));
       const float values[] = {-1.5f, 0.0f, 2.0f};
       std::memcpy(x.device_data(), values, sizeof(values));
       const auto input_storage = x.device_storage();
@@ -328,7 +328,7 @@ TEST(RuntimeContext, DeviceInPlaceReuseDeclinesUnsafeDonors) {
         core::runtime::RuntimeContextOptions{.device = Device::kGPU8191, .device_arena = arena});
     const size_t donor_bytes = kind == Donor::kLarger ? n_bytes + sizeof(float) : n_bytes;
     Tensor donor = Tensor::FromDeviceStorage(
-        "a", DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
+        DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
         (kind == Donor::kOtherArena ? other : *arena).Allocate(donor_bytes));
     std::memcpy(donor.device_data(), values.data(), n_bytes);
     const core::runtime::DeviceStorage *storage = donor.device_storage().get();
@@ -397,7 +397,7 @@ TEST(RuntimeSession, RunsDriveTheDeviceArenaRetentionPolicy) {
                     core::runtime::RuntimeContextOptions{.device = Device::kGPU8191,
                                                          .device_arena = arena,
                                                          .allow_host_tensors = true});
-  rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {4}, arena->Allocate(16)));
+  rt.Set("x", Tensor::FromDeviceStorage(DataType::FLOAT, {4}, arena->Allocate(16)));
   // Outside a run, the policy keeps freed blocks.
   arena->Allocate(64).reset();
   ASSERT_EQ(arena->RetainedSize(), 64u);
@@ -426,7 +426,7 @@ TEST(RuntimeSession, RunsDriveTheExecutionArenaRetentionPolicy) {
     auto *arena = dynamic_cast<core::runtime::ExecutionArena *>(rt.execution_allocator());
     ASSERT_NE(arena, nullptr);
     arena->SetRetentionPolicy(policy);
-    rt.Set("x", Tensor::FromFloat("x", {256}, std::vector<float>(256, -1.0f)));
+    rt.Set("x", Tensor::FromFloat({256}, std::vector<float>(256, -1.0f)));
     RuntimeSession session(plan);
     session.Run(rt);
     EXPECT_EQ(rt.Get("y").AsFloat()[0], 1.0f);
@@ -444,13 +444,13 @@ TEST(RuntimeSession, DevicesDoNotReuseCpuKernelInstances) {
   graph.add_node("Add", {"x", "x"}, {"y"});
   const KernelContext kernel_ctx(DefaultOpset(18));
   RuntimeContext cpu(kernel_ctx);
-  cpu.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  cpu.Set("x", Tensor::FromFloat({1}, {1.0f}));
   RuntimeSession session(cpu.GetExecutionPlan(graph));
   ASSERT_NO_THROW(session.Run(cpu));
 
   RuntimeContext gpu(kernel_ctx,
                      core::runtime::RuntimeContextOptions{.device = core::symbolic::Device::kGPU0});
-  gpu.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  gpu.Set("x", Tensor::FromFloat({1}, {1.0f}));
   EXPECT_THROW(session.Run(gpu), std::invalid_argument);
   EXPECT_FALSE(gpu.HasValue("y"));
 }
@@ -485,11 +485,10 @@ TEST(RuntimeSession, DeviceAgnosticKernelsRejectGpuElementAccess) {
     const auto storage = std::make_shared<SyntheticStorage>();
     RuntimeContext rt(KernelContext(DefaultOpset(26)),
                       core::runtime::RuntimeContextOptions{.device = storage->device()});
-    rt.Set("x", Tensor::FromDeviceStorage("x", DataType::FLOAT, {2, 2}, storage));
-    rt.Set("device_shape",
-           Tensor::FromDeviceStorage("device_shape", DataType::INT64, {2}, storage));
-    rt.Set("shape", Tensor::FromInt64("shape", {3}, {3, 2, 2}));
-    rt.Set("training", Tensor::FromBool("training", {}, {1}));
+    rt.Set("x", Tensor::FromDeviceStorage(DataType::FLOAT, {2, 2}, storage));
+    rt.Set("device_shape", Tensor::FromDeviceStorage(DataType::INT64, {2}, storage));
+    rt.Set("shape", Tensor::FromInt64({3}, {3, 2, 2}));
+    rt.Set("training", Tensor::FromBool({}, {1}));
     RuntimeSession session(model);
     try {
       session.Run(rt);
@@ -510,7 +509,7 @@ TEST(RunNodes, RuntimeSessionMigratesOutputFromForeignAllocator) {
   core::runtime::SimpleRawBufferAllocator foreign_alloc(8);
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &session_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &session_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &session_alloc));
 
   // Custom kernel produces its output from ``foreign_alloc`` rather than the
   // session's allocator.
@@ -522,7 +521,7 @@ TEST(RunNodes, RuntimeSessionMigratesOutputFromForeignAllocator) {
         for (size_t i = 0; i < out.size(); ++i) {
           out[i] = src[i] * 3.0f;
         }
-        ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, &foreign_alloc));
+        ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out, &foreign_alloc));
       });
 
   std::vector<NodeProto> nodes;
@@ -550,7 +549,7 @@ TEST(RunNodes, RuntimeSessionAllowsOutputFromForeignAllocatorWhenOptionSet) {
   core::runtime::SimpleRawBufferAllocator foreign_alloc(8);
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &session_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &session_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &session_alloc));
 
   rt.RegisterCustomKernel(
       "my.domain", "Foreign", [&foreign_alloc](const NodeProto &node, RuntimeContext &ctx) {
@@ -560,7 +559,7 @@ TEST(RunNodes, RuntimeSessionAllowsOutputFromForeignAllocatorWhenOptionSet) {
         for (size_t i = 0; i < out.size(); ++i) {
           out[i] = src[i] * 2.0f;
         }
-        ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, &foreign_alloc));
+        ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out, &foreign_alloc));
       });
 
   std::vector<NodeProto> nodes;
@@ -595,7 +594,7 @@ TEST(RunNodes, RuntimeSessionRoutesDeclaredOutputsToIOAllocator) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
                                                          .io_allocator = &io_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
 
   auto scale_by = [](float factor) {
     return [factor](const NodeProto &node, RuntimeContext &ctx) {
@@ -605,7 +604,7 @@ TEST(RunNodes, RuntimeSessionRoutesDeclaredOutputsToIOAllocator) {
       for (size_t i = 0; i < out.size(); ++i) {
         out[i] = src[i] * factor;
       }
-      ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, ctx.allocator()));
+      ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out, ctx.allocator()));
     };
   };
   rt.RegisterCustomKernel("my.domain", "Double", scale_by(2.0f));
@@ -658,7 +657,7 @@ TEST(RunNodes, RuntimeSessionRoutesMixedOutputsPerSlotDeclaredFirst) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
                                                          .io_allocator = &io_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
 
   // A single kernel produces two outputs from one node using the active
   // allocator for both. The runtime resolves each slot's arena afterwards.
@@ -671,8 +670,8 @@ TEST(RunNodes, RuntimeSessionRoutesMixedOutputsPerSlotDeclaredFirst) {
       a[i] = src[i] * 2.0f;
       b[i] = src[i] + 100.0f;
     }
-    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, a, ctx.allocator()));
-    ctx.Put(node.output(1), Tensor::FromFloat(node.output(1), in.shape, b, ctx.allocator()));
+    ctx.Put(node.output(0), Tensor::FromFloat(in.shape, a, ctx.allocator()));
+    ctx.Put(node.output(1), Tensor::FromFloat(in.shape, b, ctx.allocator()));
   });
 
   ModelProto model;
@@ -713,7 +712,7 @@ TEST(RunNodes, RuntimeSessionRoutesMixedOutputsPerSlotIntermediateFirst) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
                                                          .io_allocator = &io_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
 
   rt.RegisterCustomKernel("my.domain", "Fork", [](const NodeProto &node, RuntimeContext &ctx) {
     const Tensor &in = ctx.Get(node.input(0));
@@ -724,8 +723,8 @@ TEST(RunNodes, RuntimeSessionRoutesMixedOutputsPerSlotIntermediateFirst) {
       a[i] = src[i] + 100.0f;
       b[i] = src[i] * 2.0f;
     }
-    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, a, ctx.allocator()));
-    ctx.Put(node.output(1), Tensor::FromFloat(node.output(1), in.shape, b, ctx.allocator()));
+    ctx.Put(node.output(0), Tensor::FromFloat(in.shape, a, ctx.allocator()));
+    ctx.Put(node.output(1), Tensor::FromFloat(in.shape, b, ctx.allocator()));
   });
 
   ModelProto model;
@@ -764,7 +763,7 @@ TEST(RunNodes, RuntimeSessionCreatesOutputArenaWhenNoneIsProvided) {
   core::runtime::SimpleRawBufferAllocator execution_alloc(8);
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &execution_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
 
   rt.RegisterCustomKernel("my.domain", "Increment", [](const NodeProto &node, RuntimeContext &ctx) {
     const Tensor &in = ctx.Get(node.input(0));
@@ -773,7 +772,7 @@ TEST(RunNodes, RuntimeSessionCreatesOutputArenaWhenNoneIsProvided) {
     for (size_t i = 0; i < out.size(); ++i) {
       out[i] = src[i] + 1.0f;
     }
-    ctx.Put(node.output(0), Tensor::FromFloat(node.output(0), in.shape, out, ctx.allocator()));
+    ctx.Put(node.output(0), Tensor::FromFloat(in.shape, out, ctx.allocator()));
   });
 
   ModelProto model;
@@ -814,7 +813,7 @@ TEST(RunNodes, RuntimeSessionSlotAwareKernelAllocatesEachOutputInFinalArena) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
                                                          .io_allocator = &io_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
 
   // The kernel asks the runtime for storage per output slot instead of using
   // the node-scoped active allocator, so the runtime resolves each slot's arena
@@ -833,8 +832,6 @@ TEST(RunNodes, RuntimeSessionSlotAwareKernelAllocatesEachOutputInFinalArena) {
       yp[i] = src[i] * 2.0f;
       ap[i] = src[i] + 100.0f;
     }
-    y.name = node.output(0);
-    aux.name = node.output(1);
     ctx.Put(node.output(0), std::move(y));
     ctx.Put(node.output(1), std::move(aux));
   });
@@ -889,7 +886,7 @@ TEST(RunNodes, RuntimeSessionSlotAwareKernelWorkspaceStaysInExecutionArena) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
                                                          .io_allocator = &io_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}, &execution_alloc));
 
   const core::runtime::RawBufferAllocator *workspace_owner = nullptr;
   const core::runtime::RawBufferAllocator *active_during_kernel = nullptr;
@@ -917,7 +914,6 @@ TEST(RunNodes, RuntimeSessionSlotAwareKernelWorkspaceStaysInExecutionArena) {
     for (size_t i = 0; i < n; ++i) {
       yp[i] = sp[i] * 2.0f;
     }
-    y.name = node.output(0);
     ctx.Put(node.output(0), std::move(y));
   });
 
@@ -963,8 +959,8 @@ TEST(RunNodes, RuntimeSessionBuiltInTopKUsesSlotAwareOutputsAndExecutionWorkspac
   RuntimeContext rt(KernelContext(DefaultOpset(18)),
                     core::runtime::RuntimeContextOptions{.allocator = &execution_alloc,
                                                          .io_allocator = &io_alloc});
-  rt.Set("x", Tensor::FromFloat("x", {4}, {4.0f, 1.0f, 3.0f, 2.0f}, &execution_alloc));
-  rt.Set("k", Tensor::FromInt64("k", {1}, {2}, &execution_alloc));
+  rt.Set("x", Tensor::FromFloat({4}, {4.0f, 1.0f, 3.0f, 2.0f}, &execution_alloc));
+  rt.Set("k", Tensor::FromInt64({1}, {2}, &execution_alloc));
 
   ModelProto model;
   model.set_ir_version(10);

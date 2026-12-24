@@ -260,12 +260,12 @@ int64_t ResolveAxis(int64_t axis, size_t rank, const std::string &op_name) {
   return a;
 }
 
-Tensor MakeInt64Scalar(const std::string &name, int64_t v, RawBufferAllocator *allocator) {
-  return Tensor::FromInt64(name, {}, {v}, allocator);
+Tensor MakeInt64Scalar(int64_t v, RawBufferAllocator *allocator) {
+  return Tensor::FromInt64({}, {v}, allocator);
 }
 
-Tensor MakeBoolScalar(const std::string &name, bool v, RawBufferAllocator *allocator) {
-  return Tensor::FromBool(name, {}, {static_cast<uint8_t>(v ? 1 : 0)}, allocator);
+Tensor MakeBoolScalar(bool v, RawBufferAllocator *allocator) {
+  return Tensor::FromBool({}, {static_cast<uint8_t>(v ? 1 : 0)}, allocator);
 }
 
 Tensor SliceTensorAlongAxis(const Tensor &t, int64_t axis, int64_t index,
@@ -298,9 +298,6 @@ Tensor SliceTensorAlongAxis(const Tensor &t, int64_t axis, int64_t index,
   const size_t out_n_bytes = static_cast<size_t>(elements_per_slice) * elem_bytes;
   Tensor out = MakeOutputTensor(t.data_type, out_shape, out_n_bytes,
                                 t.has_allocation() ? t.allocation_owner() : nullptr);
-  if (!t.name.empty()) {
-    out.name = t.name + "_slice";
-  }
 
   for (int64_t o = 0; o < outer; ++o) {
     const size_t src_offset = static_cast<size_t>((o * dim + index) * inner) * elem_bytes;
@@ -416,7 +413,6 @@ void PropagateOutputsToCaller(const NodeProto &node, Tensors &&outputs, RuntimeC
       continue;
     }
     Tensor t = std::move(outputs[i]);
-    t.name = caller_name;
     rt.Put(OutputValueSlot(node, i, rt), std::move(t), RuntimeEventKind::kOutput);
   }
 }
@@ -459,8 +455,7 @@ void RunIfNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &then_
                               : value->CopyPreservingDeviceStorage();
           } else if (const auto *map = rt.Find<Map>(slot)) {
             results[i] = take ? TakeOutput<Map>(rt, slot, "If map output")
-                              : Map(map->name, CopySubgraphTensor(map->keys),
-                                    CopySubgraphTensor(map->values));
+                              : Map(CopySubgraphTensor(map->keys), CopySubgraphTensor(map->values));
           } else {
             Tensor tensor = take ? TakeOutput<Tensor>(rt, slot, "If subgraph output")
                                  : CopyTensorPreservingDeviceStorage(rt.GetTensor(slot));
@@ -518,15 +513,14 @@ void RunLoopWithSequenceState(const NodeProto &node, const GraphProto &body, con
     const std::string &cond_name = body.input(1).name();
     std::vector<std::pair<std::string, Tensor>> tensor_bindings;
     std::vector<std::pair<std::string, Sequence>> sequence_bindings;
-    tensor_bindings.emplace_back(iter_name, MakeInt64Scalar(iter_name, iter, rt.allocator()));
-    tensor_bindings.emplace_back(cond_name, MakeBoolScalar(cond_name, cond_value, rt.allocator()));
+    tensor_bindings.emplace_back(iter_name, MakeInt64Scalar(iter, rt.allocator()));
+    tensor_bindings.emplace_back(cond_name, MakeBoolScalar(cond_value, rt.allocator()));
     for (std::size_t i = 0; i < n; ++i) {
       const std::string &bname = body.input(static_cast<int>(2 + i)).name();
       if (is_seq_state[i]) {
         sequence_bindings.emplace_back(bname, std::move(sequence_state[i]));
       } else {
         Tensor t = std::move(tensor_state[i]);
-        t.name = bname;
         tensor_bindings.emplace_back(bname, std::move(t));
       }
     }
@@ -572,7 +566,6 @@ void RunLoopWithSequenceState(const NodeProto &node, const GraphProto &body, con
       rt.PutSequence(OutputValueSlot(node, i, rt), std::move(sequence_state[i]));
     } else {
       Tensor t = std::move(tensor_state[i]);
-      t.name = caller_name;
       rt.Put(OutputValueSlot(node, i, rt), std::move(t), RuntimeEventKind::kOutput);
     }
   }
@@ -606,8 +599,7 @@ void RunLoopWithSequenceState(const NodeProto &node, const GraphProto &body, con
         stacked_data.insert(stacked_data.end(), it.bytes(), it.bytes() + it.size_bytes());
       }
     }
-    Tensor stacked =
-        Tensor::FromRawBytes(caller_name, dtype, std::move(stacked_shape), std::move(stacked_data));
+    Tensor stacked = Tensor::FromRawBytes(dtype, std::move(stacked_shape), std::move(stacked_data));
 
     // When the loop runs zero iterations the kernel has no template to seed
     // dtype/shape from. Patch using the body's declared output value-info so
@@ -665,7 +657,6 @@ void RunLoopNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &bod
     EXT_ENFORCE_INVALID(
         !(node.input(idx).empty()),
         "RunNode: Loop does not support empty placeholders in loop-carried inputs.");
-    const std::string name = node.input(idx);
     if (const auto *sequence = rt.Find<Sequence>(InputValueSlot(node, idx, rt))) {
       is_seq_state[i] = true;
       Tensors views;
@@ -673,7 +664,7 @@ void RunLoopNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &bod
       views.reserve(source.values.size());
       for (const Tensor &tensor : source.values)
         views.push_back(tensor.ToOwned());
-      sequence_state[i] = Sequence(name, source.elem_type, std::move(views));
+      sequence_state[i] = Sequence(source.elem_type, std::move(views));
       any_sequence_state = true;
     } else {
       tensor_state[i] = GetInput(node, idx, rt).BorrowView();
@@ -913,8 +904,7 @@ void RunSequenceMapNode(const NodeProto &node, RuntimeContext &rt, SubgraphSessi
     bindings.reserve(1u + num_additional);
 
     Tensor elem0 = input_sequence.values[i].BorrowView();
-    elem0.name = body.input(0).name();
-    bindings.emplace_back(elem0.name, std::move(elem0));
+    bindings.emplace_back(body.input(0).name(), std::move(elem0));
 
     for (std::size_t k = 0; k < num_additional; ++k) {
       const std::string param_name = body.input(static_cast<int>(1 + k)).name();
@@ -924,7 +914,6 @@ void RunSequenceMapNode(const NodeProto &node, RuntimeContext &rt, SubgraphSessi
       } else {
         t = additional_tensors[k]->BorrowView();
       }
-      t.name = param_name;
       bindings.emplace_back(param_name, std::move(t));
     }
 
@@ -1256,13 +1245,12 @@ public:
         Tensors views;
         for (const auto &tensor : sequence->values)
           views.push_back(tensor.BorrowView());
-        sequence_bindings.emplace_back(param_slot,
-                                       Sequence(param_name, sequence->elem_type, std::move(views)));
+        sequence_bindings.emplace_back(param_slot, Sequence(sequence->elem_type, std::move(views)));
         continue;
       }
       if (const auto *map = rt.Find<Map>(caller_slot); formal && map) {
         check_map(*map, *formal);
-        Map view(param_name, map->keys.BorrowView(), map->values.BorrowView());
+        Map view(map->keys.BorrowView(), map->values.BorrowView());
         view.key_type = map->key_type;
         view.value_type = map->value_type;
         map_bindings.emplace_back(param_slot, std::move(view));
@@ -1338,7 +1326,6 @@ public:
         for (auto &tensor : result.values)
           if (tensor.is_borrowed())
             tensor = tensor.ToOwned();
-        result.name = caller_name;
         output_sequences.emplace_back(caller_slot, std::move(result));
         continue;
       }
@@ -1350,7 +1337,6 @@ public:
           result.keys = result.keys.ToOwned();
         if (result.values.is_borrowed())
           result.values = result.values.ToOwned();
-        result.name = caller_name;
         output_maps.emplace_back(caller_slot, std::move(result));
         continue;
       }
@@ -1361,7 +1347,6 @@ public:
         check_tensor(result, *formal);
       if (formal != nullptr && result.is_borrowed())
         result = result.ToOwned();
-      result.name = caller_name;
       output_tensors.emplace_back(caller_slot, std::move(result));
     }
     bindings.Restore();
@@ -1685,7 +1670,7 @@ void RegisterModelFunctions(const ModelProto &model, RuntimeContext &rt) {
     rt.functions()[key] = function;
 }
 
-Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
+Tensors RunModel(const ModelProto &model, NamedTensors inputs, int verbose) {
   EXT_ENFORCE_INVALID(model.has_graph(), "RunModel: the ModelProto does not contain a graph.");
   const GraphProto &graph = model.graph();
 
@@ -1693,8 +1678,7 @@ Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
   RuntimeSession session(model, verbose);
   // Seed the external inputs (keyed by tensor name), then the graph's
   // initializers for any name an input did not already supply.
-  for (Tensor &input : inputs) {
-    const std::string name = input.name;
+  for (auto &[name, input] : inputs) {
     auto slot = session.FindInvocationSlot(rt, name);
     if (slot == RuntimeContext::kMissingSlot)
       slot = BindValueSlot(rt, name);
@@ -1715,7 +1699,6 @@ Tensors RunModel(const ModelProto &model, Tensors inputs, int verbose) {
                         "' was not produced by the model.");
     Tensor output = std::move(rt.GetTensor(slot));
     outputs.push_back(output.ToOwned());
-    outputs.back().name = name;
   }
   return outputs;
 }

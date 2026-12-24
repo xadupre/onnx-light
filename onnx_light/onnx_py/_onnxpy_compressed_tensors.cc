@@ -172,7 +172,7 @@ Tensor TensorFromArray(const std::string &name, nb::handle array, size_t max_byt
   std::vector<uint8_t> bytes(raw.size());
   if (!bytes.empty())
     std::memcpy(bytes.data(), raw.data(), bytes.size());
-  return Tensor(name, type, std::move(shape), std::move(bytes));
+  return Tensor(type, std::move(shape), std::move(bytes));
 }
 
 VptqWeights ParseVptqConfig(const nb::dict &config) {
@@ -380,7 +380,7 @@ GptqWeights GptqMetadata(const std::string &format, int64_t in_features, int64_t
   return result;
 }
 
-Tensor BorrowGptqArray(const std::string &name, nb::handle value, size_t &total, size_t max_bytes) {
+Tensor BorrowGptqArray(nb::handle value, size_t &total, size_t max_bytes) {
   nb::module_ numpy = nb::module_::import_("numpy");
   EXT_ENFORCE_INVALID(nb::isinstance(value, numpy.attr("ndarray")),
                       "GPTQModel tensors must be loaded NumPy arrays.");
@@ -403,7 +403,7 @@ Tensor BorrowGptqArray(const std::string &name, nb::handle value, size_t &total,
     shape.push_back(static_cast<int64_t>(array.shape(i)));
   }
   total += array.nbytes();
-  return Tensor::Borrow(name, type, std::move(shape), static_cast<const uint8_t *>(array.data()),
+  return Tensor::Borrow(type, std::move(shape), static_cast<const uint8_t *>(array.data()),
                         array.nbytes());
 }
 
@@ -448,9 +448,8 @@ void ConvertNativeLittleEndianWords(Tensor &tensor) {
   }
 }
 
-Tensor BitsAndBytesArray(const std::string &name, nb::handle value, size_t &total,
-                         size_t max_bytes) {
-  Tensor tensor = BorrowGptqArray(name, value, total, max_bytes);
+Tensor BitsAndBytesArray(nb::handle value, size_t &total, size_t max_bytes) {
+  Tensor tensor = BorrowGptqArray(value, total, max_bytes);
   if constexpr (std::endian::native == std::endian::big) {
     if (tensor.element_size() > 1) {
       tensor = tensor.ToOwned();
@@ -550,7 +549,7 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
           const std::string name = nb::cast<std::string>(item.first);
           EXT_ENFORCE_INVALID(name == "B" || name == "s_channel" || name == "s_group",
                               "QQQ unexpected side tensor.");
-          weights.tensors.emplace(name, BorrowGptqArray(name, item.second, total, max_bytes));
+          weights.tensors.emplace(name, BorrowGptqArray(item.second, total, max_bytes));
         }
         return core::runtime::ImportQqqWeights(weights, max_bytes);
       },
@@ -565,9 +564,9 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
         const auto metadata =
             QqqMetadata(in_features, out_features, group_size, bits, revision, max_bytes);
         size_t total = 0;
-        const auto c = BorrowGptqArray("codes", codes, total, max_bytes);
-        const auto channel = BorrowGptqArray("s_channel", s_channel, total, max_bytes);
-        const auto group = BorrowGptqArray("s_group", s_group, total, max_bytes);
+        const auto c = BorrowGptqArray(codes, total, max_bytes);
+        const auto channel = BorrowGptqArray(s_channel, total, max_bytes);
+        const auto group = BorrowGptqArray(s_group, total, max_bytes);
         return core::runtime::PackQqqWeights(metadata, c, channel, group, max_bytes);
       },
       nb::arg("codes"), nb::arg("s_channel"), nb::arg("s_group"), nb::arg("in_features"),
@@ -621,7 +620,7 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
                                   name == "weight_quant_map" || name == "weight_nested_absmax" ||
                                   name == "weight_nested_quant_map" || name == "weight_quant_state",
                               "bitsandbytes unexpected side tensor.");
-          weights.tensors.emplace(name, BitsAndBytesArray(name, item.second, total, max_bytes));
+          weights.tensors.emplace(name, BitsAndBytesArray(item.second, total, max_bytes));
         }
         return core::runtime::ImportBitsAndBytesWeights(weights, max_bytes);
       },
@@ -669,7 +668,7 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
           const std::string name = nb::cast<std::string>(item.first);
           EXT_ENFORCE_INVALID(name == "qweight" || name == "scales" || name == "qzeros",
                               "BitBLAS unexpected side tensor.");
-          weights.tensors.emplace(name, BorrowGptqArray(name, item.second, total, max_bytes));
+          weights.tensors.emplace(name, BorrowGptqArray(item.second, total, max_bytes));
         }
         return core::runtime::ImportBitblasWeights(weights, max_bytes);
       },
@@ -685,9 +684,9 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
         const auto metadata = BitblasMetadata(layout, method, in_features, out_features, group_size,
                                               bits, symmetric, revision);
         size_t total = 0;
-        const auto c = BorrowGptqArray("codes", codes, total, max_bytes);
-        const auto s = BorrowGptqArray("scales", scales, total, max_bytes);
-        const auto z = BorrowGptqArray("qzeros", qzeros, total, max_bytes);
+        const auto c = BorrowGptqArray(codes, total, max_bytes);
+        const auto s = BorrowGptqArray(scales, total, max_bytes);
+        const auto z = BorrowGptqArray(qzeros, total, max_bytes);
         return core::runtime::PackBitblasWeights(metadata, c, s, z, max_bytes);
       },
       nb::arg("codes"), nb::arg("scales"), nb::arg("qzeros"), nb::arg("layout"), nb::arg("method"),
@@ -743,7 +742,7 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
           EXT_ENFORCE_INVALID(name == "qweight" || name == "qzeros" || name == "scales" ||
                                   name == "g_idx",
                               "GPTQModel unexpected side tensor.");
-          weights.tensors.emplace(name, BorrowGptqArray(name, item.second, total, max_bytes));
+          weights.tensors.emplace(name, BorrowGptqArray(item.second, total, max_bytes));
         }
         return core::runtime::ImportGptqWeights(weights, max_bytes);
       },
@@ -760,10 +759,10 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
         const auto metadata = GptqMetadata(format, in_features, out_features, group_size, bits,
                                            group_axis, word_dtype, revision, max_bytes);
         size_t total = 0;
-        const auto c = BorrowGptqArray("codes", codes, total, max_bytes);
-        const auto z = BorrowGptqArray("zeros", zeros, total, max_bytes);
-        const auto s = BorrowGptqArray("scales", scales, total, max_bytes);
-        const auto g = BorrowGptqArray("g_idx", g_idx, total, max_bytes);
+        const auto c = BorrowGptqArray(codes, total, max_bytes);
+        const auto z = BorrowGptqArray(zeros, total, max_bytes);
+        const auto s = BorrowGptqArray(scales, total, max_bytes);
+        const auto g = BorrowGptqArray(g_idx, total, max_bytes);
         return core::runtime::PackGptqWeights(metadata, c, z, s, g, max_bytes);
       },
       nb::arg("codes"), nb::arg("zeros"), nb::arg("scales"), nb::arg("g_idx"), nb::arg("format"),
@@ -862,7 +861,7 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
             shape.push_back(static_cast<int64_t>(array.shape(i)));
           }
           total += array.nbytes();
-          weights.tensors.emplace(name, Tensor::Borrow(name, type, std::move(shape),
+          weights.tensors.emplace(name, Tensor::Borrow(type, std::move(shape),
                                                        static_cast<const uint8_t *>(array.data()),
                                                        array.nbytes()));
         }
@@ -931,7 +930,7 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
                                   name == "pairs" || name == "theta" || name == "channel_scales" ||
                                   name == "bias",
                               "ParoQuant unexpected side tensor.");
-          weights.tensors.emplace(name, BorrowGptqArray(name, item.second, total, max_bytes));
+          weights.tensors.emplace(name, BorrowGptqArray(item.second, total, max_bytes));
         }
         return core::runtime::ImportParoQuantWeights(weights, max_bytes);
       },
@@ -974,7 +973,7 @@ void AddOnnxPyCompressedTensors(nb::module_ &runtime) {
       "apply_paroquant_linear",
       [](const EncodedValueProto &value, nb::handle input, size_t max_bytes) {
         size_t total = 0;
-        const auto tensor = BorrowGptqArray("input", input, total, max_bytes);
+        const auto tensor = BorrowGptqArray(input, total, max_bytes);
         return ArrayFromTensor(core::runtime::ApplyParoQuantLinear(value, tensor, max_bytes));
       },
       nb::arg("value"), nb::arg("input"), nb::arg("max_bytes") = kDefaultMaxBytes);

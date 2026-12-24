@@ -29,15 +29,15 @@ NodeProto MakeScatterNDNode(const std::string &reduction) {
 }
 
 Tensor MakeData4x4x4() {
-  return Tensor::FromFloat("", {4, 4, 4},
+  return Tensor::FromFloat({4, 4, 4},
                            {1, 2, 3, 4, 5, 6, 7, 8, 8, 7, 6, 5, 4, 3, 2, 1, 1, 2, 3, 4, 5, 6,
                             7, 8, 8, 7, 6, 5, 4, 3, 2, 1, 8, 7, 6, 5, 4, 3, 2, 1, 1, 2, 3, 4,
                             5, 6, 7, 8, 8, 7, 6, 5, 4, 3, 2, 1, 1, 2, 3, 4, 5, 6, 7, 8});
 }
 
 Tensor MakeUpdates2x4x4() {
-  return Tensor::FromFloat("", {2, 4, 4}, {5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8,
-                                           1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4});
+  return Tensor::FromFloat({2, 4, 4}, {5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8,
+                                       1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4});
 }
 
 } // namespace
@@ -59,7 +59,7 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
              for (int64_t i = 0; i < 256; ++i) {
                index_values[static_cast<std::size_t>(i)] = i;
              }
-             Tensor indices = Tensor::FromInt64("", {256, 1}, index_values);
+             Tensor indices = Tensor::FromInt64({256, 1}, index_values);
              Tensor updates = RandnTensor(DataType::FLOAT, {256, 128, 128}, 2002);
              onnx_kernels::kernel::ScatterND::Attributes attrs;
              Tensor output = snd_kernel(data, indices, updates, attrs);
@@ -71,32 +71,31 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
 
   Expect(registry, MakeScatterNDNode("mean"), "test_cc_scatternd_mean", {DefaultOpset(29)},
          []() -> IoData {
-           return IoData{{Tensor::FromFloat("", {3, 2}, {-2, 8, 9, 10, 11, 12}),
-                          Tensor::FromInt64("", {3, 1}, {0, -3, 1}),
-                          Tensor::FromFloat("", {3, 2}, {-3, 5, -3, 5, 5, 8})},
-                         {Tensor::FromFloat("", {3, 2}, {-8.0f / 3, 6, 7, 9, 11, 12})}};
+           return IoData{{Tensor::FromFloat({3, 2}, {-2, 8, 9, 10, 11, 12}),
+                          Tensor::FromInt64({3, 1}, {0, -3, 1}),
+                          Tensor::FromFloat({3, 2}, {-3, 5, -3, 5, 5, 8})},
+                         {Tensor::FromFloat({3, 2}, {-8.0f / 3, 6, 7, 9, 11, 12})}};
          });
   Expect(registry, MakeScatterNDNode("mean"), "test_cc_scatternd_mean_integer", {DefaultOpset(29)},
          []() -> IoData {
-           return IoData{{Tensor::FromInt64("", {3}, {-2, 8, 9}),
-                          Tensor::FromInt32("", {3, 1}, {0, -3, 1}),
-                          Tensor::FromInt64("", {3}, {-3, -3, 5})},
-                         {Tensor::FromInt64("", {3}, {-3, 6, 9})}};
+           return IoData{{Tensor::FromInt64({3}, {-2, 8, 9}), Tensor::FromInt32({3, 1}, {0, -3, 1}),
+                          Tensor::FromInt64({3}, {-3, -3, 5})},
+                         {Tensor::FromInt64({3}, {-3, 6, 9})}};
          });
   Expect(registry, MakeScatterNDNode("mean"), "test_cc_scatternd_mean_whole_tensor",
          {DefaultOpset(29)}, []() -> IoData {
-           return IoData{{Tensor::FromFloat("", {2}, {1, 2}), Tensor::FromInt64("", {2, 0}, {}),
-                          Tensor::FromFloat("", {2, 2}, {3, 4, 5, 6})},
-                         {Tensor::FromFloat("", {2}, {3, 4})}};
+           return IoData{{Tensor::FromFloat({2}, {1, 2}), Tensor::FromInt64({2, 0}, {}),
+                          Tensor::FromFloat({2, 2}, {3, 4, 5, 6})},
+                         {Tensor::FromFloat({2}, {3, 4})}};
          });
 
   {
     Expect(registry, MakeScatterNDNode("add"), "test_cc_scatternd_batched_token_add_int32_indices",
            {DefaultOpset(29)}, []() -> IoData {
-             Tensor data = Tensor::FromFloat("", {2, 3, 2}, std::vector<float>(12, 0));
-             Tensor indices = Tensor::FromInt32("", {4, 2}, {0, 1, 1, 0, 0, 1, 1, -1});
-             Tensor updates = Tensor::FromFloat("", {4, 2}, {1, 2, 3, 4, 5, 6, 7, 8});
-             Tensor output = Tensor::FromFloat("", {2, 3, 2}, {0, 0, 6, 8, 0, 0, 3, 4, 0, 0, 7, 8});
+             Tensor data = Tensor::FromFloat({2, 3, 2}, std::vector<float>(12, 0));
+             Tensor indices = Tensor::FromInt32({4, 2}, {0, 1, 1, 0, 0, 1, 1, -1});
+             Tensor updates = Tensor::FromFloat({4, 2}, {1, 2, 3, 4, 5, 6, 7, 8});
+             Tensor output = Tensor::FromFloat({2, 3, 2}, {0, 0, 6, 8, 0, 0, 3, 4, 0, 0, 7, 8});
              return IoData{{std::move(data), std::move(indices), std::move(updates)},
                            {std::move(output)}};
            });
@@ -111,7 +110,7 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::ScatterND snd_kernel{snd_kernel_ctx};
 
       Tensor data = MakeData4x4x4();
-      Tensor indices = Tensor::FromInt64("", {2, 1}, {0, 2});
+      Tensor indices = Tensor::FromInt64({2, 1}, {0, 2});
       Tensor updates = MakeUpdates2x4x4();
       onnx_kernels::kernel::ScatterND::Attributes attrs;
       Tensor output = snd_kernel(data, indices, updates, attrs);
@@ -128,7 +127,7 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::ScatterND snd_kernel{snd_kernel_ctx};
 
       Tensor data = MakeData4x4x4();
-      Tensor indices = Tensor::FromInt64("", {2, 1}, {0, 0});
+      Tensor indices = Tensor::FromInt64({2, 1}, {0, 0});
       Tensor updates = MakeUpdates2x4x4();
       onnx_kernels::kernel::ScatterND::Attributes attrs;
       attrs.reduction = "add";
@@ -147,7 +146,7 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::ScatterND snd_kernel{snd_kernel_ctx};
 
              Tensor data = MakeData4x4x4();
-             Tensor indices = Tensor::FromInt64("", {2, 1}, {0, 0});
+             Tensor indices = Tensor::FromInt64({2, 1}, {0, 0});
              Tensor updates = MakeUpdates2x4x4();
              onnx_kernels::kernel::ScatterND::Attributes attrs;
              attrs.reduction = "mul";
@@ -166,7 +165,7 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::ScatterND snd_kernel{snd_kernel_ctx};
 
       Tensor data = MakeData4x4x4();
-      Tensor indices = Tensor::FromInt64("", {2, 1}, {0, 0});
+      Tensor indices = Tensor::FromInt64({2, 1}, {0, 0});
       Tensor updates = MakeUpdates2x4x4();
       onnx_kernels::kernel::ScatterND::Attributes attrs;
       attrs.reduction = "max";
@@ -184,7 +183,7 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::ScatterND snd_kernel{snd_kernel_ctx};
 
       Tensor data = MakeData4x4x4();
-      Tensor indices = Tensor::FromInt64("", {2, 1}, {0, 0});
+      Tensor indices = Tensor::FromInt64({2, 1}, {0, 0});
       Tensor updates = MakeUpdates2x4x4();
       onnx_kernels::kernel::ScatterND::Attributes attrs;
       attrs.reduction = "min";
@@ -205,9 +204,9 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext snd_kernel_ctx{opset};
              const onnx_kernels::kernel::ScatterND snd_kernel{snd_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", {2, 2}, {1, 2, 3, 4});
-             Tensor indices = Tensor::FromInt64("", {2, 2}, {0, 0, 1, 1});
-             Tensor updates = Tensor::FromFloat("", {2}, {5, 1});
+             Tensor data = Tensor::FromFloat({2, 2}, {1, 2, 3, 4});
+             Tensor indices = Tensor::FromInt64({2, 2}, {0, 0, 1, 1});
+             Tensor updates = Tensor::FromFloat({2}, {5, 1});
              onnx_kernels::kernel::ScatterND::Attributes attrs;
              attrs.reduction = "max";
              Tensor output = snd_kernel(data, indices, updates, attrs);
@@ -226,9 +225,9 @@ void RegisterScatterNDCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext snd_kernel_ctx{opset};
              const onnx_kernels::kernel::ScatterND snd_kernel{snd_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", {2, 2}, {1, 2, 3, 4});
-             Tensor indices = Tensor::FromInt64("", {2, 2}, {0, 0, 1, 1});
-             Tensor updates = Tensor::FromFloat("", {2}, {5, 1});
+             Tensor data = Tensor::FromFloat({2, 2}, {1, 2, 3, 4});
+             Tensor indices = Tensor::FromInt64({2, 2}, {0, 0, 1, 1});
+             Tensor updates = Tensor::FromFloat({2}, {5, 1});
              onnx_kernels::kernel::ScatterND::Attributes attrs;
              attrs.reduction = "min";
              Tensor output = snd_kernel(data, indices, updates, attrs);

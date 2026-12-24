@@ -36,8 +36,8 @@ using run_nodes_test::MakeNode;
 
 TEST(RunNodes, RunNodeGemmWithoutBiasUsesSchemaDefaults) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("a", Tensor::FromFloat("a", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Put("b", Tensor::FromFloat("b", {2, 2}, {5.0f, 6.0f, 7.0f, 8.0f}));
+  rt.Put("a", Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Put("b", Tensor::FromFloat({2, 2}, {5.0f, 6.0f, 7.0f, 8.0f}));
   NodeProto node = MakeNode("Gemm", {"a", "b"}, {"y"});
   RunNode(node, rt);
   ASSERT_TRUE(rt.Has("y"));
@@ -55,7 +55,7 @@ TEST(RunNodes, RunNodeNormalisesDefaultDomain) {
   // The default ONNX domain is the empty string. The dispatcher must
   // normalise it to ``ai.onnx`` before looking up the kernel.
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {2}, {-1.5f, 2.5f}));
+  rt.Put("x", Tensor::FromFloat({2}, {-1.5f, 2.5f}));
   NodeProto node = MakeNode("Abs", {"x"}, {"y"}); // empty domain
   EXPECT_TRUE(node.domain().empty());
   RunNode(node, rt);
@@ -67,7 +67,7 @@ TEST(RunNodes, RunNodeNormalisesDefaultDomain) {
 
 TEST(RunNodes, RunNodeCastFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {3}, {-1.5f, 0.0f, 2.75f}));
+  rt.Put("x", Tensor::FromFloat({3}, {-1.5f, 0.0f, 2.75f}));
   NodeProto node = MakeNode("Cast", {"x"}, {"y"});
   AttributeProto *to = node.add_attribute();
   to->set_name("to");
@@ -87,7 +87,7 @@ TEST(RunNodes, RunNodeCastFromDispatchTable) {
 
 TEST(RunNodes, RunNodeBitCastFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(26)));
-  rt.Put("x", Tensor::FromFloat("x", {3}, {0.0f, 1.0f, -1.0f}));
+  rt.Put("x", Tensor::FromFloat({3}, {0.0f, 1.0f, -1.0f}));
   NodeProto node = MakeNode("BitCast", {"x"}, {"y"});
   AttributeProto *to = node.add_attribute();
   to->set_name("to");
@@ -109,12 +109,11 @@ TEST(RunNodes, RunNodeNonMaxSuppressionFromDispatchTable) {
   // NonMaxSuppression was introduced in ONNX opset 10; use opset 11 to match
   // the other NonMaxSuppression kernel tests in this repository.
   RuntimeContext rt(KernelContext(DefaultOpset(11)));
-  rt.Put("boxes",
-         Tensor::FromFloat("boxes", {1, 2, 4}, {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 10.0f, 1.0f, 11.0f}));
-  rt.Put("scores", Tensor::FromFloat("scores", {1, 1, 2}, {0.9f, 0.8f}));
-  rt.Put("max_output_boxes_per_class", Tensor::FromInt64("max_output_boxes_per_class", {1}, {10}));
-  rt.Put("iou_threshold", Tensor::FromFloat("iou_threshold", {1}, {0.5f}));
-  rt.Put("score_threshold", Tensor::FromFloat("score_threshold", {1}, {0.0f}));
+  rt.Put("boxes", Tensor::FromFloat({1, 2, 4}, {0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 10.0f, 1.0f, 11.0f}));
+  rt.Put("scores", Tensor::FromFloat({1, 1, 2}, {0.9f, 0.8f}));
+  rt.Put("max_output_boxes_per_class", Tensor::FromInt64({1}, {10}));
+  rt.Put("iou_threshold", Tensor::FromFloat({1}, {0.5f}));
+  rt.Put("score_threshold", Tensor::FromFloat({1}, {0.0f}));
 
   NodeProto node = MakeNode(
       "NonMaxSuppression",
@@ -133,7 +132,7 @@ TEST(RunNodes, RunNodeNonMaxSuppressionFromDispatchTable) {
 
 TEST(RunNodes, RunNodeNonZeroFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {2, 3}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f}));
+  rt.Put("x", Tensor::FromFloat({2, 3}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f}));
 
   NodeProto node = MakeNode("NonZero", {"x"}, {"y"});
   RunNode(node, rt);
@@ -149,8 +148,8 @@ TEST(RunNodes, RunNodeNonZeroFromDispatchTable) {
 
 TEST(RunNodes, RunNodeQuantizeLinearFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {4}, {0.0f, 2.0f, 3.0f, 254.0f}));
-  rt.Put("y_scale", Tensor::FromFloat("y_scale", {}, {2.0f}));
+  rt.Put("x", Tensor::FromFloat({4}, {0.0f, 2.0f, 3.0f, 254.0f}));
+  rt.Put("y_scale", Tensor::FromFloat({}, {2.0f}));
 
   NodeProto node = MakeNode("QuantizeLinear", {"x", "y_scale"}, {"y"});
   RunNode(node, rt);
@@ -168,9 +167,9 @@ TEST(RunNodes, RunNodeQuantizeLinearFromDispatchTable) {
 
 TEST(RunNodes, RunNodeDequantizeLinearFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromUint8("x", {3}, {0, 3, 128}));
-  rt.Put("x_scale", Tensor::FromFloat("x_scale", {}, {2.0f}));
-  rt.Put("x_zero_point", Tensor::FromUint8("x_zero_point", {}, {128}));
+  rt.Put("x", Tensor::FromUint8({3}, {0, 3, 128}));
+  rt.Put("x_scale", Tensor::FromFloat({}, {2.0f}));
+  rt.Put("x_zero_point", Tensor::FromUint8({}, {128}));
 
   NodeProto node = MakeNode("DequantizeLinear", {"x", "x_scale", "x_zero_point"}, {"y"});
   RunNode(node, rt);
@@ -186,7 +185,7 @@ TEST(RunNodes, RunNodeDequantizeLinearFromDispatchTable) {
 
 TEST(RunNodes, RunNodeDynamicQuantizeLinearFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {4}, {0.0f, 2.0f, -2.0f, 4.0f}));
+  rt.Put("x", Tensor::FromFloat({4}, {0.0f, 2.0f, -2.0f, 4.0f}));
 
   NodeProto node = MakeNode("DynamicQuantizeLinear", {"x"}, {"y", "y_scale", "y_zero_point"});
   RunNode(node, rt);
@@ -207,7 +206,7 @@ TEST(RunNodes, RunNodeEyeLikeUsesAttributes) {
   // attributes to ``kernel::EyeLike``. Input shape is copied (2x3) and
   // the output uses dtype=INT64 (=7) with ones on the super-diagonal.
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {2, 3}, {0, 0, 0, 0, 0, 0}));
+  rt.Put("x", Tensor::FromFloat({2, 3}, {0, 0, 0, 0, 0, 0}));
   NodeProto node = MakeNode("EyeLike", {"x"}, {"y"});
   AttributeProto *attr_k = node.add_attribute();
   attr_k->set_name("k");
@@ -232,8 +231,8 @@ TEST(RunNodes, RunNodeEyeLikeUsesAttributes) {
 
 TEST(RunNodes, RunNodeAffineGridUsesAttributes) {
   RuntimeContext rt(KernelContext(DefaultOpset(20)));
-  rt.Put("theta", Tensor::FromFloat("theta", {1, 2, 3}, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}));
-  rt.Put("size", Tensor::FromInt64("size", {4}, {1, 1, 2, 2}));
+  rt.Put("theta", Tensor::FromFloat({1, 2, 3}, {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}));
+  rt.Put("size", Tensor::FromInt64({4}, {1, 1, 2, 2}));
 
   NodeProto node = MakeNode("AffineGrid", {"theta", "size"}, {"grid"});
   AttributeProto *align_corners_attr = node.add_attribute();
@@ -262,11 +261,11 @@ TEST(RunNodes, RunNodeBatchNormalizationFromDispatchTable) {
   // inference-mode output ``Y = (X - mean) / sqrt(var + epsilon) * scale + B``
   // for a 1x2x1x3 input with per-channel parameters.
   RuntimeContext rt(KernelContext(DefaultOpset(15)));
-  rt.Put("x", Tensor::FromFloat("x", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Put("scale", Tensor::FromFloat("scale", {2}, {1.0f, 1.5f}));
-  rt.Put("bias", Tensor::FromFloat("bias", {2}, {0.0f, 1.0f}));
-  rt.Put("mean", Tensor::FromFloat("mean", {2}, {0.0f, 3.0f}));
-  rt.Put("var", Tensor::FromFloat("var", {2}, {1.0f, 1.5f}));
+  rt.Put("x", Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Put("scale", Tensor::FromFloat({2}, {1.0f, 1.5f}));
+  rt.Put("bias", Tensor::FromFloat({2}, {0.0f, 1.0f}));
+  rt.Put("mean", Tensor::FromFloat({2}, {0.0f, 3.0f}));
+  rt.Put("var", Tensor::FromFloat({2}, {1.0f, 1.5f}));
 
   NodeProto node = MakeNode("BatchNormalization", {"x", "scale", "bias", "mean", "var"}, {"y"});
   AttributeProto *epsilon_attr = node.add_attribute();
@@ -296,11 +295,11 @@ TEST(RunNodes, RunNodeBatchNormalizationTrainingModeFromDispatchTable) {
   // Verifies that ``training_mode = 1`` routes through the dispatch table and
   // produces the three training-mode outputs (Y, running_mean, running_var).
   RuntimeContext rt(KernelContext(DefaultOpset(15)));
-  rt.Put("x", Tensor::FromFloat("x", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Put("scale", Tensor::FromFloat("scale", {2}, {1.0f, 1.5f}));
-  rt.Put("bias", Tensor::FromFloat("bias", {2}, {0.0f, 1.0f}));
-  rt.Put("mean", Tensor::FromFloat("mean", {2}, {0.5f, 2.0f}));
-  rt.Put("var", Tensor::FromFloat("var", {2}, {1.0f, 2.0f}));
+  rt.Put("x", Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Put("scale", Tensor::FromFloat({2}, {1.0f, 1.5f}));
+  rt.Put("bias", Tensor::FromFloat({2}, {0.0f, 1.0f}));
+  rt.Put("mean", Tensor::FromFloat({2}, {0.5f, 2.0f}));
+  rt.Put("var", Tensor::FromFloat({2}, {1.0f, 2.0f}));
 
   NodeProto node = MakeNode("BatchNormalization", {"x", "scale", "bias", "mean", "var"},
                             {"y", "running_mean", "running_var"});
@@ -340,8 +339,7 @@ TEST(RunNodes, RunNodeImageDecoderFromDispatchTable) {
   // ``(0, 0, C)`` matrix mandated by the schema; ``pixel_format`` drives
   // the channel count.
   RuntimeContext rt(KernelContext(DefaultOpset(20)));
-  rt.Put("encoded_stream",
-         Tensor::FromUint8("encoded_stream", {4}, std::vector<uint8_t>{0x00, 0x01, 0x02, 0x03}));
+  rt.Put("encoded_stream", Tensor::FromUint8({4}, std::vector<uint8_t>{0x00, 0x01, 0x02, 0x03}));
 
   NodeProto node = MakeNode("ImageDecoder", {"encoded_stream"}, {"image"});
   AttributeProto *pixel_format_attr = node.add_attribute();
@@ -362,8 +360,7 @@ TEST(RunNodes, RunNodeImageDecoderDefaultsToRGB) {
   // Without ``pixel_format`` attribute, the default ``"RGB"`` produces a
   // 3-channel empty image.
   RuntimeContext rt(KernelContext(DefaultOpset(20)));
-  rt.Put("encoded_stream",
-         Tensor::FromUint8("encoded_stream", {2}, std::vector<uint8_t>{0xAA, 0xBB}));
+  rt.Put("encoded_stream", Tensor::FromUint8({2}, std::vector<uint8_t>{0xAA, 0xBB}));
 
   NodeProto node = MakeNode("ImageDecoder", {"encoded_stream"}, {"image"});
   RunNode(node, rt);
@@ -375,8 +372,8 @@ TEST(RunNodes, RunNodeImageDecoderDefaultsToRGB) {
 TEST(RunNodes, RunNodeExpandFromDispatchTable) {
   // Expand broadcasts a (3, 1) input to a (3, 4) shape.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {3, 1}, {1, 2, 3}));
-  rt.Put("shape", Tensor::FromInt64("shape", {2}, {3, 4}));
+  rt.Put("x", Tensor::FromFloat({3, 1}, {1, 2, 3}));
+  rt.Put("shape", Tensor::FromInt64({2}, {3, 4}));
   NodeProto node = MakeNode("Expand", {"x", "shape"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -391,8 +388,8 @@ TEST(RunNodes, RunNodeExpandFromDispatchTable) {
 TEST(RunNodes, RunNodeTileFromDispatchTable) {
   // Tile repeats a (2, 2) input by (2, 2) to produce a (4, 4) output.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {2, 2}, {0.0f, 1.0f, 2.0f, 3.0f}));
-  rt.Put("repeats", Tensor::FromInt64("repeats", {2}, {2, 2}));
+  rt.Put("x", Tensor::FromFloat({2, 2}, {0.0f, 1.0f, 2.0f, 3.0f}));
+  rt.Put("repeats", Tensor::FromInt64({2}, {2, 2}));
   NodeProto node = MakeNode("Tile", {"x", "repeats"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -407,8 +404,8 @@ TEST(RunNodes, RunNodeTileFromDispatchTable) {
 TEST(RunNodes, RunNodeReshapeFromDispatchTable) {
   // Reshape with two inputs (data, shape) and the default ``allowzero`` (0).
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Put("x", Tensor::FromFloat("x", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt.Put("shape", Tensor::FromInt64("shape", {2}, {3, 2}));
+  rt.Put("x", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("shape", Tensor::FromInt64({2}, {3, 2}));
   NodeProto node = MakeNode("Reshape", {"x", "shape"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -423,8 +420,8 @@ TEST(RunNodes, RunNodeResizeScalesFromDispatchTable) {
   // NCHW tensor by [1, 1, 2, 3] using nearest mode and the asymmetric
   // coordinate transformation.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("X", Tensor::FromFloat("X", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Put("scales", Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.0f, 3.0f}));
+  rt.Put("X", Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Put("scales", Tensor::FromFloat({4}, {1.0f, 1.0f, 2.0f, 3.0f}));
   NodeProto node = MakeNode("Resize", {"X", "", "scales"}, {"Y"});
   AttributeProto *coord = node.add_attribute();
   coord->set_name("coordinate_transformation_mode");
@@ -453,9 +450,9 @@ TEST(RunNodes, ResizeAlignCornersUsesIntegerOutputSize) {
   RuntimeContext rt(KernelContext(DefaultOpset(19)));
   const onnx_kernels::kernel::Resize resize_kernel(rt.kernel_ctx());
   const Tensor x =
-      Tensor::FromFloat("X", {1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
-  const Tensor scales = Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.6f, 0.6f});
-  const Tensor sizes = Tensor::FromInt64("sizes", {4}, {1, 1, 1, 2});
+      Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+  const Tensor scales = Tensor::FromFloat({4}, {1.0f, 1.0f, 0.6f, 0.6f});
+  const Tensor sizes = Tensor::FromInt64({4}, {1, 1, 1, 2});
   for (const char *mode : {"linear", "cubic"}) {
     SCOPED_TRACE(mode);
     onnx_kernels::kernel::Resize::Attributes attrs;
@@ -475,8 +472,8 @@ TEST(RunNodes, ResizeAlignCornersUsesIntegerOutputSize) {
 TEST(RunNodes, RunNodeResizeSizesFromDispatchTable) {
   // Resize via the (X, roi="", scales="", sizes) input form.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("X", Tensor::FromFloat("X", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Put("sizes", Tensor::FromInt64("sizes", {4}, {1, 1, 4, 6}));
+  rt.Put("X", Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Put("sizes", Tensor::FromInt64({4}, {1, 1, 4, 6}));
   NodeProto node = MakeNode("Resize", {"X", "", "", "sizes"}, {"Y"});
   AttributeProto *coord = node.add_attribute();
   coord->set_name("coordinate_transformation_mode");
@@ -492,8 +489,8 @@ TEST(RunNodes, RunNodeResizeSizesFromDispatchTable) {
 
 TEST(RunNodes, RunNodeResizeRejectsDuplicateNormalizedAxes) {
   RuntimeContext rt(KernelContext(DefaultOpset(19)));
-  rt.Put("X", Tensor::FromFloat("X", {2, 3, 4}, std::vector<float>(24, 1.0f)));
-  rt.Put("sizes", Tensor::FromInt64("sizes", {2}, {5, 5}));
+  rt.Put("X", Tensor::FromFloat({2, 3, 4}, std::vector<float>(24, 1.0f)));
+  rt.Put("sizes", Tensor::FromInt64({2}, {5, 5}));
   NodeProto node = MakeNode("Resize", {"X", "", "", "sizes"}, {"Y"});
   AttributeProto *axes = node.add_attribute();
   axes->set_name("axes");
@@ -506,8 +503,8 @@ TEST(RunNodes, RunNodeResizeRejectsDuplicateNormalizedAxes) {
 
 TEST(RunNodes, RunNodeResizePreservesZeroSizedDimensions) {
   RuntimeContext rt(KernelContext(DefaultOpset(19)));
-  rt.Put("X", Tensor::FromFloat("X", {0, 3, 4}, {}));
-  rt.Put("sizes", Tensor::FromInt64("sizes", {1}, {5}));
+  rt.Put("X", Tensor::FromFloat({0, 3, 4}, {}));
+  rt.Put("sizes", Tensor::FromInt64({1}, {5}));
   NodeProto node = MakeNode("Resize", {"X", "", "", "sizes"}, {"Y"});
   AttributeProto *axes = node.add_attribute();
   axes->set_name("axes");
@@ -523,8 +520,8 @@ TEST(RunNodes, RunNodeResizePreservesZeroSizedDimensions) {
 
 TEST(RunNodes, RunNodeResizeAllowsZeroOutputSize) {
   RuntimeContext rt(KernelContext(DefaultOpset(19)));
-  rt.Put("X", Tensor::FromFloat("X", {2, 3, 4}, std::vector<float>(24, 1.0f)));
-  rt.Put("sizes", Tensor::FromInt64("sizes", {1}, {0}));
+  rt.Put("X", Tensor::FromFloat({2, 3, 4}, std::vector<float>(24, 1.0f)));
+  rt.Put("sizes", Tensor::FromInt64({1}, {0}));
   NodeProto node = MakeNode("Resize", {"X", "", "", "sizes"}, {"Y"});
   AttributeProto *axes = node.add_attribute();
   axes->set_name("axes");
@@ -540,7 +537,7 @@ TEST(RunNodes, RunNodeResizeAllowsZeroOutputSize) {
 
 TEST(RunNodes, RunNodeRegexFullMatchFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(20)));
-  rt.Put("x", Tensor::FromStrings("x", {3}, {"abc", "abcdef", "xyz"}));
+  rt.Put("x", Tensor::FromStrings({3}, {"abc", "abcdef", "xyz"}));
   NodeProto node = MakeNode("RegexFullMatch", {"x"}, {"y"});
   AttributeProto *pattern = node.add_attribute();
   pattern->set_name("pattern");
@@ -560,8 +557,8 @@ TEST(RunNodes, RunNodeRegexFullMatchFromDispatchTable) {
 TEST(RunNodes, RunNodeGatherFromDispatchTable) {
   // Gather along ``axis=0`` selects whole rows from ``data``.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("data", Tensor::FromFloat("data", {3, 2}, {1, 2, 3, 4, 5, 6}));
-  rt.Put("indices", Tensor::FromInt64("indices", {2}, {2, 0}));
+  rt.Put("data", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("indices", Tensor::FromInt64({2}, {2, 0}));
   NodeProto node = MakeNode("Gather", {"data", "indices"}, {"y"});
   AttributeProto *axis = node.add_attribute();
   axis->set_name("axis");
@@ -580,8 +577,8 @@ TEST(RunNodes, RunNodeGatherFromDispatchTable) {
 TEST(RunNodes, RunNodeGatherFromDispatchTableDefaultAxis) {
   // Default ``axis`` is 0; verify the dispatch entry handles a missing attribute.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("data", Tensor::FromFloat("data", {3}, {10, 20, 30}));
-  rt.Put("indices", Tensor::FromInt64("indices", {2}, {1, 2}));
+  rt.Put("data", Tensor::FromFloat({3}, {10, 20, 30}));
+  rt.Put("indices", Tensor::FromInt64({2}, {1, 2}));
   NodeProto node = MakeNode("Gather", {"data", "indices"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -594,8 +591,8 @@ TEST(RunNodes, RunNodeGatherFromDispatchTableDefaultAxis) {
 TEST(RunNodes, RunNodeGatherNDFromDispatchTable) {
   // GatherND with ``batch_dims=0`` picks scalars from a 2-D ``data`` tensor.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("data", Tensor::FromFloat("data", {2, 2}, {1, 2, 3, 4}));
-  rt.Put("indices", Tensor::FromInt64("indices", {2, 2}, {0, 0, 1, 1}));
+  rt.Put("data", Tensor::FromFloat({2, 2}, {1, 2, 3, 4}));
+  rt.Put("indices", Tensor::FromInt64({2, 2}, {0, 0, 1, 1}));
   NodeProto node = MakeNode("GatherND", {"data", "indices"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -608,8 +605,8 @@ TEST(RunNodes, RunNodeGatherNDFromDispatchTable) {
 TEST(RunNodes, RunNodeGatherNDWithBatchDimsFromDispatchTable) {
   // GatherND with ``batch_dims=1`` independently indexes each batch row.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("data", Tensor::FromFloat("data", {2, 3, 2}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}));
-  rt.Put("indices", Tensor::FromInt64("indices", {2, 1}, {1, 0}));
+  rt.Put("data", Tensor::FromFloat({2, 3, 2}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}));
+  rt.Put("indices", Tensor::FromInt64({2, 1}, {1, 0}));
   NodeProto node = MakeNode("GatherND", {"data", "indices"}, {"y"});
   AttributeProto *attr = node.add_attribute();
   attr->set_name("batch_dims");
@@ -628,8 +625,8 @@ TEST(RunNodes, RunNodeGatherNDWithBatchDimsFromDispatchTable) {
 TEST(RunNodes, RunNodeSqueezeAxesAsInput) {
   // Opset 13+: ``axes`` is provided as the optional second INT64 input.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
-  rt.Put("axes", Tensor::FromInt64("axes", {2}, {0, 2}));
+  rt.Put("x", Tensor::FromFloat({1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("axes", Tensor::FromInt64({2}, {0, 2}));
   NodeProto node = MakeNode("Squeeze", {"x", "axes"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -641,7 +638,7 @@ TEST(RunNodes, RunNodeSqueezeAxesAsAttribute) {
   // Opset <13: ``axes`` is an INTS attribute (also accepted by the trampoline
   // for backward compatibility).
   RuntimeContext rt(KernelContext(DefaultOpset(11)));
-  rt.Put("x", Tensor::FromFloat("x", {1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("x", Tensor::FromFloat({1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
   NodeProto node = MakeNode("Squeeze", {"x"}, {"y"});
   AttributeProto *attr = node.add_attribute();
   attr->set_name("axes");
@@ -658,7 +655,7 @@ TEST(RunNodes, RunNodeSqueezeAxesMissingInput) {
   // only the ``data`` input (the optional ``axes`` slot is omitted entirely),
   // the kernel squeezes every dimension equal to 1, matching the ONNX spec.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("x", Tensor::FromFloat({1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
   NodeProto node = MakeNode("Squeeze", {"x"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -671,7 +668,7 @@ TEST(RunNodes, RunNodeSqueezeAxesEmptyName) {
   // input name. The kernel must treat this the same as omitting the slot
   // entirely and squeeze all unit dimensions.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("x", Tensor::FromFloat({1, 3, 1, 2}, {1, 2, 3, 4, 5, 6}));
   NodeProto node = MakeNode("Squeeze", {"x", ""}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -681,8 +678,8 @@ TEST(RunNodes, RunNodeSqueezeAxesEmptyName) {
 
 TEST(RunNodes, RunNodeUnsqueezeAxesAsInput) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {3, 2}, {1, 2, 3, 4, 5, 6}));
-  rt.Put("axes", Tensor::FromInt64("axes", {2}, {0, 2}));
+  rt.Put("x", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("axes", Tensor::FromInt64({2}, {0, 2}));
   NodeProto node = MakeNode("Unsqueeze", {"x", "axes"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -696,8 +693,8 @@ TEST(RunNodes, RunNodeUnsqueezeScalarAxesInput) {
   // (which the upstream reference evaluator also accepts) the trampoline
   // tolerates a rank-0 axes tensor.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("x", Tensor::FromFloat("x", {3, 2}, {1, 2, 3, 4, 5, 6}));
-  rt.Put("axes", Tensor::FromInt64("axes", {}, {-1}));
+  rt.Put("x", Tensor::FromFloat({3, 2}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("axes", Tensor::FromInt64({}, {-1}));
   NodeProto node = MakeNode("Unsqueeze", {"x", "axes"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -707,7 +704,7 @@ TEST(RunNodes, RunNodeUnsqueezeScalarAxesInput) {
 TEST(RunNodes, RunNodeShapeNoAttributes) {
   // Default attributes: returns the full shape as an INT64 1-D tensor.
   RuntimeContext rt(KernelContext(DefaultOpset(15)));
-  rt.Put("x", Tensor::FromFloat("x", {2, 3, 4}, std::vector<float>(24, 0.0f)));
+  rt.Put("x", Tensor::FromFloat({2, 3, 4}, std::vector<float>(24, 0.0f)));
   NodeProto node = MakeNode("Shape", {"x"}, {"y"});
   RunNode(node, rt);
   const Tensor &y = rt.Get("y");
@@ -723,7 +720,7 @@ TEST(RunNodes, RunNodeShapeUsesStartAndEndAttributes) {
   // Verify the Shape trampoline forwards the ``start`` and ``end``
   // attributes to ``kernel::Shape``: ``shape[1:-1]`` of a 4-D input.
   RuntimeContext rt(KernelContext(DefaultOpset(15)));
-  rt.Put("x", Tensor::FromFloat("x", {2, 3, 4, 5}, std::vector<float>(120, 0.0f)));
+  rt.Put("x", Tensor::FromFloat({2, 3, 4, 5}, std::vector<float>(120, 0.0f)));
   NodeProto node = MakeNode("Shape", {"x"}, {"y"});
   AttributeProto *attr_start = node.add_attribute();
   attr_start->set_name("start");
@@ -746,7 +743,7 @@ TEST(RunNodes, RunNodeShapeEndBelowNegativeRankIsEmpty) {
   const std::array<std::optional<int64_t>, 3> starts = {std::nullopt, 1, -2};
   for (const std::optional<int64_t> start : starts) {
     RuntimeContext rt(KernelContext(DefaultOpset(15)));
-    rt.Put("x", Tensor::FromFloat("x", {2, 3, 4}, std::vector<float>(24, 0.0f)));
+    rt.Put("x", Tensor::FromFloat({2, 3, 4}, std::vector<float>(24, 0.0f)));
     NodeProto node = MakeNode("Shape", {"x"}, {"y"});
     if (start.has_value()) {
       AttributeProto *attr_start = node.add_attribute();
@@ -772,8 +769,8 @@ TEST(RunNodes, RunNodeEinsumUsesEquationAttribute) {
   // ``equation`` STRING attribute to ``kernel::Einsum``. The equation
   // ``"ij,jk->ik"`` performs a 2x3 by 3x2 matrix product.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("a", Tensor::FromFloat("a", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt.Put("b", Tensor::FromFloat("b", {3, 2}, {7, 8, 9, 10, 11, 12}));
+  rt.Put("a", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("b", Tensor::FromFloat({3, 2}, {7, 8, 9, 10, 11, 12}));
   NodeProto node = MakeNode("Einsum", {"a", "b"}, {"y"});
   AttributeProto *attr = node.add_attribute();
   attr->set_name("equation");
@@ -793,7 +790,7 @@ TEST(RunNodes, RunNodeDFTOpset17UsesAxisAttribute) {
   // v17 DFT: ``axis`` / ``inverse`` / ``onesided`` are INT attributes.
   // Inputs are ``(input, dft_length?)``.
   RuntimeContext rt(KernelContext(DefaultOpset(17)));
-  Tensor x = Tensor::FromFloat("x", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor x = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
   rt.Put("x", x);
 
   NodeProto node = MakeNode("DFT", {"x"}, {"y"});
@@ -817,8 +814,8 @@ TEST(RunNodes, RunNodeDFTOpset20UsesAxisInput) {
   // v20 DFT: ``axis`` becomes the third (optional) input; only
   // ``inverse`` / ``onesided`` remain attributes.
   RuntimeContext rt(KernelContext(DefaultOpset(20)));
-  Tensor x = Tensor::FromFloat("x", {1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor axis = Tensor::FromInt64("axis", {}, {1});
+  Tensor x = Tensor::FromFloat({1, 4, 1}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor axis = Tensor::FromInt64({}, {1});
   rt.Put("x", x);
   rt.Put("axis", axis);
 
@@ -839,7 +836,7 @@ TEST(RunNodes, RunNodeDFTOpset20UsesAxisInput) {
 TEST(RunNodes, RunNodeDFTOpset17InverseOnesidedAttributes) {
   // v17 DFT with ``inverse`` and ``onesided`` attributes set.
   RuntimeContext rt(KernelContext(DefaultOpset(17)));
-  Tensor x = Tensor::FromFloat("x", {1, 4, 2}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
+  Tensor x = Tensor::FromFloat({1, 4, 2}, {1.0f, 0.0f, 2.0f, 0.0f, 3.0f, 0.0f, 4.0f, 0.0f});
   rt.Put("x", x);
 
   NodeProto node = MakeNode("DFT", {"x"}, {"y"});
@@ -867,11 +864,11 @@ TEST(RunNodes, RunNodeAdagradFromDispatchTable) {
   // Dispatches a single-tensor Adagrad node and checks the outputs
   // against ``kernel::Adagrad`` invoked directly.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("R", Tensor::FromFloat("R", {}, {0.1f}));
-  rt.Put("T", Tensor::FromInt64("T", {}, {0}));
-  rt.Put("X", Tensor::FromFloat("X", {2}, {1.0f, 2.0f}));
-  rt.Put("G", Tensor::FromFloat("G", {2}, {-0.5f, 0.25f}));
-  rt.Put("H", Tensor::FromFloat("H", {2}, {0.1f, 0.1f}));
+  rt.Put("R", Tensor::FromFloat({}, {0.1f}));
+  rt.Put("T", Tensor::FromInt64({}, {0}));
+  rt.Put("X", Tensor::FromFloat({2}, {1.0f, 2.0f}));
+  rt.Put("G", Tensor::FromFloat({2}, {-0.5f, 0.25f}));
+  rt.Put("H", Tensor::FromFloat({2}, {0.1f, 0.1f}));
 
   NodeProto node = MakeNode("Adagrad", {"R", "T", "X", "G", "H"}, {"X_new", "H_new"},
                             "ai.onnx.preview.training");
@@ -902,11 +899,11 @@ TEST(RunNodes, RunNodeAdagradFromDispatchTable) {
 
 TEST(RunNodes, RunNodeMomentumNesterovFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("R", Tensor::FromFloat("R", {}, {0.1f}));
-  rt.Put("T", Tensor::FromInt64("T", {}, {0}));
-  rt.Put("X", Tensor::FromFloat("X", {2}, {1.2f, 2.8f}));
-  rt.Put("G", Tensor::FromFloat("G", {2}, {-0.94f, -2.5f}));
-  rt.Put("V", Tensor::FromFloat("V", {2}, {1.7f, 3.6f}));
+  rt.Put("R", Tensor::FromFloat({}, {0.1f}));
+  rt.Put("T", Tensor::FromInt64({}, {0}));
+  rt.Put("X", Tensor::FromFloat({2}, {1.2f, 2.8f}));
+  rt.Put("G", Tensor::FromFloat({2}, {-0.94f, -2.5f}));
+  rt.Put("V", Tensor::FromFloat({2}, {1.7f, 3.6f}));
 
   NodeProto node = MakeNode("Momentum", {"R", "T", "X", "G", "V"}, {"X_new", "V_new"},
                             "ai.onnx.preview.training");
@@ -946,16 +943,16 @@ TEST(RunNodes, RunNodeAdamMultipleFromDispatchTable) {
   // Dispatches a two-tensor Adam node (N=2) and checks the 3*N=6
   // outputs against the direct kernel invocation.
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("R", Tensor::FromFloat("R", {}, {0.05f}));
-  rt.Put("T", Tensor::FromInt64("T", {}, {5}));
-  rt.Put("X1", Tensor::FromFloat("X1", {2}, {0.5f, -0.5f}));
-  rt.Put("X2", Tensor::FromFloat("X2", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Put("G1", Tensor::FromFloat("G1", {2}, {0.1f, -0.2f}));
-  rt.Put("G2", Tensor::FromFloat("G2", {2, 2}, {-0.5f, 0.25f, 0.75f, -1.0f}));
-  rt.Put("V1", Tensor::FromFloat("V1", {2}, {0.01f, 0.02f}));
-  rt.Put("V2", Tensor::FromFloat("V2", {2, 2}, {0.05f, 0.05f, -0.05f, 0.0f}));
-  rt.Put("H1", Tensor::FromFloat("H1", {2}, {0.001f, 0.002f}));
-  rt.Put("H2", Tensor::FromFloat("H2", {2, 2}, {0.01f, 0.02f, 0.03f, 0.04f}));
+  rt.Put("R", Tensor::FromFloat({}, {0.05f}));
+  rt.Put("T", Tensor::FromInt64({}, {5}));
+  rt.Put("X1", Tensor::FromFloat({2}, {0.5f, -0.5f}));
+  rt.Put("X2", Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Put("G1", Tensor::FromFloat({2}, {0.1f, -0.2f}));
+  rt.Put("G2", Tensor::FromFloat({2, 2}, {-0.5f, 0.25f, 0.75f, -1.0f}));
+  rt.Put("V1", Tensor::FromFloat({2}, {0.01f, 0.02f}));
+  rt.Put("V2", Tensor::FromFloat({2, 2}, {0.05f, 0.05f, -0.05f, 0.0f}));
+  rt.Put("H1", Tensor::FromFloat({2}, {0.001f, 0.002f}));
+  rt.Put("H2", Tensor::FromFloat({2, 2}, {0.01f, 0.02f, 0.03f, 0.04f}));
 
   NodeProto node = MakeNode("Adam", {"R", "T", "X1", "X2", "G1", "G2", "V1", "V2", "H1", "H2"},
                             {"X1n", "X2n", "V1n", "V2n", "H1n", "H2n"}, "ai.onnx.preview.training");
@@ -992,10 +989,10 @@ TEST(RunNodes, RunNodeAdamMultipleFromDispatchTable) {
 
 TEST(RunNodes, RunNodeMomentumRejectsBadInputCount) {
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("R", Tensor::FromFloat("R", {}, {0.1f}));
-  rt.Put("T", Tensor::FromInt64("T", {}, {0}));
-  rt.Put("X", Tensor::FromFloat("X", {1}, {1.0f}));
-  rt.Put("G", Tensor::FromFloat("G", {1}, {1.0f}));
+  rt.Put("R", Tensor::FromFloat({}, {0.1f}));
+  rt.Put("T", Tensor::FromInt64({}, {0}));
+  rt.Put("X", Tensor::FromFloat({1}, {1.0f}));
+  rt.Put("G", Tensor::FromFloat({1}, {1.0f}));
   // 2 + 2 = 4 inputs, not 2 + 3*N: should throw.
   NodeProto node =
       MakeNode("Momentum", {"R", "T", "X", "G"}, {"X_new"}, "ai.onnx.preview.training");
@@ -1006,9 +1003,9 @@ TEST(RunNodes, RunNodeLinearAttentionFromDispatchTable) {
   // Minimal test: B=1, T=1, q_num_heads=1, kv_num_heads=1, d_k=d_v=2.
   // query/key/value each have shape (1, 1, 2).
   RuntimeContext rt(KernelContext(DefaultOpset(27)));
-  rt.Put("query", Tensor::FromFloat("query", {1, 1, 2}, {1.0f, 0.0f}));
-  rt.Put("key", Tensor::FromFloat("key", {1, 1, 2}, {1.0f, 0.0f}));
-  rt.Put("value", Tensor::FromFloat("value", {1, 1, 2}, {0.5f, 0.5f}));
+  rt.Put("query", Tensor::FromFloat({1, 1, 2}, {1.0f, 0.0f}));
+  rt.Put("key", Tensor::FromFloat({1, 1, 2}, {1.0f, 0.0f}));
+  rt.Put("value", Tensor::FromFloat({1, 1, 2}, {0.5f, 0.5f}));
 
   NodeProto node =
       MakeNode("LinearAttention", {"query", "key", "value"}, {"output", "present_state"});
@@ -1034,9 +1031,9 @@ TEST(RunNodes, RunNodeLinearAttentionFromDispatchTable) {
 
 TEST(RunNodes, LinearAttention29PublishesTrajectoryInSlotTwo) {
   RuntimeContext rt(KernelContext(DefaultOpset(29)));
-  rt.Put("q", Tensor::FromFloat("q", {1, 2, 1}, {1.0f, 1.0f}));
-  rt.Put("k", Tensor::FromFloat("k", {1, 2, 1}, {1.0f, 1.0f}));
-  rt.Put("v", Tensor::FromFloat("v", {1, 2, 2}, {1.0f, 3.0f, 2.0f, 4.0f}));
+  rt.Put("q", Tensor::FromFloat({1, 2, 1}, {1.0f, 1.0f}));
+  rt.Put("k", Tensor::FromFloat({1, 2, 1}, {1.0f, 1.0f}));
+  rt.Put("v", Tensor::FromFloat({1, 2, 2}, {1.0f, 3.0f, 2.0f, 4.0f}));
   NodeProto node = MakeNode("LinearAttention", {"q", "k", "v"}, {"y", "", "states"});
   AddAttribute<std::string>(node, "update_rule", "linear");
   AddAttribute<int64_t>(node, "q_num_heads", 1);
@@ -1057,9 +1054,9 @@ TEST(RunNodes, RunNodeFlexAttentionFromDispatchTable) {
   // Minimal test: B=1, q_num_heads=kv_num_heads=1, q_seq=kv_seq=2, head_size=2.
   // Q/K/V each have shape (1, 1, 2, 2).
   RuntimeContext rt(KernelContext(DefaultOpset(13)));
-  rt.Put("Q", Tensor::FromFloat("Q", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f}));
-  rt.Put("K", Tensor::FromFloat("K", {1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f}));
-  rt.Put("V", Tensor::FromFloat("V", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Put("Q", Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f}));
+  rt.Put("K", Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 0.0f, 0.0f, 1.0f}));
+  rt.Put("V", Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
 
   NodeProto node = MakeNode("FlexAttention", {"Q", "K", "V"}, {"Y"}, "ai.onnx.preview");
   RunNode(node, rt);
@@ -1071,9 +1068,9 @@ TEST(RunNodes, RunNodeFlexAttentionFromDispatchTable) {
 
 TEST(RunNodes, RNNBidirectionalActivations) {
   RuntimeContext rt(KernelContext(DefaultOpset(14)));
-  rt.Put("X", Tensor::FromFloat("X", {2, 1, 1}, {-2, 1}));
-  rt.Put("W", Tensor::FromFloat("W", {2, 1, 1}, {1, 1}));
-  rt.Put("R", Tensor::FromFloat("R", {2, 1, 1}, {1, 1}));
+  rt.Put("X", Tensor::FromFloat({2, 1, 1}, {-2, 1}));
+  rt.Put("W", Tensor::FromFloat({2, 1, 1}, {1, 1}));
+  rt.Put("R", Tensor::FromFloat({2, 1, 1}, {1, 1}));
 
   NodeProto node = MakeNode("RNN", {"X", "W", "R"}, {"Y", "Y_h"});
   AddAttribute(node, "direction", std::string("bidirectional"));
@@ -1096,9 +1093,9 @@ TEST(RunNodes, RNNBidirectionalActivations) {
 
 TEST(RunNodes, RNNActivationDefaultsAndValidation) {
   RuntimeContext rt(KernelContext(DefaultOpset(14)));
-  rt.Put("X", Tensor::FromFloat("X", {1, 1, 1}, {1}));
-  rt.Put("W", Tensor::FromFloat("W", {1, 1, 1}, {1}));
-  rt.Put("R", Tensor::FromFloat("R", {1, 1, 1}, {0}));
+  rt.Put("X", Tensor::FromFloat({1, 1, 1}, {1}));
+  rt.Put("W", Tensor::FromFloat({1, 1, 1}, {1}));
+  rt.Put("R", Tensor::FromFloat({1, 1, 1}, {0}));
   NodeProto node = MakeNode("RNN", {"X", "W", "R"}, {"", "Y_h"});
 
   RunNode(node, rt);
@@ -1119,9 +1116,9 @@ TEST(RunNodes, RNNActivationDefaultsAndValidation) {
 
 TEST(RunNodes, RNNActivationFunctionDefaults) {
   RuntimeContext rt(KernelContext(DefaultOpset(14)));
-  rt.Put("X", Tensor::FromFloat("X", {2, 1, 1}, {-1, 1}));
-  rt.Put("W", Tensor::FromFloat("W", {1, 1, 1}, {1}));
-  rt.Put("R", Tensor::FromFloat("R", {1, 1, 1}, {0}));
+  rt.Put("X", Tensor::FromFloat({2, 1, 1}, {-1, 1}));
+  rt.Put("W", Tensor::FromFloat({1, 1, 1}, {1}));
+  rt.Put("R", Tensor::FromFloat({1, 1, 1}, {0}));
   NodeProto node = MakeNode("RNN", {"X", "W", "R"}, {"Y"});
   auto *activations = AddAttribute(node, "activations", std::vector<std::string>{""});
   struct Case {
@@ -1146,10 +1143,10 @@ TEST(RunNodes, RNNActivationFunctionDefaults) {
 
 TEST(RunNodes, GRUCustomGateAndCandidateActivations) {
   RuntimeContext rt(KernelContext(DefaultOpset(14)));
-  rt.Put("X", Tensor::FromFloat("X", {1, 1, 1}, {1}));
-  rt.Put("W", Tensor::FromFloat("W", {1, 3, 1}, {-1, 1, 1}));
-  rt.Put("R", Tensor::FromFloat("R", {1, 3, 1}, {0, 0, 2}));
-  rt.Put("H0", Tensor::FromFloat("H0", {1, 1, 1}, {2}));
+  rt.Put("X", Tensor::FromFloat({1, 1, 1}, {1}));
+  rt.Put("W", Tensor::FromFloat({1, 3, 1}, {-1, 1, 1}));
+  rt.Put("R", Tensor::FromFloat({1, 3, 1}, {0, 0, 2}));
+  rt.Put("H0", Tensor::FromFloat({1, 1, 1}, {2}));
   NodeProto node = MakeNode("GRU", {"X", "W", "R", "", "", "H0"}, {"", "Y_h"});
   AddAttribute(node, "activations", std::vector<std::string>{"HardSigmoid", "Relu"});
   AddAttribute(node, "activation_alpha", std::vector<float>{0.25f});
@@ -1161,10 +1158,10 @@ TEST(RunNodes, GRUCustomGateAndCandidateActivations) {
 
 TEST(RunNodes, LSTMCustomActivationsUseIndependentParameterLists) {
   RuntimeContext rt(KernelContext(DefaultOpset(14)));
-  rt.Put("X", Tensor::FromFloat("X", {1, 1, 1}, {1}));
-  rt.Put("W", Tensor::FromFloat("W", {1, 4, 1}, {1, -1, 2, -2}));
-  rt.Put("R", Tensor::FromFloat("R", {1, 4, 1}, {0, 0, 0, 0}));
-  rt.Put("C0", Tensor::FromFloat("C0", {1, 1, 1}, {2}));
+  rt.Put("X", Tensor::FromFloat({1, 1, 1}, {1}));
+  rt.Put("W", Tensor::FromFloat({1, 4, 1}, {1, -1, 2, -2}));
+  rt.Put("R", Tensor::FromFloat({1, 4, 1}, {0, 0, 0, 0}));
+  rt.Put("C0", Tensor::FromFloat({1, 1, 1}, {2}));
   NodeProto node = MakeNode("LSTM", {"X", "W", "R", "", "", "", "C0"}, {"", "Y_h", "Y_c"});
   AddAttribute(node, "activations", std::vector<std::string>{"HardSigmoid", "LeakyRelu", "Affine"});
   AddAttribute(node, "activation_alpha", std::vector<float>{0.25f, 0.5f});
@@ -1189,11 +1186,11 @@ TEST(RunNodes, RunNodeGRUFromDispatchTable) {
   constexpr int64_t kNumGates = 3;
   constexpr float kWeightScale = 0.1f;
 
-  rt.Put("X", Tensor::FromFloat("X", {kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("X", Tensor::FromFloat({kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6}));
   std::vector<float> w_data(static_cast<size_t>(kNumGates * kHidden * kInput), kWeightScale);
   std::vector<float> r_data(static_cast<size_t>(kNumGates * kHidden * kHidden), kWeightScale);
-  rt.Put("W", Tensor::FromFloat("W", {1, kNumGates * kHidden, kInput}, w_data));
-  rt.Put("R", Tensor::FromFloat("R", {1, kNumGates * kHidden, kHidden}, r_data));
+  rt.Put("W", Tensor::FromFloat({1, kNumGates * kHidden, kInput}, w_data));
+  rt.Put("R", Tensor::FromFloat({1, kNumGates * kHidden, kHidden}, r_data));
 
   NodeProto node = MakeNode("GRU", {"X", "W", "R"}, {"", "Y_h"});
   AttributeProto *hs = node.add_attribute();
@@ -1236,22 +1233,21 @@ TEST(RunNodes, RunNodeLSTMFromDispatchTableUniformSequenceLens) {
   constexpr int64_t kNumPeepholes = 3;
   constexpr float kWeightScale = 0.1f;
 
-  rt.Put("X", Tensor::FromFloat("X", {kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6, 7, 8}));
+  rt.Put("X", Tensor::FromFloat({kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6, 7, 8}));
   std::vector<float> w_data(static_cast<size_t>(kNumGates * kHidden * kInput), kWeightScale);
   std::vector<float> r_data(static_cast<size_t>(kNumGates * kHidden * kHidden), kWeightScale);
   std::vector<float> b_data(static_cast<size_t>(2 * kNumGates * kHidden), 0.0f);
   std::vector<float> h0_data(static_cast<size_t>(kBatch * kHidden), 0.0f);
   std::vector<float> c0_data(static_cast<size_t>(kBatch * kHidden), 0.0f);
   std::vector<float> p_data(static_cast<size_t>(kNumPeepholes * kHidden), kWeightScale);
-  rt.Put("W", Tensor::FromFloat("W", {1, kNumGates * kHidden, kInput}, w_data));
-  rt.Put("R", Tensor::FromFloat("R", {1, kNumGates * kHidden, kHidden}, r_data));
-  rt.Put("B", Tensor::FromFloat("B", {1, 2 * kNumGates * kHidden}, b_data));
-  rt.Put("sequence_lens",
-         Tensor::FromInt32("sequence_lens", {kBatch},
-                           {static_cast<int32_t>(kSeqLength), static_cast<int32_t>(kSeqLength)}));
-  rt.Put("initial_h", Tensor::FromFloat("initial_h", {1, kBatch, kHidden}, h0_data));
-  rt.Put("initial_c", Tensor::FromFloat("initial_c", {1, kBatch, kHidden}, c0_data));
-  rt.Put("P", Tensor::FromFloat("P", {1, kNumPeepholes * kHidden}, p_data));
+  rt.Put("W", Tensor::FromFloat({1, kNumGates * kHidden, kInput}, w_data));
+  rt.Put("R", Tensor::FromFloat({1, kNumGates * kHidden, kHidden}, r_data));
+  rt.Put("B", Tensor::FromFloat({1, 2 * kNumGates * kHidden}, b_data));
+  rt.Put("sequence_lens", Tensor::FromInt32({kBatch}, {static_cast<int32_t>(kSeqLength),
+                                                       static_cast<int32_t>(kSeqLength)}));
+  rt.Put("initial_h", Tensor::FromFloat({1, kBatch, kHidden}, h0_data));
+  rt.Put("initial_c", Tensor::FromFloat({1, kBatch, kHidden}, c0_data));
+  rt.Put("P", Tensor::FromFloat({1, kNumPeepholes * kHidden}, p_data));
 
   NodeProto node = MakeNode(
       "LSTM", {"X", "W", "R", "B", "sequence_lens", "initial_h", "initial_c", "P"}, {"", "Y_h"});
@@ -1267,8 +1263,7 @@ TEST(RunNodes, RunNodeLSTMFromDispatchTableUniformSequenceLens) {
   EXPECT_EQ(y_h.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
 
   // Non-uniform ``sequence_lens`` is still rejected.
-  rt.Put("sequence_lens",
-         Tensor::FromInt32("sequence_lens", {kBatch}, {static_cast<int32_t>(kSeqLength), 0}));
+  rt.Put("sequence_lens", Tensor::FromInt32({kBatch}, {static_cast<int32_t>(kSeqLength), 0}));
   EXPECT_THROW(RunNode(node, rt), std::invalid_argument);
 }
 
@@ -1285,11 +1280,11 @@ TEST(RunNodes, RunNodeLSTMFromDispatchTable) {
   constexpr int64_t kNumGates = 4;
   constexpr float kWeightScale = 0.1f;
 
-  rt.Put("X", Tensor::FromFloat("X", {kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6}));
+  rt.Put("X", Tensor::FromFloat({kSeqLength, kBatch, kInput}, {1, 2, 3, 4, 5, 6}));
   std::vector<float> w_data(static_cast<size_t>(kNumGates * kHidden * kInput), kWeightScale);
   std::vector<float> r_data(static_cast<size_t>(kNumGates * kHidden * kHidden), kWeightScale);
-  rt.Put("W", Tensor::FromFloat("W", {1, kNumGates * kHidden, kInput}, w_data));
-  rt.Put("R", Tensor::FromFloat("R", {1, kNumGates * kHidden, kHidden}, r_data));
+  rt.Put("W", Tensor::FromFloat({1, kNumGates * kHidden, kInput}, w_data));
+  rt.Put("R", Tensor::FromFloat({1, kNumGates * kHidden, kHidden}, r_data));
 
   NodeProto node = MakeNode("LSTM", {"X", "W", "R"}, {"", "Y_h"});
   AttributeProto *hs = node.add_attribute();
@@ -1324,10 +1319,10 @@ TEST(RunNodes, RunNodeSequenceConstructAndQueriesFromDispatchTable) {
   // check that the sequence-typed edge flows through the runtime
   // context's sequence map.
   RuntimeContext rt(KernelContext(DefaultOpset(11)));
-  rt.Put("a", Tensor::FromFloat("a", {2}, {1.0f, 2.0f}));
-  rt.Put("b", Tensor::FromFloat("b", {2}, {3.0f, 4.0f}));
-  rt.Put("c", Tensor::FromFloat("c", {2}, {5.0f, 6.0f}));
-  rt.Put("pos1", Tensor::FromInt64("pos1", {}, {1}));
+  rt.Put("a", Tensor::FromFloat({2}, {1.0f, 2.0f}));
+  rt.Put("b", Tensor::FromFloat({2}, {3.0f, 4.0f}));
+  rt.Put("c", Tensor::FromFloat({2}, {5.0f, 6.0f}));
+  rt.Put("pos1", Tensor::FromInt64({}, {1}));
 
   RunNode(MakeNode("SequenceConstruct", {"a", "b", "c"}, {"seq"}), rt);
   ASSERT_TRUE(rt.HasSequence("seq"));
@@ -1362,8 +1357,8 @@ TEST(RunNodes, RunNodeSequenceConstructAndQueriesFromDispatchTable) {
 
 TEST(RunNodes, RunNodeSequenceEmptyInsertEraseFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(11)));
-  rt.Put("a", Tensor::FromFloat("a", {1}, {7.0f}));
-  rt.Put("b", Tensor::FromFloat("b", {1}, {8.0f}));
+  rt.Put("a", Tensor::FromFloat({1}, {7.0f}));
+  rt.Put("b", Tensor::FromFloat({1}, {8.0f}));
 
   NodeProto empty = MakeNode("SequenceEmpty", {}, {"seq0"});
   AttributeProto *dtype = empty.add_attribute();
@@ -1386,7 +1381,7 @@ TEST(RunNodes, RunNodeSequenceEmptyInsertEraseFromDispatchTable) {
 
 TEST(RunNodes, RunNodeSplitToSequenceFromDispatchTable) {
   RuntimeContext rt(KernelContext(DefaultOpset(11)));
-  rt.Put("x", Tensor::FromFloat("x", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
+  rt.Put("x", Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
 
   NodeProto split = MakeNode("SplitToSequence", {"x"}, {"out"});
   AttributeProto *keepdims = split.add_attribute();

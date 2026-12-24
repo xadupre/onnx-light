@@ -68,7 +68,7 @@ void ExpectSameValues(const Tensor &actual, const Tensor &expected, double toler
 
 TEST(LogCumSumExpKernel, AxesAndIndependentLanes) {
   const LogCumSumExp kernel{KernelContext{DefaultOpset(29)}};
-  const Tensor x = Tensor::FromDouble("", {2, 3, 2}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+  const Tensor x = Tensor::FromDouble({2, 3, 2}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
   for (int64_t axis = 0; axis < 3; ++axis) {
     const Tensor positive = kernel(x, axis);
     ExpectSameValues(kernel(x, axis - 3), positive, 0);
@@ -87,19 +87,19 @@ TEST(LogCumSumExpKernel, AxesAndIndependentLanes) {
 
 TEST(LogCumSumExpKernel, DynamicRangeAndSmallCorrections) {
   const LogCumSumExp kernel{KernelContext{DefaultOpset(29)}};
-  const Tensor x = Tensor::FromDouble("", {3}, {1000, -1000, 1000});
+  const Tensor x = Tensor::FromDouble({3}, {1000, -1000, 1000});
   const Tensor y = kernel(x);
   EXPECT_DOUBLE_EQ(y.AsDouble()[0], 1000);
   EXPECT_DOUBLE_EQ(y.AsDouble()[1], 1000);
   EXPECT_DOUBLE_EQ(y.AsDouble()[2], 1000 + std::log(2.0));
-  const Tensor small = kernel(Tensor::FromFloat("", {3}, {0, -20, -40}));
+  const Tensor small = kernel(Tensor::FromFloat({3}, {0, -20, -40}));
   EXPECT_GT(small.AsFloat()[1], 0);
   EXPECT_NEAR(small.AsFloat()[1], std::log1p(std::exp(-20.0)), 1e-15);
-  const Tensor precise = kernel(Tensor::FromDouble("", {3}, {0, -40, -80}));
+  const Tensor precise = kernel(Tensor::FromDouble({3}, {0, -40, -80}));
   EXPECT_GT(precise.AsDouble()[1], 0);
   EXPECT_NEAR(precise.AsDouble()[1], std::log1p(std::exp(-40.0)), 1e-32);
   const double large = std::numeric_limits<double>::max();
-  const Tensor extreme = kernel(Tensor::FromDouble("", {2}, {-large, large}));
+  const Tensor extreme = kernel(Tensor::FromDouble({2}, {-large, large}));
   EXPECT_EQ(extreme.AsDouble()[0], -large);
   EXPECT_EQ(extreme.AsDouble()[1], large);
 }
@@ -107,11 +107,11 @@ TEST(LogCumSumExpKernel, DynamicRangeAndSmallCorrections) {
 TEST(LogCumSumExpKernel, PromotesHalfAccumulatorWithoutOutputRounding) {
   const LogCumSumExp kernel{KernelContext{DefaultOpset(29)}};
   const std::vector<float> zeros(4096, 0);
-  const Tensor f32 = kernel(Tensor::FromFloat("", {4096}, zeros));
+  const Tensor f32 = kernel(Tensor::FromFloat({4096}, zeros));
   EXPECT_NEAR(f32.AsFloat()[4095], std::log(4096.0f), 1e-5f);
   for (const auto dtype : {DataType::FLOAT16, DataType::BFLOAT16}) {
-    Tensor x = dtype == DataType::FLOAT16 ? core::runtime::MakeFloat16Tensor("", {4096}, zeros)
-                                          : core::runtime::MakeBfloat16Tensor("", {4096}, zeros);
+    Tensor x = dtype == DataType::FLOAT16 ? core::runtime::MakeFloat16Tensor({4096}, zeros)
+                                          : core::runtime::MakeBfloat16Tensor({4096}, zeros);
     const Tensor y = kernel(x);
     EXPECT_EQ(y.data_type, dtype);
     const auto *bits = reinterpret_cast<const uint16_t *>(y.bytes());
@@ -127,15 +127,15 @@ TEST(LogCumSumExpKernel, SpecialValuesDominateInOrder) {
   const double inf = std::numeric_limits<double>::infinity();
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const Tensor x = Tensor::FromDouble(
-      "", {3, 5}, {-inf, -inf, 1, inf, nan, inf, -inf, nan, inf, 2, nan, -inf, inf, nan, 0});
+      {3, 5}, {-inf, -inf, 1, inf, nan, inf, -inf, nan, inf, 2, nan, -inf, inf, nan, 0});
   const Tensor expected = Tensor::FromDouble(
-      "", {3, 5}, {-inf, -inf, 1, inf, nan, inf, inf, nan, nan, nan, nan, nan, nan, nan, nan});
+      {3, 5}, {-inf, -inf, 1, inf, nan, inf, inf, nan, nan, nan, nan, nan, nan, nan, nan});
   ExpectSameValues(kernel(x, -1), expected, 0);
 }
 
 TEST(LogCumSumExpKernel, EmptyAndValidation) {
   const LogCumSumExp kernel{KernelContext{DefaultOpset(29)}};
-  const Tensor empty = Tensor::FromFloat("", {2, 0, 3}, {});
+  const Tensor empty = Tensor::FromFloat({2, 0, 3}, {});
   for (int64_t axis = -3; axis < 3; ++axis) {
     const Tensor y = kernel(empty, axis);
     EXPECT_EQ(y.shape, empty.shape);
@@ -145,9 +145,9 @@ TEST(LogCumSumExpKernel, EmptyAndValidation) {
   EXPECT_THROW(kernel(empty, -4), std::invalid_argument);
   EXPECT_THROW(kernel(empty, std::numeric_limits<int64_t>::min()), std::invalid_argument);
   EXPECT_THROW(kernel(empty, std::numeric_limits<int64_t>::max()), std::invalid_argument);
-  EXPECT_THROW(kernel(Tensor::FromFloat("", {}, {1})), std::invalid_argument);
-  EXPECT_THROW(kernel(Tensor::FromInt64("", {0}, {})), std::invalid_argument);
-  Tensor malformed = Tensor::FromFloat("", {1}, {0});
+  EXPECT_THROW(kernel(Tensor::FromFloat({}, {1})), std::invalid_argument);
+  EXPECT_THROW(kernel(Tensor::FromInt64({0}, {})), std::invalid_argument);
+  Tensor malformed = Tensor::FromFloat({1}, {0});
   malformed.shape = {2};
   EXPECT_THROW(kernel(malformed), std::invalid_argument);
   malformed.shape = {-1, 0};
@@ -161,16 +161,16 @@ TEST(LogCumSumExpKernel, EmptyAndValidation) {
 
 TEST(LogCumSumExpKernel, PreallocatedAndInPlace) {
   const LogCumSumExp kernel{KernelContext{DefaultOpset(29)}};
-  Tensor x = Tensor::FromFloat("", {3}, {0, 1, 2});
+  Tensor x = Tensor::FromFloat({3}, {0, 1, 2});
   const Tensor expected = kernel(x);
-  Tensor output = Tensor::FromFloat("", {3}, {0, 0, 0});
+  Tensor output = Tensor::FromFloat({3}, {0, 0, 0});
   kernel(x, 0, output);
   ExpectSameValues(output, expected, 0);
   kernel(x, 0, x);
   ExpectSameValues(x, expected, 0);
-  Tensor wrong_type = Tensor::FromDouble("", {3}, {0, 0, 0});
+  Tensor wrong_type = Tensor::FromDouble({3}, {0, 0, 0});
   EXPECT_THROW(kernel(x, 0, wrong_type), std::invalid_argument);
-  Tensor wrong_shape = Tensor::FromFloat("", {1, 3}, {0, 0, 0});
+  Tensor wrong_shape = Tensor::FromFloat({1, 3}, {0, 0, 0});
   EXPECT_THROW(kernel(x, 0, wrong_shape), std::invalid_argument);
   output.data.resize(0);
   EXPECT_THROW(kernel(x, 0, output), std::invalid_argument);
@@ -178,10 +178,10 @@ TEST(LogCumSumExpKernel, PreallocatedAndInPlace) {
 
 TEST(LogCumSumExpKernel, UsesOnlyOutputAllocationForEveryDtype) {
   const LogCumSumExp kernel{KernelContext{DefaultOpset(29)}};
-  const std::vector<Tensor> inputs = {Tensor::FromFloat("", {3}, {0, 0, 0}),
-                                      Tensor::FromDouble("", {3}, {0, 0, 0}),
-                                      core::runtime::MakeFloat16Tensor("", {3}, {0, 0, 0}),
-                                      core::runtime::MakeBfloat16Tensor("", {3}, {0, 0, 0})};
+  const std::vector<Tensor> inputs = {Tensor::FromFloat({3}, {0, 0, 0}),
+                                      Tensor::FromDouble({3}, {0, 0, 0}),
+                                      core::runtime::MakeFloat16Tensor({3}, {0, 0, 0}),
+                                      core::runtime::MakeBfloat16Tensor({3}, {0, 0, 0})};
   for (const Tensor &input : inputs) {
     core::runtime::SimpleRawBufferAllocator allocator(1);
     core::runtime::RuntimeContext runtime(
@@ -258,12 +258,12 @@ TEST(LogCumSumExpKernel, InlinedFunctionMatchesNativeWithInt64ShapeReduction) {
   const double inf = std::numeric_limits<double>::infinity();
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const std::vector<Tensor> inputs = {
-      Tensor::FromFloat("X", {3}, {0, -20, -40}),
-      Tensor::FromDouble("X", {3}, {0, -40, -80}),
-      Tensor::FromDouble("X", {2, 3}, {1000, 1000, -1000, -1000, -1000, 1000}),
-      Tensor::FromDouble("X", {2, 5}, {-inf, -inf, 0, inf, nan, nan, -inf, inf, 0, 1}),
-      Tensor::FromFloat("X", {0}, {}),
-      Tensor::FromDouble("X", {2, 0, 3}, {})};
+      Tensor::FromFloat({3}, {0, -20, -40}),
+      Tensor::FromDouble({3}, {0, -40, -80}),
+      Tensor::FromDouble({2, 3}, {1000, 1000, -1000, -1000, -1000, 1000}),
+      Tensor::FromDouble({2, 5}, {-inf, -inf, 0, inf, nan, nan, -inf, inf, 0, 1}),
+      Tensor::FromFloat({0}, {}),
+      Tensor::FromDouble({2, 0, 3}, {})};
   for (const Tensor &input : inputs) {
     for (const bool unknown_rank : {false, true}) {
       for (int64_t axis = -static_cast<int64_t>(input.shape.size()); axis < 0; ++axis) {

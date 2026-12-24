@@ -39,8 +39,8 @@ void ExpectNear(const Tensor &y, const std::vector<float> &expected, float tol =
 TEST(KernelClass, ConvSameUpperMatchesInputShape) {
   const KernelContext ctx{DefaultOpset(22)};
   const Conv conv{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4}, std::vector<float>(16, 1.0f));
-  Tensor w = Tensor::FromFloat("", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, std::vector<float>(16, 1.0f));
+  Tensor w = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
   Tensor b;
   Conv::Attributes attrs;
   attrs.kernel_shape = {3, 3};
@@ -60,8 +60,8 @@ TEST(KernelClass, ConvSameUpperStride2AsymmetricPadding) {
   for (int i = 0; i < 16; ++i) {
     Xv[i] = static_cast<float>(i);
   }
-  Tensor x = Tensor::FromFloat("", {1, 1, 4, 4}, Xv);
-  Tensor w = Tensor::FromFloat("", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+  Tensor x = Tensor::FromFloat({1, 1, 4, 4}, Xv);
+  Tensor w = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
   Tensor b;
   Conv::Attributes attrs;
   attrs.kernel_shape = {3, 3};
@@ -90,8 +90,8 @@ TEST(KernelClass, ConvDerivesKernelShapeFromWeights) {
   for (int i = 0; i < 25; ++i) {
     X[i] = static_cast<float>(i);
   }
-  Tensor x = Tensor::FromFloat("", {1, 1, 5, 5}, X);
-  Tensor w = Tensor::FromFloat("", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+  Tensor x = Tensor::FromFloat({1, 1, 5, 5}, X);
+  Tensor w = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
   Tensor b;
   Conv::Attributes attrs;
   // kernel_shape intentionally left empty; derived from W.shape[2:] = {3, 3}.

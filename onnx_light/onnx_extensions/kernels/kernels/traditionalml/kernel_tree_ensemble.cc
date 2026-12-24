@@ -251,7 +251,7 @@ Tensor TreeEnsemble::operator()(const Tensor &x, int64_t n_targets, int64_t aggr
   }
 
   if (rt == nullptr) {
-    return Tensor::From<T>("", {sample_count, n_targets}, output_flat, ctx_.allocator);
+    return Tensor::From<T>({sample_count, n_targets}, output_flat, ctx_.allocator);
   }
   Tensor out = rt->MakeOutputTensor(0, TensorElementType<T>::value, {sample_count, n_targets},
                                     static_cast<size_t>(sample_count * n_targets) * sizeof(T));

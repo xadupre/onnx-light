@@ -23,7 +23,7 @@ uint64_t StorageTotal(const RuntimeEventLog &events, uint64_t RuntimeEvent::*fie
 }
 
 PersistentTensor Cache() {
-  PersistentTensor empty(Tensor::FromFloat("", {0}, {}));
+  PersistentTensor empty(Tensor::FromFloat({0}, {}));
   auto reservation = empty.PrepareAppend().Reserve({2}, 0, 4, nullptr);
   EXT_ENFORCE(reservation.has_value(), "Expected a contiguous append reservation.");
   auto *destination = reinterpret_cast<float *>(reservation->writable_bytes().data());
@@ -52,7 +52,7 @@ TEST(PersistentTensor, AppendsWithoutStorageAuditing) {
 }
 
 TEST(PersistentTensor, RetainsWithoutCopyAndDoesNotCertifyImportedStorage) {
-  Tensor tensor = Tensor::FromFloat("", {2}, {1, 2});
+  Tensor tensor = Tensor::FromFloat({2}, {1, 2});
   const uint8_t *bytes = tensor.bytes();
   PersistentTensor retained(std::move(tensor));
   EXPECT_EQ(retained.value().bytes(), bytes);
@@ -137,15 +137,15 @@ TEST(PersistentTensor, LeaseMatchesExactOwnerPointerShapeExtentAndType) {
     if (mode == 1)
       prefix.shape = {1, 2};
     if (mode == 2)
-      prefix = Tensor::Borrow("", DataType::FLOAT, {1}, prefix.bytes(), sizeof(float),
+      prefix = Tensor::Borrow(DataType::FLOAT, {1}, prefix.bytes(), sizeof(float),
                               prefix.borrowed_owner());
     if (mode == 3)
-      prefix = Tensor::Borrow("", DataType::FLOAT, {2}, prefix.bytes(), prefix.size_bytes(),
+      prefix = Tensor::Borrow(DataType::FLOAT, {2}, prefix.bytes(), prefix.size_bytes(),
                               std::make_shared<int>(0));
     if (mode == 4)
       prefix.data_type = DataType::INT32;
     if (mode == 5)
-      prefix = Tensor::Borrow("", DataType::FLOAT, {2}, prefix.bytes() + sizeof(float),
+      prefix = Tensor::Borrow(DataType::FLOAT, {2}, prefix.bytes() + sizeof(float),
                               prefix.size_bytes(), prefix.borrowed_owner());
     EXPECT_FALSE(lease.Matches(prefix));
     EXPECT_TRUE(lease.Matches(cache.value()));
@@ -186,9 +186,9 @@ TEST(PersistentTensor, ConcurrentConsumersRejectSecondUseOfOneLease) {
 TEST(PersistentTensor, RejectsSecondReservationAfterCopyGrowthOrDecline) {
   for (int mode = 0; mode < 5; ++mode) {
     SCOPED_TRACE(mode);
-    auto cache = mode == 0 ? PersistentTensor(Tensor::FromFloat("", {2}, {1, 2})) : Cache();
+    auto cache = mode == 0 ? PersistentTensor(Tensor::FromFloat({2}, {1, 2})) : Cache();
     if (mode == 3)
-      cache = PersistentTensor(Tensor::FromFloat("", {1, 0}, {}));
+      cache = PersistentTensor(Tensor::FromFloat({1, 0}, {}));
     auto lease = cache.PrepareAppend();
     const Shape shape = mode == 3 ? Shape{2, 0} : Shape{mode == 1 ? 5 : 3};
     const size_t capacity = mode == 2 ? 0 : 4;
@@ -258,7 +258,7 @@ TEST(PersistentTensor, ReservationMovesAndRequiresACompleteSingleCommit) {
 }
 
 TEST(PersistentTensor, SupportsOtherElementTypesAxesAndEmptyTails) {
-  PersistentTensor prefix(Tensor::FromInt64("", {1, 2}, {10, 20}));
+  PersistentTensor prefix(Tensor::FromInt64({1, 2}, {10, 20}));
   RuntimeContext events(RuntimeContextOptions{.events_enabled = true});
   auto reservation = prefix.PrepareAppend().Reserve({1, 3}, 1, 4, nullptr, &events);
   ASSERT_TRUE(reservation);
@@ -298,7 +298,7 @@ TEST(PersistentTensor, RejectsInvalidReservationsAndUnretainableAllocations) {
   EXPECT_THROW(cache.PrepareAppend().Reserve({5}, 0, 4, &arena, &events), std::invalid_argument);
   EXPECT_EQ(StorageTotal(events.events(), &RuntimeEvent::storage_allocations), 1u);
   EXPECT_EQ(StorageTotal(events.events(), &RuntimeEvent::storage_prefix_copied_bytes), 0u);
-  Tensor invalid = Tensor::FromFloat("", {2}, {1, 2});
+  Tensor invalid = Tensor::FromFloat({2}, {1, 2});
   invalid.shape[0] = 3;
   PersistentTensor malformed(std::move(invalid));
   EXPECT_THROW(malformed.PrepareAppend().Reserve({4}, 0, 4, nullptr, &events),
@@ -307,13 +307,13 @@ TEST(PersistentTensor, RejectsInvalidReservationsAndUnretainableAllocations) {
 
 TEST(PersistentTensor, DeclinesLayoutsRequiringRepacking) {
   RuntimeContext events(RuntimeContextOptions{.events_enabled = true});
-  PersistentTensor slices(Tensor::FromFloat("", {2, 1}, {1, 2}));
+  PersistentTensor slices(Tensor::FromFloat({2, 1}, {1, 2}));
   EXPECT_FALSE(slices.PrepareAppend().Reserve({2, 2}, 1, 4, nullptr, &events));
-  PersistentTensor zero_width(Tensor::FromFloat("", {1, 0}, {}));
+  PersistentTensor zero_width(Tensor::FromFloat({1, 0}, {}));
   EXPECT_FALSE(zero_width.PrepareAppend().Reserve({2, 0}, 0, 4, nullptr, &events));
-  PersistentTensor packed(Tensor("", DataType::UINT4, {2}, std::vector<uint8_t>{0x21}));
+  PersistentTensor packed(Tensor(DataType::UINT4, {2}, std::vector<uint8_t>{0x21}));
   EXPECT_FALSE(packed.PrepareAppend().Reserve({4}, 0, 4, nullptr, &events));
-  PersistentTensor packed_six(Tensor("", DataType::FLOAT6E2M3, {2}, std::vector<uint8_t>{0, 0}));
+  PersistentTensor packed_six(Tensor(DataType::FLOAT6E2M3, {2}, std::vector<uint8_t>{0, 0}));
   EXPECT_FALSE(packed_six.PrepareAppend().Reserve({4}, 0, 4, nullptr, &events));
   EXPECT_EQ(StorageTotal(events.events(), &RuntimeEvent::storage_allocations), 0u);
 }
@@ -321,7 +321,7 @@ TEST(PersistentTensor, DeclinesLayoutsRequiringRepacking) {
 TEST(PersistentTensor, GrowingIOArenaPreservesTheCommittedPrefix) {
   auto arena = IOArena::Create(1);
   RuntimeContext events(RuntimeContextOptions{.events_enabled = true});
-  PersistentTensor empty(Tensor::FromFloat("", {0}, {}));
+  PersistentTensor empty(Tensor::FromFloat({0}, {}));
   auto reservation = empty.PrepareAppend().Reserve({2}, 0, 2, arena.get(), &events);
   ASSERT_TRUE(reservation);
   WriteTail(*reservation, {1, 2});
@@ -338,7 +338,7 @@ TEST(PersistentTensor, GrowingIOArenaPreservesTheCommittedPrefix) {
 }
 
 TEST(PersistentValue, NestedTensorLeavesKeepOwnersAndLiteralFieldNames) {
-  Tensor tensor = Tensor::FromFloat("", {1}, {7});
+  Tensor tensor = Tensor::FromFloat({1}, {7});
   const uint8_t *bytes = tensor.bytes();
   RuntimeValueMap leaves;
   leaves.emplace("key.part", RuntimeValue(std::move(tensor)));
@@ -347,7 +347,7 @@ TEST(PersistentValue, NestedTensorLeavesKeepOwnersAndLiteralFieldNames) {
   PersistentValue value(RuntimeValue(std::move(fields)));
   EXPECT_EQ(value.tensor(), nullptr);
   RuntimeValue view = value.BorrowView();
-  value = PersistentValue(RuntimeValue(Tensor::FromFloat("", {1}, {9})));
+  value = PersistentValue(RuntimeValue(Tensor::FromFloat({1}, {9})));
   EXPECT_EQ(view.fields.at("cache").fields.at("key.part").tensor.bytes(), bytes);
   EXPECT_FLOAT_EQ(view.fields.at("cache").fields.at("key.part").tensor.AsFloat()[0], 7);
   ASSERT_NE(value.tensor(), nullptr);
@@ -358,7 +358,7 @@ TEST(PersistentValue, RejectsViewsNestedInsideSequences) {
   ONNX_LIGHT_NAMESPACE::ViewProto frame;
   frame.set_num_rows(0);
   std::vector<RuntimeValue> inner;
-  inner.emplace_back(Tensor::FromFloat("", {1}, {1}));
+  inner.emplace_back(Tensor::FromFloat({1}, {1}));
   inner.emplace_back(frame);
   RuntimeValue sequence(std::move(inner));
   EXPECT_TRUE(sequence.ContainsView());
@@ -371,7 +371,7 @@ TEST(PersistentValue, RejectsViewsNestedInsideSequences) {
   EXPECT_THROW(PersistentValue{RuntimeValue(std::move(fields))}, std::invalid_argument);
 
   std::vector<RuntimeValue> tensors;
-  tensors.emplace_back(Tensor::FromFloat("", {1}, {2}));
+  tensors.emplace_back(Tensor::FromFloat({1}, {2}));
   RuntimeValue plain(std::move(tensors));
   EXPECT_FALSE(plain.ContainsView());
   EXPECT_NO_THROW(PersistentValue{std::move(plain)});

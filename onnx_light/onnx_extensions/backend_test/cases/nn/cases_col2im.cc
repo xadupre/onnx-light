@@ -57,11 +57,10 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Col2Im op{op_ctx};
 
              Tensor input = RandnTensor(DataType::FLOAT, in_shape, 2001);
-             Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {image, image});
-             Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {block, block});
+             Tensor image_shape = Tensor::FromInt64({2}, {image, image});
+             Tensor block_shape = Tensor::FromInt64({2}, {block, block});
              onnx_kernels::kernel::Col2Im::Attributes attrs;
              Tensor output = op(input, image_shape, block_shape, attrs);
-             output.name = "output";
              return IoData{{std::move(input), std::move(image_shape), std::move(block_shape)},
                            {std::move(output)}};
            });
@@ -76,15 +75,15 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 25; ++i) {
       in_v[i] = static_cast<float>(i + 1);
     }
-    Tensor input = Tensor::FromFloat("input", {1, 5, 5}, in_v);
-    Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {5, 5});
-    Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {1, 5});
+    Tensor input = Tensor::FromFloat({1, 5, 5}, in_v);
+    Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+    Tensor block_shape = Tensor::FromInt64({2}, {1, 5});
     onnx_kernels::kernel::Col2Im::Attributes attrs;
     NodeProto node = MakeCol2ImNode({"input", "image_shape", "block_shape"}, {"output"});
     Expect(registry, std::move(node), "test_cc_col2im", {opset}, [attrs, in_v]() -> IoData {
-      Tensor input = Tensor::FromFloat("input", {1, 5, 5}, in_v);
-      Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {5, 5});
-      Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {1, 5});
+      Tensor input = Tensor::FromFloat({1, 5, 5}, in_v);
+      Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+      Tensor block_shape = Tensor::FromInt64({2}, {1, 5});
 
       const OpsetId opset = DefaultOpset(18);
 
@@ -92,7 +91,6 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Col2Im op{op_ctx};
 
       Tensor output = op(input, image_shape, block_shape, attrs);
-      output.name = "output";
       return IoData{{std::move(input), std::move(image_shape), std::move(block_shape)},
                     {std::move(output)}};
     });
@@ -105,17 +103,17 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 5 * 15; ++i) {
       in_v[i] = static_cast<float>(i + 1);
     }
-    Tensor input = Tensor::FromFloat("input", {1, 5, 15}, in_v);
-    Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {5, 5});
-    Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {1, 5});
+    Tensor input = Tensor::FromFloat({1, 5, 15}, in_v);
+    Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+    Tensor block_shape = Tensor::FromInt64({2}, {1, 5});
     onnx_kernels::kernel::Col2Im::Attributes attrs;
     attrs.pads = {0, 1, 0, 1};
     NodeProto node = MakeCol2ImNode({"input", "image_shape", "block_shape"}, {"output"});
     AddAttribute<std::vector<int64_t>>(node, "pads", {0, 1, 0, 1});
     Expect(registry, std::move(node), "test_cc_col2im_pads", {opset}, [attrs, in_v]() -> IoData {
-      Tensor input = Tensor::FromFloat("input", {1, 5, 15}, in_v);
-      Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {5, 5});
-      Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {1, 5});
+      Tensor input = Tensor::FromFloat({1, 5, 15}, in_v);
+      Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+      Tensor block_shape = Tensor::FromInt64({2}, {1, 5});
 
       const OpsetId opset = DefaultOpset(18);
 
@@ -123,7 +121,6 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Col2Im op{op_ctx};
 
       Tensor output = op(input, image_shape, block_shape, attrs);
-      output.name = "output";
       return IoData{{std::move(input), std::move(image_shape), std::move(block_shape)},
                     {std::move(output)}};
     });
@@ -136,17 +133,17 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 9 * 4; ++i) {
       in_v[i] = static_cast<float>(i + 1);
     }
-    Tensor input = Tensor::FromFloat("input", {1, 9, 4}, in_v);
-    Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {5, 5});
-    Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {3, 3});
+    Tensor input = Tensor::FromFloat({1, 9, 4}, in_v);
+    Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+    Tensor block_shape = Tensor::FromInt64({2}, {3, 3});
     onnx_kernels::kernel::Col2Im::Attributes attrs;
     attrs.strides = {2, 2};
     NodeProto node = MakeCol2ImNode({"input", "image_shape", "block_shape"}, {"output"});
     AddAttribute<std::vector<int64_t>>(node, "strides", {2, 2});
     Expect(registry, std::move(node), "test_cc_col2im_strides", {opset}, [attrs, in_v]() -> IoData {
-      Tensor input = Tensor::FromFloat("input", {1, 9, 4}, in_v);
-      Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {5, 5});
-      Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {3, 3});
+      Tensor input = Tensor::FromFloat({1, 9, 4}, in_v);
+      Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+      Tensor block_shape = Tensor::FromInt64({2}, {3, 3});
 
       const OpsetId opset = DefaultOpset(18);
 
@@ -154,7 +151,6 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Col2Im op{op_ctx};
 
       Tensor output = op(input, image_shape, block_shape, attrs);
-      output.name = "output";
       return IoData{{std::move(input), std::move(image_shape), std::move(block_shape)},
                     {std::move(output)}};
     });
@@ -167,18 +163,18 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 4 * 5; ++i) {
       in_v[i] = static_cast<float>(i + 1);
     }
-    Tensor input = Tensor::FromFloat("input", {1, 4, 5}, in_v);
-    Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {6, 6});
-    Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {2, 2});
+    Tensor input = Tensor::FromFloat({1, 4, 5}, in_v);
+    Tensor image_shape = Tensor::FromInt64({2}, {6, 6});
+    Tensor block_shape = Tensor::FromInt64({2}, {2, 2});
     onnx_kernels::kernel::Col2Im::Attributes attrs;
     attrs.dilations = {1, 5};
     NodeProto node = MakeCol2ImNode({"input", "image_shape", "block_shape"}, {"output"});
     AddAttribute<std::vector<int64_t>>(node, "dilations", {1, 5});
     Expect(registry, std::move(node), "test_cc_col2im_dilations", {opset},
            [attrs, in_v]() -> IoData {
-             Tensor input = Tensor::FromFloat("input", {1, 4, 5}, in_v);
-             Tensor image_shape = Tensor::FromInt64("image_shape", {2}, {6, 6});
-             Tensor block_shape = Tensor::FromInt64("block_shape", {2}, {2, 2});
+             Tensor input = Tensor::FromFloat({1, 4, 5}, in_v);
+             Tensor image_shape = Tensor::FromInt64({2}, {6, 6});
+             Tensor block_shape = Tensor::FromInt64({2}, {2, 2});
 
              const OpsetId opset = DefaultOpset(18);
 
@@ -186,7 +182,6 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Col2Im op{op_ctx};
 
              Tensor output = op(input, image_shape, block_shape, attrs);
-             output.name = "output";
              return IoData{{std::move(input), std::move(image_shape), std::move(block_shape)},
                            {std::move(output)}};
            });
@@ -200,15 +195,15 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
     for (int i = 0; i < 10 * 12; ++i) {
       in_v[i] = static_cast<float>(i + 1);
     }
-    Tensor input = Tensor::FromFloat("input", {1, 10, 12}, in_v);
-    Tensor image_shape = Tensor::FromInt64("image_shape", {3}, {3, 4, 5});
-    Tensor block_shape = Tensor::FromInt64("block_shape", {3}, {1, 1, 5});
+    Tensor input = Tensor::FromFloat({1, 10, 12}, in_v);
+    Tensor image_shape = Tensor::FromInt64({3}, {3, 4, 5});
+    Tensor block_shape = Tensor::FromInt64({3}, {1, 1, 5});
     onnx_kernels::kernel::Col2Im::Attributes attrs;
     NodeProto node = MakeCol2ImNode({"input", "image_shape", "block_shape"}, {"output"});
     Expect(registry, std::move(node), "test_cc_col2im_5d", {opset}, [attrs, in_v]() -> IoData {
-      Tensor input = Tensor::FromFloat("input", {1, 10, 12}, in_v);
-      Tensor image_shape = Tensor::FromInt64("image_shape", {3}, {3, 4, 5});
-      Tensor block_shape = Tensor::FromInt64("block_shape", {3}, {1, 1, 5});
+      Tensor input = Tensor::FromFloat({1, 10, 12}, in_v);
+      Tensor image_shape = Tensor::FromInt64({3}, {3, 4, 5});
+      Tensor block_shape = Tensor::FromInt64({3}, {1, 1, 5});
 
       const OpsetId opset = DefaultOpset(18);
 
@@ -216,7 +211,6 @@ void RegisterCol2ImCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Col2Im op{op_ctx};
 
       Tensor output = op(input, image_shape, block_shape, attrs);
-      output.name = "output";
       return IoData{{std::move(input), std::move(image_shape), std::move(block_shape)},
                     {std::move(output)}};
     });

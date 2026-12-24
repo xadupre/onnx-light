@@ -201,7 +201,7 @@ TEST(RewritingOperatorPrecedence, CapturesAndReplaysRegisteredOperators) {
                 core::runtime::KernelContext(core::backend_test::DefaultOpset(18)));
             FunctionProto sentinel;
             context.functions().emplace("unrelated:Sentinel:", &sentinel);
-            context.Set("x", core::runtime::Tensor::FromFloat("x", {1, 2}, {2, 2}));
+            context.Set("x", core::runtime::Tensor::FromFloat({1, 2}, {2, 2}));
             core::runtime::RuntimeSession session(replayed);
             ASSERT_NO_THROW(session.Run(context));
             EXPECT_FLOAT_EQ(context.Get("y").AsFloat()[0], 2);
@@ -229,7 +229,7 @@ TEST(RewritingOperatorPrecedence, FunctionOnlyResolutionAndConflictsRemain) {
     const auto replayed = source.ApplyRewritings(source.CaptureRewritings(unchanged)).ToModel();
     core::runtime::RuntimeContext context(
         core::runtime::KernelContext(core::backend_test::DefaultOpset(18)));
-    context.Set("x", core::runtime::Tensor::FromFloat("x", {1, 2}, {2, 2}));
+    context.Set("x", core::runtime::Tensor::FromFloat({1, 2}, {2, 2}));
     core::runtime::RuntimeSession session(replayed);
     session.Run(context);
     EXPECT_FLOAT_EQ(context.Get("y").AsFloat()[0], -2);
@@ -413,7 +413,7 @@ TEST(RewritingOperatorPrecedence, LocalCallerImportsPreserveConflictsAndReplacem
           MakeNode("Wrapper", {"x"}, {"y"}, "local.control");
       core::runtime::RuntimeContext context(
           core::runtime::KernelContext(core::backend_test::DefaultOpset(18)));
-      context.Set("x", core::runtime::Tensor::FromFloat("x", {1, 2}, {-2, -2}));
+      context.Set("x", core::runtime::Tensor::FromFloat({1, 2}, {-2, -2}));
       core::runtime::RuntimeSession session(runtime_model);
       session.Run(context);
       EXPECT_FLOAT_EQ(context.Get("y").AsFloat()[0], 2);

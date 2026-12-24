@@ -120,11 +120,10 @@ void RegisterLocalFunctionAddShapeInferenceCases(std::vector<TestCase> &registry
       x_values[i] = static_cast<float>(i) * 0.1f;
       y_values[i] = static_cast<float>(i) * 0.01f + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("X", data_shape, x_values);
-    Tensor y = Tensor::FromFloat("Y", data_shape, y_values);
+    Tensor x = Tensor::FromFloat(data_shape, x_values);
+    Tensor y = Tensor::FromFloat(data_shape, y_values);
     Tensor z_pre_abs = kernel_1(x, y);
     Tensor z = kernel_2(z_pre_abs);
-    z.name = "Z";
 
     AppendDataSet(tc, {x, y}, {z});
 
@@ -239,12 +238,11 @@ void RegisterLocalFunctionRangeShapeInferenceCases(std::vector<TestCase> &regist
     AppendValueInfo(*graph->add_output(), "out", kInt64, {DimSpec(kRangeLimit)});
 
     // Reference DataSet: no graph inputs; output = Abs(Range(0, 5, 1)) = [0,1,2,3,4].
-    Tensor limit_t = Tensor::FromInt64("", {}, {kRangeLimit});
-    Tensor zero_t = Tensor::FromInt64("", {}, {kRangeStart});
-    Tensor one_t = Tensor::FromInt64("", {}, {kRangeDelta});
+    Tensor limit_t = Tensor::FromInt64({}, {kRangeLimit});
+    Tensor zero_t = Tensor::FromInt64({}, {kRangeStart});
+    Tensor one_t = Tensor::FromInt64({}, {kRangeDelta});
     Tensor r_t = kernel_3(zero_t, limit_t, one_t);
     Tensor out_t = kernel_4(r_t);
-    out_t.name = "out";
 
     AppendDataSet(tc, {}, {out_t});
 

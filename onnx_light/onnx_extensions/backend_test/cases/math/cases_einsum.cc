@@ -69,28 +69,26 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
                a[i] = static_cast<float>(i % 2);
              for (std::size_t i = 0; i < b.size(); ++i)
                b[i] = static_cast<float>(i % 2);
-             return IoData{
-                 {MakeBfloat16Tensor("", {5, 2, 3}, a), MakeBfloat16Tensor("", {5, 3, 4}, b)},
-                 {MakeBfloat16Tensor("", {5, 2, 4},
-                                     {0, 1, 0, 1, 0, 2, 0, 2, 0, 1, 0, 1, 0, 2, 0, 2, 0, 1, 0, 1, 0,
-                                      2, 0, 2, 0, 1, 0, 1, 0, 2, 0, 2, 0, 1, 0, 1, 0, 2, 0, 2})}};
+             return IoData{{MakeBfloat16Tensor({5, 2, 3}, a), MakeBfloat16Tensor({5, 3, 4}, b)},
+                           {MakeBfloat16Tensor({5, 2, 4}, {0, 1, 0, 1, 0, 2, 0, 2, 0, 1, 0, 1, 0, 2,
+                                                           0, 2, 0, 1, 0, 1, 0, 2, 0, 2, 0, 1, 0, 1,
+                                                           0, 2, 0, 2, 0, 1, 0, 1, 0, 2, 0, 2})}};
            });
   }
   {
     NodeProto node = MakeEinsumNode(1, "ij->i");
     Expect(registry, std::move(node), "test_einsum_sum_bfloat16", {DefaultOpset(28)},
            []() -> IoData {
-             return IoData{{MakeBfloat16Tensor("", {3, 4}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})},
-                           {MakeBfloat16Tensor("", {3}, {6, 22, 38})}};
+             return IoData{{MakeBfloat16Tensor({3, 4}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})},
+                           {MakeBfloat16Tensor({3}, {6, 22, 38})}};
            });
   }
   {
     NodeProto node = MakeEinsumNode(1, "ij->ji");
     Expect(registry, std::move(node), "test_einsum_transpose_bfloat16", {DefaultOpset(28)},
            []() -> IoData {
-             return IoData{
-                 {MakeBfloat16Tensor("", {3, 4}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})},
-                 {MakeBfloat16Tensor("", {4, 3}, {0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11})}};
+             return IoData{{MakeBfloat16Tensor({3, 4}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})},
+                           {MakeBfloat16Tensor({4, 3}, {0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11})}};
            });
   }
 
@@ -104,7 +102,7 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
       Tensor z = einsum_kernel({x}, eq);
       return IoData{{std::move(x)}, {std::move(z)}};
     });
@@ -120,8 +118,7 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor x =
-          Tensor::FromFloat("", {3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+      Tensor x = Tensor::FromFloat({3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
       Tensor z = einsum_kernel({x}, eq);
       return IoData{{std::move(x)}, {std::move(z)}};
     });
@@ -137,7 +134,7 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
       Tensor z = einsum_kernel({x}, eq);
       return IoData{{std::move(x)}, {std::move(z)}};
     });
@@ -153,8 +150,8 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor a = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor b = Tensor::FromFloat("", {3, 2}, {7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+      Tensor a = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor b = Tensor::FromFloat({3, 2}, {7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
       Tensor z = einsum_kernel({a, b}, eq);
       return IoData{{std::move(a), std::move(b)}, {std::move(z)}};
     });
@@ -170,9 +167,9 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor a = Tensor::FromFloat("", {2, 2, 3}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+      Tensor a = Tensor::FromFloat({2, 2, 3}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
       Tensor b = Tensor::FromFloat(
-          "", {2, 3, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 2.0f, 0.0f, 0.0f, 2.0f, 1.0f, 1.0f});
+          {2, 3, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 2.0f, 0.0f, 0.0f, 2.0f, 1.0f, 1.0f});
       Tensor z = einsum_kernel({a, b}, eq);
       return IoData{{std::move(a), std::move(b)}, {std::move(z)}};
     });
@@ -188,8 +185,8 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor a = Tensor::FromFloat("", {4}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor b = Tensor::FromFloat("", {4}, {5.0f, 6.0f, 7.0f, 8.0f});
+      Tensor a = Tensor::FromFloat({4}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor b = Tensor::FromFloat({4}, {5.0f, 6.0f, 7.0f, 8.0f});
       Tensor z = einsum_kernel({a, b}, eq);
       return IoData{{std::move(a), std::move(b)}, {std::move(z)}};
     });
@@ -205,8 +202,8 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor a = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
-      Tensor b = Tensor::FromFloat("", {2}, {4.0f, 5.0f});
+      Tensor a = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
+      Tensor b = Tensor::FromFloat({2}, {4.0f, 5.0f});
       Tensor z = einsum_kernel({a, b}, eq);
       return IoData{{std::move(a), std::move(b)}, {std::move(z)}};
     });
@@ -220,9 +217,9 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext ctx{DefaultOpset(13)};
       const onnx_kernels::kernel::Einsum kernel{ctx};
 
-      Tensor a = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor b = Tensor::FromFloat("", {2, 3}, {1.0f, 0.0f, 2.0f, 0.0f, 1.0f, 3.0f});
-      Tensor c = Tensor::FromFloat("", {3, 2}, {1.0f, 2.0f, 0.0f, 1.0f, 2.0f, 0.0f});
+      Tensor a = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor b = Tensor::FromFloat({2, 3}, {1.0f, 0.0f, 2.0f, 0.0f, 1.0f, 3.0f});
+      Tensor c = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 0.0f, 1.0f, 2.0f, 0.0f});
       std::vector<Tensor> inputs{a, b, c};
       Tensor output = kernel(inputs, eq);
       return IoData{std::move(inputs), {std::move(output)}};
@@ -240,7 +237,7 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext einsum_kernel_ctx{opset};
              const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-             Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              Tensor z = einsum_kernel({x}, eq);
              return IoData{{std::move(x)}, {std::move(z)}};
            });
@@ -256,9 +253,9 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor a = Tensor::FromFloat("", {2, 2, 3}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+      Tensor a = Tensor::FromFloat({2, 2, 3}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
       Tensor b = Tensor::FromFloat(
-          "", {2, 3, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 2.0f, 0.0f, 0.0f, 2.0f, 1.0f, 1.0f});
+          {2, 3, 2}, {1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 2.0f, 0.0f, 0.0f, 2.0f, 1.0f, 1.0f});
       Tensor z = einsum_kernel({a, b}, eq);
       return IoData{{std::move(a), std::move(b)}, {std::move(z)}};
     });
@@ -274,9 +271,9 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3, 3},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f});
+      Tensor x =
+          Tensor::FromFloat({2, 3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
+                                        11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f});
       Tensor z = einsum_kernel({x}, eq);
       return IoData{{std::move(x)}, {std::move(z)}};
     });
@@ -293,8 +290,8 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor a = Tensor::FromFloat("", {5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-      Tensor b = Tensor::FromFloat("", {5}, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f});
+      Tensor a = Tensor::FromFloat({5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+      Tensor b = Tensor::FromFloat({5}, {6.0f, 7.0f, 8.0f, 9.0f, 10.0f});
       Tensor z = einsum_kernel({a, b}, eq);
       return IoData{{std::move(a), std::move(b)}, {std::move(z)}};
     });
@@ -311,7 +308,7 @@ void RegisterEinsumCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext einsum_kernel_ctx{opset};
       const onnx_kernels::kernel::Einsum einsum_kernel{einsum_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {}, {5.0f});
+      Tensor x = Tensor::FromFloat({}, {5.0f});
       Tensor z = einsum_kernel({x}, eq);
       return IoData{{std::move(x)}, {std::move(z)}};
     });

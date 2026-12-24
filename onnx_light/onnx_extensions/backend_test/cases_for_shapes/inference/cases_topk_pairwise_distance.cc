@@ -262,12 +262,11 @@ void RegisterTopKPairwiseDistanceShapeInferenceCases(std::vector<TestCase> &regi
   // lie on the axes of an integer grid so the pairwise distances are exact
   // integers: ``[[0, 3, 4], [3, 0, 5], [4, 5, 0]]``. Keeping the two largest
   // distances of each row and averaging gives ``[3.5, 4.0, 4.5]``.
-  Tensor x = Tensor::FromFloat("X", {3, 3},
-                               {0.0f, 0.0f, 0.0f, //
-                                3.0f, 0.0f, 0.0f, //
-                                0.0f, 4.0f, 0.0f});
-  Tensor k = Tensor::FromInt64("K", {1}, {int64_t{2}});
-  Tensor y = Tensor::FromFloat("Y", {3}, {3.5f, 4.0f, 4.5f});
+  Tensor x = Tensor::FromFloat({3, 3}, {0.0f, 0.0f, 0.0f, //
+                                        3.0f, 0.0f, 0.0f, //
+                                        0.0f, 4.0f, 0.0f});
+  Tensor k = Tensor::FromInt64({1}, {int64_t{2}});
+  Tensor y = Tensor::FromFloat({3}, {3.5f, 4.0f, 4.5f});
   AppendDataSet(tc, {std::move(x), std::move(k)}, {std::move(y)});
 
   registry.emplace_back(std::move(tc));
@@ -375,12 +374,11 @@ void RegisterScanTopKPairwiseDistanceShapeInferenceCases(std::vector<TestCase> &
   // (0,4,0,0). Pairwise L2 distances form the 3-4-5 triple
   // (``[[0, 3, 4], [3, 0, 5], [4, 5, 0]]``); keeping the ``k = 2`` largest of
   // each row and averaging them yields ``Y = [3.5, 4.0, 4.5]``.
-  Tensor x = Tensor::FromFloat("X", {3, 4},
-                               {0.0f, 0.0f, 0.0f, 0.0f, //
-                                3.0f, 0.0f, 0.0f, 0.0f, //
-                                0.0f, 4.0f, 0.0f, 0.0f});
-  Tensor k = Tensor::FromInt64("K", {1}, {int64_t{2}});
-  Tensor y = Tensor::FromFloat("Y", {3}, {3.5f, 4.0f, 4.5f});
+  Tensor x = Tensor::FromFloat({3, 4}, {0.0f, 0.0f, 0.0f, 0.0f, //
+                                        3.0f, 0.0f, 0.0f, 0.0f, //
+                                        0.0f, 4.0f, 0.0f, 0.0f});
+  Tensor k = Tensor::FromInt64({1}, {int64_t{2}});
+  Tensor y = Tensor::FromFloat({3}, {3.5f, 4.0f, 4.5f});
   AppendDataSet(tc, {std::move(x), std::move(k)}, {std::move(y)});
 
   registry.emplace_back(std::move(tc));
@@ -496,12 +494,11 @@ void RegisterLoopTopKPairwiseDistanceShapeInferenceCases(std::vector<TestCase> &
   // (0,4,0,0). Pairwise L2 distances form the 3-4-5 triple
   // (``[[0, 3, 4], [3, 0, 5], [4, 5, 0]]``); keeping the ``k = 2`` largest of
   // each row and averaging them yields ``Y = [3.5, 4.0, 4.5]``.
-  Tensor x = Tensor::FromFloat("X", {3, 4},
-                               {0.0f, 0.0f, 0.0f, 0.0f, //
-                                3.0f, 0.0f, 0.0f, 0.0f, //
-                                0.0f, 4.0f, 0.0f, 0.0f});
-  Tensor k = Tensor::FromInt64("K", {1}, {int64_t{2}});
-  Tensor y = Tensor::FromFloat("Y", {3}, {3.5f, 4.0f, 4.5f});
+  Tensor x = Tensor::FromFloat({3, 4}, {0.0f, 0.0f, 0.0f, 0.0f, //
+                                        3.0f, 0.0f, 0.0f, 0.0f, //
+                                        0.0f, 4.0f, 0.0f, 0.0f});
+  Tensor k = Tensor::FromInt64({1}, {int64_t{2}});
+  Tensor y = Tensor::FromFloat({3}, {3.5f, 4.0f, 4.5f});
   AppendDataSet(tc, {std::move(x), std::move(k)}, {std::move(y)});
 
   registry.emplace_back(std::move(tc));
@@ -587,12 +584,11 @@ void RegisterTwoTopKSameKShapeInferenceCases(std::vector<TestCase> &registry, Te
   // Reference DataSet: X float[3, 5] with rows [5,4,3,2,1], [10,9,8,7,6],
   // [15,14,13,12,11] and K=2. TopK1 keeps [5,4], [10,9], [15,14]; TopK2
   // (K=2 of 2) keeps the same; ReduceMean gives [4.5, 9.5, 14.5].
-  Tensor x = Tensor::FromFloat("X", {3, 5},
-                               {5.0f, 4.0f, 3.0f, 2.0f, 1.0f,  //
-                                10.0f, 9.0f, 8.0f, 7.0f, 6.0f, //
-                                15.0f, 14.0f, 13.0f, 12.0f, 11.0f});
-  Tensor k = Tensor::FromInt64("K", {1}, {int64_t{2}});
-  Tensor y = Tensor::FromFloat("Y", {3}, {4.5f, 9.5f, 14.5f});
+  Tensor x = Tensor::FromFloat({3, 5}, {5.0f, 4.0f, 3.0f, 2.0f, 1.0f,  //
+                                        10.0f, 9.0f, 8.0f, 7.0f, 6.0f, //
+                                        15.0f, 14.0f, 13.0f, 12.0f, 11.0f});
+  Tensor k = Tensor::FromInt64({1}, {int64_t{2}});
+  Tensor y = Tensor::FromFloat({3}, {4.5f, 9.5f, 14.5f});
   AppendDataSet(tc, {std::move(x), std::move(k)}, {std::move(y)});
 
   registry.emplace_back(std::move(tc));
@@ -683,13 +679,12 @@ void RegisterTwoTopKDifferentKShapeInferenceCases(std::vector<TestCase> &registr
   // [15,14,13,12,11], K1=3, K2=2. TopK1 keeps top-3: [5,4,3], [10,9,8],
   // [15,14,13]; TopK2 keeps top-2 of those: [5,4], [10,9], [15,14];
   // ReduceMean gives [4.5, 9.5, 14.5].
-  Tensor x = Tensor::FromFloat("X", {3, 5},
-                               {5.0f, 4.0f, 3.0f, 2.0f, 1.0f,  //
-                                10.0f, 9.0f, 8.0f, 7.0f, 6.0f, //
-                                15.0f, 14.0f, 13.0f, 12.0f, 11.0f});
-  Tensor k1 = Tensor::FromInt64("K1", {1}, {int64_t{3}});
-  Tensor k2 = Tensor::FromInt64("K2", {1}, {int64_t{2}});
-  Tensor y = Tensor::FromFloat("Y", {3}, {4.5f, 9.5f, 14.5f});
+  Tensor x = Tensor::FromFloat({3, 5}, {5.0f, 4.0f, 3.0f, 2.0f, 1.0f,  //
+                                        10.0f, 9.0f, 8.0f, 7.0f, 6.0f, //
+                                        15.0f, 14.0f, 13.0f, 12.0f, 11.0f});
+  Tensor k1 = Tensor::FromInt64({1}, {int64_t{3}});
+  Tensor k2 = Tensor::FromInt64({1}, {int64_t{2}});
+  Tensor y = Tensor::FromFloat({3}, {4.5f, 9.5f, 14.5f});
   AppendDataSet(tc, {std::move(x), std::move(k1), std::move(k2)}, {std::move(y)});
 
   registry.emplace_back(std::move(tc));

@@ -522,7 +522,6 @@ Tensor Cast::operator()(const Tensor &x, int32_t to, bool saturate, RuntimeConte
                         "kernel::Cast: conversion requires element access on device '",
                         core::symbolic::DeviceName(x.device()), "'.");
     Tensor out = x.BorrowView();
-    out.name.clear();
     return out;
   }
   if (static_cast<DataType>(to) == DataType::STRING) {

@@ -243,7 +243,7 @@ Tensor Codes(const Geometry &g, const uint8_t *data) {
   std::vector<uint8_t> bytes(g.count);
   for (size_t i = 0; i < g.count; ++i)
     bytes[i] = static_cast<uint8_t>(codes[i]) & mask;
-  return Tensor("codes", TensorProto::UINT8, {g.metadata.out_features, g.metadata.in_features},
+  return Tensor(TensorProto::UINT8, {g.metadata.out_features, g.metadata.in_features},
                 std::move(bytes));
 }
 
@@ -265,21 +265,21 @@ EncodedValueProto Affine(const Geometry &g, const uint8_t *data, size_t limit) {
     const int16_t zero = g.signed_codes ? midpoint : static_cast<uint8_t>(unpacked[i]) & mask;
     std::memcpy(zero_bytes.data() + i * 2, &zero, 2);
   }
-  Tensor zeros("zeros", TensorProto::INT16,
-               {static_cast<int64_t>(g.groups), g.metadata.out_features}, std::move(zero_bytes));
+  Tensor zeros(TensorProto::INT16, {static_cast<int64_t>(g.groups), g.metadata.out_features},
+               std::move(zero_bytes));
   std::vector<uint8_t> scale_bytes(g.fields[1].bytes);
   for (size_t n = 0; n < g.n; ++n)
     for (size_t group = 0; group < g.groups; ++group)
       CopyWords(scale_bytes.data() + (group * g.n + n) * 2,
                 data + g.fields[1].offset + (n * g.groups + group) * 2, 2, 2);
-  Tensor scales("scales", g.fields[1].type,
-                {static_cast<int64_t>(g.groups), g.metadata.out_features}, std::move(scale_bytes));
+  Tensor scales(g.fields[1].type, {static_cast<int64_t>(g.groups), g.metadata.out_features},
+                std::move(scale_bytes));
   std::vector<uint8_t> group_bytes(Product(g.k, 4));
   for (size_t k = 0; k < g.k; ++k) {
     const int32_t group = static_cast<int32_t>(k / (g.k / g.groups));
     std::memcpy(group_bytes.data() + k * 4, &group, 4);
   }
-  Tensor groups("g_idx", TensorProto::INT32, {g.metadata.in_features}, std::move(group_bytes));
+  Tensor groups(TensorProto::INT32, {g.metadata.in_features}, std::move(group_bytes));
   GptqWeights metadata;
   metadata.in_features = g.metadata.in_features;
   metadata.out_features = g.metadata.out_features;
@@ -324,8 +324,7 @@ BitblasWeights ExportBitblasWeights(const EncodedValueProto &value, size_t max_b
   for (const auto &field : g.fields) {
     std::vector<uint8_t> bytes(field.bytes);
     CopyWords(bytes.data(), data + field.offset, field.bytes, field.width);
-    result.tensors.emplace(field.name,
-                           Tensor(field.name, field.type, field.shape, std::move(bytes)));
+    result.tensors.emplace(field.name, Tensor(field.type, field.shape, std::move(bytes)));
   }
   return result;
 }
@@ -363,12 +362,12 @@ EncodedValueProto PackBitblasWeights(const BitblasWeights &metadata, const Tenso
   }
   const auto packed = PackQuantizationCodes(signed_codes, metadata.bits);
   BitblasWeights weights = metadata;
-  weights.tensors.emplace("qweight", Tensor("qweight", TensorProto::INT8, g.fields[0].shape,
+  weights.tensors.emplace("qweight", Tensor(TensorProto::INT8, g.fields[0].shape,
                                             std::vector<uint8_t>(packed.begin(), packed.end())));
-  weights.tensors.emplace("scales", Tensor::Borrow("scales", scales.data_type, scales.shape,
-                                                   scales.bytes(), scales.size_bytes()));
-  weights.tensors.emplace("qzeros", Tensor::Borrow("qzeros", qzeros.data_type, qzeros.shape,
-                                                   qzeros.bytes(), qzeros.size_bytes()));
+  weights.tensors.emplace("scales", Tensor::Borrow(scales.data_type, scales.shape, scales.bytes(),
+                                                   scales.size_bytes()));
+  weights.tensors.emplace("qzeros", Tensor::Borrow(qzeros.data_type, qzeros.shape, qzeros.bytes(),
+                                                   qzeros.size_bytes()));
   return ImportBitblasWeights(weights, max_bytes);
 }
 

@@ -333,13 +333,6 @@ struct Tensor {
   /// Sentinel stored in :cpp:member:`slot` when the tensor is not held by a runtime context.
   static constexpr uint32_t kNoSlot = UINT32_MAX;
 
-  /// Optional name of the tensor (input/output name in the test model).
-  ///
-  /// The runtime does not maintain it for values stored in a ``RuntimeContext``:
-  /// those are identified by :cpp:member:`slot`, and ``RuntimeContext::ValueName``
-  /// maps the slot back to its graph name. Session outputs get their name back
-  /// when they are returned to the caller.
-  std::string name;
   /// Index of the ``RuntimeContext`` value slot that last stored this tensor,
   /// or :cpp:member:`kNoSlot`. It is only meaningful for the context that set it.
   uint32_t slot = kNoSlot;
@@ -363,14 +356,12 @@ struct Tensor {
   std::vector<std::string> string_data;
 
   Tensor() = default;
-  Tensor(std::string n, int32_t dt, Shape s, std::vector<uint8_t> d)
-      : name(std::move(n)), data_type(dt), shape(std::move(s)), data(std::move(d)) {}
+  Tensor(int32_t dt, Shape s, std::vector<uint8_t> d)
+      : data_type(dt), shape(std::move(s)), data(std::move(d)) {}
 
   /// Creates a tensor by adopting canonical raw-byte storage without copying.
-  static Tensor FromRawBytes(std::string name, int32_t data_type, Shape shape,
-                             RawByteBuffer bytes) {
+  static Tensor FromRawBytes(int32_t data_type, Shape shape, RawByteBuffer bytes) {
     Tensor tensor;
-    tensor.name = std::move(name);
     tensor.data_type = data_type;
     tensor.shape = std::move(shape);
     tensor.data = RawBuffer(std::move(bytes));
@@ -378,7 +369,7 @@ struct Tensor {
   }
 
   /// Adopts device storage, validating its device, shape, dtype and byte size.
-  static Tensor FromDeviceStorage(std::string name, int32_t data_type, Shape shape,
+  static Tensor FromDeviceStorage(int32_t data_type, Shape shape,
                                   std::shared_ptr<DeviceStorage> storage);
 
   /// Returns the physical storage device, independently of the dispatch device.
@@ -421,9 +412,8 @@ struct Tensor {
   /// behind in a map after ``std::move(it->second)``) without triggering a
   /// double free.
   Tensor(Tensor &&other) noexcept
-      : name(std::move(other.name)), slot(other.slot), data_type(other.data_type),
-        shape(std::move(other.shape)), data(std::move(other.data)),
-        string_data(std::move(other.string_data)),
+      : slot(other.slot), data_type(other.data_type), shape(std::move(other.shape)),
+        data(std::move(other.data)), string_data(std::move(other.string_data)),
         device_storage_(std::move(other.device_storage_)), device_view_(other.device_view_),
         allocation_(std::move(other.allocation_)), borrow_ptr_(other.borrow_ptr_),
         borrow_size_(other.borrow_size_), borrow_string_data_(other.borrow_string_data_),
@@ -438,9 +428,8 @@ struct Tensor {
   /// Constructs a ``STRING`` tensor whose elements live in ``string_data``.
   /// Distinct from the bytes-based constructor so brace-enclosed
   /// ``{ ... }`` initializer lists at call sites are unambiguous.
-  static Tensor MakeString(std::string n, Shape s, std::vector<std::string> sd) {
+  static Tensor MakeString(Shape s, std::vector<std::string> sd) {
     Tensor t;
-    t.name = std::move(n);
     t.data_type = static_cast<int32_t>(DataType::STRING);
     t.shape = std::move(s);
     t.string_data = std::move(sd);
@@ -458,14 +447,13 @@ struct Tensor {
    * pointer if the underlying storage is immutable — doing so is undefined
    * behaviour.
    *
-   * @param name  Tensor name.
    * @param dtype Element data type (a ``DataType`` integer value).
    * @param shape Tensor shape.
    * @param ptr   Pointer to the first byte of element data.
    * @param sz    Total byte count of the element buffer.
    * @return      A ``Tensor`` backed by the external buffer.
    */
-  static Tensor Borrow(std::string name, int32_t dtype, Shape shape, const uint8_t *ptr, size_t sz,
+  static Tensor Borrow(int32_t dtype, Shape shape, const uint8_t *ptr, size_t sz,
                        std::shared_ptr<void> owner = {});
 
   /** Borrows immutable initializer storage; the proto must outlive all returned views. */
@@ -475,8 +463,7 @@ struct Tensor {
   /// external string vector without copying.
   ///
   /// The referenced string vector **MUST** outlive this ``Tensor``.
-  static Tensor BorrowStrings(std::string name, Shape shape,
-                              const std::vector<std::string> &strings);
+  static Tensor BorrowStrings(Shape shape, const std::vector<std::string> &strings);
 
   /// Returns a pointer to the raw element bytes.
   /// Works for both owned (``data``) and borrowed (non-owning view) tensors.
@@ -620,51 +607,39 @@ struct Tensor {
   /// Kernels producing a result should pass the runtime context allocator so no
   /// output buffer is allocated outside it.
   template <typename T>
-  static Tensor From(const std::string &name, const Shape &shape, const std::vector<T> &values,
+  static Tensor From(const Shape &shape, const std::vector<T> &values,
                      RawBufferAllocator *allocator = nullptr);
 
-  static Tensor FromFloat(const std::string &name, const Shape &shape,
-                          const std::vector<float> &values,
+  static Tensor FromFloat(const Shape &shape, const std::vector<float> &values,
                           RawBufferAllocator *allocator = nullptr);
-  static Tensor FromDouble(const std::string &name, const Shape &shape,
-                           const std::vector<double> &values,
+  static Tensor FromDouble(const Shape &shape, const std::vector<double> &values,
                            RawBufferAllocator *allocator = nullptr);
-  static Tensor FromInt32(const std::string &name, const Shape &shape,
-                          const std::vector<int32_t> &values,
+  static Tensor FromInt32(const Shape &shape, const std::vector<int32_t> &values,
                           RawBufferAllocator *allocator = nullptr);
-  static Tensor FromInt64(const std::string &name, const Shape &shape,
-                          const std::vector<int64_t> &values,
+  static Tensor FromInt64(const Shape &shape, const std::vector<int64_t> &values,
                           RawBufferAllocator *allocator = nullptr);
-  static Tensor FromInt8(const std::string &name, const Shape &shape,
-                         const std::vector<int8_t> &values,
+  static Tensor FromInt8(const Shape &shape, const std::vector<int8_t> &values,
                          RawBufferAllocator *allocator = nullptr);
-  static Tensor FromUint8(const std::string &name, const Shape &shape,
-                          const std::vector<uint8_t> &values,
+  static Tensor FromUint8(const Shape &shape, const std::vector<uint8_t> &values,
                           RawBufferAllocator *allocator = nullptr);
-  static Tensor FromInt16(const std::string &name, const Shape &shape,
-                          const std::vector<int16_t> &values,
+  static Tensor FromInt16(const Shape &shape, const std::vector<int16_t> &values,
                           RawBufferAllocator *allocator = nullptr);
-  static Tensor FromUint16(const std::string &name, const Shape &shape,
-                           const std::vector<uint16_t> &values,
+  static Tensor FromUint16(const Shape &shape, const std::vector<uint16_t> &values,
                            RawBufferAllocator *allocator = nullptr);
-  static Tensor FromUint32(const std::string &name, const Shape &shape,
-                           const std::vector<uint32_t> &values,
+  static Tensor FromUint32(const Shape &shape, const std::vector<uint32_t> &values,
                            RawBufferAllocator *allocator = nullptr);
-  static Tensor FromUint64(const std::string &name, const Shape &shape,
-                           const std::vector<uint64_t> &values,
+  static Tensor FromUint64(const Shape &shape, const std::vector<uint64_t> &values,
                            RawBufferAllocator *allocator = nullptr);
   /// Constructs a ``BOOL`` tensor; element values are stored as one byte each
   /// (0 == false, non-zero == true). Provided as a ``uint8_t`` vector so the
   /// usual ``std::vector<bool>`` packing pitfalls are avoided.
-  static Tensor FromBool(const std::string &name, const Shape &shape,
-                         const std::vector<uint8_t> &values,
+  static Tensor FromBool(const Shape &shape, const std::vector<uint8_t> &values,
                          RawBufferAllocator *allocator = nullptr);
   /// Constructs a ``STRING`` tensor whose elements are the provided UTF-8
   /// strings (stored in ``string_data``). Throws ``std::invalid_argument`` if
   /// any dimension in ``shape`` is negative or if ``values.size()`` does not
   /// match ``prod(shape)``.
-  static Tensor FromStrings(const std::string &name, const Shape &shape,
-                            const std::vector<std::string> &values);
+  static Tensor FromStrings(const Shape &shape, const std::vector<std::string> &values);
 
   /// Typed views over the underlying ``data`` buffer. They throw if the
   /// requested type does not match ``data_type``.
@@ -740,6 +715,11 @@ public:
   Tensors(std::vector<Tensor> &&values) : std::vector<Tensor>(std::move(values)) {}
 };
 
+/// ``NamedTensors`` — an ordered list of tensors, each paired with the value
+/// name it binds to (for example a graph input). Runtime tensors carry no name,
+/// so containers that need one keep it alongside the tensor.
+using NamedTensors = std::vector<std::pair<std::string, Tensor>>;
+
 /// Trait mapping a C++ element type to its ``DataType`` value.
 /// Specialize to support additional element types in ``Tensor::From``/``As``.
 template <typename T> struct TensorElementType; // primary template intentionally undefined
@@ -771,7 +751,7 @@ Tensor MakeOutputTensor(int32_t data_type, const Shape &shape, size_t n_bytes,
                         RawBufferAllocator *allocator);
 
 template <typename T>
-Tensor Tensor::From(const std::string &name, const Shape &shape, const std::vector<T> &values,
+Tensor Tensor::From(const Shape &shape, const std::vector<T> &values,
                     RawBufferAllocator *allocator) {
   for (int64_t d : shape) {
     EXT_ENFORCE_INVALID(d >= 0, "Tensor shape dimensions must be non-negative.");
@@ -781,7 +761,6 @@ Tensor Tensor::From(const std::string &name, const Shape &shape, const std::vect
                       "Tensor values size does not match the product of shape.");
   const size_t n_bytes = values.size() * sizeof(T);
   Tensor t = MakeOutputTensor(TensorElementType<T>::value, shape, n_bytes, allocator);
-  t.name = name;
   if (!values.empty()) {
     std::memcpy(t.mutable_bytes(), values.data(), n_bytes);
   }
@@ -820,9 +799,8 @@ size_t ElementSize(int32_t dtype);
 /// that cannot be represented by ``size_t``.
 size_t PackedByteSize(int32_t dtype, int64_t element_count);
 
-/// Fills ``vi`` with the type/shape information described by ``tensor``.
-/// ``vi.name`` is set to ``tensor.name``.
-void FillValueInfo(const Tensor &tensor, ValueInfoProto &vi);
+/// Fills ``vi`` with ``name`` and the type/shape information described by ``tensor``.
+void FillValueInfo(const std::string &name, const Tensor &tensor, ValueInfoProto &vi);
 
 /**
  * Converts a ``TensorProto`` to a :cpp:class:`Tensor`.
@@ -832,8 +810,8 @@ void FillValueInfo(const Tensor &tensor, ValueInfoProto &vi);
  * ``uint64_data``) or in the raw little-endian ``raw_data`` field.
  * ``STRING`` tensors are read from ``string_data``.
  *
- * The resulting ``Tensor::name`` is set from ``tp.name()``; the shape is
- * taken from ``tp.dims()``.
+ * The shape is taken from ``tp.dims()``; ``tp.name()`` is not kept because a
+ * runtime tensor carries no name.
  * Dimensions and their running product must fit in ``int64_t`` and be non-negative.
  * The payload must exactly match the shape and data type, including packed
  * trailing bytes and both components of complex elements. An empty shape

@@ -71,8 +71,8 @@ void Expect(const NodeProto &node, const Tensors &inputs, const Tensors &outputs
  * materialized. Only the inputs and outputs whose name is non-empty in the
  * node are wired into the graph.
  *
- * Map-typed graph inputs are supplied via ``maps``: each ``Map::name`` must
- * match a non-empty entry in ``node.input``, is declared with a
+ * Map-typed graph inputs are supplied via ``maps`` and named by the parallel
+ * ``map_names``: each name must match a non-empty entry in ``node.input``, is declared with a
  * ``map(key_type, value_type)`` TypeProto in the graph, and is stored in
  * ``DataSet::maps`` so the runtime can retrieve it by name. The remaining
  * (tensor-typed) inputs come from ``inputs`` in positional order. The sum
@@ -85,7 +85,7 @@ BuiltCase BuildSingleNodeCase(const NodeProto &node, Tensors inputs, Tensors out
                               const std::string &name, const std::vector<OpsetId> &opset_imports,
                               const std::string &producer_name,
                               const std::vector<TypeSpec> &output_types = {},
-                              std::vector<Map> maps = {});
+                              std::vector<Map> maps = {}, std::vector<std::string> map_names = {});
 
 /**
  * Appends a *lazy* single-node :ref:`TestCase` whose inputs/outputs are
@@ -180,7 +180,7 @@ void ExpectBenchmarkUnaryFloat(const std::string &op_type, const std::string &na
   node.add_output(output_name);
   Expect(registry, std::move(node), name, {opset}, {size}, {size},
          [opset, size, seed](bool generate_outputs) -> IoData {
-           Tensor x = Tensor::FromFloat("", {size}, Randn<float>({size}, seed));
+           Tensor x = Tensor::FromFloat({size}, Randn<float>({size}, seed));
            IoData io{{std::move(x)}, {}};
            io.expected_outputs_generated = generate_outputs;
            if (generate_outputs) {
@@ -198,7 +198,7 @@ void ExpectBenchmarkUnaryFloat(const std::string &op_type, const std::string &na
     node16.add_output(output_name);
     Expect(registry, std::move(node16), name + "_float16", {opset}, {size}, {size},
            [opset, size, seed](bool generate_outputs) -> IoData {
-             Tensor x = MakeFloat16Tensor("", {size}, Randn<float>({size}, seed));
+             Tensor x = MakeFloat16Tensor({size}, Randn<float>({size}, seed));
              IoData io{{std::move(x)}, {}};
              io.expected_outputs_generated = generate_outputs;
              if (generate_outputs) {
@@ -217,7 +217,7 @@ void ExpectBenchmarkUnaryFloat(const std::string &op_type, const std::string &na
     nodebf16.add_output(output_name);
     Expect(registry, std::move(nodebf16), name + "_bfloat16", {opset}, {size}, {size},
            [opset, size, seed](bool generate_outputs) -> IoData {
-             Tensor x = MakeBfloat16Tensor("", {size}, Randn<float>({size}, seed));
+             Tensor x = MakeBfloat16Tensor({size}, Randn<float>({size}, seed));
              IoData io{{std::move(x)}, {}};
              io.expected_outputs_generated = generate_outputs;
              if (generate_outputs) {
@@ -260,8 +260,8 @@ void ExpectBenchmarkBinaryFloat(const std::string &op_type, const std::string &n
   node.add_output("z");
   Expect(registry, std::move(node), name, {opset}, {size, size}, {size},
          [opset, size, seed](bool generate_outputs) -> IoData {
-           Tensor x = Tensor::FromFloat("", {size}, Randn<float>({size}, seed));
-           Tensor y = Tensor::FromFloat("", {size}, Randn<float>({size}, seed + 1));
+           Tensor x = Tensor::FromFloat({size}, Randn<float>({size}, seed));
+           Tensor y = Tensor::FromFloat({size}, Randn<float>({size}, seed + 1));
            IoData io{{std::move(x), std::move(y)}, {}};
            io.expected_outputs_generated = generate_outputs;
            if (generate_outputs) {
@@ -280,8 +280,8 @@ void ExpectBenchmarkBinaryFloat(const std::string &op_type, const std::string &n
     node16.add_output("z");
     Expect(registry, std::move(node16), name + "_float16", {opset}, {size, size}, {size},
            [opset, size, seed](bool generate_outputs) -> IoData {
-             Tensor x = MakeFloat16Tensor("", {size}, Randn<float>({size}, seed));
-             Tensor y = MakeFloat16Tensor("", {size}, Randn<float>({size}, seed + 1));
+             Tensor x = MakeFloat16Tensor({size}, Randn<float>({size}, seed));
+             Tensor y = MakeFloat16Tensor({size}, Randn<float>({size}, seed + 1));
              IoData io{{std::move(x), std::move(y)}, {}};
              io.expected_outputs_generated = generate_outputs;
              if (generate_outputs) {
@@ -301,8 +301,8 @@ void ExpectBenchmarkBinaryFloat(const std::string &op_type, const std::string &n
     nodebf16.add_output("z");
     Expect(registry, std::move(nodebf16), name + "_bfloat16", {opset}, {size, size}, {size},
            [opset, size, seed](bool generate_outputs) -> IoData {
-             Tensor x = MakeBfloat16Tensor("", {size}, Randn<float>({size}, seed));
-             Tensor y = MakeBfloat16Tensor("", {size}, Randn<float>({size}, seed + 1));
+             Tensor x = MakeBfloat16Tensor({size}, Randn<float>({size}, seed));
+             Tensor y = MakeBfloat16Tensor({size}, Randn<float>({size}, seed + 1));
              IoData io{{std::move(x), std::move(y)}, {}};
              io.expected_outputs_generated = generate_outputs;
              if (generate_outputs) {

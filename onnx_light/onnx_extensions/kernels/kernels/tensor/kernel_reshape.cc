@@ -83,7 +83,6 @@ Tensor Reshape::operator()(const Tensor &data, const Tensor &shape, int64_t allo
   if (data.is_device_resident()) {
     Tensor output = data.BorrowView();
     output.shape = out_shape;
-    output.name.clear();
     return output;
   }
   const int64_t element_count = out_shape.product(0, out_shape.size(), "Reshape output");

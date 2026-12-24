@@ -28,8 +28,8 @@ TEST(KernelClass, ConvTransposeWithPadsCropsOutput) {
   for (int i = 0; i < 9; ++i) {
     X[i] = static_cast<float>(i);
   }
-  Tensor x = Tensor::FromFloat("", {1, 1, 3, 3}, X);
-  Tensor w = Tensor::FromFloat("", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+  Tensor x = Tensor::FromFloat({1, 1, 3, 3}, X);
+  Tensor w = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
   Tensor b;
   ConvTranspose::Attributes attrs;
   attrs.kernel_shape = {3, 3};
@@ -42,8 +42,8 @@ TEST(KernelClass, ConvTransposeWithPadsCropsOutput) {
 TEST(KernelClass, ConvTransposeOutputShapeHonored) {
   const KernelContext ctx{DefaultOpset(22)};
   const ConvTranspose ct{ctx};
-  Tensor x = Tensor::FromFloat("", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
-  Tensor w = Tensor::FromFloat("", {1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+  Tensor x = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
+  Tensor w = Tensor::FromFloat({1, 1, 3, 3}, std::vector<float>(9, 1.0f));
   Tensor b;
   ConvTranspose::Attributes attrs;
   attrs.kernel_shape = {3, 3};

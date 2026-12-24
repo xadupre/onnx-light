@@ -25,9 +25,8 @@ namespace {
 
 // 4x4 image used by ``test_gridsample``.
 Tensor MakeX_4x4() {
-  return Tensor::FromFloat("X", {1, 1, 4, 4},
-                           {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                            11.0f, 12.0f, 13.0f, 14.0f, 15.0f});
+  return Tensor::FromFloat({1, 1, 4, 4}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f,
+                                          9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f});
 }
 
 // 6x6 sampling grid used by ``test_gridsample``.
@@ -42,49 +41,43 @@ Tensor MakeGrid_6x6() {
       g.push_back(y);
     }
   }
-  return Tensor::FromFloat("Grid", {1, 6, 6, 2}, g);
+  return Tensor::FromFloat({1, 6, 6, 2}, g);
 }
 
 // 3x2 image shared by all ``test_gridsample_*_padding`` and
 // ``test_gridsample_bilinear`` / ``_nearest`` / ``_bicubic`` cases.
-Tensor MakeX_3x2() {
-  return Tensor::FromFloat("X", {1, 1, 3, 2}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-}
+Tensor MakeX_3x2() { return Tensor::FromFloat({1, 1, 3, 2}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f}); }
 
 // 2x4 grid used by ``test_gridsample_*_padding``.
 Tensor MakeGrid_2x4_Pad() {
-  return Tensor::FromFloat("Grid", {1, 2, 4, 2},
-                           {-10.0f, -10.0f, -5.0f, -5.0f, -0.2f, -0.2f, 10.0f, 10.0f, 10.0f, 10.0f,
-                            -0.2f, -0.2f, 5.0f, 5.0f, 10.0f, 10.0f});
+  return Tensor::FromFloat({1, 2, 4, 2}, {-10.0f, -10.0f, -5.0f, -5.0f, -0.2f, -0.2f, 10.0f, 10.0f,
+                                          10.0f, 10.0f, -0.2f, -0.2f, 5.0f, 5.0f, 10.0f, 10.0f});
 }
 
 // 2x4 grid used by ``test_gridsample_bilinear`` / ``_aligncorners_true`` /
 // ``_nearest`` / ``_bicubic``.
 Tensor MakeGrid_2x4_Mode() {
-  return Tensor::FromFloat("Grid", {1, 2, 4, 2},
-                           {-1.0f, -1.0f, -0.5f, -0.5f, -0.2f, -0.2f, 0.0f, 0.0f, 0.0f, 0.0f, -0.2f,
-                            -0.2f, 0.5f, 0.5f, 1.0f, 1.0f});
+  return Tensor::FromFloat({1, 2, 4, 2}, {-1.0f, -1.0f, -0.5f, -0.5f, -0.2f, -0.2f, 0.0f, 0.0f,
+                                          0.0f, 0.0f, -0.2f, -0.2f, 0.5f, 0.5f, 1.0f, 1.0f});
 }
 
 // 2x4 grid used by ``test_gridsample_*_align_corners_*_additional_1``.
 Tensor MakeGrid_2x4_Additional() {
-  return Tensor::FromFloat("Grid", {1, 2, 4, 2},
-                           {-1.0f, -0.8f, -0.6f, -0.5f, -0.1f, -0.2f, 0.7f, 0.0f, 0.0f, 0.4f, 0.2f,
-                            -0.2f, -0.3f, 0.5f, -1.0f, 1.0f});
+  return Tensor::FromFloat({1, 2, 4, 2}, {-1.0f, -0.8f, -0.6f, -0.5f, -0.1f, -0.2f, 0.7f, 0.0f,
+                                          0.0f, 0.4f, 0.2f, -0.2f, -0.3f, 0.5f, -1.0f, 1.0f});
 }
 
 // 3-D volume used by ``test_gridsample_volumetric_*``. Shape [N, C, D, H, W]
 // = [1, 1, 3, 2, 2].
 Tensor MakeX_Volumetric() {
   return Tensor::FromFloat(
-      "X", {1, 1, 3, 2, 2},
-      {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
+      {1, 1, 3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f, 12.0f});
 }
 
 // 3-D sampling grid used by ``test_gridsample_volumetric_*``. Shape
 // [N, D_out, H_out, W_out, 3] = [1, 2, 4, 2, 3].
 Tensor MakeGrid_Volumetric() {
-  return Tensor::FromFloat("Grid", {1, 2, 4, 2, 3},
+  return Tensor::FromFloat({1, 2, 4, 2, 3},
                            {-1.0f, -1.0f, -1.0f, -1.0f, -0.5f, 0.3f,  -0.5f, -0.5f, -0.5f, 1.0f,
                             -0.6f, -1.0f, -0.2f, -0.2f, -0.2f, 0.4f,  0.2f,  0.6f,  0.0f,  0.0f,
                             0.0f,  -1.0f, 0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  -1.0f, 1.0f,  0.0f,
@@ -111,7 +104,7 @@ void AddCase(std::vector<TestCase> &registry, const OpsetId &opset, const std::s
     AddAttribute<int64_t>(node, "align_corners", align_corners);
   }
   Expect(registry, std::move(node), name, {opset}, [y_shape, y_values, X, Grid]() -> IoData {
-    Tensor Y = Tensor::FromFloat("Y", y_shape, y_values);
+    Tensor Y = Tensor::FromFloat(y_shape, y_values);
     return IoData{{std::move(X), std::move(Grid)}, {std::move(Y)}};
   });
 }
@@ -150,7 +143,6 @@ void RegisterGridSampleCases(std::vector<TestCase> &registry, TestMode mode) {
              onnx_kernels::kernel::GridSample::Attributes attrs;
              attrs.mode = "linear";
              Tensor Y = gridsample_kernel(X, Grid, attrs);
-             Y.name = "Y";
              return IoData{{std::move(X), std::move(Grid)}, {std::move(Y)}};
            });
     return;

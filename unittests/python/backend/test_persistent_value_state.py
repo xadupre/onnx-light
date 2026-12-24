@@ -721,12 +721,15 @@ class TestPersistentValueState(ExtTestCase):
         for index in range(4):
             delta = numpy.array([index, 1], dtype=numpy.float32)
             expected = runtime.run_model(
-                model, [runtime.tensor_from_proto(onh.from_array(delta, name="delta")), manual]
+                model,
+                [
+                    ("delta", runtime.tensor_from_proto(onh.from_array(delta, name="delta"))),
+                    ("past", manual),
+                ],
             )[0]
             actual = state_session.run(context, {"delta": delta})["present"]
             numpy.testing.assert_array_equal(array(expected), array(actual))
             manual = expected
-            manual.name = "past"
         state.reset({"past": initial})
         numpy.testing.assert_array_equal(array(state.values["past"]), initial)
         output = state_session.run(context, {"delta": initial})

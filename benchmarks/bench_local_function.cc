@@ -71,10 +71,10 @@ double Measure(bool extracted, size_t unrelated_values) {
   RuntimeSession session(model, RuntimeSessionOptions{.cpu_execution = execution});
   RuntimeContext rt;
   rt.set_release_intermediates(true);
-  rt.Put("x", Tensor::FromFloat("x", {}, {-2}));
+  rt.Put("x", Tensor::FromFloat({}, {-2}));
   for (size_t i = 0; i < unrelated_values; ++i) {
     const std::string name = "unrelated_" + std::to_string(i);
-    rt.Put(name, Tensor::FromFloat(name, {}, {3}));
+    rt.Put(name, Tensor::FromFloat({}, {3}));
   }
   for (size_t i = 0; i < 20; ++i)
     session.Run(rt);

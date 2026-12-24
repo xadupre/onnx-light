@@ -298,12 +298,11 @@ TEST(GptqModelGgufWeights, ImportsBorrowedMatrixAndExportsExactOwningBytes) {
     GptqModelGgufWeights checkpoint;
     checkpoint.shape = {2, static_cast<int64_t>(layout.block_size * 2)};
     checkpoint.subtype = layout.subtype;
-    checkpoint.qweight = Tensor::Borrow(
-        "qweight", TensorProto::UINT8, {2, static_cast<int64_t>(layout.type_size * 2)},
-        reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
+    checkpoint.qweight =
+        Tensor::Borrow(TensorProto::UINT8, {2, static_cast<int64_t>(layout.type_size * 2)},
+                       reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
     const auto payload = ImportGptqModelGgufWeights(checkpoint);
     const auto exported = ExportGptqModelGgufWeights(payload);
-    EXPECT_EQ(exported.qweight.name, "qweight");
     EXPECT_EQ(exported.qweight.data_type, TensorProto::UINT8);
     EXPECT_EQ(exported.qweight.shape, checkpoint.qweight.shape);
     EXPECT_EQ(exported.shape, checkpoint.shape);
@@ -324,7 +323,7 @@ TEST(GptqModelGgufWeights, RejectsPaddingShapeDtypeMetadataAndLimitsBeforeCopies
   GptqModelGgufWeights checkpoint;
   checkpoint.shape = {2, 32};
   checkpoint.subtype = "Q4_0";
-  checkpoint.qweight = Tensor("qweight", TensorProto::UINT8, {2, 18}, std::vector<uint8_t>(36));
+  checkpoint.qweight = Tensor(TensorProto::UINT8, {2, 18}, std::vector<uint8_t>(36));
   const auto payload = ImportGptqModelGgufWeights(checkpoint);
   for (const Shape &shape :
        {Shape{}, Shape{64}, Shape{1, 2, 32}, Shape{0, -1}, Shape{-1, 32}, Shape{2, 0}, Shape{2, 31},
@@ -347,7 +346,7 @@ TEST(GptqModelGgufWeights, RejectsPaddingShapeDtypeMetadataAndLimitsBeforeCopies
   }
   for (const size_t size : {size_t{0}, size_t{35}, size_t{37}}) {
     auto invalid = checkpoint;
-    invalid.qweight = Tensor("qweight", TensorProto::UINT8, {2, 18}, std::vector<uint8_t>(size));
+    invalid.qweight = Tensor(TensorProto::UINT8, {2, 18}, std::vector<uint8_t>(size));
     EXPECT_THROW(ImportGptqModelGgufWeights(invalid), std::invalid_argument);
   }
   for (const size_t limit : {size_t{0}, size_t{35}, size_t{36}, size_t{255}}) {
@@ -373,7 +372,7 @@ TEST(GptqModelGgufWeights, RejectsPaddingShapeDtypeMetadataAndLimitsBeforeCopies
       ->add_dim()
       ->set_dim_value(64);
   EXPECT_THROW(ExportGptqModelGgufWeights(invalid_payload), std::invalid_argument);
-  invalid.qweight = Tensor("qweight", TensorProto::UINT8, {2, 18}, std::vector<uint8_t>(36));
+  invalid.qweight = Tensor(TensorProto::UINT8, {2, 18}, std::vector<uint8_t>(36));
   invalid.subtype = "Q4_0";
   invalid.qweight.mutable_bytes()[19] = 0x7c;
   EXPECT_THROW(ImportGptqModelGgufWeights(invalid), std::invalid_argument);
@@ -399,10 +398,9 @@ TEST(GgufTensorPayload, NativeStorageUsesStandardEncodedValuesAndRejectsPortable
     auto portable_plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 1);
     portable_plan.format = format;
     EXPECT_THROW(MakeQuantizationType(portable_plan), std::invalid_argument);
-    EXPECT_THROW(QuantizeTensor(Tensor::FromFloat("", {1}, {0}), portable_plan),
-                 std::invalid_argument);
+    EXPECT_THROW(QuantizeTensor(Tensor::FromFloat({1}, {0}), portable_plan), std::invalid_argument);
     for (const auto prefix : {"onnx_light.quantization.v1/", "onnx_light.quantization.v2/"}) {
-      auto portable = QuantizeTensor(Tensor::FromFloat("", {1}, {0}),
+      auto portable = QuantizeTensor(Tensor::FromFloat({1}, {0}),
                                      MakeQuantizationPlan(QuantizationFormat::kInt4, 1))
                           .Encoded();
       portable.mutable_struct_type()->set_name(std::string(prefix) + layout.subtype);
@@ -448,7 +446,7 @@ TEST(GgufTensorPayload, NativeStorageUsesStandardEncodedValuesAndRejectsPortable
   for (const auto name :
        {"q2_k", "q3_k", "q4_k", "q5_k", "q6_k", "iq4_nl", "iq1_s", "tq1_0", "tq2_0"}) {
     EXPECT_THROW(ParseQuantizationFormat(name), std::invalid_argument);
-    auto invalid = QuantizeTensor(Tensor::FromFloat("", {1}, {0}),
+    auto invalid = QuantizeTensor(Tensor::FromFloat({1}, {0}),
                                   MakeQuantizationPlan(QuantizationFormat::kInt4, 1))
                        .Encoded();
     invalid.mutable_struct_type()->set_name(std::string("onnx_light.quantization.v1/") + name);

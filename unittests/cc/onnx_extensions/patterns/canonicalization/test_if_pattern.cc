@@ -99,7 +99,7 @@ std::vector<std::vector<float>> Evaluate(const ModelProto &model, bool condition
     std::vector<float> result(input.element_count());
     for (std::size_t i = 0; i < result.size(); ++i)
       result[i] = -input.AsFloat()[i];
-    rt.Put(node.output(0), Tensor::From<float>(node.output(0), input.shape, result));
+    rt.Put(node.output(0), Tensor::From<float>(input.shape, result));
   });
   runtime.RegisterCustomKernel("", "Add", [](const NodeProto &node, auto &rt) {
     const auto &a = rt.Get(node.input(0));
@@ -107,22 +107,20 @@ std::vector<std::vector<float>> Evaluate(const ModelProto &model, bool condition
     std::vector<float> result(a.element_count());
     for (std::size_t i = 0; i < result.size(); ++i)
       result[i] = a.AsFloat()[i] + b.AsFloat()[i % b.element_count()];
-    rt.Put(node.output(0), Tensor::From<float>(node.output(0), a.shape, result));
+    rt.Put(node.output(0), Tensor::From<float>(a.shape, result));
   });
   runtime.RegisterCustomKernel("", "Identity", [](const NodeProto &node, auto &rt) {
     auto value = rt.Get(node.input(0));
-    value.name = node.output(0);
     rt.Put(node.output(0), std::move(value));
   });
   runtime.RegisterCustomKernel("", "Constant", [](const NodeProto &node, auto &rt) {
     auto value = core::runtime::TensorFromProto(FindAttribute(node, "value")->t());
-    value.name = node.output(0);
     rt.Put(node.output(0), std::move(value));
   });
-  runtime.Put("x", Tensor::From<float>("x", {2}, {1.5f, -3.0f}));
-  runtime.Put("z", Tensor::From<float>("z", {2}, {-4.0f, 9.0f}));
-  runtime.Put("condition", Tensor::FromBool("condition", {}, {condition}));
-  runtime.Put("inner_condition", Tensor::FromBool("inner_condition", {}, {!condition}));
+  runtime.Put("x", Tensor::From<float>({2}, {1.5f, -3.0f}));
+  runtime.Put("z", Tensor::From<float>({2}, {-4.0f, 9.0f}));
+  runtime.Put("condition", Tensor::FromBool({}, {condition}));
+  runtime.Put("inner_condition", Tensor::FromBool({}, {!condition}));
   core::runtime::RuntimeSession session(model);
   session.Run(runtime);
   std::vector<std::vector<float>> outputs;

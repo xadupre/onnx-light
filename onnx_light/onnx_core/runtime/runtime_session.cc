@@ -1317,7 +1317,6 @@ void RuntimeSession::Prepare(RuntimeContext &rt) {
 
 Tensor RuntimeSession::ConstantInitializerView(size_t index) {
   auto &[node, value, tensor] = constant_initializers_[index];
-  const auto &name = node->output(0);
   if (!tensor) {
     const auto attribute_tensor =
         value->type() == AttributeProto::TENSOR ? std::nullopt : compute::ConstantTensor(*node);
@@ -1327,11 +1326,10 @@ Tensor RuntimeSession::ConstantInitializerView(size_t index) {
     if (decoded.is_borrowed()) {
       auto owner = proto.raw_data().share_storage();
       decoded = owner.use_count() != 0
-                    ? Tensor::Borrow(name, decoded.data_type, decoded.shape, decoded.bytes(),
+                    ? Tensor::Borrow(decoded.data_type, decoded.shape, decoded.bytes(),
                                      decoded.size_bytes(), std::move(owner))
                     : decoded.ToOwned();
     }
-    decoded.name = name;
     tensor = decoded.data_type == DataType::STRING ? std::move(decoded)
                                                    : std::move(decoded).RetainStorage();
   }
@@ -1621,10 +1619,8 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
                           "RuntimeSession: output has non-zero size with a null data pointer.");
       const int32_t output_data_type = output.data_type;
       const Shape output_shape = output.shape;
-      const std::string output_name = output.name;
       Tensor migrated =
           MakeOutputTensor(output_data_type, output_shape, output_size_bytes, expected);
-      migrated.name = output_name;
       std::memcpy(migrated.mutable_bytes(), output_bytes, output_size_bytes);
       const RuntimeEventKind migrated_kind =
           declared_output ? RuntimeEventKind::kOutput : RuntimeEventKind::kIntermediate;
@@ -2086,8 +2082,7 @@ void RuntimeSession::MaterializeBorrowedOutputs(RuntimeContext &rt) const {
     if (rt.retains_output(slot))
       continue;
     if (const auto *shape = rt.Find<Shape>(slot)) {
-      rt.Put(slot,
-             Tensor::FromInt64(rt.ValueName(slot), {static_cast<int64_t>(shape->size())}, *shape),
+      rt.Put(slot, Tensor::FromInt64({static_cast<int64_t>(shape->size())}, *shape),
              RuntimeEventKind::kOutput);
     }
     if (auto *value = rt.Find<RuntimeValue>(slot)) {

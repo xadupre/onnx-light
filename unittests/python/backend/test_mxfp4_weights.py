@@ -18,7 +18,7 @@ class TestMxfp4Weights(ExtTestCase):
         """Returns an owning native FLOAT tensor."""
         array = numpy.ascontiguousarray(array, dtype=numpy.float32)
         return runtime.tensor_from_numpy(
-            "W", onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).reshape(-1)
+            onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).reshape(-1)
         )
 
     @staticmethod
@@ -86,7 +86,7 @@ class TestMxfp4Weights(ExtTestCase):
             quantization.quantize_mxfp4_weights(incomplete)
 
         parameters.weight_scale = runtime.tensor_from_numpy(
-            "weight_scale", onnx.TensorProto.UINT8, [1, 1], numpy.array([255], dtype=numpy.uint8)
+            onnx.TensorProto.UINT8, [1, 1], numpy.array([255], dtype=numpy.uint8)
         )
         with self.assertRaises(ValueError):
             quantization.import_mxfp4_weights(parameters)

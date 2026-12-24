@@ -282,22 +282,22 @@ static void RegisterLoop11Case(std::vector<TestCase> &registry) {
     const Loop loop_kernel{loop_kernel_ctx};
 
     // Inputs to the Loop node.
-    Tensor trip_count("trip_count", DataType::INT64, {}, Int64Bytes(5));
-    Tensor cond("cond", DataType::BOOL, {}, std::vector<uint8_t>{1});
-    Tensor y("y", DataType::FLOAT, {1}, FloatBytes(-2.0f));
+    Tensor trip_count(DataType::INT64, {}, Int64Bytes(5));
+    Tensor cond(DataType::BOOL, {}, std::vector<uint8_t>{1});
+    Tensor y(DataType::FLOAT, {1}, FloatBytes(-2.0f));
 
     // Per-iteration scan-output values, matching ONNX's ``test_loop11``
     // expected ``res_scan = [[-1], [1], [4], [8], [13]]``.
     const std::vector<Tensor> per_iter_scan = {
-        Tensor("", DataType::FLOAT, {1}, FloatBytes(-1.0f)),
-        Tensor("", DataType::FLOAT, {1}, FloatBytes(1.0f)),
-        Tensor("", DataType::FLOAT, {1}, FloatBytes(4.0f)),
-        Tensor("", DataType::FLOAT, {1}, FloatBytes(8.0f)),
-        Tensor("", DataType::FLOAT, {1}, FloatBytes(13.0f)),
+        Tensor(DataType::FLOAT, {1}, FloatBytes(-1.0f)),
+        Tensor(DataType::FLOAT, {1}, FloatBytes(1.0f)),
+        Tensor(DataType::FLOAT, {1}, FloatBytes(4.0f)),
+        Tensor(DataType::FLOAT, {1}, FloatBytes(8.0f)),
+        Tensor(DataType::FLOAT, {1}, FloatBytes(13.0f)),
     };
 
     // Final loop-carried state value matches ``res_y = [13]``.
-    const Tensor res_y("", DataType::FLOAT, {1}, FloatBytes(13.0f));
+    const Tensor res_y(DataType::FLOAT, {1}, FloatBytes(13.0f));
 
     std::vector<Tensor> out = loop_kernel(trip_count, cond, /*v_initial=*/{y},
                                           /*final_state=*/{res_y}, {per_iter_scan});
@@ -322,7 +322,7 @@ void RegisterTripCountVariants(std::vector<TestCase> &registry) {
   auto register_case = [&registry, &opset](const std::string &test_name, int64_t m_value) {
     NodeProto node = MakeLoopNode("M", "", "scan_outputs");
     Expect(registry, std::move(node), test_name, {opset}, [m_value]() -> IoData {
-      const Tensor per_iter_value("", DataType::INT64, {1}, Int64Bytes(42));
+      const Tensor per_iter_value(DataType::INT64, {1}, Int64Bytes(42));
       const Tensor cond_undef;
 
       const OpsetId opset = DefaultOpset(13);
@@ -330,7 +330,7 @@ void RegisterTripCountVariants(std::vector<TestCase> &registry) {
       const KernelContext loop_kernel_ctx{opset};
       const Loop loop_kernel{loop_kernel_ctx};
 
-      const Tensor m("", DataType::INT64, {}, Int64Bytes(m_value));
+      const Tensor m(DataType::INT64, {}, Int64Bytes(m_value));
       // Always supply at least one per-iteration template tensor so the
       // stacked output keeps its dtype/trailing-shape even when the loop
       // runs zero iterations.
@@ -473,10 +473,10 @@ void RegisterMultiCarriedCase(std::vector<TestCase> &registry) {
     const KernelContext loop_kernel_ctx{opset};
     const Loop loop_kernel{loop_kernel_ctx};
 
-    Tensor trip_count("trip_count", DataType::INT64, {}, Int64Bytes(3));
-    Tensor cond("cond", DataType::BOOL, {}, std::vector<uint8_t>{1});
-    Tensor y("y", DataType::FLOAT, {1}, FloatBytes(0.0f));
-    Tensor w("w", DataType::FLOAT, {1}, FloatBytes(1.0f));
+    Tensor trip_count(DataType::INT64, {}, Int64Bytes(3));
+    Tensor cond(DataType::BOOL, {}, std::vector<uint8_t>{1});
+    Tensor y(DataType::FLOAT, {1}, FloatBytes(0.0f));
+    Tensor w(DataType::FLOAT, {1}, FloatBytes(1.0f));
 
     // Drive the body-runner overload so the registered expected outputs are
     // produced by the same code path that ``RunLoopNode`` exercises at
@@ -487,10 +487,10 @@ void RegisterMultiCarriedCase(std::vector<TestCase> &registry) {
       const float w_in = state[1].AsFloat()[0];
       const float y_out = y_in + 1.0f;
       const float w_out = w_in * 2.0f;
-      return {Tensor("", DataType::BOOL, {}, std::vector<uint8_t>{static_cast<uint8_t>(cond_in)}),
-              Tensor("", DataType::FLOAT, {1}, FloatBytes(y_out)),
-              Tensor("", DataType::FLOAT, {1}, FloatBytes(w_out)),
-              Tensor("", DataType::FLOAT, {1}, FloatBytes(y_out))};
+      return {Tensor(DataType::BOOL, {}, std::vector<uint8_t>{static_cast<uint8_t>(cond_in)}),
+              Tensor(DataType::FLOAT, {1}, FloatBytes(y_out)),
+              Tensor(DataType::FLOAT, {1}, FloatBytes(w_out)),
+              Tensor(DataType::FLOAT, {1}, FloatBytes(y_out))};
     };
 
     std::vector<Tensor> out = loop_kernel(trip_count, cond, /*v_initial=*/{y, w},
@@ -625,12 +625,11 @@ void RegisterLoop13SeqCase(std::vector<TestCase> &registry) {
   // Inputs: ``trip_count = 5`` and ``cond = true``. The empty input
   // sequence is materialised inside the graph via ``SequenceEmpty`` so
   // the DataSet (Tensor-only) does not need to carry a sequence value.
-  const Tensor trip_count("trip_count", DataType::INT64, {}, Int64Bytes(5));
-  const Tensor cond("cond", DataType::BOOL, {}, std::vector<uint8_t>{1});
+  const Tensor trip_count(DataType::INT64, {}, Int64Bytes(5));
+  const Tensor cond(DataType::BOOL, {}, std::vector<uint8_t>{1});
 
   // Expected stacked output: ``[[1], [2], [3], [4], [5]]`` of shape [5, 1].
-  Tensor stacked("res_stacked", DataType::FLOAT, {5, 1},
-                 FloatBytes({1.0f, 2.0f, 3.0f, 4.0f, 5.0f}));
+  Tensor stacked(DataType::FLOAT, {5, 1}, FloatBytes({1.0f, 2.0f, 3.0f, 4.0f, 5.0f}));
 
   TestCase tc(name, name);
   ModelProto &model = tc.emplace_model();
@@ -678,9 +677,9 @@ void RegisterLoop13SeqCase(std::vector<TestCase> &registry) {
   }
 
   // Graph inputs/outputs.
-  FillValueInfo(trip_count, *graph->add_input());
-  FillValueInfo(cond, *graph->add_input());
-  FillValueInfo(stacked, *graph->add_output());
+  FillValueInfo("trip_count", trip_count, *graph->add_input());
+  FillValueInfo("cond", cond, *graph->add_input());
+  FillValueInfo("res_stacked", stacked, *graph->add_output());
 
   DataSet ds;
   ds.inputs.push_back(trip_count);
@@ -922,12 +921,11 @@ void RegisterLoop16SeqNoneCase(std::vector<TestCase> &registry) {
   // Inputs: trip_count=5, cond=true.
   // The initial optional sequence [[0]] is constructed via
   // SequenceConstruct + Optional inside the graph.
-  const Tensor trip_count("trip_count", DataType::INT64, {}, Int64Bytes(5));
-  const Tensor cond("cond", DataType::BOOL, {}, std::vector<uint8_t>{1});
+  const Tensor trip_count(DataType::INT64, {}, Int64Bytes(5));
+  const Tensor cond(DataType::BOOL, {}, std::vector<uint8_t>{1});
 
   // Expected stacked output: [[0], [1], [2], [3], [4], [5]] → FLOAT[6, 1].
-  Tensor stacked("res_stacked", DataType::FLOAT, {6, 1},
-                 FloatBytes({0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f}));
+  Tensor stacked(DataType::FLOAT, {6, 1}, FloatBytes({0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f}));
 
   TestCase tc(name, name);
   ModelProto &model = tc.emplace_model();
@@ -1003,9 +1001,9 @@ void RegisterLoop16SeqNoneCase(std::vector<TestCase> &registry) {
   }
 
   // Graph inputs/outputs.
-  FillValueInfo(trip_count, *graph->add_input());
-  FillValueInfo(cond, *graph->add_input());
-  FillValueInfo(stacked, *graph->add_output());
+  FillValueInfo("trip_count", trip_count, *graph->add_input());
+  FillValueInfo("cond", cond, *graph->add_input());
+  FillValueInfo("res_stacked", stacked, *graph->add_output());
 
   DataSet ds;
   ds.inputs.push_back(trip_count);
@@ -1096,16 +1094,16 @@ void RegisterLoopBenchmarkCase(std::vector<TestCase> &registry) {
     const KernelContext loop_kernel_ctx{opset};
     const Loop loop_kernel{loop_kernel_ctx};
 
-    Tensor trip_count("trip_count", DataType::INT64, {}, Int64Bytes(trip));
-    Tensor cond("cond", DataType::BOOL, {}, std::vector<uint8_t>{1});
+    Tensor trip_count(DataType::INT64, {}, Int64Bytes(trip));
+    Tensor cond(DataType::BOOL, {}, std::vector<uint8_t>{1});
     Tensor y = RandnTensor(DataType::FLOAT, shape, 4401);
 
     std::vector<Tensor> per_iter_scan;
     per_iter_scan.reserve(static_cast<size_t>(trip));
     for (int64_t i = 0; i < trip; ++i) {
-      per_iter_scan.push_back(Tensor("", DataType::FLOAT, shape, y.data));
+      per_iter_scan.push_back(Tensor(DataType::FLOAT, shape, y.data));
     }
-    const Tensor res_y("", DataType::FLOAT, shape, y.data);
+    const Tensor res_y(DataType::FLOAT, shape, y.data);
 
     std::vector<Tensor> out = loop_kernel(trip_count, cond, /*v_initial=*/{y},
                                           /*final_state=*/{res_y}, {per_iter_scan});

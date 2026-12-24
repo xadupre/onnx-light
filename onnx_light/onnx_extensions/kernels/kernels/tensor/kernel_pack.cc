@@ -173,7 +173,7 @@ Tensor EncodedStorage(const EncodedValueProto &x, const StructTypeCatalogue &cat
     shape.insert(shape.begin(), Dimension(layout.record_count));
   EXT_ENFORCE_INVALID(ByteSize(shape, dtype == TensorProto::UINT8 ? 1 : 4) == x.raw_data().size(),
                       "Unpack: encoded storage shape does not match the payload.");
-  Tensor storage = Tensor::Borrow("", dtype, shape, x.raw_data().data(), x.raw_data().size());
+  Tensor storage = Tensor::Borrow(dtype, shape, x.raw_data().data(), x.raw_data().size());
   axis = Axis(storage, axis);
   if (packed_groups) {
     EXT_ENFORCE_INVALID(axis == static_cast<int64_t>(shape.size()) - 1 &&
@@ -205,7 +205,7 @@ Tensor EncodedStorage(const EncodedValueProto &x, const StructTypeCatalogue &cat
         words[i] = uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) | (uint32_t(bytes[2]) << 16) |
                    (uint32_t(bytes[3]) << 24);
       }
-      return Tensor::FromUint32("", shape, words);
+      return Tensor::FromUint32(shape, words);
     }
   }
   return storage;

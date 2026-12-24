@@ -49,7 +49,7 @@ Tensor LinearRegressor::operator()(const Tensor &x, const ParamFloats &coefficie
     }
   }
   if (rt == nullptr) {
-    return Tensor::FromFloat("", {sample_count, targets}, predictions, ctx_.allocator);
+    return Tensor::FromFloat({sample_count, targets}, predictions, ctx_.allocator);
   }
   Tensor out = rt->MakeOutputTensor(0, DataType::FLOAT, {sample_count, targets},
                                     static_cast<size_t>(sample_count * targets) * sizeof(float));

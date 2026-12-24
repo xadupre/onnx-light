@@ -12,15 +12,15 @@ using namespace ONNX_LIGHT_NAMESPACE;
 using namespace ONNX_LIGHT_NAMESPACE::core::runtime;
 
 namespace {
-Tensor Ints(const char *name, Shape shape, const std::vector<int32_t> &values) {
+Tensor Ints(Shape shape, const std::vector<int32_t> &values) {
   std::vector<uint8_t> bytes(values.size() * 4);
   std::memcpy(bytes.data(), values.data(), bytes.size());
-  return Tensor(name, TensorProto::INT32, std::move(shape), std::move(bytes));
+  return Tensor(TensorProto::INT32, std::move(shape), std::move(bytes));
 }
-Tensor Floats(const char *name, Shape shape, const std::vector<float> &values) {
+Tensor Floats(Shape shape, const std::vector<float> &values) {
   std::vector<uint8_t> bytes(values.size() * 4);
   std::memcpy(bytes.data(), values.data(), bytes.size());
-  return Tensor(name, TensorProto::FLOAT, std::move(shape), std::move(bytes));
+  return Tensor(TensorProto::FLOAT, std::move(shape), std::move(bytes));
 }
 void SetInt(Tensor &t, size_t i, int32_t value) {
   std::memcpy(t.mutable_bytes() + i * 4, &value, 4);
@@ -63,7 +63,7 @@ VptqWeights Fixture(bool outliers = false) {
           std::memcpy(&word, &raw, 4);
         }
       }
-  w.tensors.emplace("indices", Ints("indices", {int64_t(groups), 3, int64_t(words)}, packed));
+  w.tensors.emplace("indices", Ints({int64_t(groups), 3, int64_t(words)}, packed));
   std::vector<float> main(groups * 3 * 2), residual(groups * 5 * 2);
   for (size_t group = 0; group < groups; ++group) {
     for (size_t entry = 0; entry < 3; ++entry)
@@ -73,19 +73,17 @@ VptqWeights Fixture(bool outliers = false) {
       for (size_t component = 0; component < 2; ++component)
         residual[(group * 5 + entry) * 2 + component] = entry * .25f + component * .125f;
   }
-  w.tensors.emplace("centroids.weight", Floats("centroids.weight", {int64_t(groups), 6}, main));
-  w.tensors.emplace("res_centroids.weight",
-                    Floats("res_centroids.weight", {int64_t(groups), 10}, residual));
+  w.tensors.emplace("centroids.weight", Floats({int64_t(groups), 6}, main));
+  w.tensors.emplace("res_centroids.weight", Floats({int64_t(groups), 10}, residual));
   if (outliers) {
     std::vector<float> book(21);
     for (size_t i = 0; i < book.size(); ++i)
       book[i] = -100.f - static_cast<float>(i);
-    w.tensors.emplace("outlier_centroids.weight",
-                      Floats("outlier_centroids.weight", {1, 21}, book));
+    w.tensors.emplace("outlier_centroids.weight", Floats({1, 21}, book));
     std::vector<int32_t> indices(10);
     for (size_t i = 0; i < indices.size(); ++i)
       indices[i] = i % 7;
-    w.tensors.emplace("outlier_indices", Ints("outlier_indices", {1, 2, 5}, indices));
+    w.tensors.emplace("outlier_indices", Ints({1, 2, 5}, indices));
   }
   std::vector<int32_t> perm(17);
   std::vector<float> scale(17), shift(17);
@@ -94,10 +92,10 @@ VptqWeights Fixture(bool outliers = false) {
     scale[i] = i + 1;
     shift[i] = -.5f * i;
   }
-  w.tensors.emplace("perm", Ints("perm", {17}, perm));
-  w.tensors.emplace("weight_scale", Floats("weight_scale", {17}, scale));
-  w.tensors.emplace("weight_bias", Floats("weight_bias", {17}, shift));
-  w.tensors.emplace("bias", Floats("bias", {5}, {99, 98, 97, 96, 95}));
+  w.tensors.emplace("perm", Ints({17}, perm));
+  w.tensors.emplace("weight_scale", Floats({17}, scale));
+  w.tensors.emplace("weight_bias", Floats({17}, shift));
+  w.tensors.emplace("bias", Floats({5}, {99, 98, 97, 96, 95}));
   return w;
 }
 void Equal(const VptqWeights &a, const VptqWeights &b) {
@@ -194,16 +192,16 @@ TEST(VptqWeights, RoundsEverySourceDtypeOperationAndSupportsOutputAxisNorm) {
     const float factor = dtype == TensorProto::FLOAT16    ? 1.0009765625f
                          : dtype == TensorProto::BFLOAT16 ? 1.0078125f
                                                           : 1.00000011920928955078125f;
-    auto make = [&](const char *name, Shape shape, std::vector<float> values) {
-      return dtype == TensorProto::FLOAT16    ? MakeFloat16Tensor(name, shape, values)
-             : dtype == TensorProto::BFLOAT16 ? MakeBfloat16Tensor(name, shape, values)
-                                              : Floats(name, shape, values);
+    auto make = [&](Shape shape, std::vector<float> values) {
+      return dtype == TensorProto::FLOAT16    ? MakeFloat16Tensor(shape, values)
+             : dtype == TensorProto::BFLOAT16 ? MakeBfloat16Tensor(shape, values)
+                                              : Floats(shape, values);
     };
-    w.tensors.emplace("indices", Ints("indices", {1, 1, 1}, {0}));
-    w.tensors.emplace("centroids.weight", make("centroids.weight", {1, 2}, {base, 0}));
-    w.tensors.emplace("res_centroids.weight", make("res_centroids.weight", {1, 2}, {1, 0}));
-    w.tensors.emplace("weight_scale", make("weight_scale", {1}, {factor}));
-    w.tensors.emplace("weight_bias", make("weight_bias", {1}, {1}));
+    w.tensors.emplace("indices", Ints({1, 1, 1}, {0}));
+    w.tensors.emplace("centroids.weight", make({1, 2}, {base, 0}));
+    w.tensors.emplace("res_centroids.weight", make({1, 2}, {1, 0}));
+    w.tensors.emplace("weight_scale", make({1}, {factor}));
+    w.tensors.emplace("weight_bias", make({1}, {1}));
     const auto encoded = ImportVptqWeights(w);
     Equal(w, ExportVptqWeights(encoded));
     const auto result = ReconstructVptqWeights(encoded);
@@ -218,7 +216,7 @@ TEST(VptqWeights, BaseOnlyAndNonpersistentInversePermutation) {
   auto w = Fixture();
   w.num_res_centroids[1] = -1;
   w.tensors.erase("res_centroids.weight");
-  w.tensors.at("indices") = Ints("indices", {2, 3, 1}, {0, 0, 0, 0, 0, 0});
+  w.tensors.at("indices") = Ints({2, 3, 1}, {0, 0, 0, 0, 0, 0});
   const auto encoded = ImportVptqWeights(w);
   Equal(w, ExportVptqWeights(encoded));
   EXPECT_EQ(ReconstructVptqWeights(encoded).shape, (Shape{5, 17}));
@@ -239,9 +237,9 @@ TEST(VptqWeights, SupportsFullWidthSignedPackedWordsAndRejectsWiderIndices) {
   const uint32_t raw[] = {0x8000ffffu, 0xffff8000u};
   std::vector<int32_t> words(2);
   std::memcpy(words.data(), raw, sizeof(raw));
-  w.tensors.emplace("indices", Ints("indices", {1, 1, 2}, words));
-  w.tensors.emplace("centroids.weight", Floats("centroids.weight", {1, 65536}, main));
-  w.tensors.emplace("res_centroids.weight", Floats("res_centroids.weight", {1, 65536}, residual));
+  w.tensors.emplace("indices", Ints({1, 1, 2}, words));
+  w.tensors.emplace("centroids.weight", Floats({1, 65536}, main));
+  w.tensors.emplace("res_centroids.weight", Floats({1, 65536}, residual));
   const auto encoded = ImportVptqWeights(w);
   Equal(w, ExportVptqWeights(encoded));
   const auto tensor = ReconstructVptqWeights(encoded);
@@ -258,12 +256,12 @@ TEST(VptqWeights, RejectsInvalidNativeStateAndResourceLimits) {
   tiny.out_features = 1;
   tiny.vector_lens = {-1, 1};
   tiny.num_centroids = {-1, 2};
-  tiny.tensors.emplace("indices", Ints("indices", {1, 1, 1}, {0}));
-  tiny.tensors.emplace("centroids.weight", MakeFloat16Tensor("centroids.weight", {1, 2}, {1, 2}));
+  tiny.tensors.emplace("indices", Ints({1, 1, 1}, {0}));
+  tiny.tensors.emplace("centroids.weight", MakeFloat16Tensor({1, 2}, {1, 2}));
   const auto small = ImportVptqWeights(tiny, 8);
   Equal(tiny, ExportVptqWeights(small, 8));
   EXPECT_EQ(ReconstructVptqWeights(small, 8).size_bytes(), size_t{4});
-  tiny.tensors.at("centroids.weight") = Floats("centroids.weight", {1, 2}, {1, 2});
+  tiny.tensors.at("centroids.weight") = Floats({1, 2}, {1, 2});
   const auto small_float = ImportVptqWeights(tiny, 12);
   Equal(tiny, ExportVptqWeights(small_float, 12));
   EXPECT_EQ(ReconstructVptqWeights(small_float, 12).size_bytes(), size_t{4});
@@ -299,10 +297,10 @@ TEST(VptqWeights, RejectsInvalidNativeStateAndResourceLimits) {
   SetInt(w.tensors.at("perm"), 0, -1);
   EXPECT_ANY_THROW(ImportVptqWeights(w));
   w = Fixture();
-  w.tensors.emplace("inverse_perm", Ints("inverse_perm", {17}, std::vector<int32_t>(17)));
+  w.tensors.emplace("inverse_perm", Ints({17}, std::vector<int32_t>(17)));
   EXPECT_ANY_THROW(ImportVptqWeights(w));
   w = Fixture();
-  w.tensors.emplace("unpacked_indices", Ints("unpacked_indices", {1}, {0}));
+  w.tensors.emplace("unpacked_indices", Ints({1}, {0}));
   EXPECT_ANY_THROW(ImportVptqWeights(w));
   w = Fixture();
   w.in_features = int64_t(std::numeric_limits<int32_t>::max()) + 2;

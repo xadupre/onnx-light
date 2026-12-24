@@ -57,8 +57,8 @@ TEST(MatMulBatchNormalizationFusionPattern, NumericallyPreservesAlignedAndRefuse
     builder.MakeNode("BatchNormalization", {input, "scale", "bias", "mean", "variance"}, {"out"},
                      "", "", batch.attribute());
     builder.MakeOutput("out");
-    const auto tensor = core::runtime::Tensor::FromFloat("x", {2, 3}, {-2, 0, 1, 3, -4, 0.5F});
-    const auto expected = core::runtime::RunModel(builder.ToModel(), {tensor});
+    const auto tensor = core::runtime::Tensor::FromFloat({2, 3}, {-2, 0, 1, 3, -4, 0.5F});
+    const auto expected = core::runtime::RunModel(builder.ToModel(), {{"x", tensor}});
     std::vector<std::unique_ptr<core::builder::PatternOptimization>> patterns;
     patterns.push_back(onnx_patterns::CreatePattern("MatMulBatchNormalizationFusion"));
     core::builder::GraphGraph graph(builder, std::move(patterns));
@@ -68,7 +68,7 @@ TEST(MatMulBatchNormalizationFusionPattern, NumericallyPreservesAlignedAndRefuse
     EXPECT_EQ(plan.rewrites().empty(), layout == 2);
     EXPECT_EQ(builder.Nodes()[0].op_type(), layout == 2 ? "MatMul" : "Gemm");
     EXPECT_EQ(builder.Nodes()[builder.Nodes().size() - 1].output()[0], "out");
-    const auto actual = core::runtime::RunModel(builder.ToModel(), {tensor});
+    const auto actual = core::runtime::RunModel(builder.ToModel(), {{"x", tensor}});
     ASSERT_EQ(expected.size(), 1u);
     ASSERT_EQ(actual.size(), 1u);
     EXPECT_EQ(actual[0].shape, expected[0].shape);

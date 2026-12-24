@@ -114,21 +114,21 @@ Tensor RandnTensor(int32_t element_type, const Shape &shape, std::optional<uint6
   const uint64_t resolved_seed = seed.value_or(kDefaultSeed);
   switch (static_cast<DataType>(element_type)) {
   case DataType::FLOAT:
-    return Tensor::FromFloat("", shape, Randn<float>(shape, resolved_seed), allocator);
+    return Tensor::FromFloat(shape, Randn<float>(shape, resolved_seed), allocator);
   case DataType::DOUBLE:
-    return Tensor::FromDouble("", shape, Randn<double>(shape, resolved_seed), allocator);
+    return Tensor::FromDouble(shape, Randn<double>(shape, resolved_seed), allocator);
   case DataType::FLOAT16:
-    return MakeFloat16Tensor("", shape, Randn<float>(shape, resolved_seed), allocator);
+    return MakeFloat16Tensor(shape, Randn<float>(shape, resolved_seed), allocator);
   case DataType::BFLOAT16:
-    return MakeBfloat16Tensor("", shape, Randn<float>(shape, resolved_seed), allocator);
+    return MakeBfloat16Tensor(shape, Randn<float>(shape, resolved_seed), allocator);
   case DataType::INT8:
-    return Tensor::FromInt8("", shape, RandnInt<int8_t>(shape, resolved_seed), allocator);
+    return Tensor::FromInt8(shape, RandnInt<int8_t>(shape, resolved_seed), allocator);
   case DataType::INT16:
-    return Tensor::FromInt16("", shape, RandnInt<int16_t>(shape, resolved_seed), allocator);
+    return Tensor::FromInt16(shape, RandnInt<int16_t>(shape, resolved_seed), allocator);
   case DataType::INT32:
-    return Tensor::FromInt32("", shape, RandnInt<int32_t>(shape, resolved_seed), allocator);
+    return Tensor::FromInt32(shape, RandnInt<int32_t>(shape, resolved_seed), allocator);
   case DataType::INT64:
-    return Tensor::FromInt64("", shape, RandnInt<int64_t>(shape, resolved_seed), allocator);
+    return Tensor::FromInt64(shape, RandnInt<int64_t>(shape, resolved_seed), allocator);
   case DataType::BOOL:
     return RandBool(shape, resolved_seed, allocator);
   default:

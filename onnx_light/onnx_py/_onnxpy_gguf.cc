@@ -47,8 +47,7 @@ GptqModelGgufWeights ToNative(const PythonGptqModelGgufWeights &weights, size_t 
   owner = numpy.attr("ascontiguousarray")(normalized);
   const auto array = nb::cast<nb::ndarray<nb::numpy, const uint8_t, nb::c_contig>>(owner);
   GptqModelGgufWeights result;
-  result.qweight =
-      Tensor::Borrow("qweight", TensorProto::UINT8, Shape(packed_shape), array.data(), nbytes);
+  result.qweight = Tensor::Borrow(TensorProto::UINT8, Shape(packed_shape), array.data(), nbytes);
   result.shape = Shape(weights.shape);
   result.subtype = weights.subtype;
   result.layout_version = weights.layout_version;

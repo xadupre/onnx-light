@@ -38,8 +38,8 @@ void RegisterSwiGLUCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::SwiGLU swiglu_kernel{swiglu_kernel_ctx};
 
       // No alpha attribute: defaults to 1.0.
-      Tensor a = Tensor::FromFloat("", {2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
-      Tensor b = Tensor::FromFloat("", {2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
+      Tensor a = Tensor::FromFloat({2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
+      Tensor b = Tensor::FromFloat({2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
       Tensor y = swiglu_kernel(a, b);
       return IoData{{std::move(a), std::move(b)}, {std::move(y)}};
     });
@@ -63,8 +63,8 @@ void RegisterSwiGLUCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext swiglu_kernel_ctx{opset};
       const onnx_kernels::kernel::SwiGLU swiglu_kernel{swiglu_kernel_ctx};
 
-      Tensor a = Tensor::FromFloat("", {2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
-      Tensor b = Tensor::FromFloat("", {2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
+      Tensor a = Tensor::FromFloat({2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
+      Tensor b = Tensor::FromFloat({2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
       Tensor y = swiglu_kernel(a, b, 0.5f);
       return IoData{{std::move(a), std::move(b)}, {std::move(y)}};
     });
@@ -84,8 +84,8 @@ void RegisterSwiGLUCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::SwiGLU swiglu_kernel{swiglu_kernel_ctx};
 
       // No alpha attribute: defaults to 1.0.
-      Tensor a = MakeFloat16Tensor("", {2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
-      Tensor b = MakeFloat16Tensor("", {2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
+      Tensor a = MakeFloat16Tensor({2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
+      Tensor b = MakeFloat16Tensor({2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
       Tensor y = swiglu_kernel(a, b);
       return IoData{{std::move(a), std::move(b)}, {std::move(y)}};
     });
@@ -105,9 +105,8 @@ void RegisterSwiGLUCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::SwiGLU swiglu_kernel{swiglu_kernel_ctx};
 
       // No alpha attribute: defaults to 1.0.
-      Tensor a =
-          MakeBfloat16Tensor("", {2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
-      Tensor b = MakeBfloat16Tensor("", {2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
+      Tensor a = MakeBfloat16Tensor({2, 4}, {1.0f, -2.0f, 3.0f, 4.0f, -1.0f, 2.0f, -3.0f, 0.5f});
+      Tensor b = MakeBfloat16Tensor({2, 4}, {0.5f, 1.0f, -1.0f, 2.0f, 2.0f, -1.0f, 0.5f, 1.0f});
       Tensor y = swiglu_kernel(a, b);
       return IoData{{std::move(a), std::move(b)}, {std::move(y)}};
     });

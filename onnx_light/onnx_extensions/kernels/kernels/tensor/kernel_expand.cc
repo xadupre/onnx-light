@@ -112,7 +112,6 @@ Tensor Expand::operator()(const Tensor &input, const Tensor &shape, RuntimeConte
       (void)ElementSize(input.data_type);
       Tensor output = input.BorrowView();
       output.shape = out_shape;
-      output.name.clear();
       return output;
     }
     EXT_THROW_INVALID("kernel::Expand: broadcasting requires element access on device '",

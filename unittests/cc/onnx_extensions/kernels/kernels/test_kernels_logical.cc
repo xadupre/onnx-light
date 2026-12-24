@@ -47,20 +47,20 @@ namespace Test {
 
 TEST(KernelClass, NativeLessDoubleAndWhereHalfPreserveBits) {
   const KernelContext ctx{DefaultOpset(18)};
-  const Tensor x = Tensor::FromDouble("", {2}, {1, 1 + 1e-12});
-  const Tensor y = Tensor::FromDouble("", {}, {1 + 1e-12});
+  const Tensor x = Tensor::FromDouble({2}, {1, 1 + 1e-12});
+  const Tensor y = Tensor::FromDouble({}, {1 + 1e-12});
   Less less{ctx};
-  Tensor compared = Tensor::FromBool("", {2}, {0, 0});
+  Tensor compared = Tensor::FromBool({2}, {0, 0});
   less(x, y, compared);
   EXPECT_EQ(compared.AsBool()[0], 1);
   EXPECT_EQ(compared.AsBool()[1], 0);
   EXPECT_EQ(less(x, y).data, compared.data);
 
-  Tensor half_x = Tensor::FromUint16("", {2}, {0x8000, 0x3c00});
-  Tensor half_y = Tensor::FromUint16("", {}, {0x4000});
-  Tensor output = Tensor::FromUint16("", {2, 2}, {0, 0, 0, 0});
+  Tensor half_x = Tensor::FromUint16({2}, {0x8000, 0x3c00});
+  Tensor half_y = Tensor::FromUint16({}, {0x4000});
+  Tensor output = Tensor::FromUint16({2, 2}, {0, 0, 0, 0});
   half_x.data_type = half_y.data_type = output.data_type = core::runtime::DataType::FLOAT16;
-  const Tensor condition = Tensor::FromBool("", {2, 2}, {1, 0, 0, 1});
+  const Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 0, 1});
   Where where{ctx};
   where(condition, half_x, half_y, output);
   const uint16_t *bits = reinterpret_cast<const uint16_t *>(output.bytes());
@@ -78,12 +78,12 @@ TEST(KernelClass, WhereBfloat16PreservesBits) {
   EXPECT_EQ(key.device, core::symbolic::Device::kCPU);
   EXPECT_NE(core::runtime::GetKernelTuningRegistry().FindSchema(key), nullptr);
 
-  const Tensor condition = Tensor::FromBool("", {2, 1}, {1, 0});
-  Tensor x = Tensor::FromUint16("", {1, 4}, {0x8000, 0x7fc1, 0x0001, 0x7f80});
-  Tensor y = Tensor::FromUint16("", {1, 4}, {0x7f81, 0x0000, 0xff80, 0x8001});
-  Tensor expected = Tensor::FromUint16(
-      "", {2, 4}, {0x8000, 0x7fc1, 0x0001, 0x7f80, 0x7f81, 0x0000, 0xff80, 0x8001});
-  Tensor output = Tensor::FromUint16("", {2, 4}, std::vector<uint16_t>(8));
+  const Tensor condition = Tensor::FromBool({2, 1}, {1, 0});
+  Tensor x = Tensor::FromUint16({1, 4}, {0x8000, 0x7fc1, 0x0001, 0x7f80});
+  Tensor y = Tensor::FromUint16({1, 4}, {0x7f81, 0x0000, 0xff80, 0x8001});
+  Tensor expected =
+      Tensor::FromUint16({2, 4}, {0x8000, 0x7fc1, 0x0001, 0x7f80, 0x7f81, 0x0000, 0xff80, 0x8001});
+  Tensor output = Tensor::FromUint16({2, 4}, std::vector<uint16_t>(8));
   x.data_type = y.data_type = expected.data_type = output.data_type =
       core::runtime::DataType::BFLOAT16;
 
@@ -98,8 +98,8 @@ TEST(KernelClass, WhereBfloat16PreservesBits) {
 TEST(KernelClass, AndClassBroadcastsScalar) {
   const KernelContext ctx{DefaultOpset(7)};
   And and_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {}, {1});
+  Tensor x(core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {}, {1});
   Tensor z = and_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 1);
@@ -123,8 +123,8 @@ TEST(KernelClass, AndUsesTypedParallelTuningForBroadcasting) {
 
   and_kernel.Configure({bool_key, {{"parallel.minimum_elements", int64_t{1}}}});
   EXPECT_EQ(and_kernel.tuning().parallel_minimum_elements, 1);
-  Tensor x("", core::runtime::DataType::BOOL, {2, 1}, {1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {1, 3}, {1, 0, 1});
+  Tensor x(core::runtime::DataType::BOOL, {2, 1}, {1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {1, 3}, {1, 0, 1});
   Tensor z = and_kernel(x, y);
   EXPECT_EQ(z.shape, (std::vector<int64_t>{2, 3}));
   EXPECT_EQ(z.data, (std::vector<uint8_t>{1, 0, 1, 0, 0, 0}));
@@ -133,17 +133,17 @@ TEST(KernelClass, AndUsesTypedParallelTuningForBroadcasting) {
 TEST(KernelClass, LogicalRejectsNonBoolTensors) {
   const KernelContext ctx{DefaultOpset(7)};
   And and_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2}, {1.0f, 0.0f});
-  Tensor y("", core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor x = Tensor::FromFloat({2}, {1.0f, 0.0f});
+  Tensor y(core::runtime::DataType::BOOL, {2}, {1, 0});
   EXPECT_THROW((void)and_kernel(x, y), std::invalid_argument);
 }
 
 TEST(KernelClass, AndInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(7)};
   And and_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2, 2}, {1, 1, 0, 0});
-  Tensor z("", core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4, 9));
+  Tensor x(core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2, 2}, {1, 1, 0, 0});
+  Tensor z(core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4, 9));
   and_kernel(x, y, z);
   EXPECT_EQ(z.data[0], 1);
   EXPECT_EQ(z.data[1], 0);
@@ -154,9 +154,9 @@ TEST(KernelClass, AndInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, OrInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(7)};
   Or or_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2, 2}, {1, 1, 0, 0});
-  Tensor z("", core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4));
+  Tensor x(core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2, 2}, {1, 1, 0, 0});
+  Tensor z(core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4));
   or_kernel(x, y, z);
   EXPECT_EQ(z.data[0], 1);
   EXPECT_EQ(z.data[1], 1);
@@ -167,9 +167,9 @@ TEST(KernelClass, OrInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, XorInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(7)};
   Xor xor_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2, 2}, {1, 1, 0, 0});
-  Tensor z("", core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4));
+  Tensor x(core::runtime::DataType::BOOL, {2, 2}, {1, 0, 1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2, 2}, {1, 1, 0, 0});
+  Tensor z(core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4));
   xor_kernel(x, y, z);
   EXPECT_EQ(z.data[0], 0);
   EXPECT_EQ(z.data[1], 1);
@@ -180,8 +180,8 @@ TEST(KernelClass, XorInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, GreaterClassBroadcastsScalar) {
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {}, {2.5f});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({}, {2.5f});
   Tensor z = greater_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 0);
@@ -193,9 +193,9 @@ TEST(KernelClass, GreaterClassBroadcastsScalar) {
 TEST(KernelClass, GreaterInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {2, 2}, {2.0f, 2.0f, 2.0f, 2.0f});
-  Tensor z("", core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4, 9));
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({2, 2}, {2.0f, 2.0f, 2.0f, 2.0f});
+  Tensor z(core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4, 9));
   greater_kernel(x, y, z);
   EXPECT_EQ(z.data[0], 0);
   EXPECT_EQ(z.data[1], 0);
@@ -208,16 +208,16 @@ TEST(KernelClass, GreaterRejectsUnsupportedDtype) {
   // UINT16/UINT32/UINT64) so the kernel must reject them.
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2}, {1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2}, {0, 1});
+  Tensor x(core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2}, {0, 1});
   EXPECT_THROW((void)greater_kernel(x, y), std::invalid_argument);
 }
 
 TEST(KernelClass, GreaterClassMatchesReferenceInt8) {
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};
-  Tensor x = Tensor::FromInt8("", {4}, {-2, 0, 3, 7});
-  Tensor y = Tensor::FromInt8("", {4}, {-1, 0, 1, 9});
+  Tensor x = Tensor::FromInt8({4}, {-2, 0, 3, 7});
+  Tensor y = Tensor::FromInt8({4}, {-1, 0, 1, 9});
   Tensor z = greater_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -230,8 +230,8 @@ TEST(KernelClass, GreaterClassMatchesReferenceInt8) {
 TEST(KernelClass, GreaterClassMatchesReferenceUint32) {
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};
-  Tensor x = Tensor::FromUint32("", {4}, {1u, 5u, 0u, 7u});
-  Tensor y = Tensor::FromUint32("", {4}, {2u, 5u, 0u, 6u});
+  Tensor x = Tensor::FromUint32({4}, {1u, 5u, 0u, 7u});
+  Tensor y = Tensor::FromUint32({4}, {2u, 5u, 0u, 6u});
   Tensor z = greater_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 0);
@@ -243,8 +243,8 @@ TEST(KernelClass, GreaterClassMatchesReferenceUint32) {
 TEST(KernelClass, GreaterClassMatchesReferenceInt64) {
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};
-  Tensor x = Tensor::FromInt64("", {4}, {-2, 0, 3, 7});
-  Tensor y = Tensor::FromInt64("", {4}, {-1, 0, 1, 9});
+  Tensor x = Tensor::FromInt64({4}, {-2, 0, 3, 7});
+  Tensor y = Tensor::FromInt64({4}, {-1, 0, 1, 9});
   Tensor z = greater_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -257,8 +257,8 @@ TEST(KernelClass, GreaterClassMatchesReferenceInt64) {
 TEST(KernelClass, LessClassBroadcastsScalar) {
   const KernelContext ctx{DefaultOpset(13)};
   Less less_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {}, {2.5f});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({}, {2.5f});
   Tensor z = less_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 1);
@@ -270,9 +270,9 @@ TEST(KernelClass, LessClassBroadcastsScalar) {
 TEST(KernelClass, LessInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   Less less_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {2, 2}, {2.0f, 2.0f, 2.0f, 2.0f});
-  Tensor z("", core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4, 9));
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({2, 2}, {2.0f, 2.0f, 2.0f, 2.0f});
+  Tensor z(core::runtime::DataType::BOOL, {2, 2}, std::vector<uint8_t>(4, 9));
   less_kernel(x, y, z);
   EXPECT_EQ(z.data[0], 1);
   EXPECT_EQ(z.data[1], 0);
@@ -285,16 +285,16 @@ TEST(KernelClass, LessRejectsUnsupportedDtype) {
   // UINT16/UINT32/UINT64) so the kernel must reject them.
   const KernelContext ctx{DefaultOpset(13)};
   Less less_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2}, {1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2}, {0, 1});
+  Tensor x(core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2}, {0, 1});
   EXPECT_THROW((void)less_kernel(x, y), std::invalid_argument);
 }
 
 TEST(KernelClass, LessClassMatchesReferenceInt16) {
   const KernelContext ctx{DefaultOpset(13)};
   Less less_kernel{ctx};
-  Tensor x = Tensor::FromInt16("", {4}, {-2, 0, 3, 7});
-  Tensor y = Tensor::FromInt16("", {4}, {-1, 0, 1, 9});
+  Tensor x = Tensor::FromInt16({4}, {-2, 0, 3, 7});
+  Tensor y = Tensor::FromInt16({4}, {-1, 0, 1, 9});
   Tensor z = less_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 1); // -2 < -1
@@ -306,8 +306,8 @@ TEST(KernelClass, LessClassMatchesReferenceInt16) {
 TEST(KernelClass, LessClassMatchesReferenceUint64) {
   const KernelContext ctx{DefaultOpset(13)};
   Less less_kernel{ctx};
-  Tensor x = Tensor::FromUint64("", {4}, {1ull, 5ull, 0ull, 7ull});
-  Tensor y = Tensor::FromUint64("", {4}, {2ull, 5ull, 0ull, 6ull});
+  Tensor x = Tensor::FromUint64({4}, {1ull, 5ull, 0ull, 7ull});
+  Tensor y = Tensor::FromUint64({4}, {2ull, 5ull, 0ull, 6ull});
   Tensor z = less_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 1);
@@ -319,8 +319,8 @@ TEST(KernelClass, LessClassMatchesReferenceUint64) {
 TEST(KernelClass, LessClassMatchesReferenceInt64) {
   const KernelContext ctx{DefaultOpset(13)};
   Less less_kernel{ctx};
-  Tensor x = Tensor::FromInt64("", {4}, {-2, 0, 3, 7});
-  Tensor y = Tensor::FromInt64("", {4}, {-1, 0, 1, 9});
+  Tensor x = Tensor::FromInt64({4}, {-2, 0, 3, 7});
+  Tensor y = Tensor::FromInt64({4}, {-1, 0, 1, 9});
   Tensor z = less_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -333,8 +333,8 @@ TEST(KernelClass, LessClassMatchesReferenceInt64) {
 TEST(KernelClass, LessClassMatchesReferenceInt32) {
   const KernelContext ctx{DefaultOpset(13)};
   Less less_kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {4}, {-2, 0, 3, 7});
-  Tensor y = Tensor::FromInt32("", {4}, {-1, 0, 1, 9});
+  Tensor x = Tensor::FromInt32({4}, {-2, 0, 3, 7});
+  Tensor y = Tensor::FromInt32({4}, {-1, 0, 1, 9});
   Tensor z = less_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -347,8 +347,8 @@ TEST(KernelClass, LessClassMatchesReferenceInt32) {
 TEST(KernelClass, GreaterOrEqualClassBroadcastsScalar) {
   const KernelContext ctx{DefaultOpset(16)};
   GreaterOrEqual ge_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({}, {2.0f});
   Tensor z = ge_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 0);
@@ -360,9 +360,9 @@ TEST(KernelClass, GreaterOrEqualClassBroadcastsScalar) {
 TEST(KernelClass, GreaterOrEqualInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(16)};
   GreaterOrEqual ge_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {4}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {4}, {2.0f, 2.0f, 2.0f, 2.0f});
-  Tensor output("", core::runtime::DataType::BOOL, {4}, {0, 0, 0, 0});
+  Tensor x = Tensor::FromFloat({4}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({4}, {2.0f, 2.0f, 2.0f, 2.0f});
+  Tensor output(core::runtime::DataType::BOOL, {4}, {0, 0, 0, 0});
   ge_kernel(x, y, output);
   ASSERT_EQ(output.element_count(), 4);
   EXPECT_EQ(output.data[0], 0);
@@ -373,8 +373,8 @@ TEST(KernelClass, GreaterOrEqualInPlaceWritesToPreallocatedOutput) {
 
 TEST(KernelClass, GreaterOrEqualRejectsUnsupportedDtype) {
   const KernelContext ctx{DefaultOpset(16)};
-  Tensor x("", core::runtime::DataType::BOOL, {2}, {1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2}, {1, 1});
+  Tensor x(core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2}, {1, 1});
   GreaterOrEqual ge_kernel{ctx};
   EXPECT_THROW({ (void)ge_kernel(x, y); }, std::invalid_argument);
 }
@@ -382,8 +382,8 @@ TEST(KernelClass, GreaterOrEqualRejectsUnsupportedDtype) {
 TEST(KernelClass, LessOrEqualClassBroadcastsScalar) {
   const KernelContext ctx{DefaultOpset(16)};
   LessOrEqual le_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {}, {2.0f});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({}, {2.0f});
   Tensor z = le_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 1);
@@ -395,9 +395,9 @@ TEST(KernelClass, LessOrEqualClassBroadcastsScalar) {
 TEST(KernelClass, LessOrEqualInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(16)};
   LessOrEqual le_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {4}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("", {4}, {2.0f, 2.0f, 2.0f, 2.0f});
-  Tensor output("", core::runtime::DataType::BOOL, {4}, {0, 0, 0, 0});
+  Tensor x = Tensor::FromFloat({4}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({4}, {2.0f, 2.0f, 2.0f, 2.0f});
+  Tensor output(core::runtime::DataType::BOOL, {4}, {0, 0, 0, 0});
   le_kernel(x, y, output);
   ASSERT_EQ(output.element_count(), 4);
   EXPECT_EQ(output.data[0], 1);
@@ -408,8 +408,8 @@ TEST(KernelClass, LessOrEqualInPlaceWritesToPreallocatedOutput) {
 
 TEST(KernelClass, LessOrEqualRejectsUnsupportedDtype) {
   const KernelContext ctx{DefaultOpset(16)};
-  Tensor x("", core::runtime::DataType::BOOL, {2}, {1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2}, {1, 1});
+  Tensor x(core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2}, {1, 1});
   LessOrEqual le_kernel{ctx};
   EXPECT_THROW({ (void)le_kernel(x, y); }, std::invalid_argument);
 }
@@ -417,8 +417,8 @@ TEST(KernelClass, LessOrEqualRejectsUnsupportedDtype) {
 TEST(KernelClass, LessOrEqualClassMatchesReferenceInt64) {
   const KernelContext ctx{DefaultOpset(16)};
   LessOrEqual le_kernel{ctx};
-  Tensor x = Tensor::FromInt64("", {4}, {-2, 0, 3, 7});
-  Tensor y = Tensor::FromInt64("", {4}, {-1, 0, 1, 9});
+  Tensor x = Tensor::FromInt64({4}, {-2, 0, 3, 7});
+  Tensor y = Tensor::FromInt64({4}, {-1, 0, 1, 9});
   Tensor z = le_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -431,8 +431,8 @@ TEST(KernelClass, LessOrEqualClassMatchesReferenceInt64) {
 TEST(KernelClass, EqualClassBroadcastsScalar) {
   const KernelContext ctx{DefaultOpset(19)};
   Equal equal_kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {2, 2}, {1, 2, 3, 4});
-  Tensor y = Tensor::FromInt32("", {}, {3});
+  Tensor x = Tensor::FromInt32({2, 2}, {1, 2, 3, 4});
+  Tensor y = Tensor::FromInt32({}, {3});
   Tensor z = equal_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 0);
@@ -444,9 +444,9 @@ TEST(KernelClass, EqualClassBroadcastsScalar) {
 TEST(KernelClass, EqualInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(19)};
   Equal equal_kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {3}, {1, 2, 3});
-  Tensor y = Tensor::FromInt32("", {3}, {1, 0, 3});
-  Tensor out("", core::runtime::DataType::BOOL, {3}, std::vector<uint8_t>(3));
+  Tensor x = Tensor::FromInt32({3}, {1, 2, 3});
+  Tensor y = Tensor::FromInt32({3}, {1, 0, 3});
+  Tensor out(core::runtime::DataType::BOOL, {3}, std::vector<uint8_t>(3));
   equal_kernel(x, y, out);
   EXPECT_EQ(out.data[0], 1);
   EXPECT_EQ(out.data[1], 0);
@@ -456,8 +456,8 @@ TEST(KernelClass, EqualInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, EqualClassMatchesReferenceBool) {
   const KernelContext ctx{DefaultOpset(19)};
   Equal equal_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {4}, {1, 0, 1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {4}, {1, 1, 0, 0});
+  Tensor x(core::runtime::DataType::BOOL, {4}, {1, 0, 1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {4}, {1, 1, 0, 0});
   Tensor z = equal_kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   EXPECT_EQ(z.data[0], 1);
@@ -469,8 +469,8 @@ TEST(KernelClass, EqualClassMatchesReferenceBool) {
 TEST(KernelClass, EqualClassMatchesReferenceFloat) {
   const KernelContext ctx{DefaultOpset(19)};
   Equal equal_kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
-  Tensor y = Tensor::FromFloat("", {3}, {1.0f, 0.0f, 3.0f});
+  Tensor x = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
+  Tensor y = Tensor::FromFloat({3}, {1.0f, 0.0f, 3.0f});
   Tensor z = equal_kernel(x, y);
   ASSERT_EQ(z.element_count(), 3);
   EXPECT_EQ(z.data[0], 1);
@@ -481,8 +481,8 @@ TEST(KernelClass, EqualClassMatchesReferenceFloat) {
 TEST(KernelClass, EqualClassMatchesReferenceString) {
   const KernelContext ctx{DefaultOpset(19)};
   Equal equal_kernel{ctx};
-  Tensor x = Tensor::FromStrings("", {2}, {"string1", "string2"});
-  Tensor y = Tensor::FromStrings("", {2}, {"string1", "string3"});
+  Tensor x = Tensor::FromStrings({2}, {"string1", "string2"});
+  Tensor y = Tensor::FromStrings({2}, {"string1", "string3"});
   Tensor z = equal_kernel(x, y);
   ASSERT_EQ(z.element_count(), 2);
   EXPECT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -493,8 +493,8 @@ TEST(KernelClass, EqualClassMatchesReferenceString) {
 TEST(KernelClass, EqualClassBroadcastsScalarString) {
   const KernelContext ctx{DefaultOpset(19)};
   Equal equal_kernel{ctx};
-  Tensor x = Tensor::FromStrings("", {2}, {"string1", "string2"});
-  Tensor y = Tensor::FromStrings("", {1}, {"string1"});
+  Tensor x = Tensor::FromStrings({2}, {"string1", "string2"});
+  Tensor y = Tensor::FromStrings({1}, {"string1"});
   Tensor z = equal_kernel(x, y);
   ASSERT_EQ(z.element_count(), 2);
   EXPECT_EQ(z.data[0], 1);
@@ -504,17 +504,17 @@ TEST(KernelClass, EqualClassBroadcastsScalarString) {
 TEST(KernelClass, EqualRejectsUnsupportedDtype) {
   const KernelContext ctx{DefaultOpset(19)};
   Equal equal_kernel{ctx};
-  Tensor x("", core::runtime::DataType::COMPLEX64, {2}, std::vector<uint8_t>(16));
-  Tensor y("", core::runtime::DataType::COMPLEX64, {2}, std::vector<uint8_t>(16));
+  Tensor x(core::runtime::DataType::COMPLEX64, {2}, std::vector<uint8_t>(16));
+  Tensor y(core::runtime::DataType::COMPLEX64, {2}, std::vector<uint8_t>(16));
   EXPECT_THROW((void)equal_kernel(x, y), std::invalid_argument);
 }
 
 TEST(KernelClass, WhereClassSelectsValuesElementwise) {
   const KernelContext ctx{DefaultOpset(16)};
   Where where_kernel{ctx};
-  Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-  Tensor x = Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("y", {2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
+  Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
   Tensor output = where_kernel(condition, x, y);
   ASSERT_EQ(output.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
   ASSERT_EQ(output.shape, (std::vector<int64_t>{2, 2}));
@@ -528,9 +528,9 @@ TEST(KernelClass, WhereClassSelectsValuesElementwise) {
 TEST(KernelClass, WhereClassBroadcastsInputs) {
   const KernelContext ctx{DefaultOpset(16)};
   Where where_kernel{ctx};
-  Tensor condition = Tensor::FromBool("condition", {2, 1}, {1, 0});
-  Tensor x = Tensor::FromInt32("x", {2, 3}, {1, 2, 3, 4, 5, 6});
-  Tensor y = Tensor::FromInt32("y", {1, 3}, {10, 20, 30});
+  Tensor condition = Tensor::FromBool({2, 1}, {1, 0});
+  Tensor x = Tensor::FromInt32({2, 3}, {1, 2, 3, 4, 5, 6});
+  Tensor y = Tensor::FromInt32({1, 3}, {10, 20, 30});
   Tensor output = where_kernel(condition, x, y);
   ASSERT_EQ(output.shape, (std::vector<int64_t>{2, 3}));
   const int32_t *values = output.AsInt32();
@@ -572,15 +572,15 @@ TEST(KernelClass, WhereParallelBroadcastMatchesSerialAndProtectsAliases) {
     x_values[i] = static_cast<int32_t>(i);
   for (size_t i = 0; i < y_values.size(); ++i)
     y_values[i] = -static_cast<int32_t>(i);
-  const Tensor condition = Tensor::FromBool("", {128, 1}, flags);
-  const Tensor x = Tensor::FromInt32("", {1, 512}, x_values);
-  const Tensor y = Tensor::FromInt32("", {128, 512}, y_values);
+  const Tensor condition = Tensor::FromBool({128, 1}, flags);
+  const Tensor x = Tensor::FromInt32({1, 512}, x_values);
+  const Tensor y = Tensor::FromInt32({128, 512}, y_values);
   core::runtime::ParallelRegionCollector collector(5);
   core::runtime::ParallelRegionCollectorScope collector_scope(&collector);
   const Tensor expected = serial(condition, x, y);
   const Tensor actual = parallel(condition, x, y);
   EXPECT_EQ(actual.data, expected.data);
-  Tensor output = Tensor::FromInt32("", {128, 512}, std::vector<int32_t>(128 * 512));
+  Tensor output = Tensor::FromInt32({128, 512}, std::vector<int32_t>(128 * 512));
   parallel(condition, x, y, output);
   EXPECT_EQ(output.data, expected.data);
   SimpleRawBufferAllocator alloc(1);
@@ -597,7 +597,7 @@ TEST(KernelClass, WhereParallelBroadcastMatchesSerialAndProtectsAliases) {
   EXPECT_EQ(collector.events()[2].admitted_threads, 2);
   EXPECT_EQ(collector.events()[3].admitted_threads, 2);
 
-  Tensor aliased = Tensor::FromInt32("", {128, 512}, y_values);
+  Tensor aliased = Tensor::FromInt32({128, 512}, y_values);
   parallel(condition, x, aliased, aliased);
   EXPECT_EQ(aliased.data, expected.data);
   ASSERT_EQ(collector.events().size(), 5u);
@@ -636,9 +636,9 @@ TEST(KernelClass, WhereSessionTunesForValueInputType) {
 
   constexpr int64_t count = 64;
   RuntimeContext rt(ctx);
-  rt.Set("condition", Tensor::FromBool("condition", {count}, std::vector<uint8_t>(count, 1)));
-  rt.Set("x_source", Tensor::FromInt32("x_source", {count}, std::vector<int32_t>(count, 7)));
-  rt.Set("y", Tensor::FromInt32("y", {count}, std::vector<int32_t>(count, 9)));
+  rt.Set("condition", Tensor::FromBool({count}, std::vector<uint8_t>(count, 1)));
+  rt.Set("x_source", Tensor::FromInt32({count}, std::vector<int32_t>(count, 7)));
+  rt.Set("y", Tensor::FromInt32({count}, std::vector<int32_t>(count, 9)));
   auto collector = std::make_shared<core::runtime::ParallelRegionCollector>(4);
   core::runtime::RuntimeSession session(rt.GetExecutionPlan(graph),
                                         core::runtime::RuntimeSessionOptions{
@@ -660,9 +660,9 @@ TEST(KernelClass, WhereSessionTunesForValueInputType) {
 TEST(KernelClass, WhereRejectsNonBoolCondition) {
   const KernelContext ctx{DefaultOpset(16)};
   Where where_kernel{ctx};
-  Tensor condition = Tensor::FromFloat("condition", {2}, {1.0f, 0.0f});
-  Tensor x = Tensor::FromInt32("x", {2}, {1, 2});
-  Tensor y = Tensor::FromInt32("y", {2}, {3, 4});
+  Tensor condition = Tensor::FromFloat({2}, {1.0f, 0.0f});
+  Tensor x = Tensor::FromInt32({2}, {1, 2});
+  Tensor y = Tensor::FromInt32({2}, {3, 4});
   EXPECT_THROW((void)where_kernel(condition, x, y), std::invalid_argument);
 }
 
@@ -671,41 +671,38 @@ TEST(KernelClass, WhereParallelHandlesEmptyAndScalarInputs) {
   Where where{ctx};
   const auto key = where.TuningKey(static_cast<int32_t>(core::runtime::DataType::INT32));
   where.Configure({key, {{"parallel.minimum_elements", int64_t{1}}}});
-  const Tensor empty_condition = Tensor::FromBool("", {0}, {});
-  Tensor scalar_x = Tensor::FromInt32("", {}, {7});
-  const Tensor scalar_y = Tensor::FromInt32("", {}, {9});
+  const Tensor empty_condition = Tensor::FromBool({0}, {});
+  Tensor scalar_x = Tensor::FromInt32({}, {7});
+  const Tensor scalar_y = Tensor::FromInt32({}, {9});
   EXPECT_EQ(where(empty_condition, scalar_x, scalar_y).element_count(), 0);
   Tensor empty_output =
-      Tensor::Borrow("", core::runtime::DataType::INT32, {0}, scalar_x.mutable_bytes(), 0);
+      Tensor::Borrow(core::runtime::DataType::INT32, {0}, scalar_x.mutable_bytes(), 0);
   EXPECT_NO_THROW(where(empty_condition, scalar_x, scalar_y, empty_output));
-  const Tensor scalar_condition = Tensor::FromBool("", {}, {1});
+  const Tensor scalar_condition = Tensor::FromBool({}, {1});
   EXPECT_EQ(where(scalar_condition, scalar_x, scalar_y).AsInt32()[0], 7);
 }
 
 TEST(KernelClass, WhereRejectsBroadcastedAndPartialOutputAliases) {
   const KernelContext ctx{DefaultOpset(18)};
   Where where{ctx};
-  Tensor output = Tensor::FromBool("", {2}, {1, 1});
-  const Tensor condition =
-      Tensor::Borrow("", core::runtime::DataType::BOOL, {1}, output.bytes(), 1);
-  const Tensor x = Tensor::FromBool("", {2}, {0, 0});
-  const Tensor y = Tensor::FromBool("", {2}, {1, 1});
+  Tensor output = Tensor::FromBool({2}, {1, 1});
+  const Tensor condition = Tensor::Borrow(core::runtime::DataType::BOOL, {1}, output.bytes(), 1);
+  const Tensor x = Tensor::FromBool({2}, {0, 0});
+  const Tensor y = Tensor::FromBool({2}, {1, 1});
   EXPECT_THROW(where(condition, x, y, output), std::invalid_argument);
   EXPECT_EQ(output.AsBool()[0], 1);
 
   std::vector<uint8_t> storage{0, 1, 1};
-  const Tensor partial_x =
-      Tensor::Borrow("", core::runtime::DataType::BOOL, {2}, storage.data(), 2);
-  Tensor partial_output =
-      Tensor::Borrow("", core::runtime::DataType::BOOL, {2}, storage.data() + 1, 2);
-  const Tensor independent_condition = Tensor::FromBool("", {2}, {1, 1});
+  const Tensor partial_x = Tensor::Borrow(core::runtime::DataType::BOOL, {2}, storage.data(), 2);
+  Tensor partial_output = Tensor::Borrow(core::runtime::DataType::BOOL, {2}, storage.data() + 1, 2);
+  const Tensor independent_condition = Tensor::FromBool({2}, {1, 1});
   EXPECT_THROW(where(independent_condition, partial_x, y, partial_output), std::invalid_argument);
 
-  Tensor wide_output = Tensor::FromInt32("", {2}, {1, 1});
+  Tensor wide_output = Tensor::FromInt32({2}, {1, 1});
   const Tensor narrow_condition =
-      Tensor::Borrow("", core::runtime::DataType::BOOL, {2}, wide_output.bytes(), 2);
-  const Tensor int_x = Tensor::FromInt32("", {2}, {0, 7});
-  const Tensor int_y = Tensor::FromInt32("", {2}, {9, 9});
+      Tensor::Borrow(core::runtime::DataType::BOOL, {2}, wide_output.bytes(), 2);
+  const Tensor int_x = Tensor::FromInt32({2}, {0, 7});
+  const Tensor int_y = Tensor::FromInt32({2}, {9, 9});
   EXPECT_THROW(where(narrow_condition, int_x, int_y, wide_output), std::invalid_argument);
   EXPECT_EQ(wide_output.AsInt32()[1], 1);
 }
@@ -716,9 +713,9 @@ TEST(KernelClass, WhereUsesAllocatorWhenRuntimeContextHasOne) {
   constexpr size_t kMaxAllocations = 1;
   SimpleRawBufferAllocator alloc(kMaxAllocations);
   RuntimeContext rt(core::runtime::RuntimeContextOptions{.allocator = &alloc});
-  Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-  Tensor x = Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-  Tensor y = Tensor::FromFloat("y", {2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
+  Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+  Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+  Tensor y = Tensor::FromFloat({2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
 
   Tensor output = where_kernel(condition, x, y, &rt);
 
@@ -742,8 +739,8 @@ TEST(KernelClass, WhereUsesAllocatorWhenRuntimeContextHasOne) {
 TEST(KernelClass, BitwiseAndClassMatchesReferenceInt32) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseAnd kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {4}, {0xF0, 0x0F, 0xAA, 0x55});
-  Tensor y = Tensor::FromInt32("", {4}, {0xFF, 0xFF, 0x0F, 0xF0});
+  Tensor x = Tensor::FromInt32({4}, {0xF0, 0x0F, 0xAA, 0x55});
+  Tensor y = Tensor::FromInt32({4}, {0xFF, 0xFF, 0x0F, 0xF0});
   Tensor z = kernel(x, y);
   ASSERT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::INT32));
   ASSERT_EQ(z.element_count(), 4);
@@ -757,8 +754,8 @@ TEST(KernelClass, BitwiseAndClassMatchesReferenceInt32) {
 TEST(KernelClass, BitwiseOrClassMatchesReferenceInt32) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseOr kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {3}, {1, 2, 4});
-  Tensor y = Tensor::FromInt32("", {3}, {8, 8, 8});
+  Tensor x = Tensor::FromInt32({3}, {1, 2, 4});
+  Tensor y = Tensor::FromInt32({3}, {8, 8, 8});
   Tensor z = kernel(x, y);
   const int32_t *p = reinterpret_cast<const int32_t *>(z.data.data());
   EXPECT_EQ(p[0], 9);
@@ -769,8 +766,8 @@ TEST(KernelClass, BitwiseOrClassMatchesReferenceInt32) {
 TEST(KernelClass, BitwiseXorClassMatchesReferenceInt32) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseXor kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {3}, {0xFF, 0xAA, 0x0F});
-  Tensor y = Tensor::FromInt32("", {3}, {0x0F, 0xFF, 0xF0});
+  Tensor x = Tensor::FromInt32({3}, {0xFF, 0xAA, 0x0F});
+  Tensor y = Tensor::FromInt32({3}, {0x0F, 0xFF, 0xF0});
   Tensor z = kernel(x, y);
   const int32_t *p = reinterpret_cast<const int32_t *>(z.data.data());
   EXPECT_EQ(p[0], 0xFF ^ 0x0F);
@@ -781,8 +778,8 @@ TEST(KernelClass, BitwiseXorClassMatchesReferenceInt32) {
 TEST(KernelClass, BitwiseAndClassBroadcastsScalar) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseAnd kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {2, 2}, {0xF0, 0x0F, 0xAA, 0x55});
-  Tensor y = Tensor::FromInt32("", {}, {0x0F});
+  Tensor x = Tensor::FromInt32({2, 2}, {0xF0, 0x0F, 0xAA, 0x55});
+  Tensor y = Tensor::FromInt32({}, {0x0F});
   Tensor z = kernel(x, y);
   ASSERT_EQ(z.element_count(), 4);
   const int32_t *p = reinterpret_cast<const int32_t *>(z.data.data());
@@ -795,9 +792,9 @@ TEST(KernelClass, BitwiseAndClassBroadcastsScalar) {
 TEST(KernelClass, BitwiseAndInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseAnd kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {3}, {0xF0, 0x0F, 0xAA});
-  Tensor y = Tensor::FromInt32("", {3}, {0xFF, 0xFF, 0x0F});
-  Tensor z("", core::runtime::DataType::INT32, {3}, std::vector<uint8_t>(3 * sizeof(int32_t)));
+  Tensor x = Tensor::FromInt32({3}, {0xF0, 0x0F, 0xAA});
+  Tensor y = Tensor::FromInt32({3}, {0xFF, 0xFF, 0x0F});
+  Tensor z(core::runtime::DataType::INT32, {3}, std::vector<uint8_t>(3 * sizeof(int32_t)));
   kernel(x, y, z);
   const int32_t *p = reinterpret_cast<const int32_t *>(z.data.data());
   EXPECT_EQ(p[0], 0xF0);
@@ -808,23 +805,23 @@ TEST(KernelClass, BitwiseAndInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, BitwiseAndRejectsFloatTensors) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseAnd kernel{ctx};
-  Tensor x = Tensor::FromFloat("", {2}, {1.0f, 0.0f});
-  Tensor y = Tensor::FromFloat("", {2}, {1.0f, 1.0f});
+  Tensor x = Tensor::FromFloat({2}, {1.0f, 0.0f});
+  Tensor y = Tensor::FromFloat({2}, {1.0f, 1.0f});
   EXPECT_THROW((void)kernel(x, y), std::invalid_argument);
 }
 
 TEST(KernelClass, BitwiseAndRejectsBoolTensors) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseAnd kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2}, {1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {2}, {1, 1});
+  Tensor x(core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {2}, {1, 1});
   EXPECT_THROW((void)kernel(x, y), std::invalid_argument);
 }
 
 TEST(KernelClass, BitwiseNotClassMatchesReferenceInt32) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseNot kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {4}, {0, -1, 0xFF, 0x0F});
+  Tensor x = Tensor::FromInt32({4}, {0, -1, 0xFF, 0x0F});
   Tensor z = kernel(x);
   ASSERT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::INT32));
   ASSERT_EQ(z.element_count(), 4);
@@ -838,7 +835,7 @@ TEST(KernelClass, BitwiseNotClassMatchesReferenceInt32) {
 TEST(KernelClass, BitwiseNotClassMatchesReferenceUint8) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseNot kernel{ctx};
-  Tensor x = Tensor::FromUint8("", {3}, {0x00, 0xF0, 0xAA});
+  Tensor x = Tensor::FromUint8({3}, {0x00, 0xF0, 0xAA});
   Tensor z = kernel(x);
   ASSERT_EQ(z.data_type, static_cast<int32_t>(core::runtime::DataType::UINT8));
   EXPECT_EQ(z.data[0], static_cast<uint8_t>(0xFF));
@@ -849,8 +846,8 @@ TEST(KernelClass, BitwiseNotClassMatchesReferenceUint8) {
 TEST(KernelClass, BitwiseNotInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseNot kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {2}, {0, 0xFF});
-  Tensor z("", core::runtime::DataType::INT32, {2}, std::vector<uint8_t>(2 * sizeof(int32_t)));
+  Tensor x = Tensor::FromInt32({2}, {0, 0xFF});
+  Tensor z(core::runtime::DataType::INT32, {2}, std::vector<uint8_t>(2 * sizeof(int32_t)));
   kernel(x, z);
   const int32_t *p = reinterpret_cast<const int32_t *>(z.data.data());
   EXPECT_EQ(p[0], ~0);
@@ -860,7 +857,7 @@ TEST(KernelClass, BitwiseNotInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, BitwiseNotRejectsBoolTensors) {
   const KernelContext ctx{DefaultOpset(18)};
   BitwiseNot kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor x(core::runtime::DataType::BOOL, {2}, {1, 0});
   EXPECT_THROW((void)kernel(x), std::invalid_argument);
 }
 
@@ -885,7 +882,7 @@ TEST(KernelClass, NotUsesTypedParallelTuning) {
   not_kernel.Configure(tuned);
   EXPECT_EQ(not_kernel.tuning().parallel_minimum_elements, 3);
 
-  Tensor x("", core::runtime::DataType::BOOL, {4}, {1, 0, 1, 0});
+  Tensor x(core::runtime::DataType::BOOL, {4}, {1, 0, 1, 0});
   Tensor y = not_kernel(x);
   EXPECT_EQ(y.data, (std::vector<uint8_t>{0, 1, 0, 1}));
 }
@@ -893,8 +890,8 @@ TEST(KernelClass, NotUsesTypedParallelTuning) {
 TEST(KernelClass, NotInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(1)};
   Not not_kernel{ctx};
-  Tensor x("", core::runtime::DataType::BOOL, {3}, {0, 1, 0});
-  Tensor y("", core::runtime::DataType::BOOL, {3}, std::vector<uint8_t>(3));
+  Tensor x(core::runtime::DataType::BOOL, {3}, {0, 1, 0});
+  Tensor y(core::runtime::DataType::BOOL, {3}, std::vector<uint8_t>(3));
   not_kernel(x, y);
   EXPECT_EQ(y.data[0], 1u);
   EXPECT_EQ(y.data[1], 0u);
@@ -904,14 +901,14 @@ TEST(KernelClass, NotInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, NotRejectsNonBoolTensors) {
   const KernelContext ctx{DefaultOpset(1)};
   Not not_kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {2}, {0, 1});
+  Tensor x = Tensor::FromInt32({2}, {0, 1});
   EXPECT_THROW((void)not_kernel(x), std::invalid_argument);
 }
 
 TEST(KernelClass, IsNaNRejectsNonFloatTensors) {
   const KernelContext ctx{DefaultOpset(20)};
   IsNaN isnan_kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {2}, {0, 1});
+  Tensor x = Tensor::FromInt32({2}, {0, 1});
   EXPECT_THROW((void)isnan_kernel(x), std::invalid_argument);
 }
 
@@ -920,7 +917,7 @@ TEST(KernelClass, IsNaNDoubleMatchesReference) {
   IsNaN isnan_kernel{ctx};
   const double nan_v = std::numeric_limits<double>::quiet_NaN();
   const double inf_v = std::numeric_limits<double>::infinity();
-  Tensor x = Tensor::FromDouble("", {6}, {-1.2, nan_v, inf_v, 2.8, -inf_v, inf_v});
+  Tensor x = Tensor::FromDouble({6}, {-1.2, nan_v, inf_v, 2.8, -inf_v, inf_v});
   Tensor y = isnan_kernel(x);
   ASSERT_EQ(y.element_count(), 6);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -937,7 +934,7 @@ TEST(KernelClass, IsNaNFloat16MatchesReference) {
   IsNaN isnan_kernel{ctx};
   const float nan_v = std::numeric_limits<float>::quiet_NaN();
   const float inf_v = std::numeric_limits<float>::infinity();
-  Tensor x = onnx_kernels::MakeFloat16Tensor("", {6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
+  Tensor x = onnx_kernels::MakeFloat16Tensor({6}, {-1.2f, nan_v, inf_v, 2.8f, -inf_v, inf_v});
   Tensor y = isnan_kernel(x);
   ASSERT_EQ(y.element_count(), 6);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -959,7 +956,7 @@ TEST(KernelClass, IsNaNBfloat16MatchesReference) {
   auto *dst = reinterpret_cast<uint16_t *>(raw.data());
   for (size_t i = 0; i < vals.size(); ++i)
     dst[i] = onnx_kernels::FloatToBfloat16Bits(vals[i]);
-  Tensor x("", static_cast<int32_t>(core::runtime::DataType::BFLOAT16), {6}, std::move(raw));
+  Tensor x(static_cast<int32_t>(core::runtime::DataType::BFLOAT16), {6}, std::move(raw));
   Tensor y = isnan_kernel(x);
   ASSERT_EQ(y.element_count(), 6);
   EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
@@ -974,7 +971,7 @@ TEST(KernelClass, IsNaNBfloat16MatchesReference) {
 TEST(KernelClass, IsInfRejectsNonFloatTensors) {
   const KernelContext ctx{DefaultOpset(20)};
   IsInf isinf_kernel{ctx};
-  Tensor x = Tensor::FromInt32("", {2}, {0, 1});
+  Tensor x = Tensor::FromInt32({2}, {0, 1});
   EXPECT_THROW((void)isinf_kernel(x), std::invalid_argument);
 }
 

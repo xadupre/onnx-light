@@ -55,8 +55,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext cumprod_kernel_ctx{opset};
              const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-             Tensor x = Tensor::FromDouble("", shape, std::vector<double>(count, 1.0));
-             Tensor axis = Tensor::FromInt32("", {}, {0});
+             Tensor x = Tensor::FromDouble(shape, std::vector<double>(count, 1.0));
+             Tensor axis = Tensor::FromInt32({}, {0});
              Tensor y = cumprod_kernel(x, axis);
              return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
            });
@@ -73,13 +73,12 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
              {opset}, [dtype, reverse_exclusive]() -> IoData {
                const auto make_tensor =
                    dtype == DataType::FLOAT16 ? MakeFloat16Tensor : MakeBfloat16Tensor;
-               Tensor x = make_tensor("", {3, 2}, {0.5f, -2.0f, -3.0f, 4.0f, 2.0f, 0.0f}, nullptr);
-               Tensor axis = Tensor::FromInt64("", {}, {-2});
+               Tensor x = make_tensor({3, 2}, {0.5f, -2.0f, -3.0f, 4.0f, 2.0f, 0.0f}, nullptr);
+               Tensor axis = Tensor::FromInt64({}, {-2});
                Tensor y =
                    reverse_exclusive
-                       ? make_tensor("", {3, 2}, {-6.0f, 0.0f, 2.0f, 0.0f, 1.0f, 1.0f}, nullptr)
-                       : make_tensor("", {3, 2}, {0.5f, -2.0f, -1.5f, -8.0f, -3.0f, -0.0f},
-                                     nullptr);
+                       ? make_tensor({3, 2}, {-6.0f, 0.0f, 2.0f, 0.0f, 1.0f, 1.0f}, nullptr)
+                       : make_tensor({3, 2}, {0.5f, -2.0f, -1.5f, -8.0f, -3.0f, -0.0f}, nullptr);
                return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
              });
     }
@@ -94,8 +93,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {3}, {1.0, 2.0, 3.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({3}, {1.0, 2.0, 3.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumprod_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -110,8 +109,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {3}, {1.0, 2.0, 3.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({3}, {1.0, 2.0, 3.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumprod_kernel(x, axis, /*exclusive=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -126,8 +125,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {3}, {1.0, 2.0, 3.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({3}, {1.0, 2.0, 3.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumprod_kernel(x, axis, /*exclusive=*/false, /*reverse=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -142,8 +141,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {3}, {1.0, 2.0, 3.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({3}, {1.0, 2.0, 3.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumprod_kernel(x, axis, /*exclusive=*/true, /*reverse=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -158,8 +157,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromDouble({2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumprod_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -174,8 +173,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
-      Tensor axis = Tensor::FromInt32("", {}, {1});
+      Tensor x = Tensor::FromDouble({2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+      Tensor axis = Tensor::FromInt32({}, {1});
       Tensor y = cumprod_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -190,8 +189,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
-      Tensor axis = Tensor::FromInt64("", {}, {static_cast<int64_t>(-1)});
+      Tensor x = Tensor::FromDouble({2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+      Tensor axis = Tensor::FromInt64({}, {static_cast<int64_t>(-1)});
       Tensor y = cumprod_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -206,8 +205,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {2, 3}, {1, 2, 3, 4, 5, 6});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromInt32({2, 3}, {1, 2, 3, 4, 5, 6});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumprod_kernel(x, axis);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });
@@ -222,8 +221,8 @@ void RegisterCumProdCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext cumprod_kernel_ctx{opset};
       const onnx_kernels::kernel::CumProd cumprod_kernel{cumprod_kernel_ctx};
 
-      Tensor x = Tensor::FromInt32("", {5}, {1, 2, 3, 4, 5});
-      Tensor axis = Tensor::FromInt32("", {}, {0});
+      Tensor x = Tensor::FromInt32({5}, {1, 2, 3, 4, 5});
+      Tensor axis = Tensor::FromInt32({}, {0});
       Tensor y = cumprod_kernel(x, axis, /*exclusive=*/true);
       return IoData{{std::move(x), std::move(axis)}, {std::move(y)}};
     });

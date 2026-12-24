@@ -334,10 +334,10 @@ void Pad::Run(RuntimeContext &rt) {
   // Legacy opset (<11): ``pads`` is an INTS attribute and ``value`` is a
   // FLOAT attribute (default 0).
   const std::vector<int64_t> pads_attr = GetAttributeIntsOrDefault(node, "pads", {});
-  const Tensor pads = Tensor::FromInt64("", {static_cast<int64_t>(pads_attr.size())}, pads_attr);
+  const Tensor pads = Tensor::FromInt64({static_cast<int64_t>(pads_attr.size())}, pads_attr);
   const float value = GetAttributeFloatOrDefault(node, "value", 0.0f);
   if (data.data_type == static_cast<int32_t>(DataType::FLOAT)) {
-    const Tensor cv = Tensor::FromFloat("", /*shape=*/{}, {value});
+    const Tensor cv = Tensor::FromFloat(/*shape=*/{}, {value});
     SetOutput(node, 0, k(data, pads, &cv, /*axes=*/nullptr, mode, &rt), rt);
   } else {
     // For non-float dtypes the legacy form's float ``value`` attribute is

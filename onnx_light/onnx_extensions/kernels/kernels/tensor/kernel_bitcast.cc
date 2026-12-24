@@ -35,7 +35,6 @@ Tensor BitCast::operator()(const Tensor &x, int32_t to, RuntimeContext *rt) cons
   if (x.is_device_resident()) {
     Tensor output = x.BorrowView();
     output.data_type = to;
-    output.name.clear();
     return output;
   }
   // BitCast preserves the exact bit pattern and the shape: same packed

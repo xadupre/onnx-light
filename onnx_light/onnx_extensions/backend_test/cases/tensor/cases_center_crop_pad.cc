@@ -47,7 +47,7 @@ void RegisterCenterCropPadCases(std::vector<TestCase> &registry, TestMode mode) 
              const onnx_kernels::kernel::CenterCropPad op{op_ctx};
 
              Tensor input = RandnTensor(DataType::FLOAT, {4096, 2048, 1}, 2001);
-             Tensor shape = Tensor::FromInt64("", {3}, std::vector<int64_t>{2048, 2048, 1});
+             Tensor shape = Tensor::FromInt64({3}, std::vector<int64_t>{2048, 2048, 1});
              onnx_kernels::kernel::CenterCropPad::Attributes attrs;
              Tensor output = op(input, shape, attrs);
              return IoData{{std::move(input), std::move(shape)}, {std::move(output)}};
@@ -69,8 +69,8 @@ void RegisterCenterCropPadCases(std::vector<TestCase> &registry, TestMode mode) 
              for (std::size_t i = 0; i < values.size(); ++i) {
                values[i] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {20, 10, 3}, values);
-             const Tensor shape = Tensor::FromInt64("", {3}, std::vector<int64_t>{10, 7, 3});
+             const Tensor input = Tensor::FromFloat({20, 10, 3}, values);
+             const Tensor shape = Tensor::FromInt64({3}, std::vector<int64_t>{10, 7, 3});
              onnx_kernels::kernel::CenterCropPad::Attributes attrs;
              const Tensor output = op(input, shape, attrs);
              return IoData{{std::move(input), std::move(shape)}, {std::move(output)}};
@@ -90,8 +90,8 @@ void RegisterCenterCropPadCases(std::vector<TestCase> &registry, TestMode mode) 
              for (std::size_t i = 0; i < values.size(); ++i) {
                values[i] = static_cast<float>(i + 1);
              }
-             const Tensor input = Tensor::FromFloat("", {10, 7, 3}, values);
-             const Tensor shape = Tensor::FromInt64("", {3}, std::vector<int64_t>{20, 10, 3});
+             const Tensor input = Tensor::FromFloat({10, 7, 3}, values);
+             const Tensor shape = Tensor::FromInt64({3}, std::vector<int64_t>{20, 10, 3});
              onnx_kernels::kernel::CenterCropPad::Attributes attrs;
              const Tensor output = op(input, shape, attrs);
              return IoData{{std::move(input), std::move(shape)}, {std::move(output)}};
@@ -111,8 +111,8 @@ void RegisterCenterCropPadCases(std::vector<TestCase> &registry, TestMode mode) 
              for (std::size_t i = 0; i < values.size(); ++i) {
                values[i] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {20, 8, 3}, values);
-             const Tensor shape = Tensor::FromInt64("", {3}, std::vector<int64_t>{10, 10, 3});
+             const Tensor input = Tensor::FromFloat({20, 8, 3}, values);
+             const Tensor shape = Tensor::FromInt64({3}, std::vector<int64_t>{10, 10, 3});
              onnx_kernels::kernel::CenterCropPad::Attributes attrs;
              const Tensor output = op(input, shape, attrs);
              return IoData{{std::move(input), std::move(shape)}, {std::move(output)}};
@@ -133,8 +133,8 @@ void RegisterCenterCropPadCases(std::vector<TestCase> &registry, TestMode mode) 
              for (std::size_t i = 0; i < values.size(); ++i) {
                values[i] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {20, 8, 3}, values);
-             const Tensor shape = Tensor::FromInt64("", {2}, std::vector<int64_t>{10, 9});
+             const Tensor input = Tensor::FromFloat({20, 8, 3}, values);
+             const Tensor shape = Tensor::FromInt64({2}, std::vector<int64_t>{10, 9});
              onnx_kernels::kernel::CenterCropPad::Attributes attrs;
              attrs.axes = {0, 1};
              attrs.axes_present = true;
@@ -156,8 +156,8 @@ void RegisterCenterCropPadCases(std::vector<TestCase> &registry, TestMode mode) 
              for (std::size_t i = 0; i < values.size(); ++i) {
                values[i] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {20, 8, 3}, values);
-             const Tensor shape = Tensor::FromInt64("", {2}, std::vector<int64_t>{10, 9});
+             const Tensor input = Tensor::FromFloat({20, 8, 3}, values);
+             const Tensor shape = Tensor::FromInt64({2}, std::vector<int64_t>{10, 9});
              onnx_kernels::kernel::CenterCropPad::Attributes attrs;
              attrs.axes = {-3, -2};
              attrs.axes_present = true;
@@ -180,8 +180,8 @@ void RegisterCenterCropPadCases(std::vector<TestCase> &registry, TestMode mode) 
              for (std::size_t i = 0; i < values.size(); ++i) {
                values[i] = static_cast<float>(i);
              }
-             const Tensor input = Tensor::FromFloat("", {3, 20, 8}, values);
-             const Tensor shape = Tensor::FromInt64("", {2}, std::vector<int64_t>{10, 9});
+             const Tensor input = Tensor::FromFloat({3, 20, 8}, values);
+             const Tensor shape = Tensor::FromInt64({2}, std::vector<int64_t>{10, 9});
              onnx_kernels::kernel::CenterCropPad::Attributes attrs;
              attrs.axes = {1, 2};
              attrs.axes_present = true;

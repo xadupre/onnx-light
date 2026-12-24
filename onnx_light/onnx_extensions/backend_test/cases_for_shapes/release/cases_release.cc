@@ -96,11 +96,9 @@ void RegisterReleaseCases(std::vector<TestCase> &registry, TestMode /*mode*/) {
       (*graph->mutable_node())[1].add_metadata(core::compute::kNotUsedAfterMetadataKey, "X");
 
       // Build the reference DataSet so the case is executable end-to-end.
-      const Tensor x = Tensor::FromFloat("X", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      const Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
       Tensor s = kernel_1(x, onnx_kernels::kernel::Shape::Attributes{});
-      s.name = "S";
       Tensor y = kernel_2(x, s);
-      y.name = "Y";
 
       AppendDataSet(tc, {x}, {y});
 
@@ -149,12 +147,10 @@ void RegisterReleaseCases(std::vector<TestCase> &registry, TestMode /*mode*/) {
       (*graph->mutable_node())[1].add_metadata(core::compute::kReleaseAfterMetadataKey, "T");
 
       // Build the reference DataSet so the case is executable end-to-end.
-      const Tensor x = Tensor::FromFloat("X", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, -5.0f, -6.0f});
-      const Tensor w = Tensor::FromFloat("W", {2, 3}, {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f});
+      const Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, -5.0f, -6.0f});
+      const Tensor w = Tensor::FromFloat({2, 3}, {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f});
       Tensor t = kernel_3(x, w);
-      t.name = "T";
       Tensor y = kernel_4(t);
-      y.name = "Y";
 
       AppendDataSet(tc, {x}, {y});
 
@@ -194,8 +190,8 @@ void RegisterReleaseCases(std::vector<TestCase> &registry, TestMode /*mode*/) {
       (*graph->mutable_node())[0].add_metadata(core::compute::kNotUsedAfterMetadataKey, "X;W");
       (*graph->mutable_node())[1].add_metadata(core::compute::kReleaseAfterMetadataKey, "A");
 
-      const Tensor x = Tensor::FromFloat("X", {2}, {-2.0f, 2.0f});
-      const Tensor y = Tensor::FromFloat("Y", {2}, {0.0f, 3.0f});
+      const Tensor x = Tensor::FromFloat({2}, {-2.0f, 2.0f});
+      const Tensor y = Tensor::FromFloat({2}, {0.0f, 3.0f});
       AppendDataSet(tc, {x}, {y});
 
       return tc.take_materialized();
@@ -236,9 +232,9 @@ void RegisterReleaseCases(std::vector<TestCase> &registry, TestMode /*mode*/) {
       (*graph->mutable_node())[2].add_metadata(core::compute::kNotUsedAfterMetadataKey,
                                                "threshold");
 
-      const Tensor lengths = Tensor::FromInt64("lengths", {2}, {2, 0});
-      const Tensor copy = Tensor::FromInt64("copy", {}, {2});
-      const Tensor mask = Tensor::FromBool("mask", {}, {1});
+      const Tensor lengths = Tensor::FromInt64({2}, {2, 0});
+      const Tensor copy = Tensor::FromInt64({}, {2});
+      const Tensor mask = Tensor::FromBool({}, {1});
       AppendDataSet(tc, {lengths}, {copy, mask});
 
       return tc.take_materialized();

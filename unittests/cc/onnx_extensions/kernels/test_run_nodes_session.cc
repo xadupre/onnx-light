@@ -61,8 +61,7 @@ public:
   }
 
   void Run(RuntimeContext &rt) override {
-    rt.Set(node_->output(0),
-           Tensor::FromInt64(node_->output(0), {1}, std::vector<int64_t>{configured_value_}));
+    rt.Set(node_->output(0), Tensor::FromInt64({1}, std::vector<int64_t>{configured_value_}));
   }
 
 private:
@@ -85,7 +84,7 @@ TEST(RuntimeSession, OwnsAndExecutesNamedRewriting) {
   };
   const auto run = [](RuntimeSession &session) {
     RuntimeContext rt(KernelContext(DefaultOpset(18)));
-    rt.Set("x", Tensor::FromFloat("x", {}, {2.0f}));
+    rt.Set("x", Tensor::FromFloat({}, {2.0f}));
     session.Run(rt);
     return rt.Get("y").AsFloat()[0];
   };
@@ -128,8 +127,8 @@ TEST(RuntimeSession, InitializesKernelsThenRunsAndReleases) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   rt.set_release_intermediates(true);
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
-  rt.Set("z", Tensor::FromFloat("z", {2}, {10.0f, 20.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
+  rt.Set("z", Tensor::FromFloat({2}, {10.0f, 20.0f}));
 
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
@@ -170,9 +169,9 @@ GraphProto MakeViewChainGraph() {
 }
 
 void SetViewChainInputs(RuntimeContext &rt) {
-  rt.Set("x", Tensor::FromFloat("x", {2, 3}, {-1, -2, -3, -4, -5, -6}));
-  rt.Set("shape", Tensor::FromInt64("shape", {1}, {6}));
-  rt.Set("axes", Tensor::FromInt64("axes", {1}, {0}));
+  rt.Set("x", Tensor::FromFloat({2, 3}, {-1, -2, -3, -4, -5, -6}));
+  rt.Set("shape", Tensor::FromInt64({1}, {6}));
+  rt.Set("axes", Tensor::FromInt64({1}, {0}));
 }
 
 TEST(RuntimeSession, ViewOperatorsShareTheBufferOfTheirInput) {
@@ -235,7 +234,7 @@ TEST(RuntimeSession, ViewOperatorProducingAGraphOutputOwnsItsBuffer) {
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   rt.set_release_intermediates(true);
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   EXPECT_EQ(plan.aliased().count("y"), 0u);
   RuntimeSession session(plan);
@@ -250,8 +249,8 @@ TEST(RuntimeSession, ViewOperatorProducingAGraphOutputOwnsItsBuffer) {
 
 TEST(RunNode, ViewOperatorOutsideASessionOwnsItsBuffer) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Set("shape", Tensor::FromInt64("shape", {1}, {4}));
+  rt.Set("x", Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Set("shape", Tensor::FromInt64({1}, {4}));
   core::runtime::RunNode(MakeNode("Reshape", {"x", "shape"}, {"y"}), rt);
   EXPECT_NE(rt.Get("y").bytes(), rt.Get("x").bytes());
   rt.Remove("x");
@@ -290,8 +289,8 @@ TEST(RuntimeSession, ViewStoredInASequenceOwnsItsBuffer) {
        MakeNode("SequenceConstruct", {"v"}, {"s"}), MakeNode("SequenceAt", {"s", "pos"}, {"y"})});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   rt.set_release_intermediates(true);
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, -2.0f}));
-  rt.Set("pos", Tensor::FromInt64("pos", {}, {0}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, -2.0f}));
+  rt.Set("pos", Tensor::FromInt64({}, {0}));
   RuntimeSession session(rt.GetExecutionPlan(graph));
   session.Run(rt);
 
@@ -309,7 +308,7 @@ TEST(RuntimeSession, KeptOutputViewedByAnotherViewOwnsItsBuffer) {
                  MakeNode("Identity", {"y"}, {"v"}), MakeNode("Neg", {"v"}, {"z"})});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   rt.set_release_intermediates(true);
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, -2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, -2.0f}));
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   EXPECT_EQ(plan.alias_views(), (std::unordered_set<std::string>{"v"}));
   RuntimeSession session(plan);
@@ -327,9 +326,9 @@ TEST(RuntimeSession, StringViewsKeepTheirStringData) {
                 {MakeNode("Identity", {"x"}, {"a"}), MakeNode("Reshape", {"a", "shape"}, {"r"}),
                  MakeNode("Equal", {"r", "b"}, {"y"})});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::MakeString("x", {2}, {"a", "b"}));
-  rt.Set("shape", Tensor::FromInt64("shape", {2}, {1, 2}));
-  rt.Set("b", Tensor::MakeString("b", {1, 2}, {"a", "c"}));
+  rt.Set("x", Tensor::MakeString({2}, {"a", "b"}));
+  rt.Set("shape", Tensor::FromInt64({2}, {1, 2}));
+  rt.Set("b", Tensor::MakeString({1, 2}, {"a", "c"}));
   RuntimeSession session(rt.GetExecutionPlan(graph));
   session.Run(rt);
 
@@ -353,8 +352,7 @@ TEST(RuntimeSession, ViewOfACopyingViewKernelKeepsItsOwnerAlive) {
       core::runtime::MakeCustomKernelFactory([](const NodeProto &node, RuntimeContext &rt) {
         const Tensor &input = rt.Get(node.input(0));
         std::vector<float> values(input.AsFloat(), input.AsFloat() + input.element_count());
-        rt.Put(node.output(0),
-               Tensor::FromFloat(node.output(0), {input.element_count()}, std::move(values)));
+        rt.Put(node.output(0), Tensor::FromFloat({input.element_count()}, std::move(values)));
       });
   core::runtime::RegisterKernelFn("", "Reshape", core::symbolic::Device::kCPU, factory);
 
@@ -364,8 +362,8 @@ TEST(RuntimeSession, ViewOfACopyingViewKernelKeepsItsOwnerAlive) {
                  MakeNode("Identity", {"r"}, {"v"}), MakeNode("Neg", {"v"}, {"y"})});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   rt.set_release_intermediates(true);
-  rt.Set("x", Tensor::FromFloat("x", {2, 2}, {-1.0f, -2.0f, -3.0f, -4.0f}));
-  rt.Set("shape", Tensor::FromInt64("shape", {1}, {4}));
+  rt.Set("x", Tensor::FromFloat({2, 2}, {-1.0f, -2.0f, -3.0f, -4.0f}));
+  rt.Set("shape", Tensor::FromInt64({1}, {4}));
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   for (const auto &action : plan.actions()) {
     if (action.kind() == core::runtime::ExecuteActionKind::kRemoveBuffer && action.name() == "r") {
@@ -387,7 +385,7 @@ TEST(RunNode, ViewReplacingTheOwnerOfItsBufferKeepsItsData) {
                 {MakeNode("Abs", {"x"}, {"t"}), MakeNode("Identity", {"t"}, {"a"}),
                  MakeNode("Neg", {"a"}, {"y"})});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, -2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, -2.0f}));
   RuntimeSession session(rt.GetExecutionPlan(graph));
   session.Run(rt);
   ASSERT_EQ(rt.Get("a").bytes(), rt.Get("t").bytes());
@@ -401,8 +399,8 @@ TEST(RunNode, ViewReplacingTheOwnerOfItsBufferKeepsItsData) {
 
 TEST(RunNode, ViewOperatorWritingItsInputNameKeepsItsData) {
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
-  rt.Set("shape", Tensor::FromInt64("shape", {1}, {4}));
+  rt.Set("x", Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f}));
+  rt.Set("shape", Tensor::FromInt64({1}, {4}));
   core::runtime::RunNode(MakeNode("Reshape", {"x", "shape"}, {"x"}), rt);
   const Tensor &x = rt.Get("x");
   EXPECT_TRUE(OwnsItsBuffer(x));
@@ -432,7 +430,7 @@ TEST(RuntimeSession, IsReusableAcrossMultipleRuns) {
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
 
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
   session.Run(rt);
   EXPECT_FALSE(rt.Has("t"));
   ASSERT_TRUE(rt.Has("y"));
@@ -440,7 +438,7 @@ TEST(RuntimeSession, IsReusableAcrossMultipleRuns) {
   EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[1], -2.0f);
 
   rt.Remove("y");
-  rt.Put("x", Tensor::FromFloat("x", {2}, {-3.0f, 4.0f}));
+  rt.Put("x", Tensor::FromFloat({2}, {-3.0f, 4.0f}));
   session.Run(rt);
   EXPECT_FALSE(rt.Has("t"));
   ASSERT_TRUE(rt.Has("y"));
@@ -526,7 +524,7 @@ TEST(RuntimeSession, InputOverridesCachedInitializerForOneRun) {
                           });
   RuntimeSession session(model);
 
-  rt.Set("value", Tensor::FromFloat("value", {1}, {9.0f}), core::runtime::RuntimeEventKind::kInput);
+  rt.Set("value", Tensor::FromFloat({1}, {9.0f}), core::runtime::RuntimeEventKind::kInput);
   session.Run(rt);
   rt.Clear();
   session.Run(rt);
@@ -572,13 +570,13 @@ TEST(RuntimeSession, ConstructsExactlyOneKernelPerNodeAcrossMultipleRuns) {
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
 
-  rt.Set("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {1.0f, 2.0f}));
   session.Run(rt);
   EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(invoke_count, 1);
 
   rt.Remove("y");
-  rt.Put("x", Tensor::FromFloat("x", {2}, {3.0f, 4.0f}));
+  rt.Put("x", Tensor::FromFloat({2}, {3.0f, 4.0f}));
   session.Run(rt);
   // The kernel is still constructed only once even on this second Run(), but
   // it is invoked again.
@@ -586,7 +584,7 @@ TEST(RuntimeSession, ConstructsExactlyOneKernelPerNodeAcrossMultipleRuns) {
   EXPECT_EQ(invoke_count, 2);
 
   rt.Remove("y");
-  rt.Put("x", Tensor::FromFloat("x", {2}, {5.0f, 6.0f}));
+  rt.Put("x", Tensor::FromFloat({2}, {5.0f, 6.0f}));
   session.Run(rt);
   EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(invoke_count, 3);
@@ -618,7 +616,7 @@ TEST(RuntimeSession, ExplicitPreparationDefersUnknownTuningAndKeepsItsSnapshot) 
                           [key](const NodeProto &node, RuntimeContext &, const KernelContext &) {
                             return std::make_unique<TestTunableKernel>(node, key);
                           }));
-  rt.Set("x", Tensor::FromInt32("x", {1}, {99}));
+  rt.Set("x", Tensor::FromInt32({1}, {99}));
   RuntimeSession session(rt.GetExecutionPlan(graph));
   session.Prepare(rt);
   const auto prepared_generation = session.tuning_generation();
@@ -626,7 +624,7 @@ TEST(RuntimeSession, ExplicitPreparationDefersUnknownTuningAndKeepsItsSnapshot) 
   EXPECT_EQ(session.tuning_resolution_statistics().resolved_profiles, 0u);
   profile.values["algorithm.threshold"] = int64_t{30};
   registry.PublishProfiles(std::span<const KernelTuningParameters>(&profile, 1));
-  rt.Set("source", Tensor::FromFloat("source", {1}, {1}));
+  rt.Set("source", Tensor::FromFloat({1}, {1}));
   session.Run(rt);
   EXPECT_EQ(rt.Get("y").AsInt64()[0], 20);
   EXPECT_EQ(session.tuning_generation(), prepared_generation);
@@ -677,7 +675,7 @@ TEST(RuntimeSession, KeepsResolvedKernelTuningImmutable) {
   graph.ref_node().push_back(MakeNode("TunableOp", {"x"}, {"y"}, domain));
 
   RuntimeContext first_rt(KernelContext(DefaultOpset(18)));
-  first_rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  first_rt.Set("x", Tensor::FromFloat({1}, {1.0f}));
   RuntimeSession first_session(first_rt.GetExecutionPlan(graph));
   core::runtime::KernelTuningRegistry &registry = core::runtime::GetKernelTuningRegistry();
   const core::runtime::KernelTuningRegistryAccessCounts before_first_run = registry.AccessCounts();
@@ -711,7 +709,7 @@ TEST(RuntimeSession, KeepsResolvedKernelTuningImmutable) {
   EXPECT_EQ(first_session.tuning_resolution_statistics(), statistics);
 
   RuntimeContext second_rt(KernelContext(DefaultOpset(18)));
-  second_rt.Set("x", Tensor::FromFloat("x", {1}, {1.0f}));
+  second_rt.Set("x", Tensor::FromFloat({1}, {1.0f}));
   RuntimeSession second_session(second_rt.GetExecutionPlan(graph));
   second_session.Run(second_rt);
   EXPECT_GT(second_session.tuning_generation(), first_generation);
@@ -775,8 +773,8 @@ TEST(RuntimeSession, ConstructsIfBranchKernelOnceAcrossMultipleRuns) {
   graph.ref_node().push_back(if_node);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {true}));
+  rt.Set("x", Tensor::FromFloat({2}, {1.0f, 2.0f}));
+  rt.Set("cond", Tensor::FromBool({}, {true}));
 
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
@@ -846,9 +844,9 @@ TEST(RuntimeSession, ConstructsLoopBodyKernelOnceAcrossMultipleRuns) {
   graph.ref_node().push_back(loop_node);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("M", Tensor::FromInt64("M", {}, {3}));
-  rt.Set("cond", Tensor::FromBool("cond", {}, {true}));
-  rt.Set("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
+  rt.Set("M", Tensor::FromInt64({}, {3}));
+  rt.Set("cond", Tensor::FromBool({}, {true}));
+  rt.Set("s_init", Tensor::FromFloat({}, {0.0f}));
 
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
@@ -860,7 +858,7 @@ TEST(RuntimeSession, ConstructsLoopBodyKernelOnceAcrossMultipleRuns) {
   EXPECT_EQ(invoke_count, 3);
 
   rt.Remove("s_final");
-  rt.Put("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
+  rt.Put("s_init", Tensor::FromFloat({}, {0.0f}));
   session.Run(rt);
   // Still constructed only once even though the outer session (and hence the
   // Loop node) has run a second time.
@@ -919,8 +917,8 @@ TEST(RuntimeSession, ConstructsScanBodyKernelOnceAcrossMultipleRuns) {
   graph.ref_node().push_back(scan_node);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
-  rt.Set("x", Tensor::FromFloat("x", {3}, {1.0f, 2.0f, 3.0f}));
+  rt.Set("s_init", Tensor::FromFloat({}, {0.0f}));
+  rt.Set("x", Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f}));
 
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
@@ -930,7 +928,7 @@ TEST(RuntimeSession, ConstructsScanBodyKernelOnceAcrossMultipleRuns) {
   EXPECT_EQ(invoke_count, 3);
 
   rt.Remove("s_final");
-  rt.Put("s_init", Tensor::FromFloat("s_init", {}, {0.0f}));
+  rt.Put("s_init", Tensor::FromFloat({}, {0.0f}));
   session.Run(rt);
   EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(invoke_count, 6);
@@ -980,10 +978,9 @@ TEST(RuntimeSession, ConstructsSequenceMapBodyKernelOnceAcrossMultipleRuns) {
   graph.ref_node().push_back(seq_map_node);
 
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.PutSequence("xs",
-                 Sequence("xs", static_cast<int32_t>(DataType::FLOAT),
-                          {Tensor::FromFloat("x0", {}, {1.0f}), Tensor::FromFloat("x1", {}, {2.0f}),
-                           Tensor::FromFloat("x2", {}, {3.0f})}));
+  rt.PutSequence("xs", Sequence(static_cast<int32_t>(DataType::FLOAT),
+                                {Tensor::FromFloat({}, {1.0f}), Tensor::FromFloat({}, {2.0f}),
+                                 Tensor::FromFloat({}, {3.0f})}));
 
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
@@ -1005,7 +1002,7 @@ TEST(SubgraphSession, OwnsOutputsThatAliasTemporaryBindings) {
                                         << ", duplicate_output=" << duplicate_output);
       CountingAllocator alloc(/*capacity=*/4);
       RuntimeContext rt(KernelContext(DefaultOpset(18)));
-      rt.Set("cond", Tensor::FromBool("cond", {}, {0}));
+      rt.Set("cond", Tensor::FromBool({}, {0}));
 
       GraphProto graph;
       graph.set_name("passthrough");
@@ -1016,8 +1013,7 @@ TEST(SubgraphSession, OwnsOutputsThatAliasTemporaryBindings) {
       core::runtime::SubgraphSession session(graph);
 
       std::vector<std::pair<std::string, Tensor>> bindings;
-      bindings.emplace_back("cond",
-                            Tensor::FromBool("cond", {}, {1}, use_allocator ? &alloc : nullptr));
+      bindings.emplace_back("cond", Tensor::FromBool({}, {1}, use_allocator ? &alloc : nullptr));
       Tensors outputs = session.Run(std::move(bindings), rt, "body");
       ASSERT_EQ(outputs.size(), duplicate_output ? 2u : 1u);
       for (const Tensor &output : outputs) {
@@ -1065,13 +1061,13 @@ TEST(SubgraphSession, ReusesInheritedKernelInitializationAcrossMultipleRuns) {
   core::runtime::SubgraphSession session(graph);
 
   core::runtime::Tensors outputs =
-      session.Run({{"x", Tensor::FromFloat("x", {2}, {1.0f, 2.0f})}}, rt, "body");
+      session.Run({{"x", Tensor::FromFloat({2}, {1.0f, 2.0f})}}, rt, "body");
   ASSERT_EQ(outputs.size(), 1U);
   EXPECT_EQ(session.required_inputs(), (std::vector<std::string>{"x"}));
   EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(invoke_count, 1);
 
-  outputs = session.Run({{"x", Tensor::FromFloat("x", {2}, {3.0f, 4.0f})}}, rt, "body");
+  outputs = session.Run({{"x", Tensor::FromFloat({2}, {3.0f, 4.0f})}}, rt, "body");
   ASSERT_EQ(outputs.size(), 1U);
   EXPECT_EQ(construct_count, 1);
   EXPECT_EQ(invoke_count, 2);
@@ -1123,7 +1119,7 @@ TEST(RuntimeSession, RecordsRequiredInputsAndRejectsMissingOne) {
   rt.set_release_intermediates(true);
   // Only "x" is provided; the plan also requires "z", so Run must reject it
   // before running the kernels.
-  rt.Set("x", Tensor::FromFloat("x", {2}, {-1.0f, 2.0f}));
+  rt.Set("x", Tensor::FromFloat({2}, {-1.0f, 2.0f}));
 
   const ExecutionPlan &plan = rt.GetExecutionPlan(graph);
   RuntimeSession session(plan);
@@ -1137,7 +1133,7 @@ TEST(RuntimeSession, RecordsRequiredInputsAndRejectsMissingOne) {
   EXPECT_EQ(required[1], "z");
 
   // Supplying the missing input lets the session run to completion.
-  rt.Set("z", Tensor::FromFloat("z", {2}, {10.0f, 20.0f}));
+  rt.Set("z", Tensor::FromFloat({2}, {10.0f, 20.0f}));
   session.Run(rt);
   ASSERT_TRUE(rt.Has("y"));
   EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 1.0f + 10.0f);
@@ -1222,8 +1218,8 @@ TEST(RuntimeSessionOpsets, ModelImportsDetermineKernelConstructionByDomain) {
   model.ref_opset_import()[1].set_version(2);
 
   RuntimeContext rt;
-  rt.Set("x", Tensor::FromFloat("x", {1}, {1}));
-  rt.Set("y", Tensor::FromFloat("y", {1}, {2}));
+  rt.Set("x", Tensor::FromFloat({1}, {1}));
+  rt.Set("y", Tensor::FromFloat({1}, {2}));
   RuntimeSession session(model);
   session.Run(rt);
   ASSERT_EQ(constructed.size(), 2);
@@ -1243,14 +1239,14 @@ TEST(RuntimeSessionOpsets, ModelImportsDetermineKernelConstructionByDomain) {
       SCOPED_TRACE(context_domain);
       const bool custom_domain = context_domain == domain;
       RuntimeContext mismatch(KernelContext(core::runtime::OpsetId(context_domain, 18)));
-      mismatch.Set("x", Tensor::FromFloat("x", {1}, {1}));
-      mismatch.Set("y", Tensor::FromFloat("y", {1}, {2}));
+      mismatch.Set("x", Tensor::FromFloat({1}, {1}));
+      mismatch.Set("y", Tensor::FromFloat({1}, {2}));
       EXPECT_THROW(explicit_session.Run(mismatch), std::invalid_argument);
 
       RuntimeContext matching(
           KernelContext(core::runtime::OpsetId(context_domain, custom_domain ? 2 : 23)));
-      matching.Set("x", Tensor::FromFloat("x", {1}, {1}));
-      matching.Set("y", Tensor::FromFloat("y", {1}, {2}));
+      matching.Set("x", Tensor::FromFloat({1}, {1}));
+      matching.Set("y", Tensor::FromFloat({1}, {2}));
       EXPECT_NO_THROW(explicit_session.Run(matching));
       EXPECT_EQ(matching.Get("result").AsFloat()[0], 3);
     }
@@ -1286,8 +1282,8 @@ TEST(RuntimeSessionOpsets, LegacyPlanUsesExplicitContextVersion) {
   ModelProto model = MakeAddModelWithShapes({{1, ""}}, {{1, ""}}, {{1, ""}});
   ExecutionPlan plan(model.graph());
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {1}));
-  rt.Set("y", Tensor::FromFloat("y", {1}, {2}));
+  rt.Set("x", Tensor::FromFloat({1}, {1}));
+  rt.Set("y", Tensor::FromFloat({1}, {2}));
   RuntimeSession session(plan);
   session.Run(rt);
   EXPECT_EQ(rt.Get("z").AsFloat()[0], 3);
@@ -1328,7 +1324,7 @@ TEST(RuntimeSessionOpsets, FunctionBodyUsesItsOwnImports) {
   call->add_output("y");
   graph->add_output()->set_name("y");
   RuntimeContext rt;
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   RegisterModelFunctions(model, rt);
   RuntimeSession session(model);
   session.Run(rt);
@@ -1372,8 +1368,8 @@ TEST(RuntimeSessionOpsets, ControlFlowBodyInheritsModelImports) {
   }
   graph->add_output()->set_name("y");
   RuntimeContext rt;
-  rt.Set("cond", Tensor::FromBool("cond", {}, {1}));
-  rt.Set("x", Tensor::FromFloat("x", {1}, {5}));
+  rt.Set("cond", Tensor::FromBool({}, {1}));
+  rt.Set("x", Tensor::FromFloat({1}, {5}));
   RuntimeSession session(model);
   session.Run(rt);
   EXPECT_EQ(observed_version, 4);
@@ -1398,8 +1394,8 @@ TEST(RuntimeSessionCheckShapes, PassesWhenConcreteMatchesSymbolic) {
   ModelProto model =
       MakeAddModelWithShapes({{-1, "N"}, {3, ""}}, {{-1, "N"}, {3, ""}}, {{-1, "N"}, {3, ""}});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt.Set("y", Tensor::FromFloat("y", {2, 3}, {6, 5, 4, 3, 2, 1}));
+  rt.Set("x", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt.Set("y", Tensor::FromFloat({2, 3}, {6, 5, 4, 3, 2, 1}));
   RuntimeSession session(model, RuntimeSessionOptions{
                                     .parameters = RuntimeParameters(),
                                     .verbose = 0,
@@ -1416,8 +1412,8 @@ TEST(RuntimeSessionCheckShapes, RejectsConcreteDimMismatchOnOutput) {
   ModelProto model =
       MakeAddModelWithShapes({{-1, "N"}, {3, ""}}, {{-1, "N"}, {3, ""}}, {{-1, "N"}, {4, ""}});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt.Set("y", Tensor::FromFloat("y", {2, 3}, {6, 5, 4, 3, 2, 1}));
+  rt.Set("x", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt.Set("y", Tensor::FromFloat({2, 3}, {6, 5, 4, 3, 2, 1}));
   RuntimeSession session(model, RuntimeSessionOptions{
                                     .parameters = RuntimeParameters(),
                                     .verbose = 0,
@@ -1432,8 +1428,8 @@ TEST(RuntimeSessionCheckShapes, RejectsInconsistentSymbolicBinding) {
   // the up-front input validation, before the Add kernel runs.
   ModelProto model = MakeAddModelWithShapes({{-1, "N"}}, {{-1, "N"}}, {{-1, "N"}});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2}, {1, 2}));
-  rt.Set("y", Tensor::FromFloat("y", {3}, {1, 2, 3}));
+  rt.Set("x", Tensor::FromFloat({2}, {1, 2}));
+  rt.Set("y", Tensor::FromFloat({3}, {1, 2, 3}));
   RuntimeSession session(model, RuntimeSessionOptions{
                                     .parameters = RuntimeParameters(),
                                     .verbose = 0,
@@ -1448,8 +1444,8 @@ TEST(RuntimeSessionCheckShapes, DisabledFlagSkipsValidation) {
   ModelProto model =
       MakeAddModelWithShapes({{-1, "N"}, {3, ""}}, {{-1, "N"}, {3, ""}}, {{-1, "N"}, {4, ""}});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt.Set("y", Tensor::FromFloat("y", {2, 3}, {6, 5, 4, 3, 2, 1}));
+  rt.Set("x", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt.Set("y", Tensor::FromFloat({2, 3}, {6, 5, 4, 3, 2, 1}));
   RuntimeSession session(model);
   ASSERT_FALSE(session.check_shapes());
   EXPECT_NO_THROW(session.Run(rt));
@@ -1460,8 +1456,8 @@ TEST(RuntimeSessionCheckShapes, RejectsRankMismatch) {
   ModelProto model =
       MakeAddModelWithShapes({{-1, "N"}, {3, ""}}, {{-1, "N"}, {3, ""}}, {{-1, "N"}});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt.Set("y", Tensor::FromFloat("y", {2, 3}, {6, 5, 4, 3, 2, 1}));
+  rt.Set("x", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt.Set("y", Tensor::FromFloat({2, 3}, {6, 5, 4, 3, 2, 1}));
   RuntimeSession session(model, RuntimeSessionOptions{
                                     .parameters = RuntimeParameters(),
                                     .verbose = 0,
@@ -1476,8 +1472,8 @@ TEST(RuntimeSessionCheckShapes, SetDeclaredShapesOnPlanBuiltSession) {
   ModelProto model =
       MakeAddModelWithShapes({{-1, "N"}, {3, ""}}, {{-1, "N"}, {3, ""}}, {{-1, "N"}, {4, ""}});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  rt.Set("x", Tensor::FromFloat("x", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt.Set("y", Tensor::FromFloat("y", {2, 3}, {6, 5, 4, 3, 2, 1}));
+  rt.Set("x", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt.Set("y", Tensor::FromFloat({2, 3}, {6, 5, 4, 3, 2, 1}));
   const ExecutionPlan &plan = rt.GetExecutionPlan(model.ref_graph());
   RuntimeSession session(plan, RuntimeSessionOptions{
                                    .parameters = RuntimeParameters(),
@@ -1488,8 +1484,8 @@ TEST(RuntimeSessionCheckShapes, SetDeclaredShapesOnPlanBuiltSession) {
   EXPECT_NO_THROW(session.Run(rt));
 
   RuntimeContext rt2(KernelContext(DefaultOpset(18)));
-  rt2.Set("x", Tensor::FromFloat("x", {2, 3}, {1, 2, 3, 4, 5, 6}));
-  rt2.Set("y", Tensor::FromFloat("y", {2, 3}, {6, 5, 4, 3, 2, 1}));
+  rt2.Set("x", Tensor::FromFloat({2, 3}, {1, 2, 3, 4, 5, 6}));
+  rt2.Set("y", Tensor::FromFloat({2, 3}, {6, 5, 4, 3, 2, 1}));
   RuntimeSession session2(plan, RuntimeSessionOptions{
                                     .parameters = RuntimeParameters(),
                                     .verbose = 0,

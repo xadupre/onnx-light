@@ -158,8 +158,7 @@ TEST(CHECKER_COVERAGE, PagedCacheValidatesSharedParameterReferences) {
   const auto parameters = core::runtime::QuantizationParameterCatalogue::Build(model);
   const auto plan =
       core::runtime::MakeQuantizationPlan(core::runtime::QuantizationFormat::kInt4, 8, 4);
-  const auto source =
-      core::runtime::Tensor::FromFloat("K", {1, 1, 2, 4}, std::vector<float>(8, 2.f));
+  const auto source = core::runtime::Tensor::FromFloat({1, 1, 2, 4}, std::vector<float>(8, 2.f));
   const auto shared = core::runtime::QuantizeTensorShared(
       source, core::runtime::MakeQuantizationType(plan), "common", parameters);
   auto *cache = model.mutable_graph()->add_extended_initializer()->mutable_paged_cache();
@@ -351,11 +350,13 @@ TEST(CHECKER_COVERAGE, SharedParameterAttributeReferencesRequireFunctionScope) {
 TEST(CHECKER_COVERAGE, SharedParameterInitializersMatchTheirCatalogue) {
   auto original = MakeSharedParameterModel();
   const auto parameters = core::runtime::QuantizationParameterCatalogue::Build(original);
-  const auto source = core::runtime::Tensor::FromFloat("Q", {8}, std::vector<float>(8, 1));
+  const auto source = core::runtime::Tensor::FromFloat({8}, std::vector<float>(8, 1));
   const auto shared = core::runtime::QuantizeTensorShared(
       source, original.graph().node(0).attribute(0).tp().struct_type(), "common", parameters);
   original.mutable_graph()->clear_node();
-  *original.mutable_graph()->add_extended_initializer()->mutable_encoded_value() = shared.Encoded();
+  auto *initializer = original.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
+  *initializer = shared.Encoded();
+  initializer->set_name("Q");
   ASSERT_NO_THROW(checker::check_model(original));
   for (const auto &failure : {"dtype", "shape", "compact_type", "payload", "reserved"}) {
     SCOPED_TRACE(failure);

@@ -68,11 +68,11 @@ TEST(MeanVarianceNormalizationConverterExecution, PreservesBothVersionsForAllFlo
             ASSERT_NO_THROW(checker::check_model(converted, true));
             auto x = dtype == TensorProto::DOUBLE
                          ? core::runtime::Tensor::FromDouble(
-                               "X", {2, 2, 1, 1}, std::vector<double>(values.begin(), values.end()))
-                         : core::runtime::Tensor::FromFloat("X", {2, 2, 1, 1}, values);
+                               {2, 2, 1, 1}, std::vector<double>(values.begin(), values.end()))
+                         : core::runtime::Tensor::FromFloat({2, 2, 1, 1}, values);
             if (core::runtime::IsHalfPrecision(dtype))
               x = core::runtime::DemoteFromFloat32(x, dtype);
-            const auto outputs = core::runtime::RunModel(converted, {std::move(x)});
+            const auto outputs = core::runtime::RunModel(converted, {{"X", std::move(x)}});
             ASSERT_EQ(outputs.size(), 1u);
             EXPECT_EQ(outputs[0].data_type, dtype);
             EXPECT_EQ(outputs[0].shape, (core::runtime::Shape{2, 2, 1, 1}));
@@ -127,7 +127,7 @@ TEST(MeanVarianceNormalizationConverterExecution, PreservesLegacyAndCenteredVari
     const auto converted = version_conversion::ConvertVersion(model, upgrade ? 29 : 28);
     ASSERT_NO_THROW(checker::check_model(converted, true));
     const auto outputs =
-        core::runtime::RunModel(converted, {core::runtime::Tensor::FromFloat("X", {2}, values)});
+        core::runtime::RunModel(converted, {{"X", core::runtime::Tensor::FromFloat({2}, values)}});
     ASSERT_EQ(outputs.size(), 1u);
     const float mean = (values[0] + values[1]) / 2;
     const float first_centered = values[0] - mean;
@@ -175,9 +175,9 @@ TEST(MeanVarianceNormalizationConverterExecution,
 
     const ModelProto converted = version_conversion::ConvertVersion(model, 29);
     ASSERT_NO_THROW(checker::check_model(converted, true));
-    auto x = core::runtime::Tensor::FromFloat("X", {2}, {1.0f, 1.0f});
+    auto x = core::runtime::Tensor::FromFloat({2}, {1.0f, 1.0f});
     x = core::runtime::DemoteFromFloat32(x, dtype);
-    const auto outputs = core::runtime::RunModel(converted, {std::move(x)});
+    const auto outputs = core::runtime::RunModel(converted, {{"X", std::move(x)}});
     ASSERT_EQ(outputs.size(), 1u);
     EXPECT_EQ(outputs[0].data_type, dtype);
     const auto actual = core::runtime::PromoteToFloat32(outputs[0]);

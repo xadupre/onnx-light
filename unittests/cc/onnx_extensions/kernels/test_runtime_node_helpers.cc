@@ -70,7 +70,7 @@ TEST(NodeHelpers, GetInputMissingFromContextThrows) {
 TEST(NodeHelpers, GetInputReturnsTensor) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
   RuntimeContext context;
-  context.Set("x", Tensor::FromFloat("x", {1}, {2.0f}));
+  context.Set("x", Tensor::FromFloat({1}, {2.0f}));
   const Tensor &t = core::runtime::GetInput(node, 0, context);
   EXPECT_FLOAT_EQ(t.AsFloat()[0], 2.0f);
 }
@@ -96,7 +96,7 @@ TEST(NodeHelpers, GetOptionalInputMissingFromContextThrows) {
 TEST(NodeHelpers, GetOptionalInputReturnsTensor) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
   RuntimeContext context;
-  context.Set("x", Tensor::FromFloat("x", {1}, {3.0f}));
+  context.Set("x", Tensor::FromFloat({1}, {3.0f}));
   const Tensor *t = core::runtime::GetOptionalInput(node, 0, context);
   ASSERT_NE(t, nullptr);
   EXPECT_FLOAT_EQ(t->AsFloat()[0], 3.0f);
@@ -105,14 +105,14 @@ TEST(NodeHelpers, GetOptionalInputReturnsTensor) {
 TEST(NodeHelpers, SetOutputEmptyNameThrows) {
   NodeProto node = MakeNode("Abs", {"x"}, {""});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  EXPECT_THROW(core::runtime::SetOutput(node, 0, Tensor::FromFloat("y", {1}, {1.0f}), rt),
+  EXPECT_THROW(core::runtime::SetOutput(node, 0, Tensor::FromFloat({1}, {1.0f}), rt),
                std::invalid_argument);
 }
 
 TEST(NodeHelpers, SetOutputStoresTensor) {
   NodeProto node = MakeNode("Abs", {"x"}, {"y"});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
-  core::runtime::SetOutput(node, 0, Tensor::FromFloat("tmp", {1}, {5.0f}), rt);
+  core::runtime::SetOutput(node, 0, Tensor::FromFloat({1}, {5.0f}), rt);
   ASSERT_TRUE(rt.Has("y"));
   EXPECT_FLOAT_EQ(rt.Get("y").AsFloat()[0], 5.0f);
 }
@@ -133,8 +133,7 @@ TEST(NodeHelpers, GetInputSequenceReturnsSequence) {
   NodeProto node = MakeNode("SequenceAt", {"seq"}, {"y"});
   RuntimeContext rt(KernelContext(DefaultOpset(18)));
   Sequence seq;
-  seq.name = "seq";
-  seq.values.push_back(Tensor::FromFloat("e0", {1}, {6.0f}));
+  seq.values.push_back(Tensor::FromFloat({1}, {6.0f}));
   rt.PutSequence("seq", std::move(seq));
   const Sequence &got = core::runtime::GetInputSequence(node, 0, rt);
   ASSERT_EQ(got.size(), static_cast<size_t>(1));

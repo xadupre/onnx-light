@@ -98,7 +98,7 @@ void RegisterPaged(RuntimeContext &context, PagedAttention::FormatSelector forma
 RuntimeValueMap Feeds(float token) {
   RuntimeValueMap feeds;
   for (const auto &name : {"Q", "K", "V"})
-    feeds.emplace(name, RuntimeValue(Tensor::FromFloat("", {1, 1, 1, 2}, {token, -token})));
+    feeds.emplace(name, RuntimeValue(Tensor::FromFloat({1, 1, 1, 2}, {token, -token})));
   return feeds;
 }
 
@@ -189,7 +189,7 @@ TEST(PagedAttentionFeedback, NativePublicationReplacesOtherValueKinds) {
   for (auto &[name, value] : Feeds(1))
     context.PutValue(name, std::move(value));
   context.PutValue("past", PagedAttention::EmptyCache());
-  context.Put("present", Tensor::FromFloat("", {1}, {0}));
+  context.Put("present", Tensor::FromFloat({1}, {0}));
   PagedAttention kernel(context.kernel_ctx());
   kernel.set_node(model.graph().node(0));
   kernel.Run(context);
@@ -238,8 +238,8 @@ TEST(PagedAttentionFeedback, QuantizedFormatsMatchUnquantizedReferenceWithinFixt
     onnx_kernels::kernel::Attention reference(context.kernel_ctx());
     onnx_kernels::kernel::Attention::Attributes attributes;
     attributes.is_causal = true;
-    Tensor key = Tensor::FromFloat("", {1, 1, 0, 2}, {});
-    Tensor value = Tensor::FromFloat("", {1, 1, 0, 2}, {});
+    Tensor key = Tensor::FromFloat({1, 1, 0, 2}, {});
+    Tensor value = Tensor::FromFloat({1, 1, 0, 2}, {});
     for (int step = 1; step <= 4; ++step) {
       auto feeds = Feeds(0.173f * step);
       auto expected = reference(feeds.at("Q").tensor, feeds.at("K").tensor, feeds.at("V").tensor,
@@ -263,17 +263,17 @@ TEST(PagedAttentionFeedback, CancellationAndFailureNeverPublishAppendedBlocks) {
     TaskCompletion completion(TaskId{1});
     bool fail = false;
     RuntimeValue leaked;
-    context.RegisterCustomKernel(
-        "onnx_light", "Gate", [&](const NodeProto &node, RuntimeContext &rt) {
-          if (fail) {
-            leaked = rt.GetValue("present").BorrowView();
-            if (cancel)
-              completion.Cancel();
-            else
-              throw std::invalid_argument("failure after paged append");
-          }
-          rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 1, 2}, {0, 0}));
-        });
+    context.RegisterCustomKernel("onnx_light", "Gate",
+                                 [&](const NodeProto &node, RuntimeContext &rt) {
+                                   if (fail) {
+                                     leaked = rt.GetValue("present").BorrowView();
+                                     if (cancel)
+                                       completion.Cancel();
+                                     else
+                                       throw std::invalid_argument("failure after paged append");
+                                   }
+                                   rt.Put(node.output(0), Tensor::FromFloat({1, 1, 1, 2}, {0, 0}));
+                                 });
     RuntimeSession state_session(model, {{"past", PagedAttention::EmptyCache()}});
     PersistentValueState &state = state_session.persistent_state();
     const auto first = state_session.Run(context, Feeds(1));

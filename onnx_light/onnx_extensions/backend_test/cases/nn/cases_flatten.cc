@@ -86,7 +86,7 @@ void RegisterFlattenCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Flatten kernel{kernel_ctx};
 
       std::vector<float> data = SequentialFloats(5 * 4 * 3 * 2);
-      Tensor a = Tensor::FromFloat("", {5, 4, 3, 2}, data);
+      Tensor a = Tensor::FromFloat({5, 4, 3, 2}, data);
       Tensor b = kernel(a);
       return IoData{{std::move(a)}, {std::move(b)}};
     });
@@ -104,7 +104,7 @@ void RegisterFlattenCases(std::vector<TestCase> &registry, TestMode mode) {
                const onnx_kernels::kernel::Flatten kernel{kernel_ctx};
 
                std::vector<float> data = SequentialFloats(2 * 3 * 4 * 5);
-               Tensor a = Tensor::FromFloat("", shape, data);
+               Tensor a = Tensor::FromFloat(shape, data);
                Tensor b = kernel(a, axis);
                return IoData{{std::move(a)}, {std::move(b)}};
              });
@@ -124,7 +124,7 @@ void RegisterFlattenCases(std::vector<TestCase> &registry, TestMode mode) {
                const onnx_kernels::kernel::Flatten kernel{kernel_ctx};
 
                std::vector<float> data = SequentialFloats(2 * 3 * 4 * 5);
-               Tensor a = Tensor::FromFloat("", shape, data);
+               Tensor a = Tensor::FromFloat(shape, data);
                Tensor b = kernel(a, axis);
                return IoData{{std::move(a)}, {std::move(b)}};
              });

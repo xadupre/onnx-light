@@ -70,7 +70,7 @@ TEST(HardmaxConverterExecution, PreservesLegacyFlattenFirstOutputs) {
     EXPECT_EQ(hardmax.attribute(0).name(), "axis");
     EXPECT_EQ(hardmax.attribute(0).i(), -1);
     const auto outputs = core::runtime::RunModel(
-        converted, {core::runtime::Tensor::FromFloat("X", test.shape, {1, 2, 3, 4})});
+        converted, {{"X", core::runtime::Tensor::FromFloat(test.shape, {1, 2, 3, 4})}});
     ASSERT_EQ(outputs.size(), 1u);
     EXPECT_EQ(outputs[0].shape, test.shape);
     EXPECT_EQ(outputs[0].data_type, TensorProto::FLOAT);

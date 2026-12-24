@@ -102,7 +102,7 @@ public:
               }
               result[i] = values[source];
             }
-            return core::runtime::Tensor::From<Value>(node.output()[0].value(), shape, result);
+            return core::runtime::Tensor::From<Value>(shape, result);
           };
           runtime.Put(node.output()[0].value(), input.data_type == TensorProto::DataType::FLOAT
                                                     ? transpose(input.AsFloat())

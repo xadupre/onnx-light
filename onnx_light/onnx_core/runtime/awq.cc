@@ -349,8 +349,7 @@ AwqWeights ExportAwqWeights(const EncodedValueProto &value, size_t max_bytes,
   for (const auto &field : g.fields) {
     std::vector<uint8_t> bytes(field.bytes);
     CopyWords(bytes.data(), data + field.offset, field.bytes, field.width);
-    result.tensors.emplace(field.name,
-                           Tensor(field.name, field.type, field.shape, std::move(bytes)));
+    result.tensors.emplace(field.name, Tensor(field.type, field.shape, std::move(bytes)));
   }
   return result;
 }
@@ -358,8 +357,7 @@ AwqWeights ExportAwqWeights(const EncodedValueProto &value, size_t max_bytes,
 Tensor UnpackAwqCodes(const EncodedValueProto &value, size_t max_bytes,
                       const StructTypeCatalogue &catalogue) {
   const auto g = Validate(value, max_bytes, catalogue);
-  Tensor result(std::string(value.name().value()), TensorProto::UINT8, {g.n, g.k},
-                std::vector<uint8_t>(g.count));
+  Tensor result(TensorProto::UINT8, {g.n, g.k}, std::vector<uint8_t>(g.count));
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   for (size_t n = 0; n < static_cast<size_t>(g.n); ++n)
     for (size_t k = 0; k < static_cast<size_t>(g.k); ++k)
@@ -370,8 +368,7 @@ Tensor UnpackAwqCodes(const EncodedValueProto &value, size_t max_bytes,
 Tensor ReconstructAwqWeights(const EncodedValueProto &value, size_t max_bytes,
                              const StructTypeCatalogue &catalogue) {
   const auto g = Validate(value, max_bytes, catalogue);
-  Tensor result(std::string(value.name().value()), TensorProto::FLOAT, {g.n, g.k},
-                std::vector<uint8_t>(g.count * sizeof(float)));
+  Tensor result(TensorProto::FLOAT, {g.n, g.k}, std::vector<uint8_t>(g.count * sizeof(float)));
   const auto *data = reinterpret_cast<const uint8_t *>(value.raw_data().data());
   const std::array<const uint8_t *, 3> fields{data, data + g.fields[1].offset,
                                               data + g.fields[2].offset};

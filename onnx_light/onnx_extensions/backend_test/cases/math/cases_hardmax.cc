@@ -58,7 +58,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hardmax_kernel_ctx{opset};
       const onnx_kernels::kernel::Hardmax hardmax_kernel{hardmax_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, -1.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, -1.0f});
       Tensor y = hardmax_kernel(x, 1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -73,7 +73,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hardmax_kernel_ctx{opset};
       const onnx_kernels::kernel::Hardmax hardmax_kernel{hardmax_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, -1.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, -1.0f});
       Tensor y = hardmax_kernel(x, -1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -88,7 +88,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hardmax_kernel_ctx{opset};
       const onnx_kernels::kernel::Hardmax hardmax_kernel{hardmax_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2, 2}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f});
+      Tensor x = Tensor::FromFloat({2, 2, 2}, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f});
       Tensor y = hardmax_kernel(x, -2);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -103,7 +103,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
 
   // Deterministic rank-3 input used by the three ``hardmax_axis_*`` cases.
   Tensor x_axis = Tensor::FromFloat(
-      "", {3, 4, 5},
+      {3, 4, 5},
       {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,  10.0f, 11.0f,
        12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f,
        24.0f, 25.0f, 26.0f, 27.0f, 28.0f, 29.0f, 30.0f, 31.0f, 32.0f, 33.0f, 34.0f, 35.0f,
@@ -115,7 +115,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeHardmaxNode(/*axis=*/0);
     Expect(registry, std::move(node), "test_cc_hardmax_axis_0", {opset}, []() -> IoData {
       Tensor x_axis = Tensor::FromFloat(
-          "", {3, 4, 5},
+          {3, 4, 5},
           {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,  10.0f, 11.0f,
            12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f,
            24.0f, 25.0f, 26.0f, 27.0f, 28.0f, 29.0f, 30.0f, 31.0f, 32.0f, 33.0f, 34.0f, 35.0f,
@@ -137,7 +137,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeHardmaxNode(/*axis=*/1);
     Expect(registry, std::move(node), "test_cc_hardmax_axis_1", {opset}, []() -> IoData {
       Tensor x_axis = Tensor::FromFloat(
-          "", {3, 4, 5},
+          {3, 4, 5},
           {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,  10.0f, 11.0f,
            12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f,
            24.0f, 25.0f, 26.0f, 27.0f, 28.0f, 29.0f, 30.0f, 31.0f, 32.0f, 33.0f, 34.0f, 35.0f,
@@ -159,7 +159,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
     NodeProto node = MakeHardmaxNode(/*axis=*/2);
     Expect(registry, std::move(node), "test_cc_hardmax_axis_2", {opset}, []() -> IoData {
       Tensor x_axis = Tensor::FromFloat(
-          "", {3, 4, 5},
+          {3, 4, 5},
           {0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f,  7.0f,  8.0f,  9.0f,  10.0f, 11.0f,
            12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f,
            24.0f, 25.0f, 26.0f, 27.0f, 28.0f, 29.0f, 30.0f, 31.0f, 32.0f, 33.0f, 34.0f, 35.0f,
@@ -187,7 +187,7 @@ void RegisterHardmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext hardmax_kernel_ctx{opset};
       const onnx_kernels::kernel::Hardmax hardmax_kernel{hardmax_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 4}, {3.0f, 3.0f, 3.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({1, 4}, {3.0f, 3.0f, 3.0f, 1.0f});
       Tensor y = hardmax_kernel(x, -1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

@@ -82,11 +82,11 @@ NodeProto MakeResizeNodeSizes(const std::string &mode = "nearest",
 }
 
 Tensor MakeScalesTensor(const std::vector<float> &scales) {
-  return Tensor::FromFloat("", {static_cast<int64_t>(scales.size())}, scales);
+  return Tensor::FromFloat({static_cast<int64_t>(scales.size())}, scales);
 }
 
 Tensor MakeSizesTensor(const std::vector<int64_t> &sizes) {
-  return Tensor::FromInt64("", {static_cast<int64_t>(sizes.size())}, sizes);
+  return Tensor::FromInt64({static_cast<int64_t>(sizes.size())}, sizes);
 }
 
 } // namespace
@@ -160,12 +160,11 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
     AddAttribute<std::string>(node, "mode", test.interpolation_mode);
     AddAttribute<std::string>(node, "coordinate_transformation_mode", test.coordinate_mode);
     Expect(registry, std::move(node), test.name, {opset18}, [test]() -> IoData {
-      Tensor X = Tensor::FromFloat("X", {5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+      Tensor X = Tensor::FromFloat({5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
       Tensor scales = MakeScalesTensor({test.scale});
-      Tensor Y =
-          Tensor::FromFloat("Y", {static_cast<int64_t>(test.expected.size())}, test.expected);
+      Tensor Y = Tensor::FromFloat({static_cast<int64_t>(test.expected.size())}, test.expected);
       if (!test.roi.empty()) {
-        Tensor roi = Tensor::FromFloat("roi", {2}, test.roi);
+        Tensor roi = Tensor::FromFloat({2}, test.roi);
         return IoData{{std::move(X), std::move(roi), std::move(scales)}, {std::move(Y)}};
       }
       return IoData{{std::move(X), std::move(scales)}, {std::move(Y)}};
@@ -185,7 +184,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor scales = MakeScalesTensor({1.0f, 1.0f, 2.0f, 3.0f});
              onnx_kernels::kernel::Resize::Attributes attrs;
              attrs.mode = "nearest";
@@ -206,7 +205,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {3}, {10.0f, 20.0f, 30.0f});
+             const Tensor X = Tensor::FromFloat({3}, {10.0f, 20.0f, 30.0f});
              const Tensor scales = MakeScalesTensor({2.0f});
              onnx_kernels::kernel::Resize::Attributes attrs;
              attrs.mode = "nearest";
@@ -227,7 +226,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor sizes = MakeSizesTensor({1, 1, 4, 6});
              onnx_kernels::kernel::Resize::Attributes attrs;
              attrs.mode = "nearest";
@@ -256,7 +255,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor scales = MakeScalesTensor({1.0f, 1.0f, 2.0f, 3.0f});
              onnx_kernels::kernel::Resize::Attributes
                  attrs; // defaults: half_pixel + round_prefer_floor
@@ -274,8 +273,8 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 4},
-                                                {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             const Tensor X =
+                 Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
              const Tensor scales = MakeScalesTensor({1.0f, 1.0f, 0.6f, 0.6f});
              onnx_kernels::kernel::Resize::Attributes attrs;
              const Tensor Y = resize_kernel(X, scales, attrs);
@@ -292,7 +291,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor sizes = MakeSizesTensor({1, 1, 7, 8});
              onnx_kernels::kernel::Resize::Attributes attrs;
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
@@ -309,8 +308,8 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 4},
-                                                {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             const Tensor X =
+                 Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
              const Tensor sizes = MakeSizesTensor({1, 1, 1, 3});
              onnx_kernels::kernel::Resize::Attributes attrs;
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
@@ -328,10 +327,9 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X =
-                 Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f,
+                                                               7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                                               12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
              const Tensor sizes = MakeSizesTensor({1, 1, 8, 8});
              onnx_kernels::kernel::Resize::Attributes attrs;
              attrs.coordinate_transformation_mode = "align_corners";
@@ -352,10 +350,9 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X =
-                 Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f,
+                                                               7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                                               12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
              const Tensor sizes = MakeSizesTensor({1, 1, 8, 8});
              onnx_kernels::kernel::Resize::Attributes attrs;
              attrs.coordinate_transformation_mode = "asymmetric";
@@ -374,10 +371,9 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X =
-                 Tensor::FromFloat("", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f,
+                                                               7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                                               12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
              const Tensor sizes = MakeSizesTensor({1, 1, 8, 8});
              onnx_kernels::kernel::Resize::Attributes attrs;
              attrs.coordinate_transformation_mode = "half_pixel";
@@ -399,7 +395,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor scales = MakeScalesTensor({2.0f, 3.0f});
              const Tensor Y = resize_kernel(X, scales, attrs);
              return IoData{{std::move(X), std::move(scales)}, {std::move(Y)}};
@@ -419,7 +415,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor scales = MakeScalesTensor({3.0f, 2.0f});
              const Tensor Y = resize_kernel(X, scales, attrs);
              return IoData{{std::move(X), std::move(scales)}, {std::move(Y)}};
@@ -438,7 +434,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor sizes = MakeSizesTensor({7, 8});
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
              return IoData{{std::move(X), std::move(sizes)}, {std::move(Y)}};
@@ -458,7 +454,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor sizes = MakeSizesTensor({8, 7});
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
              return IoData{{std::move(X), std::move(sizes)}, {std::move(Y)}};
@@ -481,7 +477,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor sizes = MakeSizesTensor({7, 8});
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
              return IoData{{std::move(X), std::move(sizes)}, {std::move(Y)}};
@@ -504,7 +500,7 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor X = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
              const Tensor sizes = MakeSizesTensor({7, 8});
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
              return IoData{{std::move(X), std::move(sizes)}, {std::move(Y)}};
@@ -526,8 +522,8 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 4},
-                                                {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             const Tensor X =
+                 Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
              const Tensor sizes = MakeSizesTensor({1, 3});
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
              return IoData{{std::move(X), std::move(sizes)}, {std::move(Y)}};
@@ -549,8 +545,8 @@ void RegisterResizeCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext resize_kernel_ctx{opset13};
              const onnx_kernels::kernel::Resize resize_kernel{resize_kernel_ctx};
 
-             const Tensor X = Tensor::FromFloat("", {1, 1, 2, 4},
-                                                {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             const Tensor X =
+                 Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
              const Tensor sizes = MakeSizesTensor({1, 3});
              const Tensor Y = resize_kernel.ResizeSizes(X, sizes, attrs);
              return IoData{{std::move(X), std::move(sizes)}, {std::move(Y)}};
@@ -588,12 +584,11 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_upsample_scales_linear", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 = Tensor::FromFloat("X", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-             const Tensor input_2 = Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.0f, 2.0f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 4, 4},
-                                   {1.0f, 1.25f, 1.75f, 2.0f, 1.5f, 1.75f, 2.25f, 2.5f, 2.5f, 2.75f,
-                                    3.25f, 3.5f, 3.0f, 3.25f, 3.75f, 4.0f});
+             const Tensor input_0 = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 2.0f, 2.0f});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 1.25f, 1.75f, 2.0f, 1.5f, 1.75f, 2.25f, 2.5f, 2.5f, 2.75f,
+                                3.25f, 3.5f, 3.0f, 3.25f, 3.75f, 4.0f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -610,13 +605,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_upsample_scales_linear_align_corners",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 = Tensor::FromFloat("X", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-             const Tensor input_2 = Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.0f, 2.0f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 4, 4},
-                                   {1.0f, 1.33333337f, 1.66666663f, 2.0f, 1.66666663f, 2.0f,
-                                    2.33333325f, 2.66666675f, 2.33333325f, 2.66666675f, 3.0f,
-                                    3.33333325f, 3.0f, 3.33333325f, 3.66666675f, 4.0f});
+             const Tensor input_0 = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 2.0f, 2.0f});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 1.33333337f, 1.66666663f, 2.0f, 1.66666663f, 2.0f,
+                                2.33333325f, 2.66666675f, 2.33333325f, 2.66666675f, 3.0f,
+                                3.33333325f, 3.0f, 3.33333325f, 3.66666675f, 4.0f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -633,15 +627,13 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_upsample_scales_linear_half_pixel_symmetric",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 = Tensor::FromFloat("X", {1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-             const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.29999995f, 2.94000006f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 4, 5},
-                                   {1.0f,        1.15986395f, 1.5f,        1.84013605f, 2.0f,
-                                    1.56521738f, 1.72508132f, 2.06521749f, 2.40535355f, 2.56521749f,
-                                    2.43478251f, 2.59464645f, 2.93478251f, 3.27491856f, 3.43478251f,
-                                    3.0f,        3.15986395f, 3.5f,        3.84013605f, 4.0f});
+             const Tensor input_0 = Tensor::FromFloat({1, 1, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 2.29999995f, 2.94000006f});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 4, 5}, {1.0f,        1.15986395f, 1.5f,        1.84013605f, 2.0f,
+                                1.56521738f, 1.72508132f, 2.06521749f, 2.40535355f, 2.56521749f,
+                                2.43478251f, 2.59464645f, 2.93478251f, 3.27491856f, 3.43478251f,
+                                3.0f,        3.15986395f, 3.5f,        3.84013605f, 4.0f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -657,12 +649,11 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_downsample_scales_linear", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 = Tensor::FromFloat(
-                 "X", {1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             const Tensor input_0 =
+                 Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
              const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 1, 2}, {2.66666651f, 4.33333302f});
+                 Tensor::FromFloat({4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
+             const Tensor output_0 = Tensor::FromFloat({1, 1, 1, 2}, {2.66666651f, 4.33333302f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -679,11 +670,11 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_downsample_scales_linear_align_corners",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 = Tensor::FromFloat(
-                 "X", {1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             const Tensor input_0 =
+                 Tensor::FromFloat({1, 1, 2, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
              const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
-             const Tensor output_0 = Tensor::FromFloat("Y", {1, 1, 1, 2}, {1.0f, 4.0f});
+                 Tensor::FromFloat({4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
+             const Tensor output_0 = Tensor::FromFloat({1, 1, 1, 2}, {1.0f, 4.0f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -700,14 +691,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_downsample_scales_linear_antialias",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
              const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 2, 2}, {2.875f, 4.5f, 9.375f, 11.0f});
+                 Tensor::FromFloat({4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
+             const Tensor output_0 = Tensor::FromFloat({1, 1, 2, 2}, {2.875f, 4.5f, 9.375f, 11.0f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -724,11 +713,9 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_downsample_scales_linear_half_pixel_symmetric",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 = Tensor::FromFloat("X", {1, 1, 1, 4}, {1.0f, 2.0f, 3.0f, 4.0f});
-             const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 1.0f, 0.600000024f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 1, 2}, {1.66666675f, 3.33333325f});
+             const Tensor input_0 = Tensor::FromFloat({1, 1, 1, 4}, {1.0f, 2.0f, 3.0f, 4.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 1.0f, 0.600000024f});
+             const Tensor output_0 = Tensor::FromFloat({1, 1, 1, 2}, {1.66666675f, 3.33333325f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -746,15 +733,13 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_downsample_sizes_linear_antialias",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {4}, {1, 1, 3, 3});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {2.36363626f, 3.590909f, 4.81818199f, 7.27272749f, 8.5f,
-                                    9.72727299f, 12.181818f, 13.409091f, 14.636364f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_3 = Tensor::FromInt64({4}, {1, 1, 3, 3});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {2.36363626f, 3.590909f, 4.81818199f, 7.27272749f, 8.5f, 9.72727299f,
+                                12.181818f, 13.409091f, 14.636364f});
              return IoData{{std::move(input_0), std::move(input_3)}, {std::move(output_0)}};
            });
   }
@@ -772,13 +757,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_downsample_sizes_linear_pytorch_half_pixel",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {4}, {1, 1, 3, 1});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_3 = Tensor::FromInt64({4}, {1, 1, 3, 1});
              const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 1}, {1.66666663f, 7.0f, 12.333333f});
+                 Tensor::FromFloat({1, 1, 3, 1}, {1.66666663f, 7.0f, 12.333333f});
              return IoData{{std::move(input_0), std::move(input_3)}, {std::move(output_0)}};
            });
   }
@@ -794,13 +778,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_upsample_scales_cubic", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_2 = Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.0f, 2.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 2.0f, 2.0f});
              const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 8, 8},
+                 {1, 1, 8, 8},
                  {0.47265625f, 0.76953125f, 1.24609375f, 1.875f,      2.28125f,    2.91015625f,
                   3.38671875f, 3.68359375f, 1.66015625f, 1.95703125f, 2.43359375f, 3.0625f,
                   3.46875f,    4.09765625f, 4.57421875f, 4.87109375f, 3.56640625f, 3.86328125f,
@@ -828,13 +811,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_upsample_scales_cubic_align_corners",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_2 = Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.0f, 2.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 2.0f, 2.0f});
              const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 8, 8},
+                 {1, 1, 8, 8},
                  {1.0f,        1.34110785f, 1.80029154f, 2.32944608f, 2.67055392f, 3.19970846f,
                   3.65889215f, 4.0f,        2.36443138f, 2.70553946f, 3.16472292f, 3.69387746f,
                   4.03498554f, 4.56413984f, 5.02332354f, 5.36443138f, 4.20116615f, 4.542274f,
@@ -862,13 +844,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_upsample_scales_cubic_asymmetric",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_2 = Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.0f, 2.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 2.0f, 2.0f});
              const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 8, 8},
+                 {1, 1, 8, 8},
                  {1.0f,    1.40625f,  2.0f,    2.5f,    3.0f,    3.59375f,  4.0f,    4.09375f,
                   2.625f,  3.03125f,  3.625f,  4.125f,  4.625f,  5.21875f,  5.625f,  5.71875f,
                   5.0f,    5.40625f,  6.0f,    6.5f,    7.0f,    7.59375f,  8.0f,    8.09375f,
@@ -894,13 +875,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_upsample_scales_cubic_A_n0p5_exclude_outside",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_2 = Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 2.0f, 2.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 2.0f, 2.0f});
              const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 8, 8},
+                 {1, 1, 8, 8},
                  {0.558823526f, 0.814942062f, 1.35698247f, 1.89705884f, 2.39705873f, 2.93713522f,
                   3.47917557f,  3.7352941f,   1.58329761f, 1.83941603f, 2.38145661f, 2.92153287f,
                   3.42153287f,  3.96160913f,  4.50364971f, 4.75976801f, 3.75145936f, 4.0075779f,
@@ -928,13 +908,12 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_upsample_sizes_cubic", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {4}, {1, 1, 9, 10});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_3 = Tensor::FromInt64({4}, {1, 1, 9, 10});
              const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 9, 10},
+                 {1, 1, 9, 10},
                  {0.455079228f, 0.640579224f, 0.971579194f, 1.42257917f, 1.9073292f,  2.22332931f,
                   2.7080791f,   3.15907931f,  3.49007916f,  3.67557931f, 1.39437962f, 1.57987964f,
                   1.91087961f,  2.36187959f,  2.84662962f,  3.1626296f,  3.64737964f, 4.09837961f,
@@ -965,16 +944,14 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_downsample_scales_cubic", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
              const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.800000012f, 0.800000012f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {1.47119141f, 2.78125f, 4.08251953f, 6.71142578f, 8.02148438f,
-                                    9.32275391f, 11.9165039f, 13.2265625f, 14.527832f});
+                 Tensor::FromFloat({4}, {1.0f, 1.0f, 0.800000012f, 0.800000012f});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {1.47119141f, 2.78125f, 4.08251953f, 6.71142578f, 8.02148438f,
+                                9.32275391f, 11.9165039f, 13.2265625f, 14.527832f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -991,14 +968,13 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_downsample_scales_cubic_align_corners",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
              const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.800000012f, 0.800000012f});
+                 Tensor::FromFloat({4}, {1.0f, 1.0f, 0.800000012f, 0.800000012f});
              const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 3, 3}, {1.0f, 2.5f, 4.0f, 7.0f, 8.5f, 10.0f, 13.0f, 14.5f, 16.0f});
+                 {1, 1, 3, 3}, {1.0f, 2.5f, 4.0f, 7.0f, 8.5f, 10.0f, 13.0f, 14.5f, 16.0f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -1013,18 +989,17 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     node.add_output("Y");
     AddAttribute<int64_t>(node, "antialias", 1);
     AddAttribute<std::string>(node, "mode", "cubic");
-    Expect(registry, std::move(node), "test_resize_downsample_scales_cubic_antialias",
-           {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
-             const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 2, 2}, {2.51807213f, 4.28588629f, 9.58932877f, 11.3571424f});
-             return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
-           });
+    Expect(
+        registry, std::move(node), "test_resize_downsample_scales_cubic_antialias",
+        {DefaultOpset(19)}, []() -> IoData {
+          const Tensor input_0 =
+              Tensor::FromFloat({1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f,
+                                               10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+          const Tensor input_2 = Tensor::FromFloat({4}, {1.0f, 1.0f, 0.600000024f, 0.600000024f});
+          const Tensor output_0 =
+              Tensor::FromFloat({1, 1, 2, 2}, {2.51807213f, 4.28588629f, 9.58932877f, 11.3571424f});
+          return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
+        });
   }
 
   // test_resize_downsample_scales_cubic_A_n0p5_exclude_outside
@@ -1040,16 +1015,14 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_downsample_scales_cubic_A_n0p5_exclude_outside",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
              const Tensor input_2 =
-                 Tensor::FromFloat("scales", {4}, {1.0f, 1.0f, 0.800000012f, 0.800000012f});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {1.36812675f, 2.6695013f, 4.01333666f, 6.57362509f, 7.875f,
-                                    9.21883488f, 11.948966f, 13.2503414f, 14.5941763f});
+                 Tensor::FromFloat({4}, {1.0f, 1.0f, 0.800000012f, 0.800000012f});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {1.36812675f, 2.6695013f, 4.01333666f, 6.57362509f, 7.875f,
+                                9.21883488f, 11.948966f, 13.2503414f, 14.5941763f});
              return IoData{{std::move(input_0), std::move(input_2)}, {std::move(output_0)}};
            });
   }
@@ -1066,15 +1039,13 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_downsample_sizes_cubic", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {4}, {1, 1, 3, 3});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {1.63078701f, 3.00462961f, 4.37847233f, 7.12615728f, 8.5f,
-                                    9.87384224f, 12.6215277f, 13.9953699f, 15.3692131f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_3 = Tensor::FromInt64({4}, {1, 1, 3, 3});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {1.63078701f, 3.00462961f, 4.37847233f, 7.12615728f, 8.5f,
+                                9.87384224f, 12.6215277f, 13.9953699f, 15.3692131f});
              return IoData{{std::move(input_0), std::move(input_3)}, {std::move(output_0)}};
            });
   }
@@ -1092,15 +1063,13 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "cubic");
     Expect(registry, std::move(node), "test_resize_downsample_sizes_cubic_antialias",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {4}, {1, 1, 3, 3});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {1.77500916f, 3.12000728f, 4.4650054f, 7.15500164f, 8.5f,
-                                    9.84499836f, 12.5349941f, 13.8799925f, 15.2249908f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_3 = Tensor::FromInt64({4}, {1, 1, 3, 3});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {1.77500916f, 3.12000728f, 4.4650054f, 7.15500164f, 8.5f,
+                                9.84499836f, 12.5349941f, 13.8799925f, 15.2249908f});
              return IoData{{std::move(input_0), std::move(input_3)}, {std::move(output_0)}};
            });
   }
@@ -1118,18 +1087,16 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_tf_crop_and_resize", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_1 = Tensor::FromFloat(
-                 "roi", {8},
-                 {0.0f, 0.0f, 0.400000006f, 0.600000024f, 1.0f, 1.0f, 0.600000024f, 0.800000012f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {4}, {1, 1, 3, 3});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {7.60000038f, 7.9000001f, 8.19999981f, 8.80000019f, 9.10000038f,
-                                    9.40000057f, 10.0f, 10.3000002f, 10.6000004f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_1 =
+                 Tensor::FromFloat({8}, {0.0f, 0.0f, 0.400000006f, 0.600000024f, 1.0f, 1.0f,
+                                         0.600000024f, 0.800000012f});
+             const Tensor input_3 = Tensor::FromInt64({4}, {1, 1, 3, 3});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {7.60000038f, 7.9000001f, 8.19999981f, 8.80000019f, 9.10000038f,
+                                9.40000057f, 10.0f, 10.3000002f, 10.6000004f});
              return IoData{{std::move(input_0), std::move(input_1), std::move(input_3)},
                            {std::move(output_0)}};
            });
@@ -1149,17 +1116,15 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_tf_crop_and_resize_extrapolation_value",
            {DefaultOpset(19)}, []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_1 = Tensor::FromFloat(
-                 "roi", {8},
-                 {0.0f, 0.0f, 0.400000006f, 0.600000024f, 1.0f, 1.0f, 1.20000005f, 1.70000005f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {4}, {1, 1, 3, 3});
-             const Tensor output_0 = Tensor::FromFloat(
-                 "Y", {1, 1, 3, 3},
-                 {7.60000038f, 10.0f, 10.0f, 12.4000006f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_1 = Tensor::FromFloat({8}, {0.0f, 0.0f, 0.400000006f, 0.600000024f,
+                                                            1.0f, 1.0f, 1.20000005f, 1.70000005f});
+             const Tensor input_3 = Tensor::FromInt64({4}, {1, 1, 3, 3});
+             const Tensor output_0 =
+                 Tensor::FromFloat({1, 1, 3, 3}, {7.60000038f, 10.0f, 10.0f, 12.4000006f, 10.0f,
+                                                  10.0f, 10.0f, 10.0f, 10.0f});
              return IoData{{std::move(input_0), std::move(input_1), std::move(input_3)},
                            {std::move(output_0)}};
            });
@@ -1179,17 +1144,15 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_tf_crop_and_resize_axes_2_3", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_1 = Tensor::FromFloat(
-                 "roi", {4}, {0.400000006f, 0.600000024f, 0.600000024f, 0.800000012f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {2}, {3, 3});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {7.60000038f, 7.9000001f, 8.19999981f, 8.80000019f, 9.10000038f,
-                                    9.40000057f, 10.0f, 10.3000002f, 10.6000004f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_1 =
+                 Tensor::FromFloat({4}, {0.400000006f, 0.600000024f, 0.600000024f, 0.800000012f});
+             const Tensor input_3 = Tensor::FromInt64({2}, {3, 3});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {7.60000038f, 7.9000001f, 8.19999981f, 8.80000019f, 9.10000038f,
+                                9.40000057f, 10.0f, 10.3000002f, 10.6000004f});
              return IoData{{std::move(input_0), std::move(input_1), std::move(input_3)},
                            {std::move(output_0)}};
            });
@@ -1209,17 +1172,15 @@ void RegisterResizeCasesFromUpstream(std::vector<TestCase> &registry) {
     AddAttribute<std::string>(node, "mode", "linear");
     Expect(registry, std::move(node), "test_resize_tf_crop_and_resize_axes_3_2", {DefaultOpset(19)},
            []() -> IoData {
-             const Tensor input_0 =
-                 Tensor::FromFloat("X", {1, 1, 4, 4},
-                                   {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f,
-                                    11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
-             const Tensor input_1 = Tensor::FromFloat(
-                 "roi", {4}, {0.600000024f, 0.400000006f, 0.800000012f, 0.600000024f});
-             const Tensor input_3 = Tensor::FromInt64("sizes", {2}, {3, 3});
-             const Tensor output_0 =
-                 Tensor::FromFloat("Y", {1, 1, 3, 3},
-                                   {7.60000038f, 7.9000001f, 8.19999981f, 8.80000019f, 9.10000038f,
-                                    9.40000057f, 10.0f, 10.3000002f, 10.6000004f});
+             const Tensor input_0 = Tensor::FromFloat(
+                 {1, 1, 4, 4}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f, 11.0f,
+                                12.0f, 13.0f, 14.0f, 15.0f, 16.0f});
+             const Tensor input_1 =
+                 Tensor::FromFloat({4}, {0.600000024f, 0.400000006f, 0.800000012f, 0.600000024f});
+             const Tensor input_3 = Tensor::FromInt64({2}, {3, 3});
+             const Tensor output_0 = Tensor::FromFloat(
+                 {1, 1, 3, 3}, {7.60000038f, 7.9000001f, 8.19999981f, 8.80000019f, 9.10000038f,
+                                9.40000057f, 10.0f, 10.3000002f, 10.6000004f});
              return IoData{{std::move(input_0), std::move(input_1), std::move(input_3)},
                            {std::move(output_0)}};
            });

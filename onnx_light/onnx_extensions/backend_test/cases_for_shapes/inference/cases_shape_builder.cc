@@ -193,13 +193,13 @@ void RegisterCheckShapeShapeInferenceCases(std::vector<TestCase> &registry, Test
     for (size_t i = 0; i < y_values.size(); ++i) {
       y_values[i] = static_cast<float>(i) * 0.0001f + 1.0f;
     }
-    Tensor x = Tensor::FromFloat("X", {kD32, kD64}, x_values);
-    Tensor y = Tensor::FromFloat("Y", {kBatch, kChannel, kD128, kD64}, y_values);
+    Tensor x = Tensor::FromFloat({kD32, kD64}, x_values);
+    Tensor y = Tensor::FromFloat({kBatch, kChannel, kD128, kD64}, y_values);
 
     // Concrete resolutions of shape1/shape2/shape3 for the reference kernel calls.
-    const Tensor shape1 = Tensor::FromInt64("", {3}, {1, kD32, kD64});
-    const Tensor shape2 = Tensor::FromInt64("", {3}, {kBatch * kChannel, kD64, kD128});
-    const Tensor shape3 = Tensor::FromInt64("", {4}, {kBatch, kChannel, kD64, kD64});
+    const Tensor shape1 = Tensor::FromInt64({3}, {1, kD32, kD64});
+    const Tensor shape2 = Tensor::FromInt64({3}, {kBatch * kChannel, kD64, kD128});
+    const Tensor shape3 = Tensor::FromInt64({4}, {kBatch, kChannel, kD64, kD64});
     Tensor xu1 = kernel_1(x, /*axes=*/{0});
     Tensor xu2 = kernel_2(xu1, /*axes=*/{1});
     Tensor xm1 = kernel_3(xu2, shape1);
@@ -207,7 +207,6 @@ void RegisterCheckShapeShapeInferenceCases(std::vector<TestCase> &registry, Test
     Tensor xm2 = kernel_5(xm2c, static_cast<int32_t>(DataType::FLOAT));
     Tensor xm = kernel_6(xm1, xm2);
     Tensor z = kernel_7(xm, shape3);
-    z.name = "Z";
 
     AppendDataSet(tc, {std::move(x), std::move(y)}, {std::move(z)});
 
@@ -282,15 +281,14 @@ void RegisterReshapeReshapeShapeInferenceCases(std::vector<TestCase> &registry, 
     for (size_t i = 0; i < x_values.size(); ++i) {
       x_values[i] = static_cast<float>(i) * 0.1f;
     }
-    Tensor x = Tensor::FromFloat("X", {kA, kB, kC}, x_values);
+    Tensor x = Tensor::FromFloat({kA, kB, kC}, x_values);
 
-    const Tensor shape1 = Tensor::FromInt64("", {4}, {0, 0, 2, -1});
-    const Tensor shape2 = Tensor::FromInt64("", {3}, {0, 0, -1});
-    const Tensor one = Tensor::FromFloat("", {1}, {1.0f});
+    const Tensor shape1 = Tensor::FromInt64({4}, {0, 0, 2, -1});
+    const Tensor shape2 = Tensor::FromInt64({3}, {0, 0, -1});
+    const Tensor one = Tensor::FromFloat({1}, {1.0f});
     Tensor xr = kernel_8(x, shape1);
     Tensor xrr = kernel_9(xr, shape2);
     Tensor y = kernel_10(xrr, one);
-    y.name = "Y";
 
     AppendDataSet(tc, {std::move(x)}, {std::move(y)});
 
@@ -415,14 +413,13 @@ void RegisterValueAsShapeBuilderShapeInferenceCases(std::vector<TestCase> &regis
     for (size_t i = 0; i < ids_values.size(); ++i) {
       ids_values[i] = static_cast<float>(i % 17) * 0.01f;
     }
-    Tensor ids_weight = Tensor::FromFloat("ids_weight", {kBatch, kSeq, kK}, ids_values);
-    Tensor a = Tensor::FromFloat("", {kK, kK}, a_values);
-    Tensor b = Tensor::FromFloat("", {kK, kK}, b_values);
-    Tensor c = Tensor::FromFloat("", {kK, kK}, c_values);
+    Tensor ids_weight = Tensor::FromFloat({kBatch, kSeq, kK}, ids_values);
+    Tensor a = Tensor::FromFloat({kK, kK}, a_values);
+    Tensor b = Tensor::FromFloat({kK, kK}, b_values);
+    Tensor c = Tensor::FromFloat({kK, kK}, c_values);
 
-    const Tensor new_shape = Tensor::FromInt64("", {4}, {kBatch, kSeq, 32, 8});
-    auto build_branch = [&opset, &ids_weight, &new_shape](const Tensor &mat,
-                                                          const std::string &out_name) {
+    const Tensor new_shape = Tensor::FromInt64({4}, {kBatch, kSeq, 32, 8});
+    auto build_branch = [&opset, &ids_weight, &new_shape](const Tensor &mat) {
       const KernelContext ctx_11{opset};
       const onnx_kernels::kernel::MatMul kernel_11{ctx_11};
       const KernelContext ctx_12{opset};
@@ -433,12 +430,11 @@ void RegisterValueAsShapeBuilderShapeInferenceCases(std::vector<TestCase> &regis
       Tensor m1 = kernel_11(ids_weight, mat);
       Tensor reshaped = kernel_12(m1, new_shape);
       Tensor t = kernel_13(reshaped, /*perm=*/{0, 2, 1, 3});
-      t.name = out_name;
       return t;
     };
-    Tensor at = build_branch(a, "At");
-    Tensor bt = build_branch(b, "Bt");
-    Tensor ct = build_branch(c, "Ct");
+    Tensor at = build_branch(a);
+    Tensor bt = build_branch(b);
+    Tensor ct = build_branch(c);
 
     AppendDataSet(tc, {std::move(ids_weight)}, {std::move(at), std::move(bt), std::move(ct)});
 
@@ -551,14 +547,13 @@ void RegisterConcatSplitShapeInferenceCases(std::vector<TestCase> &registry, boo
     for (size_t i = 0; i < y_values.size(); ++i) {
       y_values[i] = static_cast<float>(i) * 0.2f - 0.5f;
     }
-    Tensor x = Tensor::FromFloat("X", {kA, kB}, x_values);
-    Tensor y = Tensor::FromFloat("Y", {kA, kC}, y_values);
+    Tensor x = Tensor::FromFloat({kA, kB}, x_values);
+    Tensor y = Tensor::FromFloat({kA, kC}, y_values);
 
     Tensor xy = kernel_14({x, y}, /*axis=*/1);
     std::vector<Tensor> splits = kernel_15(xy, /*axis=*/1, /*split=*/{}, /*num_outputs=*/2);
     Tensor zs = kernel_16({splits[1], splits[0]}, /*axis=*/1);
     Tensor z = kernel_17(zs);
-    z.name = "Z";
 
     AppendDataSet(tc, {std::move(x), std::move(y)}, {std::move(z)});
 

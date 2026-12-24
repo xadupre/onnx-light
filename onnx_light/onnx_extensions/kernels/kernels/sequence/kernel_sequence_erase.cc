@@ -48,7 +48,7 @@ Sequence SequenceErase::operator()(const Sequence &input_sequence, const Tensor 
           CopyTensorPreservingDeviceStorage(input_sequence.values[static_cast<std::size_t>(i)]));
     }
   }
-  return Sequence(input_sequence.name, input_sequence.elem_type, std::move(out_values));
+  return Sequence(input_sequence.elem_type, std::move(out_values));
 }
 
 void SequenceErase::Run(RuntimeContext &rt) {

@@ -72,14 +72,18 @@ void RunModelViaSession(const ModelProto &model, RuntimeContext &rt) {
 void ExpectModelMatchesDataSets(const TestCase &tc) {
   for (const DataSet &ds : tc.data_sets()) {
     RuntimeContext rt(KernelContext(DefaultOpset(kDefaultOpsetVersion)));
-    for (const Tensor &in : ds.inputs) {
-      rt.Set(in.name, in);
+    ASSERT_EQ(ds.input_names.size(), ds.inputs.size()) << "case: " << tc.name;
+    ASSERT_EQ(ds.output_names.size(), ds.outputs.size()) << "case: " << tc.name;
+    for (size_t i = 0; i < ds.inputs.size(); ++i) {
+      rt.Set(ds.input_names[i], ds.inputs[i]);
     }
     ASSERT_NO_THROW(RunModelViaSession(tc.model(), rt)) << "case: " << tc.name;
-    for (const Tensor &expected : ds.outputs) {
-      ASSERT_TRUE(rt.Has(expected.name))
-          << "case: " << tc.name << " missing output '" << expected.name << "'";
-      const Tensor &actual = rt.Get(expected.name);
+    for (size_t i = 0; i < ds.outputs.size(); ++i) {
+      const std::string &output_name = ds.output_names[i];
+      const Tensor &expected = ds.outputs[i];
+      ASSERT_TRUE(rt.Has(output_name))
+          << "case: " << tc.name << " missing output '" << output_name << "'";
+      const Tensor &actual = rt.Get(output_name);
       EXPECT_EQ(actual.data_type, expected.data_type);
       EXPECT_EQ(actual.shape, expected.shape);
       ASSERT_EQ(actual.size_bytes(), expected.size_bytes());

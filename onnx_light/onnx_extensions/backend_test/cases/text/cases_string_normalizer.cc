@@ -41,7 +41,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              for (size_t i = 0; i < values.size(); ++i) {
                values[i] = (i % 3 == 0) ? "Hello" : ((i % 3 == 1) ? "World" : "FOO");
              }
-             Tensor x = Tensor::FromStrings("", {count}, values);
+             Tensor x = Tensor::FromStrings({count}, values);
              Tensor y = string_normalizer(x, CaseChangeAction::kLower,
                                           /*is_case_sensitive=*/false, {});
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -63,7 +63,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
       const KernelContext string_normalizer_ctx{opset};
       const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-      Tensor x = Tensor::FromStrings("", {3}, {"Hello", "World", "FOO"});
+      Tensor x = Tensor::FromStrings({3}, {"Hello", "World", "FOO"});
       Tensor y = string_normalizer(x, CaseChangeAction::kLower, /*is_case_sensitive=*/false, {});
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -85,7 +85,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x = Tensor::FromStrings("", {2}, {"monday", "tuesday"});
+             Tensor x = Tensor::FromStrings({2}, {"monday", "tuesday"});
              Tensor y =
                  string_normalizer(x, CaseChangeAction::kNone, /*is_case_sensitive=*/true, {});
 
@@ -111,8 +111,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x =
-                 Tensor::FromStrings("", {4}, {"monday", "tuesday", "wednesday", "thursday"});
+             Tensor x = Tensor::FromStrings({4}, {"monday", "tuesday", "wednesday", "thursday"});
              Tensor y = string_normalizer(x, CaseChangeAction::kLower, /*is_case_sensitive=*/true,
                                           {"monday"});
 
@@ -136,7 +135,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
       const KernelContext string_normalizer_ctx{opset};
       const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-      Tensor x = Tensor::FromStrings("", {1, 4}, {"A", "hello", "a", "world"});
+      Tensor x = Tensor::FromStrings({1, 4}, {"A", "hello", "a", "world"});
       Tensor y = string_normalizer(x, CaseChangeAction::kUpper, /*is_case_sensitive=*/false, {"a"});
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -159,7 +158,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x = Tensor::FromStrings("", {3}, {"The", "the", "cat"});
+             Tensor x = Tensor::FromStrings({3}, {"The", "the", "cat"});
              Tensor y = string_normalizer(x, CaseChangeAction::kNone,
                                           /*is_case_sensitive=*/true, {"the"});
 
@@ -182,7 +181,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x = Tensor::FromStrings("", {2}, {"a", "b"});
+             Tensor x = Tensor::FromStrings({2}, {"a", "b"});
              Tensor y = string_normalizer(x, CaseChangeAction::kNone, /*is_case_sensitive=*/false,
                                           {"a", "b"});
 
@@ -213,7 +212,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x = Tensor::FromStrings("", {2}, {"monday", "tuesday"});
+             Tensor x = Tensor::FromStrings({2}, {"monday", "tuesday"});
              Tensor y =
                  string_normalizer(x, CaseChangeAction::kNone, /*is_case_sensitive=*/true, {});
 
@@ -230,20 +229,20 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
     node.add_output("y");
     AddAttribute(node, "is_case_sensitive", static_cast<int64_t>(1));
     AddAttribute(node, "stopwords", std::vector<std::string>{"monday"});
-    Expect(
-        registry, std::move(node),
-        "test_cc_strnormalizer_export_monday_casesensintive_nochangecase", {opset}, []() -> IoData {
-          const OpsetId opset = DefaultOpset(10);
+    Expect(registry, std::move(node),
+           "test_cc_strnormalizer_export_monday_casesensintive_nochangecase", {opset},
+           []() -> IoData {
+             const OpsetId opset = DefaultOpset(10);
 
-          const KernelContext string_normalizer_ctx{opset};
-          const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
+             const KernelContext string_normalizer_ctx{opset};
+             const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-          Tensor x = Tensor::FromStrings("", {4}, {"monday", "tuesday", "wednesday", "thursday"});
-          Tensor y =
-              string_normalizer(x, CaseChangeAction::kNone, /*is_case_sensitive=*/true, {"monday"});
+             Tensor x = Tensor::FromStrings({4}, {"monday", "tuesday", "wednesday", "thursday"});
+             Tensor y = string_normalizer(x, CaseChangeAction::kNone, /*is_case_sensitive=*/true,
+                                          {"monday"});
 
-          return IoData{{std::move(x)}, {std::move(y)}};
-        });
+             return IoData{{std::move(x)}, {std::move(y)}};
+           });
   }
 
   // Mirrors ``test_strnormalizer_export_monday_casesensintive_lower``:
@@ -263,8 +262,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x =
-                 Tensor::FromStrings("", {4}, {"monday", "tuesday", "wednesday", "thursday"});
+             Tensor x = Tensor::FromStrings({4}, {"monday", "tuesday", "wednesday", "thursday"});
              Tensor y = string_normalizer(x, CaseChangeAction::kLower, /*is_case_sensitive=*/true,
                                           {"monday"});
 
@@ -289,8 +287,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x =
-                 Tensor::FromStrings("", {4}, {"monday", "tuesday", "wednesday", "thursday"});
+             Tensor x = Tensor::FromStrings({4}, {"monday", "tuesday", "wednesday", "thursday"});
              Tensor y = string_normalizer(x, CaseChangeAction::kUpper, /*is_case_sensitive=*/true,
                                           {"monday"});
 
@@ -315,7 +312,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const KernelContext string_normalizer_ctx{opset};
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
-             Tensor x = Tensor::FromStrings("", {2}, {"monday", "monday"});
+             Tensor x = Tensor::FromStrings({2}, {"monday", "monday"});
              Tensor y = string_normalizer(x, CaseChangeAction::kUpper, /*is_case_sensitive=*/true,
                                           {"monday"});
 
@@ -341,7 +338,7 @@ void RegisterStringNormalizerCases(std::vector<TestCase> &registry, TestMode mod
              const onnx_kernels::kernel::StringNormalizer string_normalizer{string_normalizer_ctx};
 
              Tensor x = Tensor::FromStrings(
-                 "", {1, 6}, {"Monday", "tuesday", "wednesday", "Monday", "tuesday", "wednesday"});
+                 {1, 6}, {"Monday", "tuesday", "wednesday", "Monday", "tuesday", "wednesday"});
              Tensor y = string_normalizer(x, CaseChangeAction::kUpper, /*is_case_sensitive=*/false,
                                           {"monday"});
 

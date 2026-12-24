@@ -153,36 +153,32 @@ void RegisterPadCannyAverageShapeInferenceCases(std::vector<TestCase> &registry,
     for (size_t i = 0; i < x_values.size(); ++i) {
       x_values[i] = static_cast<float>(i) + 1.0f;
     }
-    Tensor x_tensor = Tensor::FromFloat("X", {kN, kC, kH, kW}, x_values);
+    Tensor x_tensor = Tensor::FromFloat({kN, kC, kH, kW}, x_values);
 
     // Pad(reflect) by one pixel on every spatial side: [2, 1, 5, 7] → [2, 1, 7, 9].
-    const Tensor pads_tensor = Tensor::FromInt64("", {8},
-                                                 {int64_t{0}, int64_t{0}, int64_t{1}, int64_t{1},
-                                                  int64_t{0}, int64_t{0}, int64_t{1}, int64_t{1}});
+    const Tensor pads_tensor =
+        Tensor::FromInt64({8}, {int64_t{0}, int64_t{0}, int64_t{1}, int64_t{1}, int64_t{0},
+                                int64_t{0}, int64_t{1}, int64_t{1}});
     Tensor padded = kernel_1(x_tensor, pads_tensor, /*constant_value=*/nullptr,
                              /*axes=*/nullptr, "reflect");
-    padded.name = "padded";
 
     // Conv with the 3×3 Laplacian kernel, no padding: [2, 1, 7, 9] → [2, 1, 5, 7].
-    const Tensor w_tensor = Tensor::FromFloat(
-        "W", {1, 1, 3, 3}, {0.0f, -1.0f, 0.0f, -1.0f, 4.0f, -1.0f, 0.0f, -1.0f, 0.0f});
+    const Tensor w_tensor =
+        Tensor::FromFloat({1, 1, 3, 3}, {0.0f, -1.0f, 0.0f, -1.0f, 4.0f, -1.0f, 0.0f, -1.0f, 0.0f});
     const Tensor bias; // empty → optional bias absent
     onnx_kernels::kernel::Conv::Attributes conv_attrs;
     conv_attrs.kernel_shape = {3, 3};
     conv_attrs.pads = {0, 0, 0, 0};
     Tensor filtered = kernel_2(padded, w_tensor, bias, conv_attrs);
-    filtered.name = "filtered";
 
     // ReduceMean over every axis (keepdims): [2, 1, 5, 7] → [1, 1, 1, 1].
     const Tensor axes_tensor =
-        Tensor::FromInt64("", {4}, {int64_t{0}, int64_t{1}, int64_t{2}, int64_t{3}});
+        Tensor::FromInt64({4}, {int64_t{0}, int64_t{1}, int64_t{2}, int64_t{3}});
     Tensor avg = kernel_3(filtered, axes_tensor, /*keepdims=*/true,
                           /*noop_with_empty_axes=*/false);
-    avg.name = "avg";
 
     // Sub(filtered, avg): broadcasts the scalar mean back to the filtered shape.
     Tensor y = kernel_4(filtered, avg);
-    y.name = "Y";
 
     AppendDataSet(tc, {std::move(x_tensor)}, {std::move(y)});
 

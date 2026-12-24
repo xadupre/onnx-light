@@ -40,9 +40,8 @@ void EmitReduceL1L2Case(std::vector<TestCase> &registry, const std::string &op_t
            const KernelContext ctx{opset};
            const Kernel kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
-           Tensor axes =
-               Tensor::FromInt64("", {static_cast<int64_t>(axes_values.size())}, axes_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
+           Tensor axes = Tensor::FromInt64({static_cast<int64_t>(axes_values.size())}, axes_values);
            Tensor reduced = kernel(data, axes, keepdims, noop_with_empty_axes);
 
            return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
@@ -71,7 +70,7 @@ void EmitReduceL1L2DefaultAxesCase(std::vector<TestCase> &registry, const std::s
            const KernelContext ctx{opset};
            const Kernel kernel{ctx};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
            Tensor reduced = kernel(data, keepdims, /*noop_with_empty_axes=*/false);
 
            return IoData{{std::move(data)}, {std::move(reduced)}};
@@ -217,11 +216,10 @@ void RegisterReduceL1Cases(std::vector<TestCase> &registry, TestMode mode) {
            [dtype, explicit_axes, noop, output_shape, expected]() -> IoData {
              const auto make_tensor =
                  dtype == DataType::FLOAT16 ? MakeFloat16Tensor : MakeBfloat16Tensor;
-             Tensor data = make_tensor("", {2, 3}, {1.5f, -2.0f, 4.0f, -0.5f, 2.0f, 2.5f}, nullptr);
-             Tensor reduced = make_tensor("", output_shape, expected, nullptr);
+             Tensor data = make_tensor({2, 3}, {1.5f, -2.0f, 4.0f, -0.5f, 2.0f, 2.5f}, nullptr);
+             Tensor reduced = make_tensor(output_shape, expected, nullptr);
              if (explicit_axes) {
-               Tensor axes =
-                   noop ? Tensor::FromInt64("", {0}, {}) : Tensor::FromInt64("", {1}, {-1});
+               Tensor axes = noop ? Tensor::FromInt64({0}, {}) : Tensor::FromInt64({1}, {-1});
                return IoData{{std::move(data), std::move(axes)}, {std::move(reduced)}};
              }
              return IoData{{std::move(data)}, {std::move(reduced)}};

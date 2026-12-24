@@ -127,7 +127,7 @@ Tensor CastMap::operator()(std::span<const int64_t> input_keys, std::span<const 
   if constexpr (std::is_same_v<OutT, std::string>) {
     Tensor out =
         rt ? rt->MakeOutputTensor(0, static_cast<int32_t>(DataType::STRING), shape, 0)
-           : Tensor::FromStrings("", shape, std::vector<std::string>(static_cast<std::size_t>(n)));
+           : Tensor::FromStrings(shape, std::vector<std::string>(static_cast<std::size_t>(n)));
     out.string_data.assign(static_cast<std::size_t>(n), std::string());
     FillStringOutput<V>(input_keys, input_values, map_form, out.string_data);
     return out;

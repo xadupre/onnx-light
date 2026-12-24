@@ -47,7 +47,7 @@ void RegisterDetCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext det_kernel_ctx{opset};
       const onnx_kernels::kernel::Det det_kernel{det_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2}, {0.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 2}, {0.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = det_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -66,7 +66,7 @@ void RegisterDetCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Det det_kernel{det_kernel_ctx};
 
       Tensor x = Tensor::FromFloat(
-          "", {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, 2.0f, 2.0f, 1.0f, 1.0f, 3.0f, 3.0f, 1.0f});
+          {3, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, 2.0f, 2.0f, 1.0f, 1.0f, 3.0f, 3.0f, 1.0f});
       Tensor y = det_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -85,11 +85,11 @@ void RegisterDetCases(std::vector<TestCase> &registry, TestMode mode) {
              const std::vector<float> values{0.0f, 1.0f, 2.0f, 3.0f, 1.0f, 2.0f,
                                              2.0f, 4.0f, 1.0f, 2.0f, 3.0f, 4.0f};
              if (use_bfloat16) {
-               return IoData{{MakeBfloat16Tensor("", {3, 2, 2}, values)},
-                             {MakeBfloat16Tensor("", {3}, {-2.0f, 0.0f, -2.0f})}};
+               return IoData{{MakeBfloat16Tensor({3, 2, 2}, values)},
+                             {MakeBfloat16Tensor({3}, {-2.0f, 0.0f, -2.0f})}};
              }
-             return IoData{{MakeFloat16Tensor("", {3, 2, 2}, values)},
-                           {MakeFloat16Tensor("", {3}, {-2.0f, 0.0f, -2.0f})}};
+             return IoData{{MakeFloat16Tensor({3, 2, 2}, values)},
+                           {MakeFloat16Tensor({3}, {-2.0f, 0.0f, -2.0f})}};
            });
   }
 
@@ -114,10 +114,10 @@ void RegisterDetCases(std::vector<TestCase> &registry, TestMode mode) {
                const std::vector<float> output =
                    empty_batch ? std::vector<float>{} : std::vector<float>{-2};
                if (use_bfloat16)
-                 return IoData{{MakeBfloat16Tensor("", input_shape, input)},
-                               {MakeBfloat16Tensor("", output_shape, output)}};
-               return IoData{{MakeFloat16Tensor("", input_shape, input)},
-                             {MakeFloat16Tensor("", output_shape, output)}};
+                 return IoData{{MakeBfloat16Tensor(input_shape, input)},
+                               {MakeBfloat16Tensor(output_shape, output)}};
+               return IoData{{MakeFloat16Tensor(input_shape, input)},
+                             {MakeFloat16Tensor(output_shape, output)}};
              });
     }
   }
@@ -130,8 +130,8 @@ void RegisterDetCases(std::vector<TestCase> &registry, TestMode mode) {
     node.add_output("Y");
     Expect(registry, std::move(node), "test_cc_det_double", {opset}, []() -> IoData {
       const double expected = std::ldexp(1.0, -40);
-      Tensor x = Tensor::FromDouble("", {2, 2}, {1.0, 1.0, 1.0, 1.0 + expected});
-      Tensor y = Tensor::FromDouble("", {}, {expected});
+      Tensor x = Tensor::FromDouble({2, 2}, {1.0, 1.0, 1.0, 1.0 + expected});
+      Tensor y = Tensor::FromDouble({}, {expected});
       return IoData{{std::move(x)}, {std::move(y)}};
     });
   }

@@ -136,14 +136,14 @@ void RegisterCausalConvWithStateCases(std::vector<TestCase> &registry, TestMode 
       w_values[i] = static_cast<float>(i) / 10.0f;
     for (size_t i = 0; i < p_values.size(); ++i)
       p_values[i] = static_cast<float>(i);
-    const auto tensor = [half](const char *name, const core::runtime::Shape &shape,
+    const auto tensor = [half](const core::runtime::Shape &shape,
                                const std::vector<float> &values) {
-      return half ? MakeFloat16Tensor(name, shape, values) : Tensor::FromFloat(name, shape, values);
+      return half ? MakeFloat16Tensor(shape, values) : Tensor::FromFloat(shape, values);
     };
-    const Tensor x = tensor("input", {1, 2, length}, x_values);
-    const Tensor w = tensor("weight", {2, 1, k}, w_values);
-    const Tensor bias = tensor("bias", {2}, {0.25f, -0.5f});
-    const Tensor past = tensor("past_state", {1, 2, history}, p_values);
+    const Tensor x = tensor({1, 2, length}, x_values);
+    const Tensor w = tensor({2, 1, k}, w_values);
+    const Tensor bias = tensor({2}, {0.25f, -0.5f});
+    const Tensor past = tensor({1, 2, history}, p_values);
     const std::string name = "test_cc_causal_conv_with_state_dilated_d" + std::to_string(dilation) +
                              "_l" + std::to_string(length) + "_k" + std::to_string(k) +
                              (with_state ? "_past" : "_no_past") + "_" + activation +
@@ -153,12 +153,10 @@ void RegisterCausalConvWithStateCases(std::vector<TestCase> &registry, TestMode 
   }
 
   // Shared "basic" tensors used by several cases: B=1, C=2, L=4, K=3.
-  Tensor X_basic =
-      Tensor::FromFloat("input", {1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
-  Tensor W_basic =
-      Tensor::FromFloat("weight", {2, 1, 3}, {0.5f, -0.25f, 0.125f, 1.0f, 0.5f, 0.25f});
-  Tensor Bias = Tensor::FromFloat("bias", {2}, {0.1f, -0.2f});
-  Tensor Past = Tensor::FromFloat("past_state", {1, 2, 2}, {0.5f, 0.6f, -0.5f, -0.6f});
+  Tensor X_basic = Tensor::FromFloat({1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
+  Tensor W_basic = Tensor::FromFloat({2, 1, 3}, {0.5f, -0.25f, 0.125f, 1.0f, 0.5f, 0.25f});
+  Tensor Bias = Tensor::FromFloat({2}, {0.1f, -0.2f});
+  Tensor Past = Tensor::FromFloat({1, 2, 2}, {0.5f, 0.6f, -0.5f, -0.6f});
 
   // Case: basic
   RegisterCase(registry, "test_cc_causal_conv_with_state_basic", opset, X_basic, W_basic, nullptr,
@@ -190,25 +188,23 @@ void RegisterCausalConvWithStateCases(std::vector<TestCase> &registry, TestMode 
 
   // Case: fp16
   {
-    Tensor X =
-        MakeFloat16Tensor("input", {1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
-    Tensor W = MakeFloat16Tensor("weight", {2, 1, 3}, {0.5f, -0.25f, 0.125f, 1.0f, 0.5f, 0.25f});
+    Tensor X = MakeFloat16Tensor({1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
+    Tensor W = MakeFloat16Tensor({2, 1, 3}, {0.5f, -0.25f, 0.125f, 1.0f, 0.5f, 0.25f});
     RegisterCase(registry, "test_cc_causal_conv_with_state_fp16", opset, X, W, nullptr, nullptr,
                  "none");
   }
 
   // Case: silu_fp16 (activation = "silu")
   {
-    Tensor X =
-        MakeFloat16Tensor("input", {1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
-    Tensor W = MakeFloat16Tensor("weight", {2, 1, 3}, {0.5f, -0.25f, 0.125f, 1.0f, 0.5f, 0.25f});
+    Tensor X = MakeFloat16Tensor({1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
+    Tensor W = MakeFloat16Tensor({2, 1, 3}, {0.5f, -0.25f, 0.125f, 1.0f, 0.5f, 0.25f});
     RegisterCase(registry, "test_cc_causal_conv_with_state_silu_fp16", opset, X, W, nullptr,
                  nullptr, "silu");
   }
 
   // Case: decode_step — L=1 with past_state (typical autoregressive step).
   {
-    Tensor X = Tensor::FromFloat("input", {1, 2, 1}, {0.4f, 1.4f});
+    Tensor X = Tensor::FromFloat({1, 2, 1}, {0.4f, 1.4f});
     RegisterCase(registry, "test_cc_causal_conv_with_state_decode_step", opset, X, W_basic, nullptr,
                  &Past, "none");
   }
@@ -217,7 +213,7 @@ void RegisterCausalConvWithStateCases(std::vector<TestCase> &registry, TestMode 
   // must zero-pad on the left and the present_state contains a mix of the
   // implicit zero padding and the (only) input value.
   {
-    Tensor X = Tensor::FromFloat("input", {1, 2, 1}, {0.4f, 1.4f});
+    Tensor X = Tensor::FromFloat({1, 2, 1}, {0.4f, 1.4f});
     RegisterCase(registry, "test_cc_causal_conv_with_state_short_input_no_past_state", opset, X,
                  W_basic, nullptr, nullptr, "none");
   }
@@ -226,18 +222,17 @@ void RegisterCausalConvWithStateCases(std::vector<TestCase> &registry, TestMode 
   // and there is no padding. We exercise the no-past_state path; the
   // present_state output is an empty (B, C, 0) tensor.
   {
-    Tensor X =
-        Tensor::FromFloat("input", {1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
-    Tensor W = Tensor::FromFloat("weight", {2, 1, 1}, {0.5f, -1.0f});
+    Tensor X = Tensor::FromFloat({1, 2, 4}, {0.0f, 0.1f, 0.2f, 0.3f, 1.0f, 1.1f, 1.2f, 1.3f});
+    Tensor W = Tensor::FromFloat({2, 1, 1}, {0.5f, -1.0f});
     RegisterCase(registry, "test_cc_causal_conv_with_state_kernel_size_one", opset, X, W, nullptr,
                  nullptr, "none");
   }
 
   // Case: b1_c1_degenerate — minimal B=1, C=1, L=1, K=2 with past_state.
   {
-    Tensor X = Tensor::FromFloat("input", {1, 1, 1}, {0.3f});
-    Tensor W = Tensor::FromFloat("weight", {1, 1, 2}, {0.5f, -0.25f});
-    Tensor P = Tensor::FromFloat("past_state", {1, 1, 1}, {0.7f});
+    Tensor X = Tensor::FromFloat({1, 1, 1}, {0.3f});
+    Tensor W = Tensor::FromFloat({1, 1, 2}, {0.5f, -0.25f});
+    Tensor P = Tensor::FromFloat({1, 1, 1}, {0.7f});
     RegisterCase(registry, "test_cc_causal_conv_with_state_b1_c1_degenerate", opset, X, W, nullptr,
                  &P, "none");
   }

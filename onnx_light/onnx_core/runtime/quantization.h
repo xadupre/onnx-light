@@ -275,7 +275,7 @@ struct QuantizationRun {
  *
  * @par Basic affine conversion
  * @code{.cpp}
- * auto input = Tensor::FromFloat("weight", {4}, {-1, -0.5f, 0.5f, 1});
+ * auto input = Tensor::FromFloat({4}, {-1, -0.5f, 0.5f, 1});
  * auto plan = MakeQuantizationPlan(QuantizationFormat::kInt4, 4);
  * plan.runs[0].blocks[0].scale = 0.25;
  * auto encoded = QuantizeTensor(input, plan);

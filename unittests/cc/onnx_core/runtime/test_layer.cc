@@ -74,7 +74,7 @@ TEST(LayerFunction, MultipleDefinitionsAreStoredAndExecutedAsLocalFunctions) {
         runtime.Put(node.output(0), runtime.Get(node.input(0)).BorrowView());
       });
   core::runtime::RuntimeSession session(model);
-  context.Set("X", core::runtime::Tensor::FromFloat("X", {2}, {1.0f, 2.0f}));
+  context.Set("X", core::runtime::Tensor::FromFloat({2}, {1.0f, 2.0f}));
   session.Run(context);
   ASSERT_TRUE(context.Has("Y"));
   EXPECT_EQ(context.Get("Y").AsFloat()[0], 1.0f);

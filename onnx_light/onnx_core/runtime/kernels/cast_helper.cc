@@ -31,16 +31,14 @@ void ValidateShapeAndElementCount(const Shape &shape, std::size_t n_values) {
                       "Tensor values size does not match the product of shape.");
 }
 
-Tensor MakeTensor(const std::string &name, std::int32_t data_type, const Shape &shape,
-                  size_t size_bytes, RawBufferAllocator *allocator) {
-  Tensor t = MakeOutputTensor(data_type, shape, size_bytes, allocator);
-  t.name = name;
-  return t;
+Tensor MakeTensor(std::int32_t data_type, const Shape &shape, size_t size_bytes,
+                  RawBufferAllocator *allocator) {
+  return MakeOutputTensor(data_type, shape, size_bytes, allocator);
 }
 
 Tensor MakeScalarTensor(std::int32_t data_type, const std::vector<std::uint8_t> &bytes,
                         RawBufferAllocator *allocator) {
-  Tensor t = MakeTensor("", data_type, /*shape=*/{}, bytes.size(), allocator);
+  Tensor t = MakeTensor(data_type, /*shape=*/{}, bytes.size(), allocator);
   if (!bytes.empty()) {
     std::memcpy(t.mutable_bytes(), bytes.data(), bytes.size());
   }
@@ -281,10 +279,10 @@ std::vector<std::uint8_t> Pack2Bit(const std::vector<std::int8_t> &values) {
   return bytes;
 }
 
-Tensor MakeFloat16Tensor(const std::string &name, const Shape &shape,
-                         const std::vector<float> &values, RawBufferAllocator *allocator) {
+Tensor MakeFloat16Tensor(const Shape &shape, const std::vector<float> &values,
+                         RawBufferAllocator *allocator) {
   ValidateShapeAndElementCount(shape, values.size());
-  Tensor t = MakeTensor(name, static_cast<std::int32_t>(DataType::FLOAT16), shape,
+  Tensor t = MakeTensor(static_cast<std::int32_t>(DataType::FLOAT16), shape,
                         values.size() * sizeof(std::uint16_t), allocator);
   std::uint16_t *bits = reinterpret_cast<std::uint16_t *>(t.mutable_bytes());
   for (std::size_t i = 0; i < values.size(); ++i) {
@@ -293,17 +291,17 @@ Tensor MakeFloat16Tensor(const std::string &name, const Shape &shape,
   return t;
 }
 
-Tensor MakeFloat16Scalar(const std::string &name, float value, RawBufferAllocator *allocator) {
-  Tensor t = MakeTensor(name, static_cast<std::int32_t>(DataType::FLOAT16), /*shape=*/{},
+Tensor MakeFloat16Scalar(float value, RawBufferAllocator *allocator) {
+  Tensor t = MakeTensor(static_cast<std::int32_t>(DataType::FLOAT16), /*shape=*/{},
                         sizeof(std::uint16_t), allocator);
   *reinterpret_cast<std::uint16_t *>(t.mutable_bytes()) = FloatToFloat16Bits(value);
   return t;
 }
 
-Tensor MakeBfloat16Tensor(const std::string &name, const Shape &shape,
-                          const std::vector<float> &values, RawBufferAllocator *allocator) {
+Tensor MakeBfloat16Tensor(const Shape &shape, const std::vector<float> &values,
+                          RawBufferAllocator *allocator) {
   ValidateShapeAndElementCount(shape, values.size());
-  Tensor t = MakeTensor(name, static_cast<std::int32_t>(DataType::BFLOAT16), shape,
+  Tensor t = MakeTensor(static_cast<std::int32_t>(DataType::BFLOAT16), shape,
                         values.size() * sizeof(std::uint16_t), allocator);
   std::uint16_t *bits = reinterpret_cast<std::uint16_t *>(t.mutable_bytes());
   for (std::size_t i = 0; i < values.size(); ++i) {
@@ -312,18 +310,17 @@ Tensor MakeBfloat16Tensor(const std::string &name, const Shape &shape,
   return t;
 }
 
-Tensor MakeBfloat16Scalar(const std::string &name, float value, RawBufferAllocator *allocator) {
-  Tensor t = MakeTensor(name, static_cast<std::int32_t>(DataType::BFLOAT16), /*shape=*/{},
+Tensor MakeBfloat16Scalar(float value, RawBufferAllocator *allocator) {
+  Tensor t = MakeTensor(static_cast<std::int32_t>(DataType::BFLOAT16), /*shape=*/{},
                         sizeof(std::uint16_t), allocator);
   *reinterpret_cast<std::uint16_t *>(t.mutable_bytes()) = FloatToBfloat16Bits(value);
   return t;
 }
 
-Tensor FloatToFloat16Tensor(const std::string &name, const Tensor &f,
-                            RawBufferAllocator *allocator) {
+Tensor FloatToFloat16Tensor(const Tensor &f, RawBufferAllocator *allocator) {
   EXT_ENFORCE_INVALID(f.data_type == DataType::FLOAT, "FloatToFloat16Tensor: input must be FLOAT.");
   const int64_t n = f.element_count();
-  Tensor t = MakeTensor(name, static_cast<std::int32_t>(DataType::FLOAT16), f.shape,
+  Tensor t = MakeTensor(static_cast<std::int32_t>(DataType::FLOAT16), f.shape,
                         static_cast<std::size_t>(n) * sizeof(std::uint16_t), allocator);
   std::uint16_t *bits = reinterpret_cast<std::uint16_t *>(t.mutable_bytes());
   const float *src = f.AsFloat();
@@ -336,7 +333,7 @@ Tensor FloatToFloat16Tensor(const std::string &name, const Tensor &f,
 Tensor RoundToFloat16(const Tensor &f, RawBufferAllocator *allocator) {
   EXT_ENFORCE_INVALID(f.data_type == DataType::FLOAT, "RoundToFloat16: input must be FLOAT.");
   const int64_t n = f.element_count();
-  Tensor t = MakeTensor(f.name, static_cast<std::int32_t>(DataType::FLOAT), f.shape,
+  Tensor t = MakeTensor(static_cast<std::int32_t>(DataType::FLOAT), f.shape,
                         static_cast<std::size_t>(n) * sizeof(float), allocator);
   float *rounded = reinterpret_cast<float *>(t.mutable_bytes());
   const float *src = f.AsFloat();
@@ -361,7 +358,7 @@ Tensor Int16ZeroPoint(std::int16_t value, RawBufferAllocator *allocator) {
 Tensor MakeFloat8Tensor(DataType dtype, const Shape &shape, const std::vector<float> &values,
                         std::uint8_t (*encode)(float) noexcept, RawBufferAllocator *allocator) {
   ValidateShapeAndElementCount(shape, values.size());
-  Tensor t = MakeTensor("", static_cast<std::int32_t>(dtype), shape, values.size(), allocator);
+  Tensor t = MakeTensor(static_cast<std::int32_t>(dtype), shape, values.size(), allocator);
   std::uint8_t *bytes = t.mutable_bytes();
   for (std::size_t i = 0; i < values.size(); ++i) {
     bytes[i] = encode(values[i]);
@@ -372,7 +369,7 @@ Tensor MakeFloat8Tensor(DataType dtype, const Shape &shape, const std::vector<fl
 Tensor MakeSubByteTensor(DataType dtype, const Shape &shape, const std::vector<std::int8_t> &values,
                          int bits, RawBufferAllocator *allocator) {
   std::vector<std::uint8_t> bytes = (bits == 4) ? Pack4Bit(values) : Pack2Bit(values);
-  Tensor t = MakeTensor("", static_cast<std::int32_t>(dtype), shape, bytes.size(), allocator);
+  Tensor t = MakeTensor(static_cast<std::int32_t>(dtype), shape, bytes.size(), allocator);
   if (!bytes.empty()) {
     std::memcpy(t.mutable_bytes(), bytes.data(), bytes.size());
   }
@@ -386,8 +383,8 @@ Tensor MakeFloat4E2M1Tensor(const Shape &shape, const std::vector<float> &values
     const std::uint8_t nibble = FloatToFloat4E2M1Nibble(values[i]);
     bytes[i / 2] |= static_cast<std::uint8_t>(nibble << (4 * (i % 2)));
   }
-  Tensor t = MakeTensor("", static_cast<std::int32_t>(DataType::FLOAT4E2M1), shape, bytes.size(),
-                        allocator);
+  Tensor t =
+      MakeTensor(static_cast<std::int32_t>(DataType::FLOAT4E2M1), shape, bytes.size(), allocator);
   if (!bytes.empty()) {
     std::memcpy(t.mutable_bytes(), bytes.data(), bytes.size());
   }

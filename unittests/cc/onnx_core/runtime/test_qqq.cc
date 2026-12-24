@@ -17,12 +17,11 @@ using namespace ONNX_LIGHT_NAMESPACE::core::runtime;
 
 namespace {
 
-template <typename T>
-Tensor Values(const char *name, int32_t type, Shape shape, const std::vector<T> &values) {
+template <typename T> Tensor Values(int32_t type, Shape shape, const std::vector<T> &values) {
   std::vector<uint8_t> bytes(values.size() * sizeof(T));
   if (!bytes.empty())
     std::memcpy(bytes.data(), values.data(), bytes.size());
-  return Tensor(name, type, std::move(shape), std::move(bytes));
+  return Tensor(type, std::move(shape), std::move(bytes));
 }
 
 template <typename T> T At(const Tensor &tensor, size_t index) {
@@ -73,7 +72,7 @@ QqqWeights Fixture(int64_t k, int64_t n, int64_t group) {
   for (size_t block = 0; block < tiled.size(); block += 1024)
     for (size_t i = 0; i < 1024; ++i)
       words[(block + i) / 8] |= uint32_t(tiled[block + perm[i]]) << (4 * (i % 8));
-  result.tensors.emplace("B", Values("B", TensorProto::INT32, {k / 16, 2 * n}, words));
+  result.tensors.emplace("B", Values(TensorProto::INT32, {k / 16, 2 * n}, words));
   std::vector<size_t> scale_single;
   for (size_t i = 0; i < 4; ++i)
     for (size_t j : {0, 1, 8, 9, 16, 17, 24, 25})
@@ -81,7 +80,7 @@ QqqWeights Fixture(int64_t k, int64_t n, int64_t group) {
   std::vector<float> channel(static_cast<size_t>(n));
   for (size_t i = 0; i < channel.size(); ++i)
     channel[i] = ChannelScale((i / 32) * 32 + scale_single[i % 32]);
-  result.tensors.emplace("s_channel", Values("s_channel", TensorProto::FLOAT, {1, n}, channel));
+  result.tensors.emplace("s_channel", Values(TensorProto::FLOAT, {1, n}, channel));
   std::vector<float> scales(grouped ? static_cast<size_t>(k / 128 * n) : 0);
   std::vector<size_t> scale_perm;
   for (size_t i = 0; i < 8; ++i)
@@ -91,8 +90,8 @@ QqqWeights Fixture(int64_t k, int64_t n, int64_t group) {
     const size_t source = (i / 64) * 64 + scale_perm[i % 64];
     scales[i] = GroupScale(source / static_cast<size_t>(n), source % static_cast<size_t>(n));
   }
-  result.tensors.emplace(
-      "s_group", MakeFloat16Tensor("s_group", grouped ? Shape{k / 128, n} : Shape{0}, scales));
+  result.tensors.emplace("s_group",
+                         MakeFloat16Tensor(grouped ? Shape{k / 128, n} : Shape{0}, scales));
   return result;
 }
 
@@ -162,15 +161,15 @@ TEST(QqqWeights, SourceDerivedPermutationsRoundTripAndReconstruct) {
 
 TEST(QqqWeights, TiesSaturationZeroGroupAndFenvIndependentFloatRounding) {
   auto checkpoint = Fixture(256, 64, 128);
-  auto channel = Values("s_channel", TensorProto::FLOAT, {1, 64},
+  auto channel = Values(TensorProto::FLOAT, {1, 64},
                         std::vector<float>(64, std::bit_cast<float>(0x3f800001u)));
-  Tensor codes("codes", TensorProto::UINT8, {64, 256}, std::vector<uint8_t>(64 * 256));
+  Tensor codes(TensorProto::UINT8, {64, 256}, std::vector<uint8_t>(64 * 256));
   for (size_t n = 0; n < 64; ++n)
     for (size_t k = 0; k < 256; ++k)
       codes.mutable_bytes()[n * 256 + k] = static_cast<uint8_t>(k % 16);
   const int saved = std::fegetround();
   for (float scale : {0.0f, -0.0f, 0x1p-24f, 0.5f, 1.5f, 32.0f, 65504.0f}) {
-    const auto group = MakeFloat16Tensor("s_group", {2, 64}, std::vector<float>(128, scale));
+    const auto group = MakeFloat16Tensor({2, 64}, std::vector<float>(128, scale));
     std::fesetround(FE_TONEAREST);
     const auto baseline = PackQqqWeights(Metadata(checkpoint), codes, channel, group);
     const auto expected = ReconstructQqqWeights(baseline);
@@ -196,7 +195,7 @@ TEST(QqqWeights, TiesSaturationZeroGroupAndFenvIndependentFloatRounding) {
     }
   }
   checkpoint = Fixture(64, 64, -1);
-  codes = Tensor("codes", TensorProto::UINT8, {64, 64}, std::vector<uint8_t>(64 * 64, 3));
+  codes = Tensor(TensorProto::UINT8, {64, 64}, std::vector<uint8_t>(64 * 64, 3));
   const auto group = checkpoint.tensors.at("s_group");
   for (int mode : {FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO, FE_TONEAREST}) {
     std::fesetround(mode);
@@ -205,14 +204,14 @@ TEST(QqqWeights, TiesSaturationZeroGroupAndFenvIndependentFloatRounding) {
   }
   std::fesetround(saved);
   const auto tiny_channel =
-      Values("s_channel", TensorProto::FLOAT, {1, 64},
+      Values(TensorProto::FLOAT, {1, 64},
              std::vector<float>(64, std::numeric_limits<float>::denorm_min()));
   const auto tiny = PackQqqWeights(Metadata(checkpoint), codes, tiny_channel, group);
   EXPECT_EQ(std::bit_cast<uint32_t>(At<float>(ReconstructQqqWeights(tiny), 0)), 48u);
   checkpoint = Fixture(256, 64, 128);
-  const auto huge_channel = Values("s_channel", TensorProto::FLOAT, {1, 64},
+  const auto huge_channel = Values(TensorProto::FLOAT, {1, 64},
                                    std::vector<float>(64, std::numeric_limits<float>::max()));
-  codes = Tensor("codes", TensorProto::UINT8, {64, 256}, std::vector<uint8_t>(64 * 256, 8));
+  codes = Tensor(TensorProto::UINT8, {64, 256}, std::vector<uint8_t>(64 * 256, 8));
   const auto zero =
       PackQqqWeights(Metadata(checkpoint), codes, huge_channel, checkpoint.tensors.at("s_group"));
   EXPECT_EQ(At<float>(ReconstructQqqWeights(zero), 0), 0);
@@ -278,7 +277,7 @@ TEST(QqqWeights, CatalogueDispatchAndCanonicalSchema) {
   EXPECT_ANY_THROW(ExportQqqWeights(bad));
   EXPECT_ANY_THROW(UnpackQqqCodes(bad));
   EXPECT_ANY_THROW(ReconstructQqqWeights(bad));
-  const auto portable = QuantizeTensor(Tensor::FromFloat("weight", {2}, {0, 1}),
+  const auto portable = QuantizeTensor(Tensor::FromFloat({2}, {0, 1}),
                                        MakeQuantizationPlan(QuantizationFormat::kGptq, 2));
   EXPECT_ANY_THROW(ExportQqqWeights(portable.Encoded()));
 }
@@ -331,8 +330,8 @@ TEST(QqqWeights, RejectsInvalidGeometryTensorsScalesAndLimits) {
     bad.tensors.at(name).data_type = TensorProto::UINT8;
     EXPECT_ANY_THROW(ImportQqqWeights(bad));
     bad = good;
-    bad.tensors.at(name) = Tensor(name, good.tensors.at(name).data_type,
-                                  good.tensors.at(name).shape, std::vector<uint8_t>{1});
+    bad.tensors.at(name) = Tensor(good.tensors.at(name).data_type, good.tensors.at(name).shape,
+                                  std::vector<uint8_t>{1});
     EXPECT_ANY_THROW(ImportQqqWeights(bad));
   }
   bad = good;
@@ -362,7 +361,7 @@ TEST(QqqWeights, RejectsInvalidGeometryTensorsScalesAndLimits) {
   codes.shape = {256, 64};
   EXPECT_ANY_THROW(PackQqqWeights(Metadata(good), codes, good.tensors.at("s_channel"),
                                   good.tensors.at("s_group")));
-  const auto empty_codes = Tensor("codes", TensorProto::UINT8, {64, 256}, std::vector<uint8_t>{});
+  const auto empty_codes = Tensor(TensorProto::UINT8, {64, 256}, std::vector<uint8_t>{});
   EXPECT_ANY_THROW(PackQqqWeights(Metadata(good), empty_codes, good.tensors.at("s_channel"),
                                   good.tensors.at("s_group")));
 }
@@ -372,15 +371,13 @@ TEST(QqqWeights, ZeroChannelScalesPreserveBytesAndSignedZeroWeights) {
     const auto checkpoint = Fixture(grouped ? 256 : 64, 64, grouped ? 128 : -1);
     const auto metadata = Metadata(checkpoint);
     const int64_t k = metadata.in_features;
-    Tensor codes("codes", TensorProto::UINT8, {64, k},
-                 std::vector<uint8_t>(static_cast<size_t>(64 * k)));
+    Tensor codes(TensorProto::UINT8, {64, k}, std::vector<uint8_t>(static_cast<size_t>(64 * k)));
     for (size_t i = 0; i < codes.size_bytes(); ++i)
       codes.mutable_bytes()[i] = static_cast<uint8_t>(i % 16);
-    const auto group = MakeFloat16Tensor("s_group", grouped ? Shape{2, 64} : Shape{0},
+    const auto group = MakeFloat16Tensor(grouped ? Shape{2, 64} : Shape{0},
                                          std::vector<float>(grouped ? 128 : 0, 1));
     for (float zero : {0.0f, -0.0f}) {
-      const auto channel =
-          Values("s_channel", TensorProto::FLOAT, {1, 64}, std::vector<float>(64, zero));
+      const auto channel = Values(TensorProto::FLOAT, {1, 64}, std::vector<float>(64, zero));
       const auto encoded = PackQqqWeights(metadata, codes, channel, group);
       const auto exported = ExportQqqWeights(encoded);
       EqualTensor(exported.tensors.at("s_channel"), channel);

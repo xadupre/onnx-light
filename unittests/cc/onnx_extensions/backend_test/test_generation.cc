@@ -387,8 +387,8 @@ TEST(Generation, ObservesRawLastPositionLogitsWithinTheCaptureBudget) {
     for (bool rank3 : {false, true}) {
       const auto make_logits = [dtype](const Shape &shape, const std::vector<float> &values) {
         if (dtype == DataType::DOUBLE)
-          return Tensor::FromDouble("", shape, {values.begin(), values.end()});
-        Tensor tensor = Tensor::FromFloat("", shape, values);
+          return Tensor::FromDouble(shape, {values.begin(), values.end()});
+        Tensor tensor = Tensor::FromFloat(shape, values);
         return IsHalfPrecision(dtype) ? DemoteFromFloat32(tensor, dtype) : std::move(tensor);
       };
       const Tensor example = make_logits({2, 3}, {0, 1, 2, 3, 4, 5});
@@ -442,7 +442,7 @@ TEST(Generation, ObservesRawLastPositionLogitsWithinTheCaptureBudget) {
             return true;
           };
           RuntimeValueMap feeds{
-              {"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 2}, {0, 1, 1, 0}))}};
+              {"input_ids", RuntimeValue(Tensor::FromInt64({2, 2}, {0, 1, 1, 0}))}};
           const Tensor result = Generate(model, context, feeds, options);
           ASSERT_EQ(result.shape, (Shape{2, 5}));
           EXPECT_EQ(calls, 3);
@@ -490,20 +490,20 @@ TEST(Generation, ObserverCancelsModelAndPipelineOverloadsBetweenSteps) {
     RuntimeContext context(RuntimeContextOptions{.cpu_executor = source.cpu_executor().get()});
     Clock::time_point iteration_started, model_completed;
     std::vector<std::string> calls;
-    context.RegisterCustomKernel(
-        "test.pipeline", "Embed", [&](const NodeProto &node, RuntimeContext &rt) {
-          iteration_started = Clock::now();
-          calls.push_back("Embed");
-          rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 4, 0}));
-        });
-    context.RegisterCustomKernel(
-        "test.pipeline", "Step", [&](const NodeProto &node, RuntimeContext &rt) {
-          if (!embedded)
-            iteration_started = Clock::now();
-          calls.push_back("Step");
-          rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 4, 0}));
-          model_completed = Clock::now();
-        });
+    context.RegisterCustomKernel("test.pipeline", "Embed",
+                                 [&](const NodeProto &node, RuntimeContext &rt) {
+                                   iteration_started = Clock::now();
+                                   calls.push_back("Embed");
+                                   rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 4, 0}));
+                                 });
+    context.RegisterCustomKernel("test.pipeline", "Step",
+                                 [&](const NodeProto &node, RuntimeContext &rt) {
+                                   if (!embedded)
+                                     iteration_started = Clock::now();
+                                   calls.push_back("Step");
+                                   rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 4, 0}));
+                                   model_completed = Clock::now();
+                                 });
     GenerationOptions options;
     options.max_new_tokens = 5;
     int observations = 0;
@@ -515,7 +515,7 @@ TEST(Generation, ObserverCancelsModelAndPipelineOverloadsBetweenSteps) {
       EXPECT_FALSE(step.raw_logits);
       return step.index < 1;
     };
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
     Tensor result;
     if (variant == 0) {
       result = Generate(prefill, context, feeds, options);
@@ -541,9 +541,9 @@ TEST(Generation, ObserverReportsEosAndPaddingAndPreservesFailurePaths) {
   context.RegisterCustomKernel(
       "test.pipeline", "Step", [&](const NodeProto &node, RuntimeContext &rt) {
         const float maximum = invalid_logits ? std::numeric_limits<float>::quiet_NaN() : 4;
-        rt.Put(node.output(0), Tensor::FromFloat("", {2, 3},
-                                                 {0, 0, maximum, 0, calls == 0 ? maximum : 0,
-                                                  calls == 0 ? 0 : maximum}));
+        rt.Put(node.output(0),
+               Tensor::FromFloat(
+                   {2, 3}, {0, 0, maximum, 0, calls == 0 ? maximum : 0, calls == 0 ? 0 : maximum}));
         ++calls;
       });
   GenerationOptions options;
@@ -556,7 +556,7 @@ TEST(Generation, ObserverReportsEosAndPaddingAndPreservesFailurePaths) {
     ++observations;
     return true;
   };
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 1}, {0, 1}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 1}, {0, 1}))}};
   EXPECT_EQ(Tokens(Generate(model, context, feeds, options)),
             (std::vector<int64_t>{0, 2, 0, 1, 1, 2}));
   EXPECT_EQ(calls, 2);
@@ -611,12 +611,11 @@ TEST(GenerationPreparation, PreservesLastLogitsAndInitializerOwnership) {
         const TensorProto *weight = &model.graph().initializer(1);
         const auto *payload = weight->raw_data().data();
         RuntimeValueMap feeds{
-            {"input_ids",
-             RuntimeValue(Tensor::FromInt64("", {batch, 3},
-                                            batch == 1 ? std::vector<int64_t>{0, 1, 2}
-                                                       : std::vector<int64_t>{0, 1, 2, 0, 0, 3}))},
+            {"input_ids", RuntimeValue(Tensor::FromInt64(
+                              {batch, 3}, batch == 1 ? std::vector<int64_t>{0, 1, 2}
+                                                     : std::vector<int64_t>{0, 1, 2, 0, 0, 3}))},
             {"attention_mask",
-             RuntimeValue(Tensor::FromInt64("", {batch, 3},
+             RuntimeValue(Tensor::FromInt64({batch, 3},
                                             batch == 1 ? std::vector<int64_t>{0, 1, 1}
                                                        : std::vector<int64_t>{0, 1, 1, 0, 0, 1}))}};
         const auto evaluate = [&](const ModelProto &source) {
@@ -667,16 +666,15 @@ TEST(GenerationPreparation, GenerationParityAndCacheAppendRemainUnchanged) {
         PrepareGenerationModel(reduced);
         const auto prepared = reduced.SerializeAsString();
         RuntimeValueMap feeds{
-            {"input_ids",
-             RuntimeValue(Tensor::FromInt64("", {batch, 3},
-                                            batch == 1 ? std::vector<int64_t>{0, 1, 2}
-                                                       : std::vector<int64_t>{0, 1, 2, 0, 0, 3}))},
+            {"input_ids", RuntimeValue(Tensor::FromInt64(
+                              {batch, 3}, batch == 1 ? std::vector<int64_t>{0, 1, 2}
+                                                     : std::vector<int64_t>{0, 1, 2, 0, 0, 3}))},
             {"attention_mask",
-             RuntimeValue(Tensor::FromInt64("", {batch, 3},
+             RuntimeValue(Tensor::FromInt64({batch, 3},
                                             batch == 1 ? std::vector<int64_t>{0, 1, 1}
                                                        : std::vector<int64_t>{0, 1, 1, 0, 0, 1}))}};
         if (persistent)
-          feeds.emplace("past", RuntimeValue(Tensor::FromFloat("", {batch, 0, 4}, {})));
+          feeds.emplace("past", RuntimeValue(Tensor::FromFloat({batch, 0, 4}, {})));
         RuntimeSessionOptions settings;
         settings.check_shapes = true;
         settings.persistent_tensor_initial_capacity = capacity;
@@ -746,10 +744,10 @@ TEST(GenerationPreparation, PipelineBorrowedEmbeddingAndOwningLoader) {
     auto embedding = PreparationEmbedding();
     PrepareGenerationModel(reduced);
     RuntimeValueMap feeds{
-        {"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 1, 2, 0, 0, 3}))},
-        {"attention_mask", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 1, 1, 0, 0, 1}))}};
+        {"input_ids", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 2, 0, 0, 3}))},
+        {"attention_mask", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 1, 0, 0, 1}))}};
     if (persistent)
-      feeds.emplace("past", RuntimeValue(Tensor::FromFloat("", {2, 0, 4}, {})));
+      feeds.emplace("past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {})));
     GenerationOptions options;
     options.max_new_tokens = 3;
     RuntimeSession source(full);
@@ -799,8 +797,9 @@ TEST(GenerationPreparation, NativeAttentionPrefillAndDecodeParity) {
       projection.add_float_data(value);
     PreparationNode(graph, "MatMul", {"attention_hidden", "attention_projection"}, "logits");
     RuntimeValueMap feeds;
-    for (const auto &input : test.data_sets()[0].inputs)
-      feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+    const auto &feed_data = test.data_sets()[0];
+    for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+      feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
     GenerationOptions options;
     options.max_new_tokens = 4;
     RuntimeContext context;
@@ -854,12 +853,13 @@ TEST(Generation, EncoderDecoderWithDynamicFrames) {
 
   const auto make_feeds = [](const auto &data) {
     RuntimeValueMap feeds;
-    for (const auto &input : data.inputs)
-      feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+    for (size_t i = 0; i < data.inputs.size(); ++i)
+      feeds.emplace(data.input_names[i], RuntimeValue(data.inputs[i].ToOwned()));
     return feeds;
   };
-  const auto check_tensor = [](const Tensor &actual, const Tensor &expected) {
-    SCOPED_TRACE(expected.name);
+  const auto check_tensor = [](const std::string &name, const Tensor &actual,
+                               const Tensor &expected) {
+    SCOPED_TRACE(name);
     ASSERT_EQ(actual.shape, expected.shape);
     ASSERT_EQ(actual.data_type, expected.data_type);
     for (int64_t i = 0; i < expected.element_count(); ++i)
@@ -872,8 +872,8 @@ TEST(Generation, EncoderDecoderWithDynamicFrames) {
     initial.insert(feeds.extract("past_value"));
     RuntimeSession session(decoder, std::move(initial), settings);
     const auto outputs = session.Run(context, feeds);
-    for (const auto &expected : data.outputs)
-      check_tensor(outputs.at(expected.name).tensor, expected);
+    for (size_t i = 0; i < data.outputs.size(); ++i)
+      check_tensor(data.output_names[i], outputs.at(data.output_names[i]).tensor, data.outputs[i]);
     context.ResetInvocation();
   }
 
@@ -884,11 +884,11 @@ TEST(Generation, EncoderDecoderWithDynamicFrames) {
     SCOPED_TRACE(features.shape[2]);
     context.Put("features", features.BorrowView(), RuntimeEventKind::kInput);
     encoder_session.Run(context);
-    for (const auto &expected : data.outputs)
-      check_tensor(context.Get(expected.name), expected);
-    feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64("input_ids", {1, 2}, {0, 1})));
+    for (size_t i = 0; i < data.outputs.size(); ++i)
+      check_tensor(data.output_names[i], context.Get(data.output_names[i]), data.outputs[i]);
+    feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1})));
     for (const auto *name : {"past_key", "past_value"})
-      feeds.emplace(name, RuntimeValue(Tensor::FromFloat(name, {1, 1, 0, 2}, {})));
+      feeds.emplace(name, RuntimeValue(Tensor::FromFloat({1, 1, 0, 2}, {})));
     auto explicit_feeds = feeds;
     explicit_feeds.erase("features");
     for (const auto *name : {"cross_key", "cross_value"})
@@ -917,7 +917,7 @@ TEST(Generation, EncoderDecoderWithDynamicFrames) {
   }
 
   auto feeds = make_feeds(encoders[0].data_sets().front());
-  feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64("input_ids", {1, 1}, {0})));
+  feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0})));
   options.max_new_tokens = 0;
   for (const auto issue : {"dtype", "rank", "private name"}) {
     SCOPED_TRACE(issue);
@@ -957,9 +957,9 @@ TEST(Generation, SeparateDecodeMatchesSingleModelWithRealGraphs) {
         if (embedded)
           *pipeline.mutable_embedding() = PreparationEmbedding();
         RuntimeValueMap feeds{
-            {"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 1, 2, 0, 0, 3}))},
-            {"attention_mask", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 1, 1, 0, 0, 1}))},
-            {"past", RuntimeValue(Tensor::FromFloat("", {2, 0, 4}, {}))}};
+            {"input_ids", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 2, 0, 0, 3}))},
+            {"attention_mask", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 1, 0, 0, 1}))},
+            {"past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {}))}};
         RuntimeSession source(pipeline.prefill());
         RuntimeContext context(RuntimeContextOptions{.events_enabled = true,
                                                      .cpu_executor = source.cpu_executor().get()});
@@ -1017,8 +1017,8 @@ TEST(Generation, SeparateDecodePreservesEosPaddingAndCancellation) {
   PipelineProto pipeline;
   *pipeline.mutable_prefill() = PreparationModel(true);
   *pipeline.mutable_decode() = PreparationModel(true);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 2}, {0, 1, 1, 2}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {2, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 2}, {0, 1, 1, 2}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {}))}};
   GenerationOptions options;
   options.max_new_tokens = 8;
   options.eos_token_ids = {3};
@@ -1050,8 +1050,9 @@ TEST(Generation, SeparateDecodeTransfersAppendCapacityWithoutCopyingCaches) {
     *pipeline.mutable_prefill() = test.model();
     *pipeline.mutable_decode() = test.model();
     RuntimeValueMap feeds;
-    for (const auto &input : test.data_sets()[0].inputs)
-      feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+    const auto &feed_data = test.data_sets()[0];
+    for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+      feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
     GenerationOptions options;
     options.max_new_tokens = 5;
     RuntimeSessionOptions settings;
@@ -1089,8 +1090,8 @@ TEST(Generation, SeparateDecodeExecutesTheSpecializedStage) {
   projection->clear_raw_data();
   for (size_t index = 0; index < 16; ++index)
     projection->add_float_data(index % 5 == 0 ? 2 : 0);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 3}, {0, 1, 2}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 3}, {0, 1, 2}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   RuntimeContext context;
   RuntimeSessionOptions settings;
   settings.check_shapes = true;
@@ -1110,8 +1111,9 @@ TEST(Generation, SeparateDecodePreservesAttentionCacheContents) {
     if (model.graph().persistent_bindings().empty())
       continue;
     RuntimeValueMap feeds;
-    for (const auto &input : test.data_sets()[0].inputs)
-      feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+    const auto &feed_data = test.data_sets()[0];
+    for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+      feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
     PipelineProto pipeline;
     *pipeline.mutable_prefill() = model;
     *pipeline.mutable_decode() = model;
@@ -1154,9 +1156,9 @@ TEST(Generation, SeparateDecodeKeepsEmbeddingPrefillOnlyInputsEmptyAfterPrompt) 
   RuntimeSession source(pipeline.prefill());
   RuntimeContext context(
       RuntimeContextOptions{.events_enabled = true, .cpu_executor = source.cpu_executor().get()});
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))},
-                        {"auxiliary", RuntimeValue(Tensor::FromFloat("", {1, 4}, {1, 2, 3, 4}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))},
+                        {"auxiliary", RuntimeValue(Tensor::FromFloat({1, 4}, {1, 2, 3, 4}))}};
   GenerationOptions options;
   options.max_new_tokens = 3;
   options.prefill_only_inputs = {"auxiliary"};
@@ -1218,8 +1220,8 @@ TEST(Generation, SeparateDecodeRejectsIncompatibleGraphsBeforeExecution) {
         graph.mutable_persistent_bindings(0)->set_output_name("renamed");
         break;
       }
-      RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                            {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+      RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                            {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
       RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
       GenerationOptions options;
       options.max_new_tokens = count;
@@ -1265,8 +1267,8 @@ TEST(Generation, LoadedSeparateDecodeReusesBothStagePreparations) {
   ASSERT_NE(loaded.decode_session(), nullptr);
   EXPECT_EQ(completed, 1u);
   EXPECT_EQ(declarations, 3u);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   const auto prepared = loaded.session_options().value_store->prepared_bytes();
   for (int call = 0; call < 2; ++call) {
     EXPECT_EQ(Tokens(Generate(loaded, context, feeds)), (std::vector<int64_t>{0, 1, 2, 3, 0, 1}));
@@ -1408,15 +1410,15 @@ TEST(GenerationPreparation, RejectsEmptySequenceAndInvalidGenerationMasks) {
   PrepareGenerationModel(model);
   RuntimeContext context;
   RuntimeSession session(model);
-  context.Put("input_ids", Tensor::FromInt64("", {1, 0}, {}));
-  context.Put("attention_mask", Tensor::FromInt64("", {1, 0}, {}));
+  context.Put("input_ids", Tensor::FromInt64({1, 0}, {}));
+  context.Put("attention_mask", Tensor::FromInt64({1, 0}, {}));
   EXPECT_THROW(session.Run(context), std::exception);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 0}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 0}, {}))}};
   EXPECT_THROW(Generate(model, context, feeds), std::invalid_argument);
-  feeds.insert_or_assign("input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1})));
-  feeds.emplace("attention_mask", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 0})));
+  feeds.insert_or_assign("input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1})));
+  feeds.emplace("attention_mask", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 0})));
   EXPECT_THROW(Generate(model, context, feeds), std::invalid_argument);
-  feeds.insert_or_assign("attention_mask", RuntimeValue(Tensor::FromInt64("", {1, 2}, {1, 0})));
+  feeds.insert_or_assign("attention_mask", RuntimeValue(Tensor::FromInt64({1, 2}, {1, 0})));
   EXPECT_THROW(Generate(model, context, feeds), std::invalid_argument);
 }
 
@@ -1430,8 +1432,9 @@ TEST(Generation, BackendAttentionModels) {
     const ModelProto &model = pipeline.prefill();
     const auto original = model.SerializeAsString();
     RuntimeValueMap feeds;
-    for (const auto &input : test.data_sets()[0].inputs)
-      feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+    const auto &feed_data = test.data_sets()[0];
+    for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+      feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
     const bool persistent = !model.graph().persistent_bindings().empty();
     for (size_t capacity : {size_t{0}, size_t{32}}) {
       SCOPED_TRACE(capacity);
@@ -1440,8 +1443,9 @@ TEST(Generation, BackendAttentionModels) {
       for (const auto &[name, value] : feeds)
         context.PutValue(name, value.BorrowView());
       session.Run(context);
-      for (const auto &expected : test.data_sets()[0].outputs) {
-        const Tensor &actual = context.Get(expected.name);
+      for (size_t i = 0; i < feed_data.outputs.size(); ++i) {
+        const Tensor &expected = feed_data.outputs[i];
+        const Tensor &actual = context.Get(feed_data.output_names[i]);
         ASSERT_EQ(actual.shape, expected.shape);
         ASSERT_EQ(actual.size_bytes(), expected.size_bytes());
         EXPECT_EQ(std::memcmp(actual.bytes(), expected.bytes(), actual.size_bytes()), 0);
@@ -1516,15 +1520,15 @@ TEST(Generation, MultiAxisPositions) {
             std::vector<float> logits(ids.element_count() * 3, 0);
             for (int64_t i = 0; i < ids.element_count(); ++i)
               logits[i * 3 + (ids.AsInt64()[i] + 1) % 3] = 4;
-            rt.Put(node.output(0), Tensor::FromFloat("", {2, ids.shape[1], 3}, logits));
+            rt.Put(node.output(0), Tensor::FromFloat({2, ids.shape[1], 3}, logits));
             if (persistent)
               rt.Put(node.output(1), rt.Get("state").BorrowView());
           });
       RuntimeValueMap feeds{
-          {"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 0, 1, 0, 0, 2}))},
-          {"attention_mask", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 1, 1, 0, 0, 1}))}};
+          {"input_ids", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 0, 1, 0, 0, 2}))},
+          {"attention_mask", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 1, 0, 0, 1}))}};
       if (persistent)
-        feeds.emplace("state", RuntimeValue(Tensor::FromInt64("", {}, {0})));
+        feeds.emplace("state", RuntimeValue(Tensor::FromInt64({}, {0})));
       GenerationOptions options;
       options.max_new_tokens = 3;
       for (bool supplied : {false, true}) {
@@ -1545,7 +1549,7 @@ TEST(Generation, MultiAxisPositions) {
         }
         if (supplied)
           feeds.insert_or_assign("position_ids",
-                                 RuntimeValue(Tensor::FromInt64("", {axes, 2, 3}, prefill)));
+                                 RuntimeValue(Tensor::FromInt64({axes, 2, 3}, prefill)));
         const auto output = Generate(model, context, feeds, options);
         EXPECT_EQ(output.shape, (Shape{2, 6}));
         EXPECT_EQ(Tokens(output), (std::vector<int64_t>{0, 0, 1, 2, 0, 1, 0, 0, 2, 0, 1, 2}));
@@ -1580,22 +1584,21 @@ TEST(Generation, MultiAxisPositions) {
            {std::vector<int64_t>{-1}, std::vector<int64_t>{std::numeric_limits<int64_t>::max()}}) {
         std::vector<int64_t> bad(axes * 2 * 3, 0);
         bad[0] = values[0];
-        feeds.emplace("position_ids", RuntimeValue(Tensor::FromInt64("", {axes, 2, 3}, bad)));
+        feeds.emplace("position_ids", RuntimeValue(Tensor::FromInt64({axes, 2, 3}, bad)));
         EXPECT_NE(InvalidArgumentMessage([&]() {
                     Generate(model, context, feeds, options);
                   }).find("invalid or overflowing position"),
                   std::string::npos);
         feeds.erase("position_ids");
       }
-      feeds.emplace("position_ids",
-                    RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 0, 1, 0, 0, 0})));
+      feeds.emplace("position_ids", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 0, 1, 0, 0, 0})));
       EXPECT_NE(InvalidArgumentMessage([&]() {
                   Generate(model, context, feeds, options);
                 }).find("shape or type mismatch"),
                 std::string::npos);
       feeds.erase("position_ids");
       feeds.emplace("position_ids", RuntimeValue(Tensor::FromFloat(
-                                        "", {axes, 2, 3}, std::vector<float>(axes * 2 * 3, 0))));
+                                        {axes, 2, 3}, std::vector<float>(axes * 2 * 3, 0))));
       EXPECT_NE(InvalidArgumentMessage([&]() {
                   Generate(model, context, feeds, options);
                 }).find("shape or type mismatch"),
@@ -1666,7 +1669,7 @@ TEST(Generation, PipelineUsesOneContextAndDeclaredGraphNames) {
         std::vector<float> logits(static_cast<size_t>(ids.element_count()) * 3, 0);
         for (int64_t i = 0; i < ids.element_count(); ++i)
           logits[static_cast<size_t>(i) * 3 + (ids.AsInt64()[i] + 1) % 3] = 4;
-        rt.Put(node.output(0), Tensor::FromFloat("", {1, ids.shape[1], 3}, logits));
+        rt.Put(node.output(0), Tensor::FromFloat({1, ids.shape[1], 3}, logits));
       });
   context.RegisterCustomKernel(
       "test.pipeline", "Prefill", [&](const NodeProto &node, RuntimeContext &rt) {
@@ -1678,8 +1681,8 @@ TEST(Generation, PipelineUsesOneContextAndDeclaredGraphNames) {
         rt.Put(node.output(0), rt.Get("inputs_embeds").BorrowView());
       });
   PipelineProto pipeline = MakeGenerationPipeline(std::move(prefill), std::move(embedding));
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
-                        {"vision", RuntimeValue(Tensor::FromFloat("", {1, 1, 3}, {0, 0, 0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
+                        {"vision", RuntimeValue(Tensor::FromFloat({1, 1, 3}, {0, 0, 0}))}};
   GenerationOptions options;
   options.max_new_tokens = 3;
   for (int repeat = 0; repeat < 2; ++repeat) {
@@ -1712,9 +1715,9 @@ TEST(Generation, PipelineRejectsPrivateValueNameCollisionsBeforeExecution) {
                                    [&](const NodeProto &, RuntimeContext &) { ++calls; });
       context.RegisterCustomKernel("test.pipeline", "Prefill",
                                    [&](const NodeProto &, RuntimeContext &) { ++calls; });
-      RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+      RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
       if (persistent)
-        feeds.emplace("state", RuntimeValue(Tensor::FromInt64("", {}, {0})));
+        feeds.emplace("state", RuntimeValue(Tensor::FromInt64({}, {0})));
       PipelineProto pipeline = MakeGenerationPipeline(std::move(language), std::move(embedding));
       GenerationOptions options;
       options.max_new_tokens = 1;
@@ -1754,11 +1757,11 @@ TEST(Generation, PipelineAllowsInitializerBackedEmbeddingConnection) {
           runtime.Put(node.output(0), runtime.Get("inputs_embeds").BorrowView());
           if (persistent)
             runtime.Put(node.output(1),
-                        Tensor::FromInt64("", {}, {runtime.Get("state").AsInt64()[0] + 1}));
+                        Tensor::FromInt64({}, {runtime.Get("state").AsInt64()[0] + 1}));
         });
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
     if (persistent)
-      feeds.emplace("state", RuntimeValue(Tensor::FromInt64("", {}, {0})));
+      feeds.emplace("state", RuntimeValue(Tensor::FromInt64({}, {0})));
     GenerationOptions options;
     options.max_new_tokens = 2;
     EXPECT_EQ(Tokens(Generate(MakeGenerationPipeline(std::move(language), std::move(embedding)),
@@ -1811,8 +1814,8 @@ TEST(Generation, PipelineRejectsReachableFunctionDefaultGraphInitializerCollisio
   int calls = 0;
   context.RegisterCustomKernel("test.pipeline", "Prefill",
                                [&](const NodeProto &, RuntimeContext &) { ++calls; });
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
-                        {"state", RuntimeValue(Tensor::FromInt64("", {}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
+                        {"state", RuntimeValue(Tensor::FromInt64({}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 1;
 
@@ -1862,8 +1865,8 @@ TEST(Generation, PipelineRejectsReachableFunctionIntermediateCollision) {
   int calls = 0;
   context.RegisterCustomKernel("test.pipeline", "Prefill",
                                [&](const NodeProto &, RuntimeContext &) { ++calls; });
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
-                        {"state", RuntimeValue(Tensor::FromInt64("", {}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
+                        {"state", RuntimeValue(Tensor::FromInt64({}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 1;
 
@@ -1909,7 +1912,7 @@ TEST(Generation, PipelineIgnoresPrivateValuesOfShadowedFunctionBodies) {
       int calls = 0;
       const auto embed = [&](const NodeProto &node, RuntimeContext &rt) {
         ++calls;
-        rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 4, 0}));
+        rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 4, 0}));
       };
       if (global_kernel)
         RegisterGlobalCustomKernel("test.pipeline", "NativeEmbeddingCollision", embed);
@@ -1923,7 +1926,7 @@ TEST(Generation, PipelineIgnoresPrivateValuesOfShadowedFunctionBodies) {
                                    [](const NodeProto &node, RuntimeContext &rt) {
                                      rt.Put(node.output(0), rt.Get(node.input(0)).BorrowView());
                                    });
-      RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+      RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
       GenerationOptions options;
       options.max_new_tokens = 1;
       EXPECT_EQ(Tokens(Generate(MakeGenerationPipeline(std::move(language), std::move(embedding)),
@@ -1952,8 +1955,8 @@ TEST(Generation, PipelineRejectsContextFunctionGraphInitializerCollision) {
   int calls = 0;
   context.RegisterCustomKernel("test.pipeline", "Prefill",
                                [&](const NodeProto &, RuntimeContext &) { ++calls; });
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
-                        {"state", RuntimeValue(Tensor::FromInt64("", {}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
+                        {"state", RuntimeValue(Tensor::FromInt64({}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 1;
 
@@ -1971,7 +1974,7 @@ TEST(Generation, PipelineCachesSharedFunctionBodyScans) {
   AddSharedFunctionChain(embedding, depth);
   auto language = PipelineModel("Prefill", {{"inputs_embeds", TensorProto::FLOAT}}, "logits");
   RuntimeContext context;
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 0;
 
@@ -2041,8 +2044,8 @@ TEST(Generation, PipelineFunctionScanCacheIncludesGraphAttributeBindings) {
   AddPersistentState(language);
   RuntimeSession source(language);
   RuntimeContext context(RuntimeContextOptions{.cpu_executor = source.cpu_executor().get()});
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
-                        {"state", RuntimeValue(Tensor::FromInt64("", {}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
+                        {"state", RuntimeValue(Tensor::FromInt64({}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 1;
 
@@ -2126,7 +2129,7 @@ TEST(Generation, PipelineScopesModelFunctionsWithoutChangingTheCallerRegistry) {
           std::vector<float> logits(static_cast<size_t>(ids.element_count()) * 3, 0);
           for (int64_t i = 0; i < ids.element_count(); ++i)
             logits[static_cast<size_t>(i) * 3 + (ids.AsInt64()[i] + 1) % 3] = 4;
-          rt.Put(node.output(0), Tensor::FromFloat("", {1, ids.shape[1], 3}, logits));
+          rt.Put(node.output(0), Tensor::FromFloat({1, ids.shape[1], 3}, logits));
         });
     context.RegisterCustomKernel(
         "test.pipeline", "Stage", [&](const NodeProto &node, RuntimeContext &rt) {
@@ -2134,11 +2137,11 @@ TEST(Generation, PipelineScopesModelFunctionsWithoutChangingTheCallerRegistry) {
           EXT_ENFORCE_INVALID(!fail, "prefill failed");
           rt.Put(node.output(0), rt.Get(node.input(0)).BorrowView());
           if (persistent)
-            rt.Put(node.output(1), Tensor::FromInt64("", {}, {rt.Get("counter").AsInt64()[0] + 1}));
+            rt.Put(node.output(1), Tensor::FromInt64({}, {rt.Get("counter").AsInt64()[0] + 1}));
         });
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
     if (persistent)
-      feeds.emplace("counter", RuntimeValue(Tensor::FromInt64("", {}, {0})));
+      feeds.emplace("counter", RuntimeValue(Tensor::FromInt64({}, {0})));
     *pipeline.mutable_prefill() = std::move(prefill);
     GenerationOptions options;
     options.max_new_tokens = 3;
@@ -2207,19 +2210,19 @@ TEST(Generation, PipelineSeedsExtensionInitializersAndHonorsFeedOverrides) {
         EXPECT_TRUE(value.HasPagedCacheStructure());
         EXPECT_FLOAT_EQ(value.fields.at("blocks").elements[0].fields.at("key").tensor.AsFloat()[0],
                         5);
-        rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 4, 0}));
+        rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 4, 0}));
       });
   context.RegisterCustomKernel("test.pipeline", "Prefill",
                                [](const NodeProto &node, RuntimeContext &rt) {
                                  rt.Put(node.output(0), rt.Get(node.input(0)).BorrowView());
                                });
   PipelineProto pipeline = MakeGenerationPipeline(std::move(prefill), std::move(embedding));
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 2;
   EXPECT_EQ(Tokens(Generate(pipeline, context, feeds, options)), (std::vector<int64_t>{0, 1, 1}));
   override_weights = true;
-  feeds.emplace("weights", RuntimeValue(Tensor::FromFloat("", {1}, {7})));
+  feeds.emplace("weights", RuntimeValue(Tensor::FromFloat({1}, {7})));
   EXPECT_EQ(Tokens(Generate(pipeline, context, feeds, options)), (std::vector<int64_t>{0, 1, 1}));
   EXPECT_EQ(calls, 4);
 }
@@ -2243,9 +2246,9 @@ TEST(Generation, PipelinePreservesStructuredSequenceFeeds) {
   RuntimeSession source(prefill);
   RuntimeContext context(RuntimeContextOptions{.cpu_executor = source.cpu_executor().get()});
   RuntimeValueMap feeds{
-      {"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
-      {"features", RuntimeValue(std::vector<RuntimeValue>{RuntimeValue(RuntimeValueMap{
-                       {"value", RuntimeValue(Tensor::FromFloat("", {1}, {3}))}})})}};
+      {"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
+      {"features", RuntimeValue(std::vector<RuntimeValue>{RuntimeValue(
+                       RuntimeValueMap{{"value", RuntimeValue(Tensor::FromFloat({1}, {3}))}})})}};
   const auto *payload = feeds.at("features").elements[0].fields.at("value").tensor.bytes();
   size_t count = 1;
   int calls = 0;
@@ -2261,7 +2264,7 @@ TEST(Generation, PipelinePreservesStructuredSequenceFeeds) {
           EXPECT_EQ(value.elements[0].fields.at("value").tensor.bytes(), payload);
           EXPECT_FLOAT_EQ(value.elements[0].fields.at("value").tensor.AsFloat()[0], 3);
         }
-        rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 4, 0}));
+        rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 4, 0}));
       });
   context.RegisterCustomKernel("test.pipeline", "Prefill",
                                [](const NodeProto &node, RuntimeContext &rt) {
@@ -2303,13 +2306,13 @@ TEST(Generation, PipelineRetainsPersistentSequenceFeedsAfterRebinding) {
         const Sequence &state = rt.GetSequence("state");
         ASSERT_EQ(state.size(), 1u);
         EXPECT_FLOAT_EQ(state.at(0).AsFloat()[0], 3);
-        rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 4, 0}));
-        rt.PutSequence(node.output(1), Sequence(node.output(1), state.elem_type,
-                                                Tensors{state.at(0).BorrowView()}));
+        rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 4, 0}));
+        rt.PutSequence(node.output(1),
+                       Sequence(state.elem_type, Tensors{state.at(0).BorrowView()}));
       });
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
                         {"state", RuntimeValue(std::vector<RuntimeValue>{
-                                      RuntimeValue(Tensor::FromFloat("", {1}, {3}))})}};
+                                      RuntimeValue(Tensor::FromFloat({1}, {3}))})}};
   GenerationOptions options;
   options.max_new_tokens = 2;
   EXPECT_EQ(Tokens(Generate(model, context, feeds, options)), (std::vector<int64_t>{0, 1, 1}));
@@ -2378,24 +2381,24 @@ TEST(Generation, MultipleEosAcrossModelsPipelinesAndPersistentDecoding) {
             "test.pipeline", "Embed", [](const NodeProto &node, RuntimeContext &rt) {
               const int64_t length = rt.Get("input_ids").shape[1];
               rt.Put(node.output(0),
-                     Tensor::FromFloat("", {2, length, 1}, std::vector<float>(2 * length, 0)));
+                     Tensor::FromFloat({2, length, 1}, std::vector<float>(2 * length, 0)));
             });
         context.RegisterCustomKernel(
             "test.pipeline", "Step", [&](const NodeProto &node, RuntimeContext &rt) {
               EXPECT_EQ(rt.Get(input).shape[1], persistent ? 1 : calls + 1);
               if (persistent) {
                 EXPECT_EQ(rt.Get("state").AsInt64()[0], calls);
-                rt.Put("next_state", Tensor::FromInt64("", {}, {calls + 1}));
+                rt.Put("next_state", Tensor::FromInt64({}, {calls + 1}));
               }
               rt.Put(node.output(0),
-                     Tensor::FromFloat("", {2, 4},
-                                       calls == 0 ? std::vector<float>{0, 0, 4, 0, 0, 4, 0, 0}
-                                                  : std::vector<float>{0, 0, 4, 0, 0, 0, 0, 4}));
+                     Tensor::FromFloat({2, 4}, calls == 0
+                                                   ? std::vector<float>{0, 0, 4, 0, 0, 4, 0, 0}
+                                                   : std::vector<float>{0, 0, 4, 0, 0, 0, 0, 4}));
               ++calls;
             });
-        RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 1}, {0, 1}))}};
+        RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 1}, {0, 1}))}};
         if (persistent)
-          feeds.emplace("state", RuntimeValue(Tensor::FromInt64("", {}, {0})));
+          feeds.emplace("state", RuntimeValue(Tensor::FromInt64({}, {0})));
         Tensor result;
         if (mode == 0) {
           result = Generate(pipeline.prefill(), context, feeds, options);
@@ -2430,12 +2433,12 @@ TEST(Generation, MultipleEosValidatesEveryIdBeforeSampling) {
   RuntimeSession source(model);
   RuntimeContext context(RuntimeContextOptions{.cpu_executor = source.cpu_executor().get()});
   int calls = 0;
-  context.RegisterCustomKernel(
-      "test.pipeline", "Step", [&](const NodeProto &node, RuntimeContext &rt) {
-        ++calls;
-        rt.Put(node.output(0), Tensor::FromFloat("", {1, 4}, {0, 4, 0, 0}));
-      });
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+  context.RegisterCustomKernel("test.pipeline", "Step",
+                               [&](const NodeProto &node, RuntimeContext &rt) {
+                                 ++calls;
+                                 rt.Put(node.output(0), Tensor::FromFloat({1, 4}, {0, 4, 0, 0}));
+                               });
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   for (int64_t invalid : std::vector<int64_t>{-1, 4, std::numeric_limits<int64_t>::max()}) {
     for (bool stored : {false, true}) {
       SCOPED_TRACE(invalid);
@@ -2481,16 +2484,16 @@ TEST(Generation, PipelineUsesStoredOptionsAndRejectsUnsupportedSettings) {
   pipeline.set_position_ids_name("positions");
   RuntimeSession source(pipeline.prefill());
   RuntimeContext context(RuntimeContextOptions{.cpu_executor = source.cpu_executor().get()});
-  context.RegisterCustomKernel(
-      "test.pipeline", "Step", [](const NodeProto &node, RuntimeContext &rt) {
-        EXPECT_EQ(rt.Get("tokens").shape[0], 1);
-        EXPECT_EQ(rt.Get("mask").shape[0], 1);
-        EXPECT_EQ(rt.Get("positions").shape[0], 1);
-        rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 0, 0}));
-      });
-  RuntimeValueMap feeds{{"tokens", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))},
-                        {"mask", RuntimeValue(Tensor::FromInt64("", {1, 1}, {1}))},
-                        {"positions", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+  context.RegisterCustomKernel("test.pipeline", "Step",
+                               [](const NodeProto &node, RuntimeContext &rt) {
+                                 EXPECT_EQ(rt.Get("tokens").shape[0], 1);
+                                 EXPECT_EQ(rt.Get("mask").shape[0], 1);
+                                 EXPECT_EQ(rt.Get("positions").shape[0], 1);
+                                 rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 0, 0}));
+                               });
+  RuntimeValueMap feeds{{"tokens", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))},
+                        {"mask", RuntimeValue(Tensor::FromInt64({1, 1}, {1}))},
+                        {"positions", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   const auto first = Tokens(Generate(pipeline, context, feeds));
   const auto second = Tokens(Generate(pipeline, context, feeds));
   EXPECT_EQ(first.size(), 9u);
@@ -2538,9 +2541,9 @@ TEST(Generation, FiltersCandidatesWithStableTiesAndSeededSampling) {
            {{0, 0, 0, 0}, 1., std::numeric_limits<int64_t>::max(), {}, {0, 1, 2, 3}}}) {
     SCOPED_TRACE(test.k);
     SCOPED_TRACE(test.p.value_or(1.));
-    auto model = SamplingModel(Tensor::FromFloat("", {1, 4}, test.logits));
+    auto model = SamplingModel(Tensor::FromFloat({1, 4}, test.logits));
     RuntimeContext context;
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
     GenerationOptions options;
     options.max_new_tokens = 96;
     options.temperature = test.temperature;
@@ -2573,9 +2576,9 @@ TEST(Generation, FiltersCandidatesWithStableTiesAndSeededSampling) {
 
 TEST(Generation, DisabledFiltersPreserveTemperatureSamplingSequence) {
   onnx_kernels::RegisterKernelFunctions();
-  auto model = SamplingModel(Tensor::FromDouble("", {1, 4}, {0, 1, 2, 3}));
+  auto model = SamplingModel(Tensor::FromDouble({1, 4}, {0, 1, 2, 3}));
   RuntimeContext context;
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 32;
   options.temperature = 2.;
@@ -2598,9 +2601,9 @@ TEST(Generation, DisabledFiltersPreserveTemperatureSamplingSequence) {
 
 TEST(Generation, ValidatesFiltersEvenForGreedyAndZeroTokens) {
   onnx_kernels::RegisterKernelFunctions();
-  auto model = SamplingModel(Tensor::FromFloat("", {1, 3}, {0, 1, 2}));
+  auto model = SamplingModel(Tensor::FromFloat({1, 3}, {0, 1, 2}));
   RuntimeContext context;
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   for (int64_t count : {0, 1}) {
     GenerationOptions options;
     options.max_new_tokens = count;
@@ -2629,14 +2632,14 @@ TEST(Generation, ValidatesFiltersEvenForGreedyAndZeroTokens) {
 TEST(Generation, FilteringPreservesDtypesAndFinishedBatchRows) {
   onnx_kernels::RegisterKernelFunctions();
   for (int32_t dtype : {DataType::FLOAT, DataType::DOUBLE, DataType::FLOAT16, DataType::BFLOAT16}) {
-    Tensor scores = Tensor::FromFloat("", {2, 4}, {0, 4, 0, 0, 0, 0, 4, 0});
+    Tensor scores = Tensor::FromFloat({2, 4}, {0, 4, 0, 0, 0, 0, 4, 0});
     if (dtype == DataType::DOUBLE)
-      scores = Tensor::FromDouble("", {2, 4}, {0, 4, 0, 0, 0, 0, 4, 0});
+      scores = Tensor::FromDouble({2, 4}, {0, 4, 0, 0, 0, 0, 4, 0});
     else if (IsHalfPrecision(dtype))
       scores = DemoteFromFloat32(scores, dtype);
     auto model = SamplingModel(scores);
     RuntimeContext context;
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 1}, {0, 0}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 1}, {0, 0}))}};
     GenerationOptions options;
     options.max_new_tokens = 3;
     options.temperature = 1.;
@@ -2653,7 +2656,7 @@ TEST(Generation, FilteringPreservesDtypesAndFinishedBatchRows) {
 TEST(Generation, FilteringDoesNotHideNonfiniteLogits) {
   onnx_kernels::RegisterKernelFunctions();
   RuntimeContext context;
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   GenerationOptions options;
   options.max_new_tokens = 1;
   options.top_k = 1;
@@ -2662,14 +2665,14 @@ TEST(Generation, FilteringDoesNotHideNonfiniteLogits) {
     options.temperature = temperature;
     for (float invalid :
          {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
-      auto model = SamplingModel(Tensor::FromFloat("", {1, 3}, {4, 0, invalid}));
+      auto model = SamplingModel(Tensor::FromFloat({1, 3}, {4, 0, invalid}));
       EXPECT_THROW(Generate(model, context, feeds, options), std::invalid_argument);
     }
     const float negative_infinity = -std::numeric_limits<float>::infinity();
     auto model = SamplingModel(
-        Tensor::FromFloat("", {1, 3}, {negative_infinity, negative_infinity, negative_infinity}));
+        Tensor::FromFloat({1, 3}, {negative_infinity, negative_infinity, negative_infinity}));
     EXPECT_THROW(Generate(model, context, feeds, options), std::invalid_argument);
-    model = SamplingModel(Tensor::FromFloat("", {1, 3}, {negative_infinity, 0, negative_infinity}));
+    model = SamplingModel(Tensor::FromFloat({1, 3}, {negative_infinity, 0, negative_infinity}));
     EXPECT_EQ(Tokens(Generate(model, context, feeds, options)), (std::vector<int64_t>{0, 1}));
   }
 }
@@ -2685,10 +2688,10 @@ TEST(Generation, HalfLogitsUseTheLastPositionOfEachBatchRow) {
         "test.pipeline", "Step", [dtype](const NodeProto &node, RuntimeContext &rt) {
           const float nan = std::numeric_limits<float>::quiet_NaN();
           auto logits =
-              Tensor::FromFloat("", {2, 2, 3}, {nan, 100, 100, 3, 3, 0, nan, 100, 100, 0, 1, 2});
+              Tensor::FromFloat({2, 2, 3}, {nan, 100, 100, 3, 3, 0, nan, 100, 100, 0, 1, 2});
           rt.Put(node.output(0), DemoteFromFloat32(logits, dtype));
         });
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 2}, {1, 0, 0, 1}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 2}, {1, 0, 0, 1}))}};
     GenerationOptions options;
     options.max_new_tokens = 1;
     EXPECT_EQ(Tokens(Generate(model, context, feeds, options)),
@@ -2721,13 +2724,13 @@ TEST(Generation, GeneratedMasksAndPositionsOutliveGenerationAndContextValues) {
   for (bool use_pipeline : {false, true}) {
     SCOPED_TRACE(use_pipeline);
     RuntimeContext context(RuntimeContextOptions{.cpu_executor = source.cpu_executor().get()});
-    context.RegisterCustomKernel(
-        "test.pipeline", "Step", [](const NodeProto &node, RuntimeContext &rt) {
-          rt.Put(node.output(0), Tensor::FromFloat("", {1, 1, 3}, {0, 4, 0}));
-        });
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                          {"attention_mask", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                          {"position_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 7}))}};
+    context.RegisterCustomKernel("test.pipeline", "Step",
+                                 [](const NodeProto &node, RuntimeContext &rt) {
+                                   rt.Put(node.output(0), Tensor::FromFloat({1, 1, 3}, {0, 4, 0}));
+                                 });
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                          {"attention_mask", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                          {"position_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 7}))}};
     GenerationOptions options;
     options.max_new_tokens = 2;
     const auto tokens = use_pipeline ? Generate(pipeline, context, feeds, options)
@@ -2752,8 +2755,9 @@ TEST(Generation, TemperatureMatchesCachedAndFullPrefixDecoding) {
   std::vector<std::vector<Tensor>> raw_logits;
   for (auto &test : cases) {
     RuntimeValueMap feeds;
-    for (const auto &input : test.data_sets()[0].inputs)
-      feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+    const auto &feed_data = test.data_sets()[0];
+    for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+      feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
     RuntimeContext context;
     GenerationOptions options;
     options.max_new_tokens = 12;
@@ -2814,9 +2818,10 @@ TEST(Generation, RetainsOwnedInitialCounterWithoutChangingCaller) {
   binding->set_input_name("counter");
   binding->set_output_name("next_counter");
   RuntimeValueMap feeds;
-  for (const auto &tensor : cases[0].data_sets()[0].inputs)
-    feeds.emplace(tensor.name, RuntimeValue(tensor.ToOwned()));
-  feeds.emplace("counter", RuntimeValue(Tensor::FromInt64("counter", {}, {0})));
+  const auto &feed_data = cases[0].data_sets()[0];
+  for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+    feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
+  feeds.emplace("counter", RuntimeValue(Tensor::FromInt64({}, {0})));
   RuntimeContext context;
   GenerationOptions options;
   options.max_new_tokens = 3;
@@ -2835,10 +2840,10 @@ TEST(GenerationState, SplitCallsPreserveCachesPendingTokensAndSampling) {
         SCOPED_TRACE(capacity);
         auto model = PreparationModel(persistent);
         RuntimeValueMap feeds{
-            {"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 1, 2, 0, 0, 3}))},
-            {"attention_mask", RuntimeValue(Tensor::FromInt64("", {2, 3}, {0, 1, 1, 0, 0, 1}))}};
+            {"input_ids", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 2, 0, 0, 3}))},
+            {"attention_mask", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 1, 0, 0, 1}))}};
         if (persistent)
-          feeds.emplace("past", RuntimeValue(Tensor::FromFloat("", {2, 0, 4}, {})));
+          feeds.emplace("past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {})));
         RuntimeSessionOptions settings;
         settings.check_shapes = true;
         settings.persistent_tensor_initial_capacity = capacity;
@@ -2897,10 +2902,10 @@ TEST(GenerationState, PrepareRetainsSessionsAcrossRequestResetsWithoutRunningThe
   for (bool persistent : {false, true}) {
     SCOPED_TRACE(persistent);
     auto model = PreparationModel(persistent);
-    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                          {"attention_mask", RuntimeValue(Tensor::FromInt64("", {1, 2}, {1, 1}))}};
+    RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                          {"attention_mask", RuntimeValue(Tensor::FromInt64({1, 2}, {1, 1}))}};
     if (persistent)
-      feeds.emplace("past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {})));
+      feeds.emplace("past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {})));
     RuntimeContext full, context(RuntimeContextOptions{.events_enabled = true});
     GenerationOptions options;
     options.max_new_tokens = 4;
@@ -2926,8 +2931,8 @@ TEST(GenerationState, PrepareRetainsSessionsAcrossRequestResetsWithoutRunningThe
 TEST(GenerationState, FreshPersistentRequestsReseedTheirInitializers) {
   onnx_kernels::RegisterKernelFunctions();
   auto model = PreparationModel(true);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
   GenerationOptions options;
   options.max_new_tokens = 3;
@@ -2948,8 +2953,9 @@ TEST(GenerationState, IndependentConversationsRetainRealAttentionCaches) {
       core::backend_test::CollectTestCasesByName("^test_cc_generation_attention_persistent$");
   ASSERT_EQ(cases.size(), 1u);
   RuntimeValueMap feeds;
-  for (const auto &input : cases[0].data_sets()[0].inputs)
-    feeds.emplace(input.name, RuntimeValue(input.ToOwned()));
+  const auto &feed_data = cases[0].data_sets()[0];
+  for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+    feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
   GenerationOptions options;
   options.max_new_tokens = 12;
   options.temperature = 2.;
@@ -2963,8 +2969,8 @@ TEST(GenerationState, IndependentConversationsRetainRealAttentionCaches) {
   first.Generate(3);
   EXPECT_EQ(Tokens(first.Generate(8)), expected);
   EXPECT_EQ(Tokens(second.Generate(8)), expected);
-  for (const auto &input : cases[0].data_sets()[0].inputs)
-    EXPECT_EQ(feeds.at(input.name).tensor.shape, input.shape);
+  for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+    EXPECT_EQ(feeds.at(feed_data.input_names[i]).tensor.shape, feed_data.inputs[i].shape);
 }
 
 TEST(GenerationState, RetainsLeftPaddingAndMultiAxisPositions) {
@@ -2979,10 +2985,10 @@ TEST(GenerationState, RetainsLeftPaddingAndMultiAxisPositions) {
   opset->set_domain("test.pipeline");
   opset->set_version(1);
   RuntimeValueMap feeds{
-      {"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 3}, {0, 1, 2}))},
-      {"attention_mask", RuntimeValue(Tensor::FromInt64("", {1, 3}, {0, 1, 1}))},
-      {"position_ids", RuntimeValue(Tensor::FromInt64("", {2, 1, 3}, {0, 7, 8, 0, 17, 18}))},
-      {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+      {"input_ids", RuntimeValue(Tensor::FromInt64({1, 3}, {0, 1, 2}))},
+      {"attention_mask", RuntimeValue(Tensor::FromInt64({1, 3}, {0, 1, 1}))},
+      {"position_ids", RuntimeValue(Tensor::FromInt64({2, 1, 3}, {0, 7, 8, 0, 17, 18}))},
+      {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   RuntimeContext context;
   int64_t inspected = 0, observed = 0;
   // Persistent sessions remove control feeds before invoking the generation observer.
@@ -3017,8 +3023,8 @@ TEST(GenerationState, RetainsLeftPaddingAndMultiAxisPositions) {
 TEST(GenerationState, ObserverStopsAndExceptionsCommitTheEmittedToken) {
   onnx_kernels::RegisterKernelFunctions();
   auto model = PreparationModel(true);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   RuntimeContext context, full;
   GenerationOptions options;
   options.max_new_tokens = 5;
@@ -3046,8 +3052,8 @@ TEST(GenerationState, ObserverStopsAndExceptionsCommitTheEmittedToken) {
 TEST(GenerationState, EosFinishedRowsRemainFinishedAcrossCalls) {
   onnx_kernels::RegisterKernelFunctions();
   auto model = PreparationModel(true);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {2, 1}, {0, 1}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {2, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({2, 1}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {}))}};
   GenerationOptions options;
   options.eos_token_ids = {2};
   options.pad_token_id = 0;
@@ -3070,8 +3076,8 @@ TEST(GenerationState, SplitPipelineTransfersPendingPrefillStateOnlyOnce) {
   PipelineProto pipeline;
   *pipeline.mutable_prefill() = PreparationModel(true);
   *pipeline.mutable_decode() = PreparationModel(true);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 3}, {0, 1, 2}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 3}, {0, 1, 2}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   GenerationOptions options;
   options.max_new_tokens = 5;
   RuntimeContext full, context;
@@ -3093,8 +3099,8 @@ TEST(GenerationState, SplitPipelineTransfersPendingPrefillStateOnlyOnce) {
 TEST(GenerationState, RejectsIncompatibleSettingsAndRequiresResetAfterFailure) {
   onnx_kernels::RegisterKernelFunctions();
   auto model =
-      SamplingModel(Tensor::FromFloat("", {1, 2}, {0, std::numeric_limits<float>::quiet_NaN()}));
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 1}, {0}))}};
+      SamplingModel(Tensor::FromFloat({1, 2}, {0, std::numeric_limits<float>::quiet_NaN()}));
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 1}, {0}))}};
   RuntimeContext context;
   RuntimeSessionOptions settings;
   settings.consume_initializers = true;
@@ -3117,8 +3123,8 @@ TEST(GenerationState, RejectsChangedContextAllocatorsBeforeContinuing) {
   for (int index = 0; index < 100; ++index)
     PreparationNode(*larger.mutable_graph(), "Identity", {"input_ids"},
                     "extra_" + std::to_string(index));
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   for (bool reset_first : {false, true}) {
     SCOPED_TRACE(reset_first);
     RuntimeContext context;
@@ -3154,8 +3160,8 @@ TEST(GenerationState, ResumeValidatesConcreteDecodeMaskBeforeExecution) {
       ->mutable_shape()
       ->mutable_dim(1)
       ->set_dim_value(3);
-  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64("", {1, 2}, {0, 1}))},
-                        {"past", RuntimeValue(Tensor::FromFloat("", {1, 0, 4}, {}))}};
+  RuntimeValueMap feeds{{"input_ids", RuntimeValue(Tensor::FromInt64({1, 2}, {0, 1}))},
+                        {"past", RuntimeValue(Tensor::FromFloat({1, 0, 4}, {}))}};
   RuntimeContext context(RuntimeContextOptions{.events_enabled = true});
   GenerationState state(pipeline, context, feeds, {});
   const auto tokens = Tokens(state.Generate(2));

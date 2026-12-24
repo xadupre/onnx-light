@@ -26,17 +26,17 @@ TEST(Gemm29, TransposesFinalAxesWithPreparedWeightsAndPreallocatedOutput) {
   const Gemm kernel{KernelContext{DefaultOpset(29)}};
   for (const bool transA : {false, true}) {
     for (const bool transB : {false, true}) {
-      Tensor a = transA ? Tensor::FromFloat("", {2, 2, 3}, {1, 3, 5, 2, 4, 6, 7, 9, 11, 8, 10, 12})
-                        : Tensor::FromFloat("", {2, 3, 2}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
-      Tensor b = Tensor::FromFloat(
-          "", {2, 2}, transB ? std::vector<float>{2, 1, 3, 4} : std::vector<float>{2, 3, 1, 4});
+      Tensor a = transA ? Tensor::FromFloat({2, 2, 3}, {1, 3, 5, 2, 4, 6, 7, 9, 11, 8, 10, 12})
+                        : Tensor::FromFloat({2, 3, 2}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+      Tensor b = Tensor::FromFloat({2, 2}, transB ? std::vector<float>{2, 1, 3, 4}
+                                                  : std::vector<float>{2, 3, 1, 4});
       for (const Shape &bias_shape :
            {Shape{}, Shape{2}, Shape{3, 1}, Shape{2, 1, 2}, Shape{2, 3, 2}}) {
         std::vector<float> bias_values(bias_shape.product());
         for (size_t i = 0; i < bias_values.size(); ++i) {
           bias_values[i] = 2.0f * static_cast<float>(i);
         }
-        Tensor c = Tensor::FromFloat("", bias_shape, bias_values);
+        Tensor c = Tensor::FromFloat(bias_shape, bias_values);
         std::vector<float> expected;
         for (int64_t batch = 0; batch < 2; ++batch) {
           for (int64_t row = 0; row < 3; ++row) {
@@ -62,13 +62,13 @@ TEST(Gemm29, TransposesFinalAxesWithPreparedWeightsAndPreallocatedOutput) {
         EXPECT_EQ(std::vector<float>(actual.As<float>(), actual.As<float>() + expected.size()),
                   expected);
         ValueStore store;
-        const auto prepared = kernel.PrepareConstantB(b, transB, store);
+        const auto prepared = kernel.PrepareConstantB("B", b, transB, store);
         const Tensor packed_actual = kernel(a, prepared, &c, 0.25f, 0.5f, transA);
         EXPECT_EQ(packed_actual.shape, actual.shape);
         EXPECT_EQ(std::vector<float>(packed_actual.As<float>(),
                                      packed_actual.As<float>() + expected.size()),
                   expected);
-        Tensor output = Tensor::FromFloat("", {2, 3, 2}, std::vector<float>(12));
+        Tensor output = Tensor::FromFloat({2, 3, 2}, std::vector<float>(12));
         kernel(a, b, &c, 0.25f, 0.5f, transA, transB, output);
         EXPECT_EQ(std::vector<float>(output.As<float>(), output.As<float>() + expected.size()),
                   expected);
@@ -79,20 +79,20 @@ TEST(Gemm29, TransposesFinalAxesWithPreparedWeightsAndPreallocatedOutput) {
 
 TEST(Gemm29, VectorTransposeAndZeroBeta) {
   const Gemm kernel{KernelContext{DefaultOpset(29)}};
-  Tensor a = Tensor::FromFloat("", {2}, {1, 2});
-  Tensor b = Tensor::FromFloat("", {2, 2}, {2, 3, 1, 4});
+  Tensor a = Tensor::FromFloat({2}, {1, 2});
+  Tensor b = Tensor::FromFloat({2, 2}, {2, 3, 1, 4});
   Tensor c = Tensor::FromFloat(
-      "", {2}, {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()});
+      {2}, {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()});
   for (const bool transA : {false, true}) {
     const Tensor y = kernel(a, b, &c, 1.0f, 0.0f, transA, 0);
     EXPECT_EQ(y.shape, Shape({2}));
     EXPECT_EQ(y.As<float>()[0], 4.0f);
     EXPECT_EQ(y.As<float>()[1], 11.0f);
   }
-  Tensor bad_bias = Tensor::FromFloat("", {1, 2}, {0, 0});
+  Tensor bad_bias = Tensor::FromFloat({1, 2}, {0, 0});
   EXPECT_THROW(kernel(a, b, &bad_bias, 1, 0, 0, 0), std::invalid_argument);
   ValueStore store;
-  const auto prepared = kernel.PrepareConstantB(b, 0, store);
+  const auto prepared = kernel.PrepareConstantB("B", b, 0, store);
   EXPECT_THROW(kernel(a, prepared, &bad_bias, 1, 0, 0), std::invalid_argument);
   const Gemm old_kernel{KernelContext{DefaultOpset(28)}};
   EXPECT_THROW(old_kernel(a, b, nullptr, 1, 0, 0, 0), std::invalid_argument);
@@ -101,18 +101,18 @@ TEST(Gemm29, VectorTransposeAndZeroBeta) {
 
 TEST(Gemm29, RejectsInvalidRanksDimensionsAndBuffers) {
   const Gemm kernel{KernelContext{DefaultOpset(29)}};
-  Tensor a = Tensor::FromFloat("", {2, 3, 2}, std::vector<float>(12, 1));
-  Tensor b = Tensor::FromFloat("", {2, 2}, {2, 3, 1, 4});
-  Tensor scalar = Tensor::FromFloat("", {}, {1});
-  Tensor batched_b = Tensor::FromFloat("", {1, 2, 2}, {2, 3, 1, 4});
-  Tensor bad_k = Tensor::FromFloat("", {3, 2}, std::vector<float>(6));
+  Tensor a = Tensor::FromFloat({2, 3, 2}, std::vector<float>(12, 1));
+  Tensor b = Tensor::FromFloat({2, 2}, {2, 3, 1, 4});
+  Tensor scalar = Tensor::FromFloat({}, {1});
+  Tensor batched_b = Tensor::FromFloat({1, 2, 2}, {2, 3, 1, 4});
+  Tensor bad_k = Tensor::FromFloat({3, 2}, std::vector<float>(6));
   EXPECT_THROW(kernel(scalar, b, nullptr, 1, 0, 0, 0), std::invalid_argument);
   EXPECT_THROW(kernel(a, batched_b, nullptr, 1, 0, 0, 0), std::invalid_argument);
   EXPECT_THROW(kernel(a, bad_k, nullptr, 1, 0, 0, 0), std::invalid_argument);
-  Tensor short_output = Tensor::FromFloat("", {1}, {0});
+  Tensor short_output = Tensor::FromFloat({1}, {0});
   short_output.shape = {2, 3, 2};
   EXPECT_THROW(kernel(a, b, nullptr, 1, 0, 0, 0, short_output), std::invalid_argument);
-  Tensor short_input = Tensor::FromFloat("", {1}, {1});
+  Tensor short_input = Tensor::FromFloat({1}, {1});
   short_input.shape = {2, 3, 2};
   EXPECT_THROW(kernel(short_input, b, nullptr, 1, 0, 0, 0), std::invalid_argument);
   Tensor overflowing_input;
@@ -123,19 +123,19 @@ TEST(Gemm29, RejectsInvalidRanksDimensionsAndBuffers) {
 
 TEST(Gemm29, EmptyContractionAndOutput) {
   const Gemm kernel{KernelContext{DefaultOpset(29)}};
-  Tensor a = Tensor::FromFloat("", {2, 3, 0}, {});
-  Tensor b = Tensor::FromFloat("", {0, 2}, {});
-  Tensor c = Tensor::FromFloat("", {2, 1, 2}, {1, 2, 3, 4});
+  Tensor a = Tensor::FromFloat({2, 3, 0}, {});
+  Tensor b = Tensor::FromFloat({0, 2}, {});
+  Tensor c = Tensor::FromFloat({2, 1, 2}, {1, 2, 3, 4});
   ValueStore store;
-  const auto prepared = kernel.PrepareConstantB(b, 0, store);
+  const auto prepared = kernel.PrepareConstantB("B", b, 0, store);
   for (const bool packed : {false, true}) {
     const Tensor y = packed ? kernel(a, prepared, &c, 1, 1, 0) : kernel(a, b, &c, 1, 1, 0, 0);
     EXPECT_EQ(y.shape, Shape({2, 3, 2}));
     EXPECT_EQ(std::vector<float>(y.As<float>(), y.As<float>() + 12),
               (std::vector<float>{1, 2, 1, 2, 1, 2, 3, 4, 3, 4, 3, 4}));
   }
-  a = Tensor::FromFloat("", {2, 3, 2}, std::vector<float>(12, 1));
-  b = Tensor::FromFloat("", {2, 0}, {});
+  a = Tensor::FromFloat({2, 3, 2}, std::vector<float>(12, 1));
+  b = Tensor::FromFloat({2, 0}, {});
   const Tensor empty = kernel(a, b, nullptr, 1, 0, 0, 0);
   EXPECT_EQ(empty.shape, Shape({2, 3, 0}));
   EXPECT_EQ(empty.size_bytes(), 0u);

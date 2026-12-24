@@ -34,8 +34,7 @@ using core::symbolic::TensorType;
 using onnx_kernels::kernel::CausalConvWithState;
 
 Tensor Samples(bool half, const Shape &shape, const std::vector<float> &values) {
-  return half ? core::runtime::MakeFloat16Tensor("", shape, values)
-              : Tensor::FromFloat("", shape, values);
+  return half ? core::runtime::MakeFloat16Tensor(shape, values) : Tensor::FromFloat(shape, values);
 }
 
 void ExpectBytes(const Tensor &actual, const Tensor &expected) {
@@ -118,13 +117,13 @@ TEST(CausalConvWithStateDilation, EmptyChunkPreservesPastOrZeros) {
 
 TEST(CausalConvWithStateDilation, KernelOneAcceptsMaximumDilationButRejectsNonpositive) {
   const auto kernel = MakeKernel();
-  const Tensor x = Tensor::FromFloat("", {1, 1, 2}, {2, 3});
-  const Tensor w = Tensor::FromFloat("", {1, 1, 1}, {2});
+  const Tensor x = Tensor::FromFloat({1, 1, 2}, {2, 3});
+  const Tensor w = Tensor::FromFloat({1, 1, 1}, {2});
   CausalConvWithState::Attributes attrs;
   attrs.dilation = std::numeric_limits<int64_t>::max();
   const auto [output, state] = kernel(x, w, {}, {}, attrs);
-  ExpectBytes(output, Tensor::FromFloat("", {1, 1, 2}, {4, 6}));
-  ExpectBytes(state, Tensor::FromFloat("", {1, 1, 0}, {}));
+  ExpectBytes(output, Tensor::FromFloat({1, 1, 2}, {4, 6}));
+  ExpectBytes(state, Tensor::FromFloat({1, 1, 0}, {}));
   for (const int64_t dilation : {0, -1}) {
     attrs.dilation = dilation;
     EXPECT_THROW(kernel(x, w, {}, {}, attrs), std::invalid_argument);
@@ -136,9 +135,9 @@ TEST(CausalConvWithStateDilation, KernelOneAcceptsMaximumDilationButRejectsNonpo
 
 TEST(CausalConvWithStateDilation, RejectsOverflowBeforeAllocationOrAccess) {
   const auto kernel = MakeKernel();
-  const Tensor x = Tensor::FromFloat("", {1, 1, 1}, {1});
+  const Tensor x = Tensor::FromFloat({1, 1, 1}, {1});
   CausalConvWithState::Attributes attrs;
-  Tensor w = Tensor::FromFloat("", {1, 1, 2}, {1, 1});
+  Tensor w = Tensor::FromFloat({1, 1, 2}, {1, 1});
   attrs.dilation = std::numeric_limits<int64_t>::max();
   EXPECT_THROW(kernel(x, w, {}, {}, attrs), std::invalid_argument);
   attrs.dilation = std::numeric_limits<int64_t>::max() / 2 + 1;
@@ -158,14 +157,14 @@ TEST(CausalConvWithStateDilation, AcceptsInt64EffectiveKernelBoundaryForEmptyBat
   RegisterAllOnnxOperatorSchemas();
   onnx_kernels::RegisterKernelFunctions();
   const auto selected = inliner::FunctionIdSet::Create({{"", "CausalConvWithState"}});
-  const Tensor w = Tensor::FromFloat("", {1, 1, 2}, {1, 1});
+  const Tensor w = Tensor::FromFloat({1, 1, 2}, {1, 1});
   CausalConvWithState::Attributes attrs;
   attrs.dilation = std::numeric_limits<int64_t>::max() - 1;
   for (const int64_t length : {0, 1}) {
     for (const bool with_past : {false, true}) {
       SCOPED_TRACE(::testing::Message() << "length=" << length << ", with_past=" << with_past);
-      const Tensor x = Tensor::FromFloat("X", {0, 1, length}, {});
-      const Tensor past = Tensor::FromFloat("P", {0, 1, attrs.dilation}, {});
+      const Tensor x = Tensor::FromFloat({0, 1, length}, {});
+      const Tensor past = Tensor::FromFloat({0, 1, attrs.dilation}, {});
       const auto [output, state] = MakeKernel()(x, w, {}, with_past ? past : Tensor{}, attrs);
       ExpectBytes(output, x);
       EXPECT_EQ(state.shape, (Shape{0, 1, attrs.dilation}));
@@ -200,10 +199,9 @@ TEST(CausalConvWithStateDilation, AcceptsInt64EffectiveKernelBoundaryForEmptyBat
       node->add_output("Y");
       node->add_output("S");
       AddAttribute<int64_t>(*node, "dilation", attrs.dilation);
-      std::vector<Tensor> inputs{x, w};
-      inputs[1].name = "W";
+      core::runtime::NamedTensors inputs{{"X", x}, {"W", w}};
       if (with_past)
-        inputs.push_back(past);
+        inputs.emplace_back("P", past);
       inliner::InlineSelectedFunctions(model, *selected, OpSchemaRegistry::Instance());
       ASSERT_GT(graph.node_size(), 1);
       ASSERT_NO_THROW(checker::check_model(model, true));
@@ -291,12 +289,9 @@ TEST(CausalConvWithStateDilation, RuntimeAndExpandedFunctionMatchExactResults) {
         node->add_output("Y");
         node->add_output("S");
         AddAttribute<int64_t>(*node, "dilation", 2);
-        std::vector<Tensor> inputs{x, w};
-        inputs[0].name = "X";
-        inputs[1].name = "W";
+        core::runtime::NamedTensors inputs{{"X", x}, {"W", w}};
         if (with_past) {
-          inputs.push_back(past);
-          inputs.back().name = "P";
+          inputs.emplace_back("P", past);
         }
         const auto direct = core::runtime::RunModel(model, inputs);
         ASSERT_EQ(direct.size(), 2u);

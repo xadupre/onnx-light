@@ -71,9 +71,9 @@ void RegisterInstanceNormalizationCases(std::vector<TestCase> &registry, TestMod
                x[i] = static_cast<float>(2 * i);
                y[i] = (x[i] - 255.0f) / std::sqrt(21845.0f + 1e-5f);
              }
-             return IoData{{make("", {1, 1, 256}, x, nullptr), make("", {1}, {1.0f}, nullptr),
-                            make("", {1}, {0.0f}, nullptr)},
-                           {make("", {1, 1, 256}, y, nullptr)}};
+             return IoData{{make({1, 1, 256}, x, nullptr), make({1}, {1.0f}, nullptr),
+                            make({1}, {0.0f}, nullptr)},
+                           {make({1, 1, 256}, y, nullptr)}};
            });
   }
 
@@ -93,9 +93,9 @@ void RegisterInstanceNormalizationCases(std::vector<TestCase> &registry, TestMod
       const onnx_kernels::kernel::InstanceNormalization instancenorm_kernel{
           instancenorm_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor scale = Tensor::FromFloat("", {2}, {1.0f, 1.5f});
-      Tensor bias = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({1, 2, 1, 3}, {-1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor scale = Tensor::FromFloat({2}, {1.0f, 1.5f});
+      Tensor bias = Tensor::FromFloat({2}, {0.0f, 1.0f});
 
       Tensor y = instancenorm_kernel(x, scale, bias);
 
@@ -129,9 +129,9 @@ void RegisterInstanceNormalizationCases(std::vector<TestCase> &registry, TestMod
       for (int64_t i = 0; i < total; ++i) {
         x_data[static_cast<size_t>(i)] = static_cast<float>(i) * 0.1f - 1.0f;
       }
-      Tensor x = Tensor::FromFloat("", {N, C, H, W}, x_data);
-      Tensor scale = Tensor::FromFloat("", {C}, {0.5f, 1.0f, 1.5f});
-      Tensor bias = Tensor::FromFloat("", {C}, {-0.25f, 0.25f, 0.75f});
+      Tensor x = Tensor::FromFloat({N, C, H, W}, x_data);
+      Tensor scale = Tensor::FromFloat({C}, {0.5f, 1.0f, 1.5f});
+      Tensor bias = Tensor::FromFloat({C}, {-0.25f, 0.25f, 0.75f});
 
       Tensor y = instancenorm_kernel(x, scale, bias, 1e-2f);
 

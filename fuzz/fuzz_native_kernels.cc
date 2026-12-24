@@ -83,9 +83,9 @@ void CheckGemm(Input &input) {
   const auto a = input.Values(m * k);
   const auto b = input.Values(k * n);
   const auto c = input.Values(bias ? n : 0);
-  const Tensor ta = Tensor::FromFloat("", trans_a ? Shape{k, m} : Shape{m, k}, a);
-  const Tensor tb = Tensor::FromFloat("", trans_b ? Shape{n, k} : Shape{k, n}, b);
-  const Tensor tc = bias ? Tensor::FromFloat("", {n}, c) : Tensor{};
+  const Tensor ta = Tensor::FromFloat(trans_a ? Shape{k, m} : Shape{m, k}, a);
+  const Tensor tb = Tensor::FromFloat(trans_b ? Shape{n, k} : Shape{k, n}, b);
+  const Tensor tc = bias ? Tensor::FromFloat({n}, c) : Tensor{};
   const Gemm kernel{KernelContext{DefaultOpset(18)}};
   const Tensor result = kernel(ta, tb, bias ? &tc : nullptr, alpha, beta, trans_a, trans_b);
   const float *out = CheckOutput(result, {m, n});
@@ -117,8 +117,8 @@ void CheckDft(Input &input) {
   const int64_t transform_length = explicit_length ? length : samples;
   const int64_t bins = onesided ? transform_length / 2 + 1 : transform_length;
   const auto values = input.Values(batch * samples * components);
-  const Tensor data = Tensor::FromFloat("", {batch, samples, components}, values);
-  const Tensor len = Tensor::FromInt64("", {}, {length});
+  const Tensor data = Tensor::FromFloat({batch, samples, components}, values);
+  const Tensor len = Tensor::FromInt64({}, {length});
   const DFT kernel{KernelContext{DefaultOpset(20)}};
   const Tensor result = kernel(data, explicit_length ? &len : nullptr, axis, onesided, inverse);
   const float *out = CheckOutput(result, {batch, bins, 2});
@@ -152,9 +152,9 @@ void CheckLayerNormalization(Input &input) {
   const auto values = input.Values(rows * width);
   const auto scale = input.Values(width);
   const auto bias = input.Values(has_bias ? width : 0);
-  const Tensor x = Tensor::FromFloat("", shape, values);
-  const Tensor s = Tensor::FromFloat("", param_shape, scale);
-  const Tensor b = has_bias ? Tensor::FromFloat("", param_shape, bias) : Tensor{};
+  const Tensor x = Tensor::FromFloat(shape, values);
+  const Tensor s = Tensor::FromFloat(param_shape, scale);
+  const Tensor b = has_bias ? Tensor::FromFloat(param_shape, bias) : Tensor{};
   const LayerNormalization kernel{KernelContext{DefaultOpset(18)}};
   const auto [y, mean, inv_std] = kernel(x, s, b, flags & 8 ? axis - 3 : axis, epsilon);
   const Shape stats_shape{shape[0], axis == 1 ? 1 : shape[1], 1};
@@ -205,8 +205,8 @@ void CheckScatterElements(Input &input) {
   }
   const ScatterElements kernel{KernelContext{DefaultOpset(18)}};
   const Tensor result =
-      kernel(Tensor::FromFloat("", shape, data), Tensor::FromInt64("", update_shape, indices),
-             Tensor::FromFloat("", update_shape, updates),
+      kernel(Tensor::FromFloat(shape, data), Tensor::FromInt64(update_shape, indices),
+             Tensor::FromFloat(update_shape, updates),
              {flags & 4 ? axis - 2 : axis, add ? "add" : "none"});
   if (!std::equal(expected.begin(), expected.end(), CheckOutput(result, shape))) {
     std::abort();

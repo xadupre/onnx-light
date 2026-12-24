@@ -44,7 +44,7 @@ void EmitArgReduceCase(std::vector<TestCase> &registry, const std::string &op_ty
            const KernelContext arg_kernel_ctx{opset};
            const onnx_kernels::kernel::ArgReduce arg_kernel{arg_kernel_ctx, mode};
 
-           Tensor data = Tensor::FromFloat("", data_shape, data_values);
+           Tensor data = Tensor::FromFloat(data_shape, data_values);
            Tensor result =
                arg_kernel(data, include_axis ? axis : 0, keepdims != 0, select_last_index);
 

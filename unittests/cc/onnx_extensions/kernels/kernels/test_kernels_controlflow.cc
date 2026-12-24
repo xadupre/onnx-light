@@ -34,9 +34,9 @@ namespace Test {
 TEST(KernelClass, IfClassSelectsThenBranchWhenCondTrue) {
   const KernelContext ctx{DefaultOpset(13)};
   If if_kernel{ctx};
-  Tensor cond("", core::runtime::DataType::BOOL, {}, {1});
-  Tensor then_v = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor else_v = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  Tensor cond(core::runtime::DataType::BOOL, {}, {1});
+  Tensor then_v = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor else_v = Tensor::FromFloat({2}, {3.0f, 4.0f});
   Tensor out = if_kernel(cond, then_v, else_v);
   ASSERT_EQ(out.element_count(), 2);
   EXPECT_EQ(out.data_type, static_cast<int32_t>(core::runtime::DataType::FLOAT));
@@ -47,9 +47,9 @@ TEST(KernelClass, IfClassSelectsThenBranchWhenCondTrue) {
 TEST(KernelClass, IfClassSelectsElseBranchWhenCondFalse) {
   const KernelContext ctx{DefaultOpset(13)};
   If if_kernel{ctx};
-  Tensor cond("", core::runtime::DataType::BOOL, {}, {0});
-  Tensor then_v = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor else_v = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  Tensor cond(core::runtime::DataType::BOOL, {}, {0});
+  Tensor then_v = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor else_v = Tensor::FromFloat({2}, {3.0f, 4.0f});
   Tensor out = if_kernel(cond, then_v, else_v);
   ASSERT_EQ(out.element_count(), 2);
   EXPECT_FLOAT_EQ(out.AsFloat()[0], 3.0f);
@@ -59,37 +59,37 @@ TEST(KernelClass, IfClassSelectsElseBranchWhenCondFalse) {
 TEST(KernelClass, IfClassRejectsInvalidInputs) {
   const KernelContext ctx{DefaultOpset(13)};
   If if_kernel{ctx};
-  Tensor cond_bool("", core::runtime::DataType::BOOL, {}, {1});
-  Tensor then_v = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor else_v = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  Tensor cond_bool(core::runtime::DataType::BOOL, {}, {1});
+  Tensor then_v = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor else_v = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
   // Non-bool cond is rejected.
-  Tensor cond_float = Tensor::FromFloat("", {}, {1.0f});
+  Tensor cond_float = Tensor::FromFloat({}, {1.0f});
   EXPECT_THROW((void)if_kernel(cond_float, then_v, else_v), std::invalid_argument);
 
   // Multi-element cond is rejected.
-  Tensor cond_vec("", core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor cond_vec(core::runtime::DataType::BOOL, {2}, {1, 0});
   EXPECT_THROW((void)if_kernel(cond_vec, then_v, else_v), std::invalid_argument);
 
   // Mismatched branch types are rejected.
-  Tensor else_int = Tensor::From<int32_t>("", {2}, {3, 4});
+  Tensor else_int = Tensor::From<int32_t>({2}, {3, 4});
   EXPECT_THROW((void)if_kernel(cond_bool, then_v, else_int), std::invalid_argument);
 
   // Mismatched branch shapes are rejected.
-  Tensor else_short = Tensor::FromFloat("", {1}, {3.0f});
+  Tensor else_short = Tensor::FromFloat({1}, {3.0f});
   EXPECT_THROW((void)if_kernel(cond_bool, then_v, else_short), std::invalid_argument);
 }
 
 TEST(KernelClass, IfInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   If if_kernel{ctx};
-  Tensor then_v = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor else_v = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  Tensor then_v = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor else_v = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
   // cond = true → then-branch.
   {
-    Tensor cond("", core::runtime::DataType::BOOL, {}, {1});
-    Tensor out("", core::runtime::DataType::FLOAT, {2}, std::vector<uint8_t>(2 * sizeof(float)));
+    Tensor cond(core::runtime::DataType::BOOL, {}, {1});
+    Tensor out(core::runtime::DataType::FLOAT, {2}, std::vector<uint8_t>(2 * sizeof(float)));
     if_kernel(cond, then_v, else_v, out);
     EXPECT_FLOAT_EQ(out.AsFloat()[0], 1.0f);
     EXPECT_FLOAT_EQ(out.AsFloat()[1], 2.0f);
@@ -97,8 +97,8 @@ TEST(KernelClass, IfInPlaceWritesToPreallocatedOutput) {
 
   // cond = false → else-branch.
   {
-    Tensor cond("", core::runtime::DataType::BOOL, {}, {0});
-    Tensor out("", core::runtime::DataType::FLOAT, {2}, std::vector<uint8_t>(2 * sizeof(float)));
+    Tensor cond(core::runtime::DataType::BOOL, {}, {0});
+    Tensor out(core::runtime::DataType::FLOAT, {2}, std::vector<uint8_t>(2 * sizeof(float)));
     if_kernel(cond, then_v, else_v, out);
     EXPECT_FLOAT_EQ(out.AsFloat()[0], 3.0f);
     EXPECT_FLOAT_EQ(out.AsFloat()[1], 4.0f);
@@ -108,23 +108,20 @@ TEST(KernelClass, IfInPlaceWritesToPreallocatedOutput) {
 TEST(KernelClass, IfInPlaceRejectsBadOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   If if_kernel{ctx};
-  Tensor cond("", core::runtime::DataType::BOOL, {}, {1});
-  Tensor then_v = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor else_v = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
+  Tensor cond(core::runtime::DataType::BOOL, {}, {1});
+  Tensor then_v = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor else_v = Tensor::FromFloat({2}, {3.0f, 4.0f});
 
   // Wrong dtype.
-  Tensor bad_dtype("", core::runtime::DataType::INT32, {2},
-                   std::vector<uint8_t>(2 * sizeof(int32_t)));
+  Tensor bad_dtype(core::runtime::DataType::INT32, {2}, std::vector<uint8_t>(2 * sizeof(int32_t)));
   EXPECT_THROW(if_kernel(cond, then_v, else_v, bad_dtype), std::invalid_argument);
 
   // Wrong shape.
-  Tensor bad_shape("", core::runtime::DataType::FLOAT, {3},
-                   std::vector<uint8_t>(3 * sizeof(float)));
+  Tensor bad_shape(core::runtime::DataType::FLOAT, {3}, std::vector<uint8_t>(3 * sizeof(float)));
   EXPECT_THROW(if_kernel(cond, then_v, else_v, bad_shape), std::invalid_argument);
 
   // Wrong buffer byte count.
-  Tensor bad_bytes("", core::runtime::DataType::FLOAT, {2},
-                   std::vector<uint8_t>(1 * sizeof(float)));
+  Tensor bad_bytes(core::runtime::DataType::FLOAT, {2}, std::vector<uint8_t>(1 * sizeof(float)));
   EXPECT_THROW(if_kernel(cond, then_v, else_v, bad_bytes), std::invalid_argument);
 }
 
@@ -165,7 +162,7 @@ TEST(KernelClass, IfBranchOverloadExecutesThenSubgraph) {
   BuildDoubleInitBranchGraph(then_graph, "then_g", "t", "out", 5.0f);
   BuildDoubleInitBranchGraph(else_graph, "else_g", "e", "out", -1.0f);
 
-  Tensor cond_true("", core::runtime::DataType::BOOL, {}, {1});
+  Tensor cond_true(core::runtime::DataType::BOOL, {}, {1});
   std::vector<Tensor> outs = if_kernel(rt, cond_true, then_graph, else_graph);
   ASSERT_EQ(outs.size(), 1u);
   ASSERT_EQ(outs[0].element_count(), 1);
@@ -182,7 +179,7 @@ TEST(KernelClass, IfBranchOverloadExecutesElseSubgraph) {
   BuildDoubleInitBranchGraph(then_graph, "then_g", "t", "out", 5.0f);
   BuildDoubleInitBranchGraph(else_graph, "else_g", "e", "out", -1.0f);
 
-  Tensor cond_false("", core::runtime::DataType::BOOL, {}, {0});
+  Tensor cond_false(core::runtime::DataType::BOOL, {}, {0});
   std::vector<Tensor> outs = if_kernel(rt, cond_false, then_graph, else_graph);
   ASSERT_EQ(outs.size(), 1u);
   EXPECT_FLOAT_EQ(outs[0].AsFloat()[0], -2.0f);
@@ -195,7 +192,7 @@ TEST(KernelClass, IfBranchOverloadInheritsOuterScope) {
   const KernelContext ctx{DefaultOpset(13)};
   If if_kernel{ctx};
   core::runtime::RuntimeContext rt(ctx);
-  Tensor x = Tensor::FromFloat("x", {3}, {1.0f, -2.0f, 3.0f});
+  Tensor x = Tensor::FromFloat({3}, {1.0f, -2.0f, 3.0f});
   rt.Set("x", x);
 
   GraphProto then_graph;
@@ -226,7 +223,7 @@ TEST(KernelClass, IfBranchOverloadInheritsOuterScope) {
   tt2->set_elem_type(core::runtime::DataType::FLOAT);
   tt2->mutable_shape()->add_dim()->set_dim_value(3);
 
-  Tensor cond_true("", core::runtime::DataType::BOOL, {}, {1});
+  Tensor cond_true(core::runtime::DataType::BOOL, {}, {1});
   std::vector<Tensor> outs = if_kernel(rt, cond_true, then_graph, else_graph);
   ASSERT_EQ(outs.size(), 1u);
   ASSERT_EQ(outs[0].element_count(), 3);
@@ -281,7 +278,7 @@ TEST(KernelClass, IfBranchOverloadReturnsAllOutputsInOrder) {
   // kernel) but their values are not reached when cond is true.
   GraphProto else_graph = then_graph;
 
-  Tensor cond_true("", core::runtime::DataType::BOOL, {}, {1});
+  Tensor cond_true(core::runtime::DataType::BOOL, {}, {1});
   std::vector<Tensor> outs = if_kernel(rt, cond_true, then_graph, else_graph);
   ASSERT_EQ(outs.size(), 2u);
   ASSERT_EQ(outs[0].element_count(), 2);
@@ -301,7 +298,7 @@ TEST(KernelClass, IfBranchOverloadRejectsMismatchedOutputCounts) {
   // else_graph has no outputs declared, so mismatched output count.
   else_graph.set_name("empty");
 
-  Tensor cond_true("", core::runtime::DataType::BOOL, {}, {1});
+  Tensor cond_true(core::runtime::DataType::BOOL, {}, {1});
   EXPECT_THROW((void)if_kernel(rt, cond_true, then_graph, else_graph), std::invalid_argument);
 }
 
@@ -314,10 +311,10 @@ TEST(KernelClass, IfBranchOverloadRejectsNonBoolCond) {
   BuildDoubleInitBranchGraph(then_graph, "then_g", "t", "y", 1.0f);
   BuildDoubleInitBranchGraph(else_graph, "else_g", "e", "y", 2.0f);
 
-  Tensor cond_float = Tensor::FromFloat("", {}, {1.0f});
+  Tensor cond_float = Tensor::FromFloat({}, {1.0f});
   EXPECT_THROW((void)if_kernel(rt, cond_float, then_graph, else_graph), std::invalid_argument);
 
-  Tensor cond_vec("", core::runtime::DataType::BOOL, {2}, {1, 0});
+  Tensor cond_vec(core::runtime::DataType::BOOL, {2}, {1, 0});
   EXPECT_THROW((void)if_kernel(rt, cond_vec, then_graph, else_graph), std::invalid_argument);
 }
 
@@ -331,9 +328,9 @@ TEST(KernelClass, IfBranchOverloadPropagatesOuterScopeSequence) {
   core::runtime::RuntimeContext rt(ctx);
 
   // Seed an outer-scope sequence with 3 FLOAT tensors.
-  Sequence outer_seq("outer_seq", core::runtime::DataType::FLOAT,
-                     {Tensor::FromFloat("", {1}, {1.0f}), Tensor::FromFloat("", {1}, {2.0f}),
-                      Tensor::FromFloat("", {1}, {3.0f})});
+  Sequence outer_seq(core::runtime::DataType::FLOAT,
+                     {Tensor::FromFloat({1}, {1.0f}), Tensor::FromFloat({1}, {2.0f}),
+                      Tensor::FromFloat({1}, {3.0f})});
   rt.PutSequence("outer_seq", std::move(outer_seq));
 
   // Build the then-branch: SequenceLength("outer_seq") → "len".
@@ -353,7 +350,7 @@ TEST(KernelClass, IfBranchOverloadPropagatesOuterScopeSequence) {
   GraphProto else_graph = then_graph;
   else_graph.set_name("else_seq_len");
 
-  Tensor cond_true("", core::runtime::DataType::BOOL, {}, {1});
+  Tensor cond_true(core::runtime::DataType::BOOL, {}, {1});
   std::vector<Tensor> outs = if_kernel(rt, cond_true, then_graph, else_graph);
   ASSERT_EQ(outs.size(), 1u);
   ASSERT_EQ(outs[0].element_count(), 1);
@@ -368,7 +365,7 @@ namespace {
 Tensor Int64Scalar(int64_t v) {
   std::vector<uint8_t> bytes(sizeof(int64_t));
   std::memcpy(bytes.data(), &v, sizeof(int64_t));
-  return Tensor("", core::runtime::DataType::INT64, {}, std::move(bytes));
+  return Tensor(core::runtime::DataType::INT64, {}, std::move(bytes));
 }
 } // namespace
 
@@ -378,9 +375,9 @@ TEST(KernelClass, LoopStacksScanOutputsAcrossIterations) {
   // M = 3, no cond, no carried deps, K = 1 scan output of shape [2] per iter.
   Tensor M = Int64Scalar(3);
   Tensor cond_undef;
-  Tensor s0 = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-  Tensor s1 = Tensor::FromFloat("", {2}, {3.0f, 4.0f});
-  Tensor s2 = Tensor::FromFloat("", {2}, {5.0f, 6.0f});
+  Tensor s0 = Tensor::FromFloat({2}, {1.0f, 2.0f});
+  Tensor s1 = Tensor::FromFloat({2}, {3.0f, 4.0f});
+  Tensor s2 = Tensor::FromFloat({2}, {5.0f, 6.0f});
   std::vector<Tensor> out =
       loop_kernel(M, cond_undef, /*v_initial=*/{}, /*final_state=*/{}, {{s0, s1, s2}});
   ASSERT_EQ(out.size(), 1u);
@@ -399,8 +396,8 @@ TEST(KernelClass, LoopReturnsInitialStateWhenTripCountIsZero) {
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(0);
   Tensor cond_undef;
-  Tensor v0 = Tensor::FromFloat("", {2}, {7.0f, 8.0f});
-  Tensor v0_final = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
+  Tensor v0 = Tensor::FromFloat({2}, {7.0f, 8.0f});
+  Tensor v0_final = Tensor::FromFloat({2}, {0.0f, 0.0f});
   std::vector<Tensor> out = loop_kernel(M, cond_undef, {v0}, {v0_final}, {});
   ASSERT_EQ(out.size(), 1u);
   EXPECT_FLOAT_EQ(out[0].AsFloat()[0], 7.0f);
@@ -411,8 +408,8 @@ TEST(KernelClass, LoopHonorsCondFalseEvenWhenMIsLarge) {
   const KernelContext ctx{DefaultOpset(13)};
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(5);
-  Tensor cond_false("", core::runtime::DataType::BOOL, {}, {0});
-  Tensor scan = Tensor::FromFloat("", {1}, {1.0f});
+  Tensor cond_false(core::runtime::DataType::BOOL, {}, {0});
+  Tensor scan = Tensor::FromFloat({1}, {1.0f});
   std::vector<Tensor> out = loop_kernel(M, cond_false, /*v_initial=*/{}, /*final_state=*/{},
                                         {{scan, scan, scan, scan, scan}});
   ASSERT_EQ(out.size(), 1u);
@@ -428,8 +425,8 @@ TEST(KernelClass, LoopUsesPerIterRowLengthWhenMIsAbsent) {
   Loop loop_kernel{ctx};
   Tensor M_undef;
   Tensor cond_undef;
-  Tensor s0 = Tensor::FromFloat("", {1}, {1.0f});
-  Tensor s1 = Tensor::FromFloat("", {1}, {2.0f});
+  Tensor s0 = Tensor::FromFloat({1}, {1.0f});
+  Tensor s1 = Tensor::FromFloat({1}, {2.0f});
   std::vector<Tensor> out =
       loop_kernel(M_undef, cond_undef, /*v_initial=*/{}, /*final_state=*/{}, {{s0, s1}});
   ASSERT_EQ(out.size(), 1u);
@@ -445,8 +442,8 @@ TEST(KernelClass, LoopUsesAllocatorWhenRuntimeContextHasOne) {
   RuntimeContext rt(ctx, core::runtime::RuntimeContextOptions{.allocator = &alloc});
   Tensor M = Int64Scalar(2);
   Tensor cond_undef;
-  Tensor s0 = Tensor::FromFloat("", {1}, {1.0f});
-  Tensor s1 = Tensor::FromFloat("", {1}, {2.0f});
+  Tensor s0 = Tensor::FromFloat({1}, {1.0f});
+  Tensor s1 = Tensor::FromFloat({1}, {2.0f});
 
   std::vector<Tensor> out =
       loop_kernel(rt, M, cond_undef, /*v_initial=*/{}, /*final_state=*/{}, {{s0, s1}});
@@ -467,9 +464,9 @@ TEST(KernelClass, LoopRejectsMismatchedFinalStateAndVInitial) {
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(1);
   Tensor cond_undef;
-  Tensor v0_float = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
+  Tensor v0_float = Tensor::FromFloat({2}, {0.0f, 0.0f});
   // Mismatched dtype: float vs int32.
-  Tensor v0_final_int = Tensor::From<int32_t>("", {2}, {0, 0});
+  Tensor v0_final_int = Tensor::From<int32_t>({2}, {0, 0});
   EXPECT_THROW((void)loop_kernel(M, cond_undef, {v0_float}, {v0_final_int}, {}),
                std::invalid_argument);
 }
@@ -479,7 +476,7 @@ TEST(KernelClass, LoopRejectsScanRowsOfDifferentLengths) {
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(2);
   Tensor cond_undef;
-  Tensor s = Tensor::FromFloat("", {1}, {1.0f});
+  Tensor s = Tensor::FromFloat({1}, {1.0f});
   EXPECT_THROW(
       (void)loop_kernel(M, cond_undef, /*v_initial=*/{}, /*final_state=*/{}, {{s, s}, {s}}),
       std::invalid_argument);
@@ -490,7 +487,7 @@ TEST(KernelClass, LoopRejectsScanRowsOfDifferentLengths) {
 // ---------------------------------------------------------------------------
 namespace {
 Tensor BoolScalar(bool v) {
-  return Tensor("", core::runtime::DataType::BOOL, {}, {static_cast<uint8_t>(v ? 1 : 0)});
+  return Tensor(core::runtime::DataType::BOOL, {}, {static_cast<uint8_t>(v ? 1 : 0)});
 }
 } // namespace
 
@@ -500,14 +497,13 @@ TEST(KernelClass, LoopBodyRunnerComputesPrefixSum) {
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(4);
   Tensor cond_undef;
-  Tensor y0 = Tensor::FromFloat("", {1}, {0.0f});
+  Tensor y0 = Tensor::FromFloat({1}, {0.0f});
 
   Loop::BodyRunner runner = [](int64_t iter, bool /*cond_in*/,
                                const std::vector<Tensor> &state) -> std::vector<Tensor> {
     const float y_in = state[0].AsFloat()[0];
     const float y_out = y_in + static_cast<float>(iter);
-    return {BoolScalar(true), Tensor::FromFloat("", {1}, {y_out}),
-            Tensor::FromFloat("", {1}, {y_out})};
+    return {BoolScalar(true), Tensor::FromFloat({1}, {y_out}), Tensor::FromFloat({1}, {y_out})};
   };
 
   std::vector<Tensor> out =
@@ -531,14 +527,14 @@ TEST(KernelClass, LoopBodyRunnerHonorsEarlyTerminationFromCondOut) {
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(10);
   Tensor cond_undef;
-  Tensor count0 = Tensor::From<int64_t>("", {}, {0});
+  Tensor count0 = Tensor::From<int64_t>({}, {0});
 
   int call_count = 0;
   Loop::BodyRunner runner = [&](int64_t iter, bool /*cond_in*/,
                                 const std::vector<Tensor> &state) -> std::vector<Tensor> {
     ++call_count;
     const int64_t next = state[0].AsInt64()[0] + 1;
-    return {BoolScalar(iter < 2), Tensor::From<int64_t>("", {}, {next})};
+    return {BoolScalar(iter < 2), Tensor::From<int64_t>({}, {next})};
   };
 
   std::vector<Tensor> out =
@@ -554,12 +550,12 @@ TEST(KernelClass, LoopBodyRunnerSkippedWhenInitialCondFalse) {
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(5);
   Tensor cond_false = BoolScalar(false);
-  Tensor y0 = Tensor::FromFloat("", {1}, {42.0f});
+  Tensor y0 = Tensor::FromFloat({1}, {42.0f});
 
   bool called = false;
   Loop::BodyRunner runner = [&](int64_t, bool, const std::vector<Tensor> &) -> std::vector<Tensor> {
     called = true;
-    return {BoolScalar(true), Tensor::FromFloat("", {1}, {0.0f})};
+    return {BoolScalar(true), Tensor::FromFloat({1}, {0.0f})};
   };
 
   std::vector<Tensor> out =
@@ -579,7 +575,7 @@ TEST(KernelClass, LoopBodyRunnerRejectsWrongOutputCount) {
   Loop::BodyRunner runner = [](int64_t, bool, const std::vector<Tensor> &) {
     return std::vector<Tensor>{BoolScalar(true)};
   };
-  Tensor y0 = Tensor::FromFloat("", {1}, {0.0f});
+  Tensor y0 = Tensor::FromFloat({1}, {0.0f});
   EXPECT_THROW((void)loop_kernel(M, cond_undef, /*v_initial=*/{y0}, /*num_scan_outputs=*/0, runner),
                std::invalid_argument);
 }
@@ -589,11 +585,11 @@ TEST(KernelClass, LoopBodyRunnerRejectsCarriedDtypeMismatch) {
   Loop loop_kernel{ctx};
   Tensor M = Int64Scalar(1);
   Tensor cond_undef;
-  Tensor y0 = Tensor::FromFloat("", {1}, {0.0f});
+  Tensor y0 = Tensor::FromFloat({1}, {0.0f});
 
   // Body returns a carried output with a different dtype (INT32 vs FLOAT).
   Loop::BodyRunner runner = [](int64_t, bool, const std::vector<Tensor> &) {
-    return std::vector<Tensor>{BoolScalar(true), Tensor::From<int32_t>("", {1}, {7})};
+    return std::vector<Tensor>{BoolScalar(true), Tensor::From<int32_t>({1}, {7})};
   };
   EXPECT_THROW((void)loop_kernel(M, cond_undef, /*v_initial=*/{y0}, /*num_scan_outputs=*/0, runner),
                std::invalid_argument);
@@ -603,9 +599,9 @@ TEST(KernelClass, ScanStacksPerIterAlongLeadingAxisByDefault) {
   const KernelContext ctx{DefaultOpset(18)};
   Scan scan_kernel{ctx};
   // T = 3, no state vars, K = 1 scan output of shape [2] per iter.
-  Tensor s0 = Tensor::FromFloat("", {2}, {0.0f, 1.0f});
-  Tensor s1 = Tensor::FromFloat("", {2}, {2.0f, 3.0f});
-  Tensor s2 = Tensor::FromFloat("", {2}, {4.0f, 5.0f});
+  Tensor s0 = Tensor::FromFloat({2}, {0.0f, 1.0f});
+  Tensor s1 = Tensor::FromFloat({2}, {2.0f, 3.0f});
+  Tensor s2 = Tensor::FromFloat({2}, {4.0f, 5.0f});
   std::vector<Tensor> out =
       scan_kernel(3, /*initial_state=*/{}, /*final_state=*/{}, {{s0, s1, s2}});
   ASSERT_EQ(out.size(), 1u);
@@ -623,9 +619,9 @@ TEST(KernelClass, ScanStacksPerIterAlongLeadingAxisByDefault) {
 TEST(KernelClass, ScanReturnsInitialStateWhenTripCountIsZero) {
   const KernelContext ctx{DefaultOpset(18)};
   Scan scan_kernel{ctx};
-  Tensor initial = Tensor::FromFloat("", {2}, {7.0f, 8.0f});
-  Tensor final_ignored = Tensor::FromFloat("", {2}, {9.0f, 10.0f});
-  Tensor s = Tensor::FromFloat("", {2}, {0.0f, 0.0f});
+  Tensor initial = Tensor::FromFloat({2}, {7.0f, 8.0f});
+  Tensor final_ignored = Tensor::FromFloat({2}, {9.0f, 10.0f});
+  Tensor s = Tensor::FromFloat({2}, {0.0f, 0.0f});
   std::vector<Tensor> out = scan_kernel(0, {initial}, {final_ignored}, {{s}});
   ASSERT_EQ(out.size(), 2u);
   // State output equals the initial value when T = 0.
@@ -639,9 +635,9 @@ TEST(KernelClass, ScanReturnsInitialStateWhenTripCountIsZero) {
 TEST(KernelClass, ScanReversesPerIterWhenDirectionPrepend) {
   const KernelContext ctx{DefaultOpset(18)};
   Scan scan_kernel{ctx};
-  Tensor s0 = Tensor::FromFloat("", {1}, {10.0f});
-  Tensor s1 = Tensor::FromFloat("", {1}, {20.0f});
-  Tensor s2 = Tensor::FromFloat("", {1}, {30.0f});
+  Tensor s0 = Tensor::FromFloat({1}, {10.0f});
+  Tensor s1 = Tensor::FromFloat({1}, {20.0f});
+  Tensor s2 = Tensor::FromFloat({1}, {30.0f});
   // direction = 1 → prepend = reverse before stacking.
   std::vector<Tensor> out = scan_kernel(3, {}, {}, {{s0, s1, s2}},
                                         /*scan_output_axes=*/{},
@@ -657,8 +653,8 @@ TEST(KernelClass, ScanStacksAlongNonLeadingAxisWhenRequested) {
   const KernelContext ctx{DefaultOpset(18)};
   Scan scan_kernel{ctx};
   // Per-iter element shape [3] → stacking along axis=1 yields shape [3, T].
-  Tensor s0 = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
-  Tensor s1 = Tensor::FromFloat("", {3}, {4.0f, 5.0f, 6.0f});
+  Tensor s0 = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
+  Tensor s1 = Tensor::FromFloat({3}, {4.0f, 5.0f, 6.0f});
   std::vector<Tensor> out = scan_kernel(2, {}, {}, {{s0, s1}}, /*scan_output_axes=*/{1});
   ASSERT_EQ(out.size(), 1u);
   ASSERT_EQ(out[0].shape, (Shape{3, 2}));
@@ -677,9 +673,9 @@ TEST(KernelClass, ScanUsesAllocatorWhenRuntimeContextHasOne) {
   Scan scan_kernel{ctx};
   SimpleRawBufferAllocator alloc(1);
   RuntimeContext rt(ctx, core::runtime::RuntimeContextOptions{.allocator = &alloc});
-  Tensor s0 = Tensor::FromFloat("", {1}, {10.0f});
-  Tensor s1 = Tensor::FromFloat("", {1}, {20.0f});
-  Tensor s2 = Tensor::FromFloat("", {1}, {30.0f});
+  Tensor s0 = Tensor::FromFloat({1}, {10.0f});
+  Tensor s1 = Tensor::FromFloat({1}, {20.0f});
+  Tensor s2 = Tensor::FromFloat({1}, {30.0f});
 
   std::vector<Tensor> out =
       scan_kernel(rt, 3, /*initial_state=*/{}, /*final_state=*/{}, {{s0, s1, s2}});
@@ -699,7 +695,7 @@ TEST(KernelClass, ScanUsesAllocatorWhenRuntimeContextHasOne) {
 TEST(KernelClass, ScanRejectsMismatchedInitialAndFinalState) {
   const KernelContext ctx{DefaultOpset(18)};
   Scan scan_kernel{ctx};
-  Tensor initial = Tensor::FromFloat("", {1}, {1.0f});
+  Tensor initial = Tensor::FromFloat({1}, {1.0f});
   // Different number of state tensors than initial_state.
   EXPECT_THROW((void)scan_kernel(1, {initial}, {}, {}), std::invalid_argument);
 }
@@ -739,8 +735,8 @@ TEST(KernelClass, ScanBodyAwareOverloadRunsBodyAndAccumulatesState) {
   const GraphProto body = MakeSumScanBody();
 
   RuntimeContext rt(ctx);
-  Tensor initial = Tensor::FromFloat("initial", {2}, {0.0f, 0.0f});
-  Tensor x = Tensor::FromFloat("x", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor initial = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  Tensor x = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
 
   std::vector<Tensor> out = scan_kernel(rt, body, {initial}, {x});
   ASSERT_EQ(out.size(), 2u);
@@ -767,8 +763,8 @@ TEST(KernelClass, ScanBodyAwareOverloadHonorsScanInputDirectionReverse) {
   RuntimeContext rt(ctx);
   // Iterating x = [[1,2],[3,4],[5,6]] in reverse yields per-iter sums
   // [[5,6],[8,10],[9,12]] and the same final state [9, 12].
-  Tensor initial = Tensor::FromFloat("initial", {2}, {0.0f, 0.0f});
-  Tensor x = Tensor::FromFloat("x", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor initial = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  Tensor x = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
 
   std::vector<Tensor> out = scan_kernel(rt, body, {initial}, {x}, /*scan_input_axes=*/{0},
                                         /*scan_input_directions=*/{1});
@@ -792,8 +788,8 @@ TEST(KernelClass, ScanBodyAwareOverloadHonorsScanOutputDirectionReverse) {
   const GraphProto body = MakeSumScanBody();
 
   RuntimeContext rt(ctx);
-  Tensor initial = Tensor::FromFloat("initial", {2}, {0.0f, 0.0f});
-  Tensor x = Tensor::FromFloat("x", {3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+  Tensor initial = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  Tensor x = Tensor::FromFloat({3, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
 
   // Per-iter sums are [[1,2],[4,6],[9,12]]; reversed → [[9,12],[4,6],[1,2]].
   std::vector<Tensor> out = scan_kernel(rt, body, {initial}, {x}, /*scan_input_axes=*/{},
@@ -816,8 +812,8 @@ TEST(KernelClass, ScanBodyAwareOverloadReturnsInitialStateWhenTripCountIsZero) {
   const GraphProto body = MakeSumScanBody();
 
   RuntimeContext rt(ctx);
-  Tensor initial = Tensor::FromFloat("initial", {2}, {7.0f, 8.0f});
-  Tensor x = Tensor::FromFloat("x", {0, 2}, {});
+  Tensor initial = Tensor::FromFloat({2}, {7.0f, 8.0f});
+  Tensor x = Tensor::FromFloat({0, 2}, {});
 
   std::vector<Tensor> out = scan_kernel(rt, body, {initial}, {x});
   ASSERT_EQ(out.size(), 2u);
@@ -834,8 +830,8 @@ TEST(KernelClass, ScanBodyAwareOverloadRejectsRank0ScanInput) {
   const GraphProto body = MakeSumScanBody();
 
   RuntimeContext rt(ctx);
-  Tensor initial = Tensor::FromFloat("initial", {2}, {0.0f, 0.0f});
-  Tensor scalar = Tensor::FromFloat("x", {}, {1.0f});
+  Tensor initial = Tensor::FromFloat({2}, {0.0f, 0.0f});
+  Tensor scalar = Tensor::FromFloat({}, {1.0f});
   EXPECT_THROW((void)scan_kernel(rt, body, {initial}, {scalar}), std::invalid_argument);
 }
 
@@ -856,8 +852,8 @@ TEST(KernelClass, ScanBodyAwareOverloadRejectsMismatchedScanInputTripCounts) {
   id->add_output("a_id");
 
   RuntimeContext rt(ctx);
-  Tensor a = Tensor::FromFloat("a", {3}, {0.f, 0.f, 0.f});
-  Tensor b = Tensor::FromFloat("b", {2}, {0.f, 0.f});
+  Tensor a = Tensor::FromFloat({3}, {0.f, 0.f, 0.f});
+  Tensor b = Tensor::FromFloat({2}, {0.f, 0.f});
   EXPECT_THROW((void)scan_kernel(rt, body, {}, {a, b}), std::invalid_argument);
 }
 

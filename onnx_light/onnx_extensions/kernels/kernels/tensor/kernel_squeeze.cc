@@ -63,7 +63,6 @@ Tensor Squeeze::operator()(const Tensor &data, const onnx_kernels::Shape &axes,
   if (data.is_device_resident()) {
     Tensor output = data.BorrowView();
     output.shape = out_shape;
-    output.name.clear();
     return output;
   }
   const std::size_t n_bytes =

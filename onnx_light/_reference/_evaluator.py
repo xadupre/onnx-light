@@ -250,7 +250,7 @@ def _numpy_to_cpp_tensor(name: str, arr: np.ndarray, copy: bool = True) -> Any:
             raw = arr.reshape((1,)).view(np.uint8)
         else:
             raw = arr.view(np.uint8).ravel()
-        return _runtime.tensor_from_numpy(name, onnx_dtype, list(arr.shape), raw, copy=needs_copy)
+        return _runtime.tensor_from_numpy(onnx_dtype, list(arr.shape), raw, copy=needs_copy)
     # Fallback for strings, sub-byte types, and exotic dtypes.
     tp = onh.from_array(arr, name=name)
     return _runtime.tensor_from_proto(tp)

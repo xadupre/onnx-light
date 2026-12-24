@@ -774,7 +774,7 @@ def _cuda_step(model, base_dir, info, threads, args, profile=None):
         if initializer.data_type == TensorProto.INT64 and name not in gather_indices:
             tensor = runtime.tensor_from_proto(onh.from_array(array, name=name))
         else:
-            tensor = onnx_light_cuda.to_device(ctx, array, name)
+            tensor = onnx_light_cuda.to_device(ctx, array)
         ctx.put(name, tensor, "initializer")
     policy = runtime.CpuExecutionPolicy()
     policy.num_threads = threads
@@ -786,7 +786,7 @@ def _cuda_step(model, base_dir, info, threads, args, profile=None):
         for name, value in cache.items():
             ctx.put(name, value, "input")
         for name, tensor in feeds.items():
-            ctx.put(name, runtime.Tensor.from_dlpack(tensor, name=name), "input")
+            ctx.put(name, runtime.Tensor.from_dlpack(tensor), "input")
         session.run(ctx)
         return [ctx.get(name) for name in names]
 

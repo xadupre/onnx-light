@@ -28,10 +28,6 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
  * the ``Map`` copies or destroys them too.
  */
 struct Map {
-  /// Optional name of the map (input/output name in the test model).
-  /// May be left empty for intermediate values.
-  std::string name;
-
   /// Key data type (e.g. ``DataType::INT64`` or ``DataType::STRING``).
   int32_t key_type = 0;
 
@@ -45,9 +41,8 @@ struct Map {
   Tensor values;
 
   Map() = default;
-  Map(std::string n, Tensor k, Tensor v)
-      : name(std::move(n)), key_type(k.data_type), value_type(v.data_type), keys(std::move(k)),
-        values(std::move(v)) {}
+  Map(Tensor k, Tensor v)
+      : key_type(k.data_type), value_type(v.data_type), keys(std::move(k)), values(std::move(v)) {}
 
   /// Number of entries in the map.
   int64_t size() const noexcept { return keys.element_count(); }

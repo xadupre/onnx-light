@@ -110,7 +110,7 @@ not comparative performance claims:
    Inputs, retained state and returned views can share the same payload.
    Callers and kernels must not modify that payload while shared or retained.
    ``state.values`` is a shared view, not an independently mutable snapshot.
-   Metadata such as a returned tensor's name and shape is independent.
+   Metadata such as a returned tensor's shape is independent.
 
 The model is immutable for the entire bound session lifetime. State creation
 and execution do not serialize, clone or hash the model to check for changes.
@@ -370,13 +370,13 @@ The corresponding C++ entry points are:
     binding->set_output_name("present");
     RuntimeSession session(
         model,
-        {{"past", RuntimeValue(Tensor::FromFloat("past", {2}, {0.f, 0.f}))}});
+        {{"past", RuntimeValue(Tensor::FromFloat({2}, {0.f, 0.f}))}});
     RuntimeContext context(KernelContext(18));
     auto outputs = session.Run(
         context,
-        {{"delta", RuntimeValue(Tensor::FromFloat("delta", {2}, {1.f, 1.f}))}});
+        {{"delta", RuntimeValue(Tensor::FromFloat({2}, {1.f, 1.f}))}});
     session.Reset(
-        {{"past", RuntimeValue(Tensor::FromFloat("past", {2}, {0.f, 0.f}))}});
+        {{"past", RuntimeValue(Tensor::FromFloat({2}, {0.f, 0.f}))}});
     auto retained = session.persistent_state().Values();
 
 The C++ constructor and ``Reset`` accept initial maps by value. Build an owned

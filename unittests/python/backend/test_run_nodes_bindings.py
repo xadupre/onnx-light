@@ -642,14 +642,13 @@ class TestRunNodesBindings(ExtTestCase):
         self.assertEqual(_unpack_floats(ctx.get("y")), (11.0, 22.0, 33.5))
 
     def test_run_model_binding_tensor_inputs(self):
-        # The ``run_model`` binding runs a whole model given named ``Tensor``
-        # inputs and returns its declared outputs as ``Tensor`` objects.
+        # The ``run_model`` binding runs a whole model given ``(name, Tensor)``
+        # input pairs and returns its declared outputs as ``Tensor`` objects.
         model = parser.parse_model(_MODEL_SRC)
         x = _make_float_tensor("x", [-1.0, 2.0, -3.5])
         z = _make_float_tensor("z", [10.0, 20.0, 30.0])
-        outputs = rt.run_model(model, [x, z])
+        outputs = rt.run_model(model, [("x", x), ("z", z)])
         self.assertEqual(len(outputs), 1)
-        self.assertEqual(outputs[0].name, "y")
         self.assertEqual(_unpack_floats(outputs[0]), (11.0, 22.0, 33.5))
 
     def test_run_model_binding_seeds_initializers(self):
@@ -663,7 +662,7 @@ class TestRunNodesBindings(ExtTestCase):
             "}\n"
         )
         x = _make_float_tensor("x", [1.0, 1.0])
-        outputs = rt.run_model(model, [x])
+        outputs = rt.run_model(model, [("x", x)])
         self.assertEqual(len(outputs), 1)
         self.assertEqual(_unpack_floats(outputs[0]), (3.0, 4.0))
 
@@ -1080,7 +1079,8 @@ class TestTensorToProto(ExtTestCase):
     def test_tensor_to_proto_numeric_roundtrip(self):
         t = _make_float_tensor("x", [1.0, 2.0, 3.0])
         tp = rt.tensor_to_proto(t)
-        self.assertEqual(tp.name, "x")
+        self.assertEqual(tp.name, "")
+        self.assertEqual(rt.tensor_to_proto(t, name="x").name, "x")
         self.assertEqual(int(tp.data_type), int(TensorProto.FLOAT))
         self.assertEqual(list(tp.dims), [3])
         self.assertEqual(struct.unpack("<3f", bytes(tp.raw_data)), (1.0, 2.0, 3.0))
@@ -1171,7 +1171,7 @@ class TestTensorToNumpy(ExtTestCase):
         self.assertFalse(owned.has_borrowed_data())
         src = np.array([1, 2, 3], dtype=np.int32)
         borrowed = rt.tensor_from_numpy(
-            "x", int(TensorProto.INT32), [3], src.view(np.uint8).ravel(), copy=False
+            int(TensorProto.INT32), [3], src.view(np.uint8).ravel(), copy=False
         )
         self.assertTrue(borrowed.has_borrowed_data())
 
@@ -1180,7 +1180,7 @@ class TestTensorFromNumpy(ExtTestCase):
     def test_tensor_from_numpy_copies_by_default(self):
         src = np.array([1, 2, 3], dtype=np.int32)
         raw = src.view(np.uint8).ravel()
-        t = rt.tensor_from_numpy("x", int(TensorProto.INT32), [3], raw)
+        t = rt.tensor_from_numpy(int(TensorProto.INT32), [3], raw)
         src[0] = 99
         out = rt.tensor_to_numpy(t).view(np.int32)
         np.testing.assert_array_equal(out, np.array([1, 2, 3], dtype=np.int32))
@@ -1188,7 +1188,7 @@ class TestTensorFromNumpy(ExtTestCase):
     def test_tensor_from_numpy_borrows_when_copy_false(self):
         src = np.array([1, 2, 3], dtype=np.int32)
         raw = src.view(np.uint8).ravel()
-        t = rt.tensor_from_numpy("x", int(TensorProto.INT32), [3], raw, copy=False)
+        t = rt.tensor_from_numpy(int(TensorProto.INT32), [3], raw, copy=False)
         src[0] = 99
         out = rt.tensor_to_numpy(t).view(np.int32)
         np.testing.assert_array_equal(out, np.array([99, 2, 3], dtype=np.int32))

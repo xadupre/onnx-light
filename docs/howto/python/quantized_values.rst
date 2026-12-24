@@ -1451,7 +1451,7 @@ contract. It does not provide an accelerated MXFP4 compute kernel.
     from onnx_light.onnx_py._onnxpykernels import runtime
 
     weights = runtime.tensor_from_numpy(
-        "W", onnx.TensorProto.FLOAT, [2, 64],
+        onnx.TensorProto.FLOAT, [2, 64],
         numpy.ones((2, 64), dtype=numpy.float32).view(numpy.uint8).reshape(-1),
     )
     encoded = quantization.quantize_mxfp4_weights(weights)
@@ -1520,13 +1520,13 @@ both codes and reconstructed values.
     from onnx_light.onnx_core import quantization
     from onnx_light.onnx_py._onnxpykernels import runtime
 
-    def tensor(name, array):
+    def tensor(array):
         return runtime.tensor_from_numpy(
-            name, onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).reshape(-1)
+            onnx.TensorProto.FLOAT, list(array.shape), array.view(numpy.uint8).reshape(-1)
         )
 
-    weights = tensor("W", numpy.ones((2, 32), dtype=numpy.float32))
-    local = tensor("scale", numpy.ones((2, 2), dtype=numpy.float32))
+    weights = tensor(numpy.ones((2, 32), dtype=numpy.float32))
+    local = tensor(numpy.ones((2, 2), dtype=numpy.float32))
     encoded = quantization.quantize_nvfp4_weights(weights, local, 2.0)
     restored = quantization.dequantize_tensor(encoded)
     parameters = quantization.export_nvfp4_weights(encoded)

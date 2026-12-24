@@ -48,8 +48,8 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mul_kernel_ctx{opset};
       const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor y = Tensor::FromFloat("", {2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor y = Tensor::FromFloat({2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
       Tensor z = mul_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -69,8 +69,8 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mul_kernel_ctx{opset};
       const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-      Tensor y = Tensor::FromFloat("", {}, {2.0f});
+      Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+      Tensor y = Tensor::FromFloat({}, {2.0f});
       Tensor z = mul_kernel(x, y);
 
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
@@ -103,8 +103,8 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext mul_kernel_ctx{opset};
          const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
-         auto inputs_0 = Tensor::FromFloat("", {3}, {1.0f, 2.0f, 3.0f});
-         auto inputs_1 = Tensor::FromFloat("", {3}, {4.0f, 5.0f, 6.0f});
+         auto inputs_0 = Tensor::FromFloat({3}, {1.0f, 2.0f, 3.0f});
+         auto inputs_1 = Tensor::FromFloat({3}, {4.0f, 5.0f, 6.0f});
          Tensor z = mul_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -175,10 +175,9 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
          const KernelContext mul_kernel_ctx{opset};
          const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
-         auto inputs_0 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUint<uint8_t>(4, {3, 4, 5}, /*seed=*/45));
+         auto inputs_0 = Tensor::FromUint8({3, 4, 5}, RandUint<uint8_t>(4, {3, 4, 5}, /*seed=*/45));
          auto inputs_1 =
-             Tensor::FromUint8("", {3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/46));
+             Tensor::FromUint8({3, 4, 5}, RandUint<uint8_t>(24, {3, 4, 5}, /*seed=*/46));
          Tensor z = mul_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -190,9 +189,9 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(4, {3, 4, 5}, /*seed=*/47));
+             Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(4, {3, 4, 5}, /*seed=*/47));
          auto inputs_1 =
-             Tensor::FromUint16("", {3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/48));
+             Tensor::FromUint16({3, 4, 5}, RandUint<uint16_t>(24, {3, 4, 5}, /*seed=*/48));
          Tensor z = mul_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -204,9 +203,9 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint32("", {3, 4, 5}, RandUint<uint32_t>(4, {3, 4, 5}, /*seed=*/49));
+             Tensor::FromUint32({3, 4, 5}, RandUint<uint32_t>(4, {3, 4, 5}, /*seed=*/49));
          auto inputs_1 =
-             Tensor::FromUint32("", {3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/50));
+             Tensor::FromUint32({3, 4, 5}, RandUint<uint32_t>(24, {3, 4, 5}, /*seed=*/50));
          Tensor z = mul_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -218,9 +217,9 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
          const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
          auto inputs_0 =
-             Tensor::FromUint64("", {3, 4, 5}, RandUint<uint64_t>(4, {3, 4, 5}, /*seed=*/51));
+             Tensor::FromUint64({3, 4, 5}, RandUint<uint64_t>(4, {3, 4, 5}, /*seed=*/51));
          auto inputs_1 =
-             Tensor::FromUint64("", {3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/52));
+             Tensor::FromUint64({3, 4, 5}, RandUint<uint64_t>(24, {3, 4, 5}, /*seed=*/52));
          Tensor z = mul_kernel(inputs_0, inputs_1);
          return IoData{{std::move(inputs_0), std::move(inputs_1)}, {std::move(z)}};
        }},
@@ -256,8 +255,8 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mul_kernel_ctx{opset};
       const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
-      Tensor y = MakeFloat16Tensor("", {2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
+      Tensor y = MakeFloat16Tensor({2, 3}, {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f});
       Tensor z = mul_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -285,8 +284,8 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
         dx[i] = FloatToBfloat16Bits(vx[i]);
         dy[i] = FloatToBfloat16Bits(vy[i]);
       }
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(rx));
-      Tensor y("", static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(ry));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(rx));
+      Tensor y(static_cast<int32_t>(DataType::BFLOAT16), {4}, std::move(ry));
       Tensor z = mul_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });
@@ -305,8 +304,8 @@ void RegisterMulCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext mul_kernel_ctx{opset};
       const onnx_kernels::kernel::Mul mul_kernel{mul_kernel_ctx};
 
-      Tensor x = Tensor::FromDouble("", {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
-      Tensor y = Tensor::FromDouble("", {2, 3}, {10.0, 20.0, 30.0, 40.0, 50.0, 60.0});
+      Tensor x = Tensor::FromDouble({2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+      Tensor y = Tensor::FromDouble({2, 3}, {10.0, 20.0, 30.0, 40.0, 50.0, 60.0});
       Tensor z = mul_kernel(x, y);
       return IoData{{std::move(x), std::move(y)}, {std::move(z)}};
     });

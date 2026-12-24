@@ -72,8 +72,8 @@ void RegisterAdamCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext adam_ctx{opset};
              const onnx_kernels::kernel::Adam adam{adam_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
              Tensor X = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654321ULL);
              Tensor G = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654322ULL);
              Tensor V = RandnTensor(DataType::FLOAT, {kBenchmarkElementwiseSize}, 987654323ULL);
@@ -112,12 +112,12 @@ void RegisterAdamCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext adam_ctx{opset};
              const onnx_kernels::kernel::Adam adam{adam_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X = Tensor::FromFloat("", {3}, {1.0f, 2.0f, -1.0f});
-             Tensor G = Tensor::FromFloat("", {3}, {0.5f, -0.5f, 0.25f});
-             Tensor V = Tensor::FromFloat("", {3}, {0.0f, 0.0f, 0.0f});
-             Tensor H = Tensor::FromFloat("", {3}, {0.0f, 0.0f, 0.0f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X = Tensor::FromFloat({3}, {1.0f, 2.0f, -1.0f});
+             Tensor G = Tensor::FromFloat({3}, {0.5f, -0.5f, 0.25f});
+             Tensor V = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
+             Tensor H = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
 
              std::vector<Tensor> outs = adam(R, T, {X}, {G}, {V}, {H}, alpha, beta, epsilon,
                                              norm_coefficient, norm_coefficient_post);
@@ -154,16 +154,16 @@ void RegisterAdamCases(std::vector<TestCase> &registry, TestMode mode) {
           const KernelContext adam_ctx{opset};
           const onnx_kernels::kernel::Adam adam{adam_ctx};
 
-          Tensor R = Tensor::FromFloat("", {}, {0.05f});
-          Tensor T = Tensor::FromInt64("", {}, {5});
-          Tensor X1 = Tensor::FromFloat("", {2}, {0.5f, -0.5f});
-          Tensor X2 = Tensor::FromFloat("", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-          Tensor G1 = Tensor::FromFloat("", {2}, {0.1f, -0.2f});
-          Tensor G2 = Tensor::FromFloat("", {2, 2}, {-0.5f, 0.25f, 0.75f, -1.0f});
-          Tensor V1 = Tensor::FromFloat("", {2}, {0.01f, 0.02f});
-          Tensor V2 = Tensor::FromFloat("", {2, 2}, {0.05f, 0.05f, -0.05f, 0.0f});
-          Tensor H1 = Tensor::FromFloat("", {2}, {0.001f, 0.002f});
-          Tensor H2 = Tensor::FromFloat("", {2, 2}, {0.01f, 0.02f, 0.03f, 0.04f});
+          Tensor R = Tensor::FromFloat({}, {0.05f});
+          Tensor T = Tensor::FromInt64({}, {5});
+          Tensor X1 = Tensor::FromFloat({2}, {0.5f, -0.5f});
+          Tensor X2 = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+          Tensor G1 = Tensor::FromFloat({2}, {0.1f, -0.2f});
+          Tensor G2 = Tensor::FromFloat({2, 2}, {-0.5f, 0.25f, 0.75f, -1.0f});
+          Tensor V1 = Tensor::FromFloat({2}, {0.01f, 0.02f});
+          Tensor V2 = Tensor::FromFloat({2, 2}, {0.05f, 0.05f, -0.05f, 0.0f});
+          Tensor H1 = Tensor::FromFloat({2}, {0.001f, 0.002f});
+          Tensor H2 = Tensor::FromFloat({2, 2}, {0.01f, 0.02f, 0.03f, 0.04f});
 
           std::vector<Tensor> outs = adam(R, T, {X1, X2}, {G1, G2}, {V1, V2}, {H1, H2}, alpha, beta,
                                           epsilon, norm_coefficient, norm_coefficient_post);
@@ -204,12 +204,12 @@ void RegisterAdamCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext adam_ctx{opset};
              const onnx_kernels::kernel::Adam adam{adam_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X = Tensor::FromFloat("", {2}, {1.2f, 2.8f});
-             Tensor G = Tensor::FromFloat("", {2}, {-0.94f, -2.5f});
-             Tensor V = Tensor::FromFloat("", {2}, {1.7f, 3.6f});
-             Tensor H = Tensor::FromFloat("", {2}, {0.1f, 0.1f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X = Tensor::FromFloat({2}, {1.2f, 2.8f});
+             Tensor G = Tensor::FromFloat({2}, {-0.94f, -2.5f});
+             Tensor V = Tensor::FromFloat({2}, {1.7f, 3.6f});
+             Tensor H = Tensor::FromFloat({2}, {0.1f, 0.1f});
 
              std::vector<Tensor> outs =
                  adam(R, T, {X}, {G}, {V}, {H}, alpha, beta, epsilon, norm_coefficient);
@@ -242,16 +242,16 @@ void RegisterAdamCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext adam_ctx{opset};
              const onnx_kernels::kernel::Adam adam{adam_ctx};
 
-             Tensor R = Tensor::FromFloat("", {}, {0.1f});
-             Tensor T = Tensor::FromInt64("", {}, {0});
-             Tensor X1 = Tensor::FromFloat("", {1}, {1.0f});
-             Tensor X2 = Tensor::FromFloat("", {2}, {1.0f, 2.0f});
-             Tensor G1 = Tensor::FromFloat("", {1}, {-1.0f});
-             Tensor G2 = Tensor::FromFloat("", {2}, {-1.0f, -3.0f});
-             Tensor V1 = Tensor::FromFloat("", {1}, {2.0f});
-             Tensor V2 = Tensor::FromFloat("", {2}, {4.0f, 1.0f});
-             Tensor H1 = Tensor::FromFloat("", {1}, {0.5f});
-             Tensor H2 = Tensor::FromFloat("", {2}, {1.0f, 10.0f});
+             Tensor R = Tensor::FromFloat({}, {0.1f});
+             Tensor T = Tensor::FromInt64({}, {0});
+             Tensor X1 = Tensor::FromFloat({1}, {1.0f});
+             Tensor X2 = Tensor::FromFloat({2}, {1.0f, 2.0f});
+             Tensor G1 = Tensor::FromFloat({1}, {-1.0f});
+             Tensor G2 = Tensor::FromFloat({2}, {-1.0f, -3.0f});
+             Tensor V1 = Tensor::FromFloat({1}, {2.0f});
+             Tensor V2 = Tensor::FromFloat({2}, {4.0f, 1.0f});
+             Tensor H1 = Tensor::FromFloat({1}, {0.5f});
+             Tensor H2 = Tensor::FromFloat({2}, {1.0f, 10.0f});
 
              std::vector<Tensor> outs = adam(R, T, {X1, X2}, {G1, G2}, {V1, V2}, {H1, H2}, alpha,
                                              beta, epsilon, norm_coefficient);

@@ -49,15 +49,14 @@ void RegisterCase(std::vector<TestCase> &registry, const std::string &case_name,
   Expect(registry, std::move(node), case_name, {opset},
          [boxes_shape, boxes_values, scores_shape, scores_values, max_output_boxes_per_class,
           iou_threshold, score_threshold, expected, optional_input_shape]() -> IoData {
-           Tensor boxes = Tensor::FromFloat("", boxes_shape, boxes_values);
-           Tensor scores = Tensor::FromFloat("", scores_shape, scores_values);
-           Tensor max_out =
-               Tensor::FromInt64("", optional_input_shape, {max_output_boxes_per_class});
-           Tensor iou_thr = Tensor::FromFloat("", optional_input_shape, {iou_threshold});
-           Tensor score_thr = Tensor::FromFloat("", optional_input_shape, {score_threshold});
+           Tensor boxes = Tensor::FromFloat(boxes_shape, boxes_values);
+           Tensor scores = Tensor::FromFloat(scores_shape, scores_values);
+           Tensor max_out = Tensor::FromInt64(optional_input_shape, {max_output_boxes_per_class});
+           Tensor iou_thr = Tensor::FromFloat(optional_input_shape, {iou_threshold});
+           Tensor score_thr = Tensor::FromFloat(optional_input_shape, {score_threshold});
 
            const int64_t num_selected = static_cast<int64_t>(expected.size()) / 3;
-           Tensor selected = Tensor::FromInt64("", {num_selected, 3}, expected);
+           Tensor selected = Tensor::FromInt64({num_selected, 3}, expected);
 
            return IoData{{std::move(boxes), std::move(scores), std::move(max_out),
                           std::move(iou_thr), std::move(score_thr)},
@@ -103,12 +102,12 @@ void RegisterNonMaxSuppressionCases(std::vector<TestCase> &registry, TestMode mo
                box_values[static_cast<size_t>(4 * i + 2)] = cy + 0.5f;
                box_values[static_cast<size_t>(4 * i + 3)] = cx + 0.5f;
              }
-             Tensor boxes = Tensor::FromFloat("", {1, num_boxes, 4}, box_values);
-             Tensor scores = Tensor::FromFloat("", {1, num_classes, num_boxes},
+             Tensor boxes = Tensor::FromFloat({1, num_boxes, 4}, box_values);
+             Tensor scores = Tensor::FromFloat({1, num_classes, num_boxes},
                                                Randn<float>({num_classes, num_boxes}, 2002));
-             Tensor max_out = Tensor::FromInt64("", {1}, {200});
-             Tensor iou_thr = Tensor::FromFloat("", {1}, {0.5f});
-             Tensor score_thr = Tensor::FromFloat("", {1}, {0.0f});
+             Tensor max_out = Tensor::FromInt64({1}, {200});
+             Tensor iou_thr = Tensor::FromFloat({1}, {0.5f});
+             Tensor score_thr = Tensor::FromFloat({1}, {0.0f});
              onnx_kernels::kernel::NonMaxSuppression::Attributes attrs;
              Tensor selected = nms_kernel(boxes, scores, &max_out, &iou_thr, &score_thr, attrs);
              return IoData{{std::move(boxes), std::move(scores), std::move(max_out),

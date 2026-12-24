@@ -92,8 +92,8 @@ void RegisterConcatCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext concat_kernel_ctx{opset};
                const onnx_kernels::kernel::Concat concat_kernel{concat_kernel_ctx};
 
-               Tensor x0 = Tensor::FromFloat("", shape, values0);
-               Tensor x1 = Tensor::FromFloat("", shape, values1);
+               Tensor x0 = Tensor::FromFloat(shape, values0);
+               Tensor x1 = Tensor::FromFloat(shape, values1);
                Tensor y = concat_kernel({x0, x1}, axis);
                return IoData{{std::move(x0), std::move(x1)}, {std::move(y)}};
              });
@@ -109,8 +109,8 @@ void RegisterConcatCases(std::vector<TestCase> &registry, TestMode mode) {
                const KernelContext concat_kernel_ctx{opset};
                const onnx_kernels::kernel::Concat concat_kernel{concat_kernel_ctx};
 
-               Tensor x0 = Tensor::FromFloat("", shape, values0);
-               Tensor x1 = Tensor::FromFloat("", shape, values1);
+               Tensor x0 = Tensor::FromFloat(shape, values0);
+               Tensor x1 = Tensor::FromFloat(shape, values1);
                Tensor y = concat_kernel({x0, x1}, axis);
                return IoData{{std::move(x0), std::move(x1)}, {std::move(y)}};
              });
@@ -133,7 +133,7 @@ void RegisterConcatCases(std::vector<TestCase> &registry, TestMode mode) {
       std::vector<Tensor> inputs;
       for (int i = 0; i < 5; ++i) {
         inputs.push_back(
-            Tensor::FromFloat("", {2}, {static_cast<float>(2 * i), static_cast<float>(2 * i + 1)}));
+            Tensor::FromFloat({2}, {static_cast<float>(2 * i), static_cast<float>(2 * i + 1)}));
       }
       Tensor output = kernel(inputs, 0);
       return IoData{std::move(inputs), {std::move(output)}};

@@ -61,8 +61,10 @@ class TestOnnxOptimShapeInferenceModelBackend(ExtTestCase):
         abs_tests = [test for test in collect_test_cases("Abs") if test.name == "test_cc_abs"]
         self.assertEqual(len(abs_tests), 1)
         ds = abs_tests[0].data_sets[0]
-        self.assertEqual(repr(ds.inputs[0]), "Tensor(name='x', data_type=FLOAT, shape=[2, 3])")
-        self.assertEqual(repr(ds.outputs[0]), "Tensor(name='y', data_type=FLOAT, shape=[2, 3])")
+        self.assertEqual(repr(ds.inputs[0]), "Tensor(data_type=FLOAT, shape=[2, 3])")
+        self.assertEqual(repr(ds.outputs[0]), "Tensor(data_type=FLOAT, shape=[2, 3])")
+        self.assertEqual(list(ds.input_names), ["x"])
+        self.assertEqual(list(ds.output_names), ["y"])
 
     def test_inference_shape(self):
         tests = [

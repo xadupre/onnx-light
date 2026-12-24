@@ -289,9 +289,8 @@ void ReduceL1::Run(RuntimeContext &rt) {
   const std::vector<int64_t> axes_attr = GetAttributeIntsOrDefault(node, "axes", {});
   const bool has_axes_attr = !axes_attr.empty();
   const Tensor axes_attr_tensor =
-      axes_attr.empty()
-          ? Tensor()
-          : Tensor::FromInt64("", {static_cast<int64_t>(axes_attr.size())}, axes_attr);
+      axes_attr.empty() ? Tensor()
+                        : Tensor::FromInt64({static_cast<int64_t>(axes_attr.size())}, axes_attr);
   const Tensor &data = GetInput(node, 0, rt);
   const Tensor *axes_input = GetOptionalInput(node, 1, rt);
   if (axes_input != nullptr) {
@@ -316,9 +315,8 @@ void ReduceL2::Run(RuntimeContext &rt) {
   const std::vector<int64_t> axes_attr = GetAttributeIntsOrDefault(node, "axes", {});
   const bool has_axes_attr = !axes_attr.empty();
   const Tensor axes_attr_tensor =
-      axes_attr.empty()
-          ? Tensor()
-          : Tensor::FromInt64("", {static_cast<int64_t>(axes_attr.size())}, axes_attr);
+      axes_attr.empty() ? Tensor()
+                        : Tensor::FromInt64({static_cast<int64_t>(axes_attr.size())}, axes_attr);
   const Tensor &data = GetInput(node, 0, rt);
   const Tensor *axes_input = GetOptionalInput(node, 1, rt);
   if (axes_input != nullptr) {
@@ -343,9 +341,8 @@ void ReduceSumSquare::Run(RuntimeContext &rt) {
   const std::vector<int64_t> axes_attr = GetAttributeIntsOrDefault(node, "axes", {});
   const bool has_axes_attr = !axes_attr.empty();
   const Tensor axes_attr_tensor =
-      axes_attr.empty()
-          ? Tensor()
-          : Tensor::FromInt64("", {static_cast<int64_t>(axes_attr.size())}, axes_attr);
+      axes_attr.empty() ? Tensor()
+                        : Tensor::FromInt64({static_cast<int64_t>(axes_attr.size())}, axes_attr);
   const Tensor &data = GetInput(node, 0, rt);
   const Tensor *axes_input = GetOptionalInput(node, 1, rt);
   if (axes_input != nullptr) {

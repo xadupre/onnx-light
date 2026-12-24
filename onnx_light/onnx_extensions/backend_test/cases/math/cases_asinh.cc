@@ -51,7 +51,7 @@ void RegisterAsinhCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext asinh_kernel_ctx{opset};
       const onnx_kernels::kernel::Asinh asinh_kernel{asinh_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-2.0f, -0.5f, 0.0f, 0.5f, 1.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-2.0f, -0.5f, 0.0f, 0.5f, 1.0f, 3.0f});
       Tensor y = asinh_kernel(x);
 
       return IoData{{std::move(x)}, {std::move(y)}};
@@ -73,7 +73,7 @@ void RegisterAsinhCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext asinh_kernel_ctx{opset};
       const onnx_kernels::kernel::Asinh asinh_kernel{asinh_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = asinh_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

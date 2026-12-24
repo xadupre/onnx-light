@@ -79,7 +79,7 @@ void RegisterDynamicQuantizeLinearCases(std::vector<TestCase> &registry, TestMod
       const onnx_kernels::kernel::DynamicQuantizeLinear dyn_quantize_kernel{
           dyn_quantize_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {6}, {0.0f, 2.0f, -3.0f, -2.5f, 1.34f, 0.5f});
+      Tensor x = Tensor::FromFloat({6}, {0.0f, 2.0f, -3.0f, -2.5f, 1.34f, 0.5f});
       auto [y, y_scale, y_zero_point] = dyn_quantize_kernel(x);
       return IoData{{std::move(x)}, {std::move(y), std::move(y_scale), std::move(y_zero_point)}};
     });
@@ -95,7 +95,7 @@ void RegisterDynamicQuantizeLinearCases(std::vector<TestCase> &registry, TestMod
       const onnx_kernels::kernel::DynamicQuantizeLinear dyn_quantize_kernel{
           dyn_quantize_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {6}, {-1.0f, -2.1f, -1.3f, -2.5f, -3.34f, -4.0f});
+      Tensor x = Tensor::FromFloat({6}, {-1.0f, -2.1f, -1.3f, -2.5f, -3.34f, -4.0f});
       auto [y, y_scale, y_zero_point] = dyn_quantize_kernel(x);
       return IoData{{std::move(x)}, {std::move(y), std::move(y_scale), std::move(y_zero_point)}};
     });
@@ -112,7 +112,7 @@ void RegisterDynamicQuantizeLinearCases(std::vector<TestCase> &registry, TestMod
           dyn_quantize_kernel_ctx};
 
       Tensor x = Tensor::FromFloat(
-          "", {3, 4}, {1.0f, 2.1f, 1.3f, 2.5f, 3.34f, 4.0f, 1.5f, 2.6f, 3.9f, 4.0f, 3.0f, 2.345f});
+          {3, 4}, {1.0f, 2.1f, 1.3f, 2.5f, 3.34f, 4.0f, 1.5f, 2.6f, 3.9f, 4.0f, 3.0f, 2.345f});
       auto [y, y_scale, y_zero_point] = dyn_quantize_kernel(x);
       return IoData{{std::move(x)}, {std::move(y), std::move(y_scale), std::move(y_zero_point)}};
     });
@@ -120,10 +120,10 @@ void RegisterDynamicQuantizeLinearCases(std::vector<TestCase> &registry, TestMod
 
   {
     Expect(registry, node, "test_dynamicquantizelinear_zero_input", {opset}, []() -> IoData {
-      Tensor x = Tensor::FromFloat("", {2, 3}, std::vector<float>(6, 0.0f));
-      Tensor y = Tensor::FromUint8("", {2, 3}, std::vector<uint8_t>(6, 0));
-      Tensor y_scale = Tensor::FromFloat("", {}, {1.0f});
-      Tensor y_zero_point = Tensor::FromUint8("", {}, {0});
+      Tensor x = Tensor::FromFloat({2, 3}, std::vector<float>(6, 0.0f));
+      Tensor y = Tensor::FromUint8({2, 3}, std::vector<uint8_t>(6, 0));
+      Tensor y_scale = Tensor::FromFloat({}, {1.0f});
+      Tensor y_zero_point = Tensor::FromUint8({}, {0});
       return IoData{{std::move(x)}, {std::move(y), std::move(y_scale), std::move(y_zero_point)}};
     });
   }

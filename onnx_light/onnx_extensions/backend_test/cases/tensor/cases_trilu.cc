@@ -63,8 +63,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat(
-                 "X", {3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+             const Tensor x =
+                 Tensor::FromFloat({3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, /*k=*/nullptr, attrs);
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -80,8 +80,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat(
-                 "X", {3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+             const Tensor x =
+                 Tensor::FromFloat({3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, /*k=*/nullptr, attrs);
@@ -98,9 +98,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x =
-                 Tensor::FromInt64("X", {3, 4}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
-             const Tensor k = Tensor::FromInt64("K", {}, {1});
+             const Tensor x = Tensor::FromInt64({3, 4}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});
+             const Tensor k = Tensor::FromInt64({}, {1});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -116,9 +115,9 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat(
-                 "X", {3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
-             const Tensor k = Tensor::FromInt64("K", {}, {-1});
+             const Tensor x =
+                 Tensor::FromFloat({3, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f});
+             const Tensor k = Tensor::FromInt64({}, {-1});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, &k, attrs);
@@ -135,8 +134,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromFloat("X", {2, 2, 2},
-                                                {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
+             const Tensor x =
+                 Tensor::FromFloat({2, 2, 2}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, /*k=*/nullptr, attrs);
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -171,7 +170,7 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, /*k=*/nullptr, attrs);
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -187,8 +186,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {-1});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {-1});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -204,8 +203,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {-7});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {-7});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -221,8 +220,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {2});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {2});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -238,8 +237,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {6});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {6});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -255,7 +254,7 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {2, 3, 3}, x233_triu);
+             const Tensor x = Tensor::FromInt64({2, 3, 3}, x233_triu);
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, /*k=*/nullptr, attrs);
              return IoData{{std::move(x)}, {std::move(y)}};
@@ -271,8 +270,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {2, 3, 3}, x233_triu);
-             const Tensor k = Tensor::FromInt64("K", {}, {-1});
+             const Tensor x = Tensor::FromInt64({2, 3, 3}, x233_triu);
+             const Tensor k = Tensor::FromInt64({}, {-1});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -289,8 +288,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
              const Tensor x =
-                 Tensor::FromInt64("X", {3, 1, 5}, {1, 4, 9, 7, 1, 9, 2, 8, 8, 4, 3, 9, 7, 4, 2});
-             const Tensor k = Tensor::FromInt64("K", {}, {1});
+                 Tensor::FromInt64({3, 1, 5}, {1, 4, 9, 7, 1, 9, 2, 8, 8, 4, 3, 9, 7, 4, 2});
+             const Tensor k = Tensor::FromInt64({}, {1});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -306,8 +305,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {0, 5}, {});
-             const Tensor k = Tensor::FromInt64("K", {}, {6});
+             const Tensor x = Tensor::FromInt64({0, 5}, {});
+             const Tensor k = Tensor::FromInt64({}, {6});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              const Tensor y = trilu_kernel(x, &k, attrs);
              return IoData{{std::move(x), std::move(k)}, {std::move(y)}};
@@ -325,8 +324,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {-1});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {-1});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, &k, attrs);
@@ -343,8 +342,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {-7});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {-7});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, &k, attrs);
@@ -361,8 +360,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {2});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {2});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, &k, attrs);
@@ -379,8 +378,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {4, 5}, x45_data);
-             const Tensor k = Tensor::FromInt64("K", {}, {6});
+             const Tensor x = Tensor::FromInt64({4, 5}, x45_data);
+             const Tensor k = Tensor::FromInt64({}, {6});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, &k, attrs);
@@ -397,7 +396,7 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {2, 3, 3}, x233_tril);
+             const Tensor x = Tensor::FromInt64({2, 3, 3}, x233_tril);
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, /*k=*/nullptr, attrs);
@@ -414,8 +413,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {2, 3, 3}, x233_tril);
-             const Tensor k = Tensor::FromInt64("K", {}, {-1});
+             const Tensor x = Tensor::FromInt64({2, 3, 3}, x233_tril);
+             const Tensor k = Tensor::FromInt64({}, {-1});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, &k, attrs);
@@ -433,7 +432,7 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
              const Tensor x =
-                 Tensor::FromInt64("X", {3, 1, 5}, {6, 2, 4, 1, 6, 8, 3, 8, 7, 0, 2, 2, 9, 5, 9});
+                 Tensor::FromInt64({3, 1, 5}, {6, 2, 4, 1, 6, 8, 3, 8, 7, 0, 2, 2, 9, 5, 9});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, /*k=*/nullptr, attrs);
@@ -450,8 +449,8 @@ void RegisterTriluCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext trilu_kernel_ctx{opset};
              const onnx_kernels::kernel::Trilu trilu_kernel{trilu_kernel_ctx};
 
-             const Tensor x = Tensor::FromInt64("X", {3, 0, 5}, {});
-             const Tensor k = Tensor::FromInt64("K", {}, {6});
+             const Tensor x = Tensor::FromInt64({3, 0, 5}, {});
+             const Tensor k = Tensor::FromInt64({}, {6});
              onnx_kernels::kernel::Trilu::Attributes attrs;
              attrs.upper = 0;
              const Tensor y = trilu_kernel(x, &k, attrs);

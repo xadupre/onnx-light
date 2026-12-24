@@ -15,12 +15,11 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_backend_test {
 namespace {
 
 template <typename T>
-Tensor MakeWhereTensor(const std::string &name, const std::vector<int64_t> &shape,
-                       const std::vector<T> &values) {
+Tensor MakeWhereTensor(const std::vector<int64_t> &shape, const std::vector<T> &values) {
   if constexpr (std::is_same_v<T, float>) {
-    return Tensor::FromFloat(name, shape, values);
+    return Tensor::FromFloat(shape, values);
   } else {
-    return Tensor::FromDouble(name, shape, values);
+    return Tensor::FromDouble(shape, values);
   }
 }
 
@@ -38,9 +37,9 @@ void RegisterWhereSignedZeroCase(std::vector<TestCase> &registry, const OpsetId 
            const KernelContext ctx{opset};
            const onnx_kernels::kernel::Where where_kernel{ctx};
 
-           Tensor condition = Tensor::FromBool("condition", {1}, condition_values);
-           Tensor x = MakeWhereTensor<T>("x", x_shape, x_values);
-           Tensor y = MakeWhereTensor<T>("y", y_shape, y_values);
+           Tensor condition = Tensor::FromBool({1}, condition_values);
+           Tensor x = MakeWhereTensor<T>(x_shape, x_values);
+           Tensor y = MakeWhereTensor<T>(y_shape, y_values);
            Tensor output = where_kernel(condition, x, y);
            return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
          });
@@ -63,8 +62,7 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition =
-                 Tensor::FromBool("condition", shape, RandUint<uint8_t>(2, shape, /*seed=*/9401));
+             Tensor condition = Tensor::FromBool(shape, RandUint<uint8_t>(2, shape, /*seed=*/9401));
              Tensor x = RandnTensor(DataType::FLOAT, shape, /*seed=*/9402);
              Tensor y = RandnTensor(DataType::FLOAT, shape, /*seed=*/9403);
              Tensor output = where_kernel(condition, x, y);
@@ -79,10 +77,10 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
       NodeProto node = MakeNode("Where", {"condition", "x", "y"}, {"output"});
       Expect(registry, std::move(node), "test_cc_where_bfloat16_opset_" + std::to_string(version),
              {bf16_opset}, {2, 2, 2}, {2}, []() -> IoData {
-               Tensor condition = Tensor::FromBool("condition", {2}, {1, 0});
-               Tensor x = MakeBfloat16Tensor("x", {2}, {1.0f, 2.0f});
-               Tensor y = MakeBfloat16Tensor("y", {2}, {3.0f, 4.0f});
-               Tensor output = MakeBfloat16Tensor("output", {2}, {1.0f, 4.0f});
+               Tensor condition = Tensor::FromBool({2}, {1, 0});
+               Tensor x = MakeBfloat16Tensor({2}, {1.0f, 2.0f});
+               Tensor y = MakeBfloat16Tensor({2}, {3.0f, 4.0f});
+               Tensor output = MakeBfloat16Tensor({2}, {1.0f, 4.0f});
                return IoData{{std::move(condition), std::move(x), std::move(y)},
                              {std::move(output)}};
              });
@@ -92,11 +90,10 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
       Expect(registry, std::move(node),
              "test_cc_where_bfloat16_bcast_opset_" + std::to_string(version), {bf16_opset},
              {2, 3, 1}, {6}, []() -> IoData {
-               Tensor condition = Tensor::FromBool("condition", {2, 1}, {1, 0});
-               Tensor x = MakeBfloat16Tensor("x", {1, 3}, {1.0f, 2.0f, 3.0f});
-               Tensor y = MakeBfloat16Tensor("y", {}, {-4.0f});
-               Tensor output =
-                   MakeBfloat16Tensor("output", {2, 3}, {1.0f, 2.0f, 3.0f, -4.0f, -4.0f, -4.0f});
+               Tensor condition = Tensor::FromBool({2, 1}, {1, 0});
+               Tensor x = MakeBfloat16Tensor({1, 3}, {1.0f, 2.0f, 3.0f});
+               Tensor y = MakeBfloat16Tensor({}, {-4.0f});
+               Tensor output = MakeBfloat16Tensor({2, 3}, {1.0f, 2.0f, 3.0f, -4.0f, -4.0f, -4.0f});
                return IoData{{std::move(condition), std::move(x), std::move(y)},
                              {std::move(output)}};
              });
@@ -112,9 +109,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromFloat("x", {2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
-             Tensor y = Tensor::FromFloat("y", {2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromFloat({2, 2}, {1.0f, 2.0f, 3.0f, 4.0f});
+             Tensor y = Tensor::FromFloat({2, 2}, {5.0f, 6.0f, 7.0f, 8.0f});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -129,9 +126,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext where_kernel_ctx{opset};
       const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-      Tensor condition = Tensor::FromBool("condition", {2, 1}, {1, 0});
-      Tensor x = Tensor::FromInt32("x", {2, 3}, {1, 2, 3, 4, 5, 6});
-      Tensor y = Tensor::FromInt32("y", {1, 3}, {10, 20, 30});
+      Tensor condition = Tensor::FromBool({2, 1}, {1, 0});
+      Tensor x = Tensor::FromInt32({2, 3}, {1, 2, 3, 4, 5, 6});
+      Tensor y = Tensor::FromInt32({1, 3}, {10, 20, 30});
       Tensor output = where_kernel(condition, x, y);
       return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
     });
@@ -143,9 +140,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
            {4}, [opset, output_mode]() -> IoData {
              const KernelContext ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{ctx};
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 0, 1});
-             Tensor x = Tensor::FromFloat("x", {2, 2}, {-0.0f, 2.0f, 3.0f, 4.0f});
-             Tensor y = Tensor::FromFloat("y", {2, 2}, {5.0f, -0.0f, 7.0f, 8.0f});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 0, 1});
+             Tensor x = Tensor::FromFloat({2, 2}, {-0.0f, 2.0f, 3.0f, 4.0f});
+             Tensor y = Tensor::FromFloat({2, 2}, {5.0f, -0.0f, 7.0f, 8.0f});
              // Tensor copies preserve the original graph inputs when output aliases an operand.
              Tensor output = output_mode == "alias_x" ? x : y;
              where_kernel(condition, output_mode == "alias_x" ? output : x,
@@ -160,10 +157,10 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
            [opset]() -> IoData {
              const KernelContext ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{ctx};
-             Tensor condition = Tensor::FromBool("condition", {2, 1}, {1, 0});
-             Tensor x = Tensor::FromInt32("x", {2, 3}, {1, 2, 3, 4, 5, 6});
-             Tensor y = Tensor::FromInt32("y", {1, 3}, {10, 20, 30});
-             Tensor output = Tensor::FromInt32("output", {2, 3}, {0, 0, 0, 0, 0, 0});
+             Tensor condition = Tensor::FromBool({2, 1}, {1, 0});
+             Tensor x = Tensor::FromInt32({2, 3}, {1, 2, 3, 4, 5, 6});
+             Tensor y = Tensor::FromInt32({1, 3}, {10, 20, 30});
+             Tensor output = Tensor::FromInt32({2, 3}, {0, 0, 0, 0, 0, 0});
              where_kernel(condition, x, y, output);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -179,9 +176,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 1});
-             Tensor x = Tensor::FromInt64("x", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromInt64("y", {2, 2}, {9, 8, 7, 6});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 1});
+             Tensor x = Tensor::FromInt64({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromInt64({2, 2}, {9, 8, 7, 6});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -226,9 +223,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromBool("x", {2, 2}, {1, 1, 0, 0});
-             Tensor y = Tensor::FromBool("y", {2, 2}, {0, 0, 1, 1});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromBool({2, 2}, {1, 1, 0, 0});
+             Tensor y = Tensor::FromBool({2, 2}, {0, 0, 1, 1});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -243,9 +240,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromDouble("x", {2, 2}, {1.0, 2.0, 3.0, 4.0});
-             Tensor y = Tensor::FromDouble("y", {2, 2}, {5.0, 6.0, 7.0, 8.0});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromDouble({2, 2}, {1.0, 2.0, 3.0, 4.0});
+             Tensor y = Tensor::FromDouble({2, 2}, {5.0, 6.0, 7.0, 8.0});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -260,9 +257,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromInt8("x", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromInt8("y", {2, 2}, {-5, -6, -7, -8});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromInt8({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromInt8({2, 2}, {-5, -6, -7, -8});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -277,9 +274,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromInt16("x", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromInt16("y", {2, 2}, {-5, -6, -7, -8});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromInt16({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromInt16({2, 2}, {-5, -6, -7, -8});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -294,9 +291,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromUint8("x", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromUint8("y", {2, 2}, {5, 6, 7, 8});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromUint8({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromUint8({2, 2}, {5, 6, 7, 8});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -311,9 +308,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromUint16("x", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromUint16("y", {2, 2}, {5, 6, 7, 8});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromUint16({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromUint16({2, 2}, {5, 6, 7, 8});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -328,9 +325,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromUint32("x", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromUint32("y", {2, 2}, {5, 6, 7, 8});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromUint32({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromUint32({2, 2}, {5, 6, 7, 8});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -345,9 +342,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromUint64("x", {2, 2}, {1, 2, 3, 4});
-             Tensor y = Tensor::FromUint64("y", {2, 2}, {5, 6, 7, 8});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromUint64({2, 2}, {1, 2, 3, 4});
+             Tensor y = Tensor::FromUint64({2, 2}, {5, 6, 7, 8});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });
@@ -362,9 +359,9 @@ void RegisterWhereCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext where_kernel_ctx{opset};
              const onnx_kernels::kernel::Where where_kernel{where_kernel_ctx};
 
-             Tensor condition = Tensor::FromBool("condition", {2, 2}, {1, 0, 1, 0});
-             Tensor x = Tensor::FromStrings("x", {2, 2}, {"a", "b", "c", "d"});
-             Tensor y = Tensor::FromStrings("y", {2, 2}, {"e", "f", "g", "h"});
+             Tensor condition = Tensor::FromBool({2, 2}, {1, 0, 1, 0});
+             Tensor x = Tensor::FromStrings({2, 2}, {"a", "b", "c", "d"});
+             Tensor y = Tensor::FromStrings({2, 2}, {"e", "f", "g", "h"});
              Tensor output = where_kernel(condition, x, y);
              return IoData{{std::move(condition), std::move(x), std::move(y)}, {std::move(output)}};
            });

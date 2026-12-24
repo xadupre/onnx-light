@@ -90,9 +90,9 @@ TEST(KernelClass, Col2ImOverlappingBlocksSum) {
                              2.0f, 5.0f,
                              // k=2 → col block_l + 2
                              3.0f, 6.0f};
-  Tensor input = Tensor::FromFloat("", {1, 3, 2}, in_v);
-  Tensor image_shape = Tensor::FromInt64("", {2}, {1, 4});
-  Tensor block_shape = Tensor::FromInt64("", {2}, {1, 3});
+  Tensor input = Tensor::FromFloat({1, 3, 2}, in_v);
+  Tensor image_shape = Tensor::FromInt64({2}, {1, 4});
+  Tensor block_shape = Tensor::FromInt64({2}, {1, 3});
   Col2Im::Attributes attrs;
   Tensor y = op(input, image_shape, block_shape, attrs);
   ASSERT_EQ(y.shape, (std::vector<int64_t>{1, 1, 1, 4}));
@@ -116,9 +116,9 @@ TEST(KernelClass, Col2ImPadsDropOutOfBoundsContributions) {
   // Only positions 1 and 2 of the block should contribute (to image cols
   // 0 and 1 respectively).
   std::vector<float> in_v = {7.0f, 11.0f, 13.0f}; // k=0 (col -1, dropped), k=1, k=2
-  Tensor input = Tensor::FromFloat("", {1, 3, 1}, in_v);
-  Tensor image_shape = Tensor::FromInt64("", {2}, {1, 2});
-  Tensor block_shape = Tensor::FromInt64("", {2}, {1, 3});
+  Tensor input = Tensor::FromFloat({1, 3, 1}, in_v);
+  Tensor image_shape = Tensor::FromInt64({2}, {1, 2});
+  Tensor block_shape = Tensor::FromInt64({2}, {1, 3});
   Col2Im::Attributes attrs;
   attrs.pads = {0, 1, 0, 0};
   Tensor y = op(input, image_shape, block_shape, attrs);
@@ -129,10 +129,10 @@ TEST(KernelClass, Col2ImPadsDropOutOfBoundsContributions) {
 TEST(KernelClass, Col2ImRejectsNonFloatInput) {
   const KernelContext ctx{DefaultOpset(18)};
   const Col2Im op{ctx};
-  Tensor input("", static_cast<int32_t>(core::runtime::DataType::INT32),
-               std::vector<int64_t>{1, 5, 5}, std::vector<uint8_t>(25 * sizeof(int32_t)));
-  Tensor image_shape = Tensor::FromInt64("", {2}, {5, 5});
-  Tensor block_shape = Tensor::FromInt64("", {2}, {1, 5});
+  Tensor input(static_cast<int32_t>(core::runtime::DataType::INT32), std::vector<int64_t>{1, 5, 5},
+               std::vector<uint8_t>(25 * sizeof(int32_t)));
+  Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+  Tensor block_shape = Tensor::FromInt64({2}, {1, 5});
   Col2Im::Attributes attrs;
   EXPECT_THROW(op(input, image_shape, block_shape, attrs), std::invalid_argument);
 }
@@ -141,9 +141,9 @@ TEST(KernelClass, Col2ImRejectsInconsistentL) {
   const KernelContext ctx{DefaultOpset(18)};
   const Col2Im op{ctx};
   // image (5, 5) + block (1, 5) → expected L = 5. We pass L = 4.
-  Tensor input = Tensor::FromFloat("", {1, 5, 4}, std::vector<float>(20, 0.0f));
-  Tensor image_shape = Tensor::FromInt64("", {2}, {5, 5});
-  Tensor block_shape = Tensor::FromInt64("", {2}, {1, 5});
+  Tensor input = Tensor::FromFloat({1, 5, 4}, std::vector<float>(20, 0.0f));
+  Tensor image_shape = Tensor::FromInt64({2}, {5, 5});
+  Tensor block_shape = Tensor::FromInt64({2}, {1, 5});
   Col2Im::Attributes attrs;
   EXPECT_THROW(op(input, image_shape, block_shape, attrs), std::invalid_argument);
 }
@@ -151,9 +151,9 @@ TEST(KernelClass, Col2ImRejectsInconsistentL) {
 TEST(KernelClass, Col2ImAccumulatesInUpstreamKernelOrder) {
   const KernelContext ctx{DefaultOpset(18)};
   const Col2Im op{ctx};
-  Tensor input = Tensor::FromFloat("", {1, 3, 3}, {0, 0, 1e20f, 0, -1e20f, 0, 1, 0, 0});
-  Tensor image_shape = Tensor::FromInt64("", {1}, {3});
-  Tensor block_shape = Tensor::FromInt64("", {1}, {3});
+  Tensor input = Tensor::FromFloat({1, 3, 3}, {0, 0, 1e20f, 0, -1e20f, 0, 1, 0, 0});
+  Tensor image_shape = Tensor::FromInt64({1}, {3});
+  Tensor block_shape = Tensor::FromInt64({1}, {3});
   Col2Im::Attributes attrs;
   attrs.pads = {1, 1};
   Tensor y = op(input, image_shape, block_shape, attrs);
@@ -190,9 +190,9 @@ TEST(KernelClass, Col2ImStridedSlicesMatchScalarReference) {
       for (float &value : input_values) {
         value = values[rng() % values.size()];
       }
-      Tensor input = Tensor::FromFloat("", {2, 2 * kernel_size, columns}, input_values);
-      Tensor image_shape = Tensor::FromInt64("", {static_cast<int64_t>(rank)}, image);
-      Tensor block_shape = Tensor::FromInt64("", {static_cast<int64_t>(rank)}, block);
+      Tensor input = Tensor::FromFloat({2, 2 * kernel_size, columns}, input_values);
+      Tensor image_shape = Tensor::FromInt64({static_cast<int64_t>(rank)}, image);
+      Tensor block_shape = Tensor::FromInt64({static_cast<int64_t>(rank)}, block);
       const auto expected = ScalarCol2Im(input_values, image, block, attrs, 2, 2);
       Tensor y = op(input, image_shape, block_shape, attrs);
       std::vector<int64_t> expected_shape{2, 2};
@@ -209,10 +209,10 @@ TEST(KernelClass, Col2ImStridedSlicesMatchScalarReference) {
 TEST(KernelClass, Col2ImEmptyBatchOrChannels) {
   const KernelContext ctx{DefaultOpset(18)};
   const Col2Im op{ctx};
-  Tensor image_shape = Tensor::FromInt64("", {1}, {3});
-  Tensor block_shape = Tensor::FromInt64("", {1}, {1});
+  Tensor image_shape = Tensor::FromInt64({1}, {3});
+  Tensor block_shape = Tensor::FromInt64({1}, {1});
   for (const auto &shape : {std::vector<int64_t>{0, 1, 3}, std::vector<int64_t>{1, 0, 3}}) {
-    Tensor input = Tensor::FromFloat("", shape, {});
+    Tensor input = Tensor::FromFloat(shape, {});
     Tensor y = op(input, image_shape, block_shape, {});
     EXPECT_EQ(y.shape, (std::vector<int64_t>{shape[0], shape[1], 3}));
     EXPECT_EQ(y.size_bytes(), 0u);
@@ -222,9 +222,9 @@ TEST(KernelClass, Col2ImEmptyBatchOrChannels) {
 TEST(KernelClass, Col2ImRejectsInvalidSliceAttributes) {
   const KernelContext ctx{DefaultOpset(18)};
   const Col2Im op{ctx};
-  Tensor input = Tensor::FromFloat("", {1, 1, 3}, {1, 2, 3});
-  Tensor image_shape = Tensor::FromInt64("", {1}, {3});
-  Tensor block_shape = Tensor::FromInt64("", {1}, {1});
+  Tensor input = Tensor::FromFloat({1, 1, 3}, {1, 2, 3});
+  Tensor image_shape = Tensor::FromInt64({1}, {3});
+  Tensor block_shape = Tensor::FromInt64({1}, {1});
   Col2Im::Attributes attrs;
   attrs.dilations = {0};
   EXPECT_THROW(op(input, image_shape, block_shape, attrs), std::invalid_argument);

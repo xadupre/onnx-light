@@ -45,13 +45,13 @@ void RegisterScatterCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext scatter_kernel_ctx{opset};
              const onnx_kernels::kernel::Scatter scatter_kernel{scatter_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", {4096, 1024},
+             Tensor data = Tensor::FromFloat({4096, 1024},
                                              std::vector<float>(kBenchmarkElementwiseSize, 0.0f));
              std::vector<int64_t> index_values(kBenchmarkElementwiseSize);
              for (int64_t i = 0; i < kBenchmarkElementwiseSize; ++i) {
                index_values[static_cast<std::size_t>(i)] = i % 4096;
              }
-             Tensor indices = Tensor::FromInt64("", {4096, 1024}, index_values);
+             Tensor indices = Tensor::FromInt64({4096, 1024}, index_values);
              Tensor updates = RandnTensor(DataType::FLOAT, {4096, 1024}, 2001);
              onnx_kernels::kernel::Scatter::Attributes attrs;
              Tensor output = scatter_kernel(data, indices, updates, attrs);
@@ -70,9 +70,9 @@ void RegisterScatterCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext scatter_kernel_ctx{opset};
              const onnx_kernels::kernel::Scatter scatter_kernel{scatter_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", {3, 3}, {0, 0, 0, 0, 0, 0, 0, 0, 0});
-             Tensor indices = Tensor::FromInt64("", {2, 3}, {1, 0, 2, 0, 2, 1});
-             Tensor updates = Tensor::FromFloat("", {2, 3}, {1.0f, 1.1f, 1.2f, 2.0f, 2.1f, 2.2f});
+             Tensor data = Tensor::FromFloat({3, 3}, {0, 0, 0, 0, 0, 0, 0, 0, 0});
+             Tensor indices = Tensor::FromInt64({2, 3}, {1, 0, 2, 0, 2, 1});
+             Tensor updates = Tensor::FromFloat({2, 3}, {1.0f, 1.1f, 1.2f, 2.0f, 2.1f, 2.2f});
              onnx_kernels::kernel::Scatter::Attributes attrs;
              Tensor output = scatter_kernel(data, indices, updates, attrs);
              return IoData{{std::move(data), std::move(indices), std::move(updates)},
@@ -89,9 +89,9 @@ void RegisterScatterCases(std::vector<TestCase> &registry, TestMode mode) {
              const KernelContext scatter_kernel_ctx{opset};
              const onnx_kernels::kernel::Scatter scatter_kernel{scatter_kernel_ctx};
 
-             Tensor data = Tensor::FromFloat("", {1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
-             Tensor indices = Tensor::FromInt64("", {1, 2}, {1, 3});
-             Tensor updates = Tensor::FromFloat("", {1, 2}, {1.1f, 2.1f});
+             Tensor data = Tensor::FromFloat({1, 5}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f});
+             Tensor indices = Tensor::FromInt64({1, 2}, {1, 3});
+             Tensor updates = Tensor::FromFloat({1, 2}, {1.1f, 2.1f});
              onnx_kernels::kernel::Scatter::Attributes attrs;
              attrs.axis = 1;
              Tensor output = scatter_kernel(data, indices, updates, attrs);

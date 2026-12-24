@@ -38,7 +38,7 @@ void RegisterErfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext erf_kernel_ctx{opset};
       const onnx_kernels::kernel::Erf erf_kernel{erf_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {-2.0f, -1.0f, 0.0f, 0.5f, 1.0f, 2.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {-2.0f, -1.0f, 0.0f, 0.5f, 1.0f, 2.0f});
       Tensor y = erf_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -56,7 +56,7 @@ void RegisterErfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext erf_kernel_ctx{opset};
       const onnx_kernels::kernel::Erf erf_kernel{erf_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = erf_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -92,7 +92,7 @@ void RegisterErfCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext erf_kernel_ctx{opset};
       const onnx_kernels::kernel::Erf erf_kernel{erf_kernel_ctx};
 
-      Tensor x = MakeFloat16Tensor("", {2, 3}, {-2.0f, -1.0f, 0.0f, 0.5f, 1.0f, 2.0f});
+      Tensor x = MakeFloat16Tensor({2, 3}, {-2.0f, -1.0f, 0.0f, 0.5f, 1.0f, 2.0f});
       Tensor y = erf_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -115,7 +115,7 @@ void RegisterErfCases(std::vector<TestCase> &registry, TestMode mode) {
       auto *dst = reinterpret_cast<uint16_t *>(raw.data());
       for (size_t i = 0; i < vals.size(); ++i)
         dst[i] = FloatToBfloat16Bits(vals[i]);
-      Tensor x("", static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
+      Tensor x(static_cast<int32_t>(DataType::BFLOAT16), {2, 3}, std::move(raw));
       Tensor y = erf_kernel(x);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

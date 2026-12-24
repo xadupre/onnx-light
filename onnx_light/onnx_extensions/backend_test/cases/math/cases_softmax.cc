@@ -58,7 +58,7 @@ void RegisterSoftmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext softmax_kernel_ctx{opset};
       const onnx_kernels::kernel::Softmax softmax_kernel{softmax_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 1.0f, 2.0f, 3.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 1.0f, 2.0f, 3.0f});
       Tensor y = softmax_kernel(x, 1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -73,7 +73,7 @@ void RegisterSoftmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext softmax_kernel_ctx{opset};
       const onnx_kernels::kernel::Softmax softmax_kernel{softmax_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {1, 3}, {-1.0f, 0.0f, 1.0f});
+      Tensor x = Tensor::FromFloat({1, 3}, {-1.0f, 0.0f, 1.0f});
       Tensor y = softmax_kernel(x, -1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -89,7 +89,7 @@ void RegisterSoftmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const onnx_kernels::kernel::Softmax softmax_kernel{softmax_kernel_ctx};
 
       Tensor x = Tensor::FromFloat(
-          "", {2, 4}, {0.0f, 1.0f, 2.0f, 3.0f, 10000.0f, 10001.0f, 10002.0f, 10003.0f});
+          {2, 4}, {0.0f, 1.0f, 2.0f, 3.0f, 10000.0f, 10001.0f, 10002.0f, 10003.0f});
       Tensor y = softmax_kernel(x, -1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });
@@ -166,7 +166,7 @@ void RegisterSoftmaxCases(std::vector<TestCase> &registry, TestMode mode) {
       const KernelContext softmax_kernel_ctx{opset};
       const onnx_kernels::kernel::Softmax softmax_kernel{softmax_kernel_ctx};
 
-      Tensor x = Tensor::FromFloat("", {2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, -1.0f});
+      Tensor x = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 1.0f, -1.0f});
       Tensor y = softmax_kernel(x, -1);
       return IoData{{std::move(x)}, {std::move(y)}};
     });

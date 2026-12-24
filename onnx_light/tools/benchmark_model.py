@@ -1275,10 +1275,20 @@ def _input_shapes(info: _ModelInfo, tokens: int, past: int) -> dict[str, tuple[i
     return shapes
 
 
-def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, validation_warnings):
-    print(f"Benchmark summary: {model}")
-    devices = "cpu, cuda" if args.device == "all" else args.device
-    print(f"repeat={args.repeat} warmup={args.warmup} devices={devices}")
+def _scenario_input_shapes(info, args, mode):
+    """Returns the input shapes of the timed prefill and of the first timed decode."""
+    if mode != "second-prompt":
+        return (
+            _input_shapes(info, args.prompt_length, 0),
+            _input_shapes(info, 1, args.prompt_length),
+        )
+    # The untimed first turn leaves its last token pending, outside the cache.
+    cached = args.prompt_length + args.new_tokens - 1
+    chunk = args.second_prompt_length + 1
+    return _input_shapes(info, chunk, cached), _input_shapes(info, 1, cached + chunk)
+
+
+def _print_input_shapes(info, prefill_shapes, decode_shapes):
     print("Input shapes (prefill -> first decode; mask and KV cache lengths grow during decode):")
     for name in sorted(info.token_inputs):
         print(f"  {name}: {list(prefill_shapes[name])} -> {list(decode_shapes[name])}")
@@ -1290,7 +1300,16 @@ def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, valid
             names[0] if len(names) == 1 else f"KV cache ({len(names)} inputs, e.g. {names[0]})"
         )
         print(f"  {label}: {list(prefill)} -> {list(decode)}")
-    print("Prefill: median latency for the full prompt, including selection of the first token.")
+
+
+def _print_summary(model, info, args, rows, validation_warnings):
+    print(f"Benchmark summary: {model}")
+    devices = "cpu, cuda" if args.device == "all" else args.device
+    print(f"repeat={args.repeat} warmup={args.warmup} devices={devices}")
+    print(
+        "Prefill: median latency of the first timed call (the full prompt, or the pending token "
+        "and the second prompt), including selection of the first token."
+    )
     print("Decode: median latency per subsequent token across timed steps, not per sequence.")
 
     def timing(value, suffix=""):
@@ -1314,6 +1333,7 @@ def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, valid
             workload = "full-prompt prefill + one single-token decode pass using the KV cache"
         layers = "layer" if info.layers == 1 else "layers"
         print(f"\n{mode}: {info.layers} decoder {layers}, {workload}")
+        _print_input_shapes(info, *_scenario_input_shapes(info, args, mode))
         print(
             f"{'Device':<6} {'Threads':>7} {'Backend':<21} {'Runner':<16}"
             f" {'Prefill (ms)':>12} {'Decode (ms/token)':>17}"
@@ -1360,8 +1380,6 @@ def _run_benchmark(args, parser):
     model = resolve_model(args, progress)
     progress(f"Reading model {model}")
     info = _model_info(model)
-    prefill_shapes = _input_shapes(info, args.prompt_length, 0)
-    decode_shapes = _input_shapes(info, 1, args.prompt_length)
     input_paths = {
         model.resolve(),
         *((model.parent / name).resolve() for name in info.external_data),
@@ -1491,15 +1509,12 @@ def _run_benchmark(args, parser):
                         "repeat": args.repeat,
                     }
                 )
-    _print_summary(
-        model, info, args, report_rows, prefill_shapes, decode_shapes, validation_warnings
-    )
+    _print_summary(model, info, args, report_rows, validation_warnings)
     if args.output is not None:
-        prefill_json = json.dumps(prefill_shapes, sort_keys=True)
-        decode_json = json.dumps(decode_shapes, sort_keys=True)
         for row in report_rows:
-            row["prefill_input_shapes"] = prefill_json
-            row["first_decode_input_shapes"] = decode_json
+            prefill_shapes, decode_shapes = _scenario_input_shapes(info, args, row["mode"])
+            row["prefill_input_shapes"] = json.dumps(prefill_shapes, sort_keys=True)
+            row["first_decode_input_shapes"] = json.dumps(decode_shapes, sort_keys=True)
         try:
             _write_report(args.output, report_rows)
         except (OSError, ImportError) as error:

@@ -19,8 +19,11 @@ the tokens to the same generator, and the CUDA runners feed them to the next
 step with the cache.
 
 ``Prefill (ms)`` is the median latency to process the full prompt and select
-the first new token. ``Decode (ms/token)`` is the median latency per subsequent
-token across all timed decode steps, not the total for a sequence.
+the first new token; in ``second-prompt`` mode it covers the pending token and
+the second prompt instead. ``Decode (ms/token)`` is the median latency per
+subsequent token across all timed decode steps, not the total for a sequence.
+Each scenario prints the input shapes of its timed prefill and first timed
+decode, and reports save them per row.
 
 By default, all three modes run on CPU. Use ``--device all`` to show CPU and CUDA
 results in the same table; ``--device cuda`` runs only the CUDA variants.

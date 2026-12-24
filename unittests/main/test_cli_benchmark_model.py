@@ -333,12 +333,25 @@ class TestBenchmarkModel(unittest.TestCase):
             )
             self.assertTrue(result.stdout.startswith("Benchmark summary:"))
             self.assertIn("repeat=2 warmup=1", result.stdout)
-            self.assertIn("input_ids: [1, 3] -> [1, 1]", result.stdout)
-            self.assertIn("attention_mask: [1, 3] -> [1, 4]", result.stdout)
-            self.assertIn("position_ids: [1, 3] -> [1, 1]", result.stdout)
+            first_turn, second_turn = result.stdout.split("\nsecond-prompt:", 1)
+            self.assertEqual(first_turn.count("input_ids: [1, 3] -> [1, 1]"), 2)
+            self.assertEqual(first_turn.count("attention_mask: [1, 3] -> [1, 4]"), 2)
+            self.assertEqual(first_turn.count("position_ids: [1, 3] -> [1, 1]"), 2)
+            self.assertEqual(
+                first_turn.count(
+                    "KV cache (2 inputs, e.g. past_key_values.0.key): "
+                    "[1, 1, 0, 4] -> [1, 1, 3, 4]"
+                ),
+                2,
+            )
+            # The timed turn evaluates the pending token and the 2-token second prompt
+            # on top of the 3 prompt tokens and the 2 tokens decoded before it.
+            self.assertIn("input_ids: [1, 3] -> [1, 1]", second_turn)
+            self.assertIn("attention_mask: [1, 8] -> [1, 9]", second_turn)
+            self.assertIn("position_ids: [1, 3] -> [1, 1]", second_turn)
             self.assertIn(
-                "KV cache (2 inputs, e.g. past_key_values.0.key): [1, 1, 0, 4] -> [1, 1, 3, 4]",
-                result.stdout,
+                "KV cache (2 inputs, e.g. past_key_values.0.key): [1, 1, 5, 4] -> [1, 1, 8, 4]",
+                second_turn,
             )
             self.assertEqual(result.stdout.count("\nforward:"), 1)
             self.assertEqual(result.stdout.count("\ngenerate:"), 1)
@@ -414,10 +427,17 @@ class TestBenchmarkModel(unittest.TestCase):
                 )
                 self.assertEqual(row["repeat"], "2")
                 self.assertEqual(row["warmup"], "1")
-                self.assertEqual(json.loads(row["prefill_input_shapes"])["input_ids"], [1, 3])
+                prefill = json.loads(row["prefill_input_shapes"])
                 decode = json.loads(row["first_decode_input_shapes"])
-                self.assertEqual(decode["attention_mask"], [1, 4])
-                self.assertEqual(decode["past_key_values.0.value"], [1, 1, 3, 4])
+                cached, mask, decode_cached = (
+                    (5, 8, 8) if row["mode"] == "second-prompt" else (0, 3, 3)
+                )
+                self.assertEqual(prefill["input_ids"], [1, 3])
+                self.assertEqual(prefill["attention_mask"], [1, mask])
+                self.assertEqual(prefill["past_key_values.0.value"], [1, 1, cached, 4])
+                self.assertEqual(decode["input_ids"], [1, 1])
+                self.assertEqual(decode["attention_mask"], [1, decode_cached + 1])
+                self.assertEqual(decode["past_key_values.0.value"], [1, 1, decode_cached, 4])
 
     def test_default_threads_match_runtime_policy(self):
         runtime = _require_native_runtime()
@@ -1026,7 +1046,15 @@ class TestBenchmarkModel(unittest.TestCase):
                     args,
                 )
                 self.assertNotIn("unsupported", reference)
-                self.assertEqual(native["tokens"], [2, 0, 2] if mode == "generate" else [2, 0])
+                # The model selects the input token shifted by 2, so the second turn
+                # starts from the last token of the second prompt.
+                last = int(_second_prompt(info.vocab_size, 2)[0, -1])
+                expected = {
+                    "forward": [2, 0],
+                    "generate": [2, 0, 2],
+                    "second-prompt": [2, 0, 2, (last + 2) % 4, last, (last + 2) % 4],
+                }[mode]
+                self.assertEqual(native["tokens"], expected)
                 self.assertEqual(native["tokens"], reference["tokens"])
 
     def _require_torch_cuda(self):
@@ -1074,6 +1102,8 @@ class TestBenchmarkModel(unittest.TestCase):
                         "3",
                         "--new-tokens",
                         "3",
+                        "--second-prompt-length",
+                        "2",
                         "--no-compare",
                         "--quiet",
                         "--output",
@@ -1082,6 +1112,7 @@ class TestBenchmarkModel(unittest.TestCase):
                 )
             text = stdout.getvalue()
             forward, generate = text.split("\ngenerate:", 1)
+            generate, second = generate.split("\nsecond-prompt:", 1)
             self.assertEqual(forward.count("\nforward:"), 1)
             self.assertIn("full-prompt prefill + one single-token decode pass", forward)
             self.assertNotIn("new tokens per run", forward)
@@ -1090,9 +1121,11 @@ class TestBenchmarkModel(unittest.TestCase):
             self.assertIn("Decode (ms/token)", generate)
             for device in ("cpu", "cuda"):
                 self.assertRegex(forward, rf"(?m)^{device}\s+1\s+onnx-light-{device}\s+step\b")
-                self.assertRegex(
-                    generate, rf"(?m)^{device}\s+1\s+onnx-light-{device}\s+pipeline\b"
-                )
+                for section in (generate, second):
+                    self.assertRegex(
+                        section, rf"(?m)^{device}\s+1\s+onnx-light-{device}\s+pipeline\b"
+                    )
+            self.assertIn("then a 2-token second prompt and 3 new tokens", second)
             with report.open(encoding="utf-8", newline="") as stream:
                 records = list(csv.DictReader(stream))
             self.assertCountEqual(
@@ -1104,14 +1137,28 @@ class TestBenchmarkModel(unittest.TestCase):
                     ("generate", "cpu", "onnx-light-cpu", "pipeline"),
                     ("generate", "cuda", "onnx-light-cuda", "step"),
                     ("generate", "cuda", "onnx-light-cuda", "pipeline"),
+                    ("second-prompt", "cpu", "onnx-light-cpu", "generation-state"),
+                    ("second-prompt", "cpu", "onnx-light-cpu", "pipeline"),
+                    ("second-prompt", "cuda", "onnx-light-cuda", "step"),
+                    ("second-prompt", "cuda", "onnx-light-cuda", "pipeline"),
                 ],
             )
-            pipeline = next(
-                row for row in records if row["device"] == "cuda" and row["runner"] == "pipeline"
-            )
-            self.assertEqual(pipeline["new_tokens"], "3")
-            self.assertEqual(pipeline["comparison_runner"], "step")
-            self.assertEqual(pipeline["tokens_match"], "True")
+            for mode, new_tokens, second_length in (
+                ("generate", "3", ""),
+                ("second-prompt", "6", "2"),
+            ):
+                pipeline = next(
+                    row
+                    for row in records
+                    if row["mode"] == mode
+                    and row["device"] == "cuda"
+                    and row["runner"] == "pipeline"
+                )
+                self.assertEqual(pipeline["new_tokens"], new_tokens)
+                self.assertEqual(pipeline["second_prompt_length"], second_length)
+                self.assertEqual(pipeline["comparison_runner"], "step")
+                self.assertEqual(pipeline["tokens_match"], "True")
+                self.assertEqual(pipeline["status"], "completed")
 
     def test_cuda_pipeline_uses_its_decode_stage_when_present(self):
         self._require_cuda().register_kernels()

@@ -120,6 +120,26 @@ TEST(ModelDiagnostic, DeadNodeAndFiltering) {
   EXPECT_EQ(Count(DiagnoseModel(model, options, SchemaLookup()), "dead.node"), 0);
 }
 
+TEST(ModelDiagnostic, ViewAndChartStorageIsNotDead) {
+  ModelProto model = CleanModel();
+  auto &graph = *model.mutable_graph();
+  for (const char *name : {"view_data", "index_data", "chart_data", "dead"})
+    graph.ref_initializer().push_back(MakeInitializer<float>(name, {1, 2}, {1.0f, 2.0f}));
+  auto &view = *graph.add_extended_initializer()->mutable_view();
+  view.set_name("table");
+  view.add_blocks()->set_initializer("view_data");
+  view.mutable_column_index()->add_blocks()->set_initializer("index_data");
+  auto &plot = *graph.add_extended_initializer()->mutable_chart();
+  plot.set_name("plot");
+  plot.mutable_view()->add_blocks()->set_initializer("chart_data");
+  graph.ref_node().push_back(MakeNode("FrameShape", {"table"}, {"frame_shape"}, "frame.onnx"));
+  graph.add_output()->set_name("frame_shape");
+
+  const ModelDiagnosticReport report = Diagnose(model, {"dead.initializer"});
+  ASSERT_EQ(report.diagnostics.size(), 1u);
+  EXPECT_EQ(report.diagnostics[0].values, std::vector<std::string>{"dead"});
+}
+
 TEST(ModelDiagnostic, ReportFormats) {
   ModelDiagnosticReport report = Diagnose(DuplicatedModel());
   const std::string json = report.ToJson();

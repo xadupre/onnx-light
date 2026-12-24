@@ -8,23 +8,25 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <deque>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "onnx_core/builder/graph_graph.h"
 #include "onnx_core/builder/pattern_registry.h"
+#include "onnx_core/compute/constant_info.h"
 #include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/compute/inplace_reuse_types.h"
 #include "onnx_core/compute/result_lifetime.h"
 #include "onnx_core/graph/graph_manipulations.h"
+#include "onnx_core/runtime/memory/simple_tensor.h"
+#include "onnx_proto/onnx_helper.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::builder {
 
@@ -57,42 +59,42 @@ std::string NodeLabel(const NodeProto &node, std::size_t index) {
   return Text(node.op_type()) + "#" + std::to_string(index);
 }
 
+void AppendKey(std::string &key, std::string_view field) {
+  key += std::to_string(field.size());
+  key += ':';
+  key += field;
+}
+
+std::string NodeIdentity(const NodeProto &node) {
+  for (const auto &output : node.output())
+    if (!output.empty())
+      return "output:" + Text(output);
+  if (!node.name().empty())
+    return "node:" + Text(node.name());
+  std::string key = "operation:";
+  AppendKey(key, node.domain().sv());
+  AppendKey(key, node.op_type().sv());
+  AppendKey(key, node.overload().sv());
+  for (const auto &input : node.input())
+    AppendKey(key, input.sv());
+  return key;
+}
+
 // One graph, function or nested subgraph with the facts the checks share.
 struct Scope {
   std::vector<std::string> path;
+  std::string identity;
   const utils::RepeatedProtoField<NodeProto> *nodes = nullptr;
   const utils::RepeatedProtoField<TensorProto> *initializers = nullptr;
+  const utils::RepeatedProtoField<ExtendedInitializerProto> *extended_initializers = nullptr;
   const utils::RepeatedProtoField<ValueInfoProto> *value_info = nullptr;
   const utils::RepeatedProtoField<ValueInfoProto> *inputs = nullptr;
   const utils::RepeatedProtoField<ValueInfoProto> *outputs = nullptr;
   std::vector<std::string> function_inputs;
   std::vector<std::string> function_outputs;
-  bool is_function = false;
-  // Names read by the nested subgraphs of every node, per node position.
-  std::vector<std::vector<std::string>> captured;
+  // Direct inputs and lexical captures, per node position.
+  std::vector<std::vector<std::string>> references;
 };
-
-void CollectGraphReads(const GraphProto &graph, std::vector<std::string> &names);
-
-void CollectNodeCaptures(const NodeProto &node, std::vector<std::string> &names) {
-  for (const auto &attribute : node.attribute()) {
-    if (attribute.has_g())
-      CollectGraphReads(attribute.g(), names);
-    for (const auto &graph : attribute.graphs())
-      CollectGraphReads(graph, names);
-  }
-}
-
-void CollectGraphReads(const GraphProto &graph, std::vector<std::string> &names) {
-  for (const auto &node : graph.node()) {
-    for (const auto &input : node.input())
-      if (!input.empty())
-        names.push_back(Text(input));
-    CollectNodeCaptures(node, names);
-  }
-  for (const auto &output : graph.output())
-    names.push_back(Text(output.name()));
-}
 
 // Alias groups of the view operators of one scope, in node order.
 struct ViewGroups {
@@ -103,6 +105,11 @@ struct ViewGroups {
   std::unordered_map<std::string, std::string> root_of;
   // Root -> views sharing its buffer.
   std::unordered_map<std::string, std::vector<std::string>> views;
+  struct LastUse {
+    std::size_t index;
+    std::string member;
+  };
+  std::unordered_map<std::string, LastUse> last_group_use;
   // View nodes whose output is kept and therefore needs its own buffer.
   std::vector<std::size_t> forced;
   std::unordered_set<std::string> kept;
@@ -131,12 +138,14 @@ struct DiagnosticContext {
                     GraphBuilder::SchemaLookupFn lookup)
       : model(m), options(o), schema_lookup(std::move(lookup)) {}
 
-  void AddGraphScope(const GraphProto &graph, std::vector<std::string> path) {
+  void AddGraphScope(const GraphProto &graph, std::vector<std::string> path, std::string identity) {
     scopes.emplace_back();
     Scope &scope = scopes.back();
     scope.path = std::move(path);
+    scope.identity = std::move(identity);
     scope.nodes = &graph.node();
     scope.initializers = &graph.initializer();
+    scope.extended_initializers = &graph.extended_initializer();
     scope.value_info = &graph.value_info();
     scope.inputs = &graph.input();
     scope.outputs = &graph.output();
@@ -151,22 +160,24 @@ struct DiagnosticContext {
     // `scope` stays valid: std::deque never relocates its elements.
     std::size_t index = 0;
     for (const auto &node : *scope.nodes) {
-      CollectNodeCaptures(node, scope.captured.emplace_back());
+      scope.references.push_back(graph::CollectNodeInputs(node));
       for (const auto &attribute : node.attribute()) {
-        if (attribute.has_g()) {
+        const auto add = [&](const GraphProto &graph, const std::string &suffix) {
           ++summary.subgraphs;
-          auto path_copy = scope.path;
-          path_copy.push_back(NodeLabel(node, index) + "." + Text(attribute.name()));
-          AddGraphScope(attribute.g(), std::move(path_copy));
+          auto path = scope.path;
+          path.push_back(NodeLabel(node, index) + "." + Text(attribute.name()) + suffix);
+          auto identity = scope.identity;
+          AppendKey(identity, NodeIdentity(node));
+          AppendKey(identity, attribute.name().sv());
+          AppendKey(identity, suffix);
+          AddGraphScope(graph, std::move(path), std::move(identity));
+        };
+        if (attribute.has_g()) {
+          add(attribute.g(), "");
         }
         std::size_t g = 0;
-        for (const auto &graph_item : attribute.graphs()) {
-          ++summary.subgraphs;
-          auto path_copy = scope.path;
-          path_copy.push_back(NodeLabel(node, index) + "." + Text(attribute.name()) + "[" +
-                              std::to_string(g++) + "]");
-          AddGraphScope(graph_item, std::move(path_copy));
-        }
+        for (const auto &graph_item : attribute.graphs())
+          add(graph_item, "[" + std::to_string(g++) + "]");
       }
       ++index;
     }
@@ -180,9 +191,12 @@ struct DiagnosticContext {
         Text(function.name())};
     if (!function.overload().empty())
       scope.path.push_back("overload:" + Text(function.overload()));
+    scope.identity = "function:";
+    AppendKey(scope.identity, function.domain().sv());
+    AppendKey(scope.identity, function.name().sv());
+    AppendKey(scope.identity, function.overload().sv());
     scope.nodes = &function.node();
     scope.value_info = &function.value_info();
-    scope.is_function = true;
     for (const auto &input : function.input())
       scope.function_inputs.push_back(Text(input));
     for (const auto &output : function.output())
@@ -199,7 +213,7 @@ struct DiagnosticContext {
     summary.functions = static_cast<int64_t>(model.functions().size());
     if (model.has_graph())
       AddGraphScope(model.graph(),
-                    {model.graph().name().empty() ? "main" : Text(model.graph().name())});
+                    {model.graph().name().empty() ? "main" : Text(model.graph().name())}, "graph:");
     for (const auto &function : model.functions())
       AddFunctionScope(function);
   }
@@ -230,6 +244,7 @@ ModelDiagnostic MakeDiagnostic(const std::string &check, Severity severity, cons
   d.check = check;
   d.severity = severity;
   d.graph_path = scope.path;
+  AppendKey(d.match_identity, scope.identity);
   d.message = std::move(message);
   return d;
 }
@@ -237,6 +252,7 @@ ModelDiagnostic MakeDiagnostic(const std::string &check, Severity severity, cons
 void SetNode(ModelDiagnostic &d, const NodeProto &node, std::size_t index) {
   d.node = NodeLabel(node, index);
   d.op_type = Text(node.op_type());
+  AppendKey(d.match_identity, NodeIdentity(node));
 }
 
 // Returns the number of bytes of a value with fully static shape, or 0.
@@ -294,6 +310,9 @@ std::unordered_set<std::string> ExternalNames(const Scope &scope) {
   if (scope.initializers != nullptr)
     for (const auto &initializer : *scope.initializers)
       names.insert(Text(initializer.name()));
+  if (scope.extended_initializers != nullptr)
+    for (const auto &initializer : *scope.extended_initializers)
+      names.insert(Text(initializer.name()));
   return names;
 }
 
@@ -314,7 +333,7 @@ std::shared_ptr<const ViewGroups> AnalyseViews(const Scope &scope) {
   };
   std::size_t index = 0;
   for (const auto &node : nodes) {
-    for (const auto &name : graph::CollectNodeInputs(node))
+    for (const auto &name : scope.references[index])
       add_reader(name, index);
     for (const auto &output : node.output())
       if (!output.empty())
@@ -337,6 +356,23 @@ std::shared_ptr<const ViewGroups> AnalyseViews(const Scope &scope) {
       }
     }
     ++index;
+  }
+  for (const auto &[root, views] : groups->views) {
+    ViewGroups::LastUse last{0, root};
+    const auto inspect = [&](const std::string &member) {
+      std::size_t position = 0;
+      if (const auto reader = groups->readers.find(member); reader != groups->readers.end())
+        position = reader->second.back();
+      else if (const auto producer = groups->producer.find(member);
+               producer != groups->producer.end())
+        position = producer->second;
+      if (position > last.index)
+        last = {position, member};
+    };
+    inspect(root);
+    for (const auto &view : views)
+      inspect(view);
+    groups->last_group_use.emplace(root, std::move(last));
   }
   for (const auto &name : groups->kept)
     add_reader(name, nodes.size());
@@ -445,8 +481,14 @@ Diagnostics CheckViewInplaceConflict(DiagnosticContext &ctx) {
     const ViewGroups &groups = ViewsOf(ctx, s);
     std::size_t index = 0;
     for (const auto &node : *scope.nodes) {
+      const auto reuse = ParseReuse(node);
+      std::unordered_map<std::string, std::string> alias_reads;
+      if (!reuse.empty())
+        for (const auto &input : scope.references[index])
+          if (const auto root = groups.root_of.find(input); root != groups.root_of.end())
+            alias_reads.try_emplace(root->second, input);
       std::unordered_set<long long> seen_outputs;
-      for (const ReuseEntry &entry : ParseReuse(node)) {
+      for (const ReuseEntry &entry : reuse) {
         if (entry.output_index < 0 ||
             static_cast<std::size_t>(entry.output_index) >= node.output().size() ||
             !seen_outputs.insert(entry.output_index).second || entry.input_index < 0 ||
@@ -458,43 +500,25 @@ Diagnostics CheckViewInplaceConflict(DiagnosticContext &ctx) {
         const std::string value = Text(node.input(static_cast<std::size_t>(entry.input_index)));
         const auto known = groups.root_of.find(value);
         const std::string root = known == groups.root_of.end() ? value : known->second;
-        const auto views = groups.views.find(root);
-        if (views == groups.views.end())
+        const auto last = groups.last_group_use.find(root);
+        if (last == groups.last_group_use.end())
           continue;
         const bool view_donor = known != groups.root_of.end();
-        bool same_node = false;
-        std::vector<std::string> blocking;
-        const auto inspect = [&](const std::string &member) {
-          const auto it = groups.readers.find(member);
-          if (it != groups.readers.end()) {
-            const auto &readers = it->second;
-            const auto end =
-                groups.kept.contains(member) ? std::prev(readers.end()) : readers.end();
-            if (end != readers.begin() && *std::prev(end) > index)
-              blocking.push_back(member);
-            if (member != value && std::binary_search(readers.begin(), end, index))
-              same_node = true;
-          } else if (const auto producer = groups.producer.find(member);
-                     producer != groups.producer.end() && producer->second > index) {
-            blocking.push_back(member);
-          }
-        };
-        if (!view_donor) {
-          inspect(root);
-          for (const auto &member : views->second)
-            inspect(member);
-        }
-        if (!view_donor && !same_node && blocking.empty())
+        const auto alias = alias_reads.find(root);
+        const bool same_node = alias != alias_reads.end();
+        if (!view_donor && !same_node && last->second.index <= index)
           continue;
         const std::string reason = view_donor  ? "the donor is itself a view"
                                    : same_node ? "the node also reads a view of the donor"
-                                               : "'" + blocking.front() + "' is needed later";
+                                               : "'" + last->second.member + "' is needed later";
         ModelDiagnostic d =
             MakeDiagnostic("view.inplace_conflict", Severity::kWarning, scope,
                            "the plan drops in-place reuse of '" + value + "': " + reason);
         SetNode(d, node, index);
+        AppendKey(d.match_identity, output);
         d.values = {value};
-        d.values.insert(d.values.end(), blocking.begin(), blocking.end());
+        if (!view_donor)
+          d.values.push_back(same_node ? alias->second : last->second.member);
         d.suggestion = view_donor || same_node
                            ? "reordering cannot resolve this conflict"
                            : "schedule the remaining uses before this node if dependencies allow";
@@ -603,21 +627,6 @@ Diagnostics CheckViewShapeReaderExtension(DiagnosticContext &ctx) {
 
 // ── duplicate.* ──────────────────────────────────────────────────────────
 
-std::string_view RawView(const utils::ByteSpan &bytes) {
-  return std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size());
-}
-
-template <typename T> std::size_t HashPacked(const utils::RepeatedField<T> &values) {
-  return std::hash<std::string_view>()(
-      std::string_view(reinterpret_cast<const char *>(values.data()), values.size() * sizeof(T)));
-}
-
-template <typename T>
-bool SamePacked(const utils::RepeatedField<T> &lhs, const utils::RepeatedField<T> &rhs) {
-  return lhs.size() == rhs.size() &&
-         (lhs.size() == 0 || std::memcmp(lhs.data(), rhs.data(), lhs.size() * sizeof(T)) == 0);
-}
-
 bool IsExternal(const TensorProto &tensor) {
   return tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL;
 }
@@ -632,30 +641,69 @@ bool HasInlineContent(const TensorProto &tensor) {
          !tensor.string_data().empty();
 }
 
-std::size_t HashTensor(const TensorProto &tensor) {
+struct TensorPayload {
+  runtime::Tensor numeric;
+  unsigned tail_mask = 0xff;
+
+  std::string_view Bytes() const {
+    if (numeric.size_bytes() == 0)
+      return {};
+    return {reinterpret_cast<const char *>(numeric.bytes()), numeric.size_bytes()};
+  }
+
+  std::string_view Prefix() const {
+    const auto bytes = Bytes();
+    return tail_mask == 0xff ? bytes : bytes.substr(0, bytes.size() - 1);
+  }
+
+  unsigned Tail() const {
+    return tail_mask == 0xff ? 0 : static_cast<unsigned char>(Bytes().back()) & tail_mask;
+  }
+};
+
+std::optional<TensorPayload> ReadPayload(const TensorProto &tensor) {
+  if (tensor.data_type() == TensorProto::STRING)
+    return TensorPayload{};
+  if (FixedBitWidth(tensor.data_type()) == 0)
+    return std::nullopt;
+  // The runtime borrows raw storage and validates typed counts before allocating conversion bytes.
+  try {
+    TensorPayload result{runtime::TensorFromProto(tensor)};
+    const auto bits = FixedBitWidth(tensor.data_type());
+    if (bits % 8 != 0 && result.numeric.size_bytes() != 0) {
+      unsigned remainder = bits % 8;
+      for (const int64_t dim : tensor.dims())
+        remainder = (remainder * (dim % 8)) % 8;
+      if (remainder != 0)
+        result.tail_mask = (1u << remainder) - 1;
+    }
+    return result;
+  } catch (const std::invalid_argument &) {
+    return std::nullopt;
+  }
+}
+
+std::size_t HashTensor(const TensorProto &tensor, const TensorPayload &payload) {
   std::size_t h = std::hash<int64_t>()(static_cast<int64_t>(tensor.data_type()));
   for (const int64_t dim : tensor.dims().values())
     h = h * 1000003u + std::hash<int64_t>()(dim);
-  h = h * 1000003u + std::hash<std::string_view>()(RawView(tensor.raw_data()));
-  h = h * 1000003u + HashPacked(tensor.float_data());
-  h = h * 1000003u + HashPacked(tensor.int32_data());
-  h = h * 1000003u + HashPacked(tensor.int64_data());
-  h = h * 1000003u + HashPacked(tensor.double_data());
-  h = h * 1000003u + HashPacked(tensor.uint64_data());
-  for (const auto &value : tensor.string_data())
-    h = h * 1000003u + std::hash<std::string_view>()(value.sv());
+  if (tensor.data_type() == TensorProto::STRING) {
+    for (const auto &value : tensor.string_data())
+      h = h * 1000003u + std::hash<std::string_view>()(value.sv());
+  } else {
+    h = h * 1000003u + std::hash<std::string_view>()(payload.Prefix());
+    h = h * 1000003u + payload.Tail();
+  }
   return h;
 }
 
-bool SameTensor(const TensorProto &lhs, const TensorProto &rhs) {
-  return lhs.data_type() == rhs.data_type() && lhs.dims().values() == rhs.dims().values() &&
-         RawView(lhs.raw_data()) == RawView(rhs.raw_data()) &&
-         SamePacked(lhs.float_data(), rhs.float_data()) &&
-         SamePacked(lhs.int32_data(), rhs.int32_data()) &&
-         SamePacked(lhs.int64_data(), rhs.int64_data()) &&
-         SamePacked(lhs.double_data(), rhs.double_data()) &&
-         SamePacked(lhs.uint64_data(), rhs.uint64_data()) &&
-         lhs.string_data().values() == rhs.string_data().values();
+bool SameTensor(const TensorProto &lhs, const TensorProto &rhs, const TensorPayload &right) {
+  if (lhs.data_type() != rhs.data_type() || lhs.dims().values() != rhs.dims().values())
+    return false;
+  if (lhs.data_type() == TensorProto::STRING)
+    return lhs.string_data().values() == rhs.string_data().values();
+  const auto left = ReadPayload(lhs);
+  return left && left->Prefix() == right.Prefix() && left->Tail() == right.Tail();
 }
 
 struct TensorSource {
@@ -672,10 +720,15 @@ struct TensorSource {
 Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers) {
   Diagnostics found;
   std::vector<TensorSource> sources;
-  std::size_t unavailable = 0;
+  std::size_t external = 0, deferred = 0, invalid = 0;
   for (const Scope &scope : ctx.scopes) {
-    if (scope.initializers != nullptr)
-      for (const auto &initializer : *scope.initializers)
+    if (scope.initializers == nullptr)
+      continue;
+    std::unordered_set<std::string> overridable;
+    for (const auto &input : *scope.inputs)
+      overridable.insert(Text(input.name()));
+    for (const auto &initializer : *scope.initializers)
+      if (!overridable.contains(Text(initializer.name())))
         sources.push_back({&initializer, &scope, true, Text(initializer.name()), nullptr, 0});
   }
   for (const Scope &scope : ctx.scopes) {
@@ -694,14 +747,23 @@ Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers
   std::unordered_map<std::size_t, std::vector<std::size_t>> buckets;
   for (std::size_t i = 0; i < sources.size(); ++i) {
     const TensorProto &tensor = *sources[i].tensor;
-    if (!HasInlineContent(tensor)) {
-      ++unavailable;
+    if (tensor.HasDeferredWeight() && !tensor.has_raw_data()) {
+      ++deferred;
       continue;
     }
-    auto &bucket = buckets[HashTensor(tensor)];
+    if (!HasInlineContent(tensor)) {
+      ++external;
+      continue;
+    }
+    const auto payload = ReadPayload(tensor);
+    if (!payload) {
+      ++invalid;
+      continue;
+    }
+    auto &bucket = buckets[HashTensor(tensor, *payload)];
     std::size_t representative = sources.size();
     for (const std::size_t candidate : bucket)
-      if (SameTensor(*sources[candidate].tensor, tensor)) {
+      if (SameTensor(*sources[candidate].tensor, tensor, *payload)) {
         representative = candidate;
         break;
       }
@@ -739,9 +801,13 @@ Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers
       found.push_back(std::move(d));
     }
   }
-  if (unavailable > 0)
-    ctx.Skip(want_initializers ? "duplicate.initializer" : "duplicate.constant",
-             "external data not loaded for " + std::to_string(unavailable) + " tensor(s)");
+  const char *check = want_initializers ? "duplicate.initializer" : "duplicate.constant";
+  if (external > 0)
+    ctx.Skip(check, "external data not loaded for " + std::to_string(external) + " tensor(s)");
+  if (deferred > 0)
+    ctx.Skip(check, "deferred data not loaded for " + std::to_string(deferred) + " tensor(s)");
+  if (invalid > 0)
+    ctx.Skip(check, "unreadable tensor payload for " + std::to_string(invalid) + " tensor(s)");
   return found;
 }
 
@@ -753,10 +819,69 @@ Diagnostics CheckDuplicateConstant(DiagnosticContext &ctx) {
   return CheckTensorDuplicates(ctx, false);
 }
 
-bool IsNondeterministic(const NodeProto &node) {
-  const std::string op = Text(node.op_type());
-  return op == "RandomNormal" || op == "RandomUniform" || op == "RandomNormalLike" ||
-         op == "RandomUniformLike" || op == "Multinomial" || op == "Bernoulli" || op == "Dropout";
+std::unordered_set<const NodeProto *> NondeterministicNodes(const ModelProto &model) {
+  using Key = std::tuple<std::string, std::string, std::string>;
+  std::map<Key, std::vector<const NodeProto *>> function_callers;
+  for (const auto &function : model.functions())
+    function_callers.try_emplace(Key{function.domain(), function.name(), function.overload()});
+  std::unordered_set<const NodeProto *> result;
+  std::vector<const NodeProto *> pending;
+  const auto mark = [&](const NodeProto *node) {
+    if (result.insert(node).second)
+      pending.push_back(node);
+  };
+  struct Owner {
+    const NodeProto *node = nullptr;
+    const std::vector<const NodeProto *> *callers = nullptr;
+  };
+  std::unordered_map<const NodeProto *, Owner> owners;
+  const auto collect_nodes = [&](auto &self, const auto &nodes, Owner owner) -> void {
+    for (const auto &node : nodes) {
+      owners.emplace(&node, owner);
+      if (const auto callers =
+              function_callers.find(Key{node.domain(), node.op_type(), node.overload()});
+          callers != function_callers.end()) {
+        callers->second.push_back(&node);
+      } else {
+        const auto domain = NormaliseDomain(node.domain());
+        if (domain == kDefaultOnnxDomain &&
+            (node.op_type() == "Dropout" || compute::IsNonDeterministicOp(domain, node.op_type())))
+          mark(&node);
+      }
+      for (const auto &attribute : node.attribute()) {
+        if (!attribute.ref_attr_name().empty() && (attribute.type() == AttributeProto::GRAPH ||
+                                                   attribute.type() == AttributeProto::GRAPHS))
+          mark(&node);
+        if (attribute.has_g())
+          self(self, attribute.g().node(), Owner{&node});
+        for (const auto &graph : attribute.graphs())
+          self(self, graph.node(), Owner{&node});
+      }
+    }
+  };
+  if (model.has_graph())
+    collect_nodes(collect_nodes, model.graph().node(), {});
+  for (const auto &function : model.functions()) {
+    const Owner owner{nullptr, &function_callers.at(
+                                   Key{function.domain(), function.name(), function.overload()})};
+    collect_nodes(collect_nodes, function.node(), owner);
+    for (const auto &attribute : function.attribute_proto()) {
+      if (attribute.has_g())
+        collect_nodes(collect_nodes, attribute.g().node(), owner);
+      for (const auto &graph : attribute.graphs())
+        collect_nodes(collect_nodes, graph.node(), owner);
+    }
+  }
+  std::unordered_set<const std::vector<const NodeProto *> *> propagated;
+  for (std::size_t i = 0; i < pending.size(); ++i) {
+    const auto &owner = owners.at(pending[i]);
+    if (owner.node != nullptr)
+      mark(owner.node);
+    if (owner.callers != nullptr && propagated.insert(owner.callers).second)
+      for (const auto *caller : *owner.callers)
+        mark(caller);
+  }
+  return result;
 }
 
 bool SameAttributes(const NodeProto &left, const NodeProto &right) {
@@ -778,6 +903,7 @@ bool SameAttributes(const NodeProto &left, const NodeProto &right) {
 
 Diagnostics CheckDuplicateNode(DiagnosticContext &ctx) {
   Diagnostics found;
+  const auto nondeterministic = NondeterministicNodes(ctx.model);
   for (const Scope &scope : ctx.scopes) {
     std::unordered_map<std::string, std::vector<std::size_t>> buckets;
     // Output of a duplicate -> the matching output of the surviving node.
@@ -785,14 +911,10 @@ Diagnostics CheckDuplicateNode(DiagnosticContext &ctx) {
     std::size_t index = 0;
     for (const auto &node : *scope.nodes) {
       const std::size_t position = index++;
-      if (node.output().empty() || IsNondeterministic(node))
+      if (node.output().empty() || nondeterministic.contains(&node))
         continue;
       std::string key;
-      const auto append = [&](std::string_view field) {
-        key += std::to_string(field.size());
-        key += ':';
-        key += field;
-      };
+      const auto append = [&](std::string_view field) { AppendKey(key, field); };
       append(node.op_type().sv());
       append(IsDefaultDomain(Text(node.domain())) ? std::string_view{} : node.domain().sv());
       append(node.overload().sv());
@@ -850,6 +972,10 @@ Diagnostics CheckDuplicateFunction(DiagnosticContext &ctx) {
       continue;
     Scope scope;
     scope.path = {"function:" + name};
+    scope.identity = "function:";
+    AppendKey(scope.identity, function.domain().sv());
+    AppendKey(scope.identity, function.name().sv());
+    AppendKey(scope.identity, function.overload().sv());
     ModelDiagnostic d = MakeDiagnostic("duplicate.function", Severity::kWarning, scope,
                                        "function '" + name + "' is structurally identical to '" +
                                            inserted.first->second + "'");
@@ -858,6 +984,72 @@ Diagnostics CheckDuplicateFunction(DiagnosticContext &ctx) {
     found.push_back(std::move(d));
   }
   return found;
+}
+
+bool DifferentDimension(const TensorShapeProto::Dimension &left,
+                        const TensorShapeProto::Dimension &right) {
+  return left.has_dim_value() && right.has_dim_value() && left.dim_value() != right.dim_value();
+}
+
+template <typename T> bool ConflictingTensorTypes(const T &left, const T &right) {
+  if (left.elem_type() != TensorProto::UNDEFINED && right.elem_type() != TensorProto::UNDEFINED &&
+      left.elem_type() != right.elem_type())
+    return true;
+  if (!left.has_shape() || !right.has_shape())
+    return false;
+  const auto &a = left.shape().dim();
+  const auto &b = right.shape().dim();
+  return a.size() != b.size() ||
+         !std::equal(a.begin(), a.end(), b.begin(),
+                     [](const auto &x, const auto &y) { return !DifferentDimension(x, y); });
+}
+
+bool ConflictingTypes(const TypeProto &left, const TypeProto &right) {
+  const auto kind = left.value_case();
+  if (kind == TypeProto::VALUE_NOT_SET || right.value_case() == TypeProto::VALUE_NOT_SET)
+    return false;
+  if (kind != right.value_case())
+    return true;
+  switch (kind) {
+  case TypeProto::kTensorType:
+    return ConflictingTensorTypes(left.tensor_type(), right.tensor_type());
+  case TypeProto::kSparseTensorType:
+    return ConflictingTensorTypes(left.sparse_tensor_type(), right.sparse_tensor_type());
+  case TypeProto::kSequenceType:
+    return ConflictingTypes(left.sequence_type().elem_type(), right.sequence_type().elem_type());
+  case TypeProto::kOptionalType:
+    return ConflictingTypes(left.optional_type().elem_type(), right.optional_type().elem_type());
+  case TypeProto::kMapType: {
+    const auto &a = left.map_type();
+    const auto &b = right.map_type();
+    return (a.key_type() != TensorProto::UNDEFINED && b.key_type() != TensorProto::UNDEFINED &&
+            a.key_type() != b.key_type()) ||
+           ConflictingTypes(a.value_type(), b.value_type());
+  }
+  case TypeProto::kOpaqueType: {
+    const auto &a = left.opaque_type();
+    const auto &b = right.opaque_type();
+    return (!a.domain().empty() && !b.domain().empty() &&
+            NormaliseDomain(a.domain()) != NormaliseDomain(b.domain())) ||
+           (!a.name().empty() && !b.name().empty() && a.name() != b.name());
+  }
+  case TypeProto::kViewType:
+    return DifferentDimension(left.view_type().num_rows(), right.view_type().num_rows());
+  case TypeProto::kChartType: {
+    const auto &a = left.chart_type();
+    const auto &b = right.chart_type();
+    return (!a.type().empty() && !b.type().empty() && a.type() != b.type()) ||
+           (a.has_view() && b.has_view() &&
+            DifferentDimension(a.view().num_rows(), b.view().num_rows()));
+  }
+  case TypeProto::kStructType: {
+    const auto &a = left.struct_type();
+    const auto &b = right.struct_type();
+    return a.has_type_id() && b.has_type_id() && a.type_id() != b.type_id();
+  }
+  default:
+    return false;
+  }
 }
 
 Diagnostics CheckDuplicateMetadata(DiagnosticContext &ctx) {
@@ -878,14 +1070,15 @@ Diagnostics CheckDuplicateMetadata(DiagnosticContext &ctx) {
           declared.emplace(name, &value);
           continue;
         }
-        const bool same = previous->second->has_type() == value.has_type() &&
-                          (!value.has_type() || previous->second->type().Equals(value.type()));
+        const bool conflict = value.has_type() && previous->second->has_type() &&
+                              ConflictingTypes(previous->second->type(), value.type());
         ModelDiagnostic d = MakeDiagnostic(
-            "duplicate.metadata", same ? Severity::kInfo : Severity::kError, scope,
-            same ? "'" + name + "' is declared several times with the same type"
-                 : "'" + name + "' is declared several times with conflicting types");
+            "duplicate.metadata", conflict ? Severity::kError : Severity::kInfo, scope,
+            conflict ? "'" + name + "' is declared several times with conflicting types"
+                     : "'" + name + "' is declared several times with compatible types");
         d.values = {name};
-        d.suggestion = "keep a single declaration";
+        d.suggestion = conflict ? "correct the conflicting declarations"
+                                : "consolidate declarations without dropping type information";
         found.push_back(std::move(d));
       }
     }
@@ -990,6 +1183,8 @@ Liveness ComputeLiveness(const Scope &scope) {
   const auto &nodes = *scope.nodes;
   result.live_node.assign(nodes.size(), false);
   result.live_values = OutputNames(scope);
+  if (scope.extended_initializers != nullptr)
+    result.live_values.merge(GraphBuilder::ViewNamesAndReferences(*scope.extended_initializers));
   for (std::size_t i = nodes.size(); i-- > 0;) {
     const NodeProto &node = nodes[i];
     bool live = false;
@@ -999,10 +1194,7 @@ Liveness ComputeLiveness(const Scope &scope) {
     if (!live)
       continue;
     result.live_node[i] = true;
-    for (const auto &input : node.input())
-      if (!input.empty())
-        result.live_values.insert(Text(input));
-    for (const auto &name : scope.captured[i])
+    for (const auto &name : scope.references[i])
       result.live_values.insert(name);
   }
   return result;
@@ -1115,6 +1307,7 @@ Diagnostics CheckPatternApplicable(DiagnosticContext &ctx) {
   }
   Scope root;
   root.path = ctx.scopes.empty() ? std::vector<std::string>{"main"} : ctx.scopes.front().path;
+  root.identity = "model:";
   for (const auto &stats : analysis.report.patterns) {
     if (stats.matches == 0)
       continue;
@@ -1123,6 +1316,7 @@ Diagnostics CheckPatternApplicable(DiagnosticContext &ctx) {
                                            std::to_string(stats.matches) +
                                            " time(s) but the model is not rewritten");
     d.suggestion = "apply pattern " + stats.pattern_name;
+    AppendKey(d.match_identity, stats.pattern_name);
     d.matches = static_cast<int64_t>(stats.matches);
     found.push_back(std::move(d));
   }
@@ -1143,6 +1337,7 @@ Diagnostics CheckPatternNearMiss(DiagnosticContext &ctx) {
   }
   Scope root;
   root.path = ctx.scopes.empty() ? std::vector<std::string>{"main"} : ctx.scopes.front().path;
+  root.identity = "model:";
   for (const auto &stats : analysis.report.patterns) {
     std::vector<const PatternNoMatchStatistics *> misses;
     for (const auto &miss : stats.no_matches)
@@ -1158,6 +1353,10 @@ Diagnostics CheckPatternNearMiss(DiagnosticContext &ctx) {
               BaseName(miss->source_file) + ":" + std::to_string(miss->source_line) + ", " +
               std::to_string(miss->occurrences) + " occurrence(s))");
       d.suggestion = "extend pattern " + stats.pattern_name + " if this case should match";
+      AppendKey(d.match_identity, stats.pattern_name);
+      AppendKey(d.match_identity, miss->source_file);
+      AppendKey(d.match_identity, std::to_string(miss->source_line));
+      AppendKey(d.match_identity, miss->reason);
       found.push_back(std::move(d));
     }
   }

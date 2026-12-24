@@ -7,6 +7,7 @@ import fnmatch
 import json
 import os
 import sys
+from collections import defaultdict, deque
 from collections.abc import Callable
 
 _SEVERITIES = ("info", "warning", "error")
@@ -57,13 +58,16 @@ def _validate_checks(names: list[str] | None, option: str) -> None:
 
 
 def _key(diagnostic) -> tuple:
-    return (
-        diagnostic.check,
-        tuple(diagnostic.graph_path),
-        diagnostic.node,
-        tuple(diagnostic.values),
-        diagnostic.message,
-    )
+    values = tuple(diagnostic.values)
+    if diagnostic.check in (
+        "duplicate.initializer",
+        "duplicate.constant",
+        "duplicate.function",
+        "view.inplace_conflict",
+        "view.lifetime_extension",
+    ):
+        values = values[:1]
+    return (diagnostic.check, diagnostic.severity, diagnostic.match_identity, values)
 
 
 def _describe(diagnostic) -> dict:
@@ -77,13 +81,21 @@ def _describe(diagnostic) -> dict:
 
 
 def _diff(before, after) -> dict[str, list[dict]]:
-    after_keys = {_key(d) for d in after.diagnostics}
-    before_keys = {_key(d) for d in before.diagnostics}
-    return {
-        "fixed": [_describe(d) for d in before.diagnostics if _key(d) not in after_keys],
-        "remaining": [_describe(d) for d in before.diagnostics if _key(d) in after_keys],
-        "new": [_describe(d) for d in after.diagnostics if _key(d) not in before_keys],
-    }
+    after_items = after.diagnostics
+    after_positions: dict[tuple, deque[int]] = defaultdict(deque)
+    for i, diagnostic in enumerate(after_items):
+        after_positions[_key(diagnostic)].append(i)
+    matched: set[int] = set()
+    result: dict[str, list[dict]] = {"fixed": [], "remaining": [], "new": []}
+    for diagnostic in before.diagnostics:
+        positions = after_positions.get(_key(diagnostic))
+        if positions:
+            matched.add(positions.popleft())
+            result["remaining"].append(_describe(diagnostic))
+        else:
+            result["fixed"].append(_describe(diagnostic))
+    result["new"] = [_describe(d) for i, d in enumerate(after_items) if i not in matched]
+    return result
 
 
 def _diff_lines(diff: dict[str, list[dict]], max_items: int) -> list[str]:
@@ -190,7 +202,7 @@ def run_diagnose(args: argparse.Namespace) -> int:
     min_severity = args.min_severity
 
     def run(proto, device):
-        report = diagnose(
+        return diagnose(
             proto,
             device=device,
             patterns=patterns,
@@ -199,16 +211,21 @@ def run_diagnose(args: argparse.Namespace) -> int:
             dims=dims,
             model_path=args.model,
         )
-        report.filter_min_severity(min_severity)
-        return report
 
     try:
         reports = {device: run(model, device) for device in devices}
+        reaches_threshold = args.fail_on is not None and any(
+            report.reaches(args.fail_on) for report in reports.values()
+        )
+        for report in reports.values():
+            report.filter_min_severity(min_severity)
         diffs: dict[str, dict | None] = dict.fromkeys(devices)
         if args.optimize:
             optimized = optimize_model(model, ModelOptimizationOptions(patterns=patterns))
             for device in devices:
-                diffs[device] = _diff(reports[device], run(optimized, device))
+                after = run(optimized, device)
+                after.filter_min_severity(min_severity)
+                diffs[device] = _diff(reports[device], after)
     except (ValueError, RuntimeError) as exc:
         return _fail(str(exc))
 
@@ -239,10 +256,7 @@ def run_diagnose(args: argparse.Namespace) -> int:
     except OSError as exc:
         return _fail(str(exc))
 
-    if args.fail_on is not None:
-        if any(report.reaches(args.fail_on) for report in reports.values()):
-            return 1
-    return 0
+    return 1 if reaches_threshold else 0
 
 
 def add_diagnose_parser(

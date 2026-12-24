@@ -19,7 +19,8 @@ Estimated gains are reported separately because different actions can overlap.
 
 An invalid model or invalid arguments give exit status ``2``. With
 ``--fail-on warning`` or ``--fail-on error``, a report reaching the selected
-severity gives status ``1``; otherwise the command returns ``0``.
+severity gives status ``1``, even if ``--min-severity`` hides that finding
+from the output. Otherwise the command returns ``0``.
 
 See :ref:`l-example-plot-model-diagnostic` for the Python workflow.
 

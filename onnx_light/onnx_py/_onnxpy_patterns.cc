@@ -203,6 +203,7 @@ NB_MODULE(_onnxpypatterns, m) {
                      return std::string(core::builder::SeverityName(self.severity));
                    })
       .def_ro("graph_path", &ModelDiagnostic::graph_path)
+      .def_ro("match_identity", &ModelDiagnostic::match_identity)
       .def_ro("node", &ModelDiagnostic::node)
       .def_ro("op_type", &ModelDiagnostic::op_type)
       .def_ro("values", &ModelDiagnostic::values)

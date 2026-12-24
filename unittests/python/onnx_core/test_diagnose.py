@@ -103,6 +103,19 @@ class TestDiagnose(ExtTestCase):
         self.assertEqual(code, 1)
         code, _ = self._run(_model(False), "--check", "duplicate.*", "--fail-on", "warning")
         self.assertEqual(code, 0)
+        code, output = self._run(
+            _model(True),
+            "--check",
+            "duplicate.node",
+            "--min-severity",
+            "error",
+            "--fail-on",
+            "warning",
+            "--format",
+            "json",
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output)["diagnostics"], [])
 
     def test_usage_error(self):
         code, _ = self._run(_model(True), "--check", "no.such.check")
@@ -130,6 +143,100 @@ class TestDiagnose(ExtTestCase):
         self.assertEqual(
             {action["check"]: action["gain"]["bytes"] for action in data["actions"]},
             {"duplicate.initializer": 16, "dead.initializer": 16},
+        )
+
+    def test_tensor_duplicates_use_logical_payload_and_exclude_input_defaults(self):
+        weight = numpy.array([[1, 2], [3, 4]], dtype=numpy.float32)
+        nodes = [
+            oh.make_node(
+                "Constant", [], ["same"], value=oh.make_tensor("c", FLOAT, [2, 2], weight.ravel())
+            ),
+            oh.make_node(
+                "Constant", [], ["other"], value=oh.make_tensor("c2", FLOAT, [2, 2], [0, 0, 0, 0])
+            ),
+        ]
+        model = _float_model(nodes, ["default"], ["same", "other"])
+        model.graph.initializer.append(onh.from_array(weight, "default"))
+        checks = ["duplicate.initializer", "duplicate.constant"]
+        self.assertEqual(len(onnx_light.diagnose(model, checks=checks).diagnostics), 0)
+        model.graph.initializer.append(onh.from_array(weight, "fixed"))
+        report = onnx_light.diagnose(model, checks=checks)
+        self.assertEqual(
+            [(d.check, list(d.values)) for d in report.diagnostics],
+            [("duplicate.constant", ["same", "fixed"])],
+        )
+
+    def test_unloaded_deferred_tensors_cannot_match(self):
+        model = _model(True)
+        model.graph.initializer[1].raw_data = onh.from_array(
+            numpy.zeros((2, 2), dtype=numpy.float32)
+        ).raw_data
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "weights.onnx")
+            onnxl.save(model, path)
+            deferred = onnxl.load(path, defer_weights=True, raw_data_threshold=0)
+            report = onnx_light.diagnose(deferred, checks=["duplicate.initializer"])
+            self.assertEqual(len(report.diagnostics), 0)
+            self.assertEqual(
+                [s.reason for s in report.skipped], ["deferred data not loaded for 2 tensor(s)"]
+            )
+
+    def test_metadata_refinement_is_not_a_type_conflict(self):
+        model = _float_model([oh.make_node("Abs", ["x"], ["y"])], ["x"], ["y"], [None, 2])
+        model.graph.value_info.append(oh.make_tensor_value_info("y", FLOAT, [2, 2]))
+        report = onnx_light.diagnose(model, checks=["duplicate.metadata"])
+        self.assertEqual([d.severity for d in report.diagnostics], ["info"])
+        model.graph.value_info[0].type.tensor_type.shape.dim[1].dim_value = 3
+        report = onnx_light.diagnose(model, checks=["duplicate.metadata"])
+        self.assertEqual([d.severity for d in report.diagnostics], ["error"])
+
+    def test_nondeterminism_propagates_through_functions_and_graph_attributes(self):
+        random = oh.make_node("RandomUniform", [], ["r"], shape=[2, 2])
+        branch = oh.make_graph(
+            [random], "branch", [], [oh.make_tensor_value_info("r", FLOAT, [2, 2])]
+        )
+        nested_call = oh.make_node("Inner", [], ["r"], domain="local")
+        model = _float_model(
+            [
+                oh.make_node("Outer", [], ["a"], domain="local"),
+                oh.make_node("Outer", [], ["b"], domain="local"),
+                oh.make_node("If", ["cond"], ["c"], then_branch=branch, else_branch=branch),
+                oh.make_node("If", ["cond"], ["d"], then_branch=branch, else_branch=branch),
+                oh.make_node("Abs", ["a"], ["e"]),
+                oh.make_node("Abs", ["b"], ["f"]),
+            ],
+            [],
+            ["c", "d", "e", "f"],
+        )
+        model.graph.input.append(oh.make_tensor_value_info("cond", onnxl.TensorProto.BOOL, []))
+        opsets = [oh.make_opsetid("", 18), oh.make_opsetid("local", 1)]
+        model.opset_import.append(opsets[1])
+        model.functions.append(oh.make_function("local", "Inner", [], ["r"], [random], opsets))
+        model.functions.append(
+            oh.make_function("local", "Outer", [], ["r"], [nested_call], opsets)
+        )
+        report = onnx_light.diagnose(model, checks=["duplicate.node"])
+        self.assertEqual(len(report.diagnostics), 0)
+
+    def test_local_branch_initializer_does_not_keep_outer_namesake_alive(self):
+        branch = oh.make_graph(
+            [oh.make_node("Add", ["w", "capture"], ["b"])],
+            "body",
+            [],
+            [oh.make_tensor_value_info("b", FLOAT, [2, 2])],
+            initializer=[oh.make_tensor("w", FLOAT, [2, 2], [1, 2, 3, 4])],
+        )
+        model = _float_model(
+            [oh.make_node("If", ["cond"], ["y"], then_branch=branch, else_branch=branch)],
+            [],
+            ["y"],
+        )
+        model.graph.input.append(oh.make_tensor_value_info("cond", onnxl.TensorProto.BOOL, []))
+        for name in ("w", "capture"):
+            model.graph.initializer.append(oh.make_tensor(name, FLOAT, [2, 2], [1, 2, 3, 4]))
+        report = onnx_light.diagnose(model, checks=["dead.initializer"])
+        self.assertEqual(
+            [(list(d.graph_path), list(d.values)) for d in report.diagnostics], [(["g"], ["w"])]
         )
 
     def test_duplicate_node_respects_input_boundaries_and_overloads(self):
@@ -164,6 +271,12 @@ class TestDiagnose(ExtTestCase):
             result = diagnose([*nodes[:2], last], [output])
             self.assertEqual(len(result), 1)
             self.assertIn("reordering cannot resolve", result[0].suggestion)
+        reuse = oh.make_node("Neg", ["r;oot"], ["y"])
+        oh.set_metadata_props(reuse, {"onnx_light.inplace_reuse": "0:0:equal"})
+        read_view = oh.make_node("Abs", ["v"], ["z"])
+        result = diagnose([*nodes[:2], reuse, read_view], ["y", "z"])
+        self.assertEqual(len(result), 1)
+        self.assertIn("'v' is needed later", result[0].message)
         oh.set_metadata_props(
             nodes[1],
             {
@@ -257,6 +370,38 @@ class TestDiagnose(ExtTestCase):
         )
         diff = json.loads(output)["optimize"]
         self.assertEqual(set(diff), {"fixed", "remaining", "new"})
+
+    def test_optimize_diff_ignores_changed_node_positions(self):
+        branch = oh.make_graph(
+            [oh.make_node("Abs", ["x"], ["b"])],
+            "branch",
+            [],
+            [oh.make_tensor_value_info("b", FLOAT, [2, 2])],
+        )
+        model = _float_model(
+            [
+                oh.make_node("Neg", ["x"], ["dead"]),
+                oh.make_node("If", ["cond"], ["y"], then_branch=branch, else_branch=branch),
+            ],
+            ["x"],
+            ["y"],
+        )
+        model.graph.input.append(oh.make_tensor_value_info("cond", onnxl.TensorProto.BOOL, []))
+        code, output = self._run(
+            model,
+            "--format",
+            "json",
+            "--optimize",
+            "--patterns",
+            "none",
+            "--check",
+            "duplicate.subgraph",
+        )
+        self.assertEqual(code, 0)
+        diff = json.loads(output)["optimize"]
+        self.assertEqual(diff["fixed"], [])
+        self.assertEqual(diff["new"], [])
+        self.assertEqual([d["node"] for d in diff["remaining"]], ["If#1"])
 
 
 if __name__ == "__main__":

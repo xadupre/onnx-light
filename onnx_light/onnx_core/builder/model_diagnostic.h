@@ -40,6 +40,8 @@ struct ModelDiagnostic {
   Severity severity = Severity::kInfo;
   /// Root graph, function or nested subgraph the diagnostic belongs to.
   std::vector<std::string> graph_path;
+  /// Position-independent scope and subject key used when comparing reports.
+  std::string match_identity;
   /// Node name (or ``op_type#index`` for an unnamed node), empty when none.
   std::string node;
   /// Operator type of the node, empty when none.

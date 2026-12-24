@@ -10,6 +10,7 @@
 #include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_proto/onnx_helper.h"
 
+#include <algorithm>
 #include <cstring>
 #include <gtest/gtest.h>
 #include <memory>
@@ -330,7 +331,7 @@ TEST(RuntimeContext, DeviceInPlaceReuseDeclinesUnsafeDonors) {
     Tensor donor = Tensor::FromDeviceStorage(
         DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
         (kind == Donor::kOtherArena ? other : arena)->Allocate(donor_bytes));
-    std::memcpy(donor.device_data(), values.data(), n_bytes);
+    std::copy(values.begin(), values.end(), static_cast<float *>(donor.device_data()));
     const core::runtime::DeviceStorage *storage = donor.device_storage().get();
     // Only the shared donor keeps a reference to its storage outside the value slot.
     std::shared_ptr<core::runtime::DeviceStorage> alias;

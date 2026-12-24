@@ -31,6 +31,8 @@ from ._tabular_report import CellValue, append_excel_rows, write_csv
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
 _ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak", "frozen")
+# Seeds the second prompt so that it differs from the first one.
+_SECOND_PROMPT_SEED = 43
 
 
 @dataclass(frozen=True)
@@ -423,15 +425,17 @@ class _GenaiRunner:
         self.params = genai.GeneratorParams(self.model)
         self.params.set_search_options(do_sample=False, max_length=total_length)
 
-    def run(self, prompt, steps, *, verbose=0):
+    def run(self, prompt, steps, *, suffix=None, verbose=0):
         import numpy
 
         generator = self.genai.Generator(self.model, self.params)
         tokens = prompt.astype(numpy.int32, copy=False)
         timings, generated = [], []
         # GenAI requires a valid EOS ID. Select from raw logits to bypass EOS handling.
-        for _ in range(steps):
+        for index in range(steps if suffix is None else 2 * steps):
             started = perf_counter()
+            if index == steps:
+                tokens = numpy.concatenate([tokens, suffix.astype(numpy.int32)], axis=1)
             generator.append_tokens(tokens)
             logits = generator.get_logits()
             if not numpy.isfinite(logits).all():
@@ -521,7 +525,7 @@ class _GenerationRunner:
         self.prompt = None
         self.steps = None
 
-    def run(self, prompt, steps, *, verbose=0):
+    def run(self, prompt, steps, *, suffix=None, verbose=0):
         import numpy
 
         if (
@@ -549,8 +553,10 @@ class _GenerationRunner:
         self.state.prepare()
         timings = []
         tokens = prompt
-        for index in range(steps):
+        for index in range(steps if suffix is None else 2 * steps):
             started = perf_counter()
+            if index == steps:
+                self.state.append_prompt(suffix)
             tokens = self.state.generate(1)
             timings.append(perf_counter() - started)
             if index == 0:
@@ -559,7 +565,11 @@ class _GenerationRunner:
                     f"Prefill took {timings[0] * 1000:.1f} ms; decoding {steps - 1} tokens",
                     level=2,
                 )
-        return timings, numpy.from_dlpack(tokens).reshape(-1)[prompt.shape[1] :].tolist()
+        sequence = numpy.from_dlpack(tokens).reshape(-1)[prompt.shape[1] :].tolist()
+        if suffix is None:
+            return timings, sequence
+        # The second prompt is input, not generated output.
+        return timings, sequence[:steps] + sequence[steps + suffix.shape[1] :]
 
 
 class _StepRunner:
@@ -571,15 +581,17 @@ class _StepRunner:
         self.arena_contexts = arena_contexts
         self.caches = _empty_caches(info)
 
-    def run(self, prompt, steps, *, verbose=0):
+    def run(self, prompt, steps, *, suffix=None, verbose=0):
         import numpy
 
         tokens = prompt
         timings, generated = [], []
         past = 0
         device_cache = {}
-        for _ in range(steps):
+        for index in range(steps if suffix is None else 2 * steps):
             started = perf_counter()
+            if index == steps:
+                tokens = numpy.concatenate([tokens, suffix], axis=1)
             length = tokens.shape[1]
             feeds = {"input_ids": tokens}
             if "attention_mask" in self.info.token_inputs:
@@ -628,11 +640,11 @@ def _cuda_torch():
     return torch
 
 
-def _cuda_prompt(vocab_size, length, device):
+def _cuda_prompt(vocab_size, length, device, seed=42):
     """Returns the reproducible CUDA prompt shared by every CUDA backend."""
     import torch
 
-    generator = torch.Generator(device=device).manual_seed(42)
+    generator = torch.Generator(device=device).manual_seed(seed)
     return torch.randint(
         vocab_size, (1, length), dtype=torch.int64, generator=generator, device=device
     )
@@ -667,17 +679,20 @@ class _CudaStepRunner:
             }
             self.finite = torch.ones((), dtype=torch.bool, device=self.device)
 
-    def make_prompt(self, length):
+    def make_prompt(self, length, seed=42):
         import torch
 
         with torch.cuda.stream(self.stream):
-            return _cuda_prompt(self.info.vocab_size, length, self.device)
+            return _cuda_prompt(self.info.vocab_size, length, self.device, seed)
 
-    def run(self, prompt, steps, *, verbose=0):
+    def run(self, prompt, steps, *, suffix=None, verbose=0):
         import torch
 
-        if prompt.device != self.device:
-            raise ValueError(f"Expected a PyTorch prompt on {self.device}, got {prompt.device}.")
+        for name, value in (("prompt", prompt), ("suffix", suffix)):
+            if value is not None and value.device != self.device:
+                raise ValueError(
+                    f"Expected a PyTorch {name} on {self.device}, got {value.device}."
+                )
         dlpack_device = prompt.__dlpack_device__()
         tokens = prompt
         timings, generated = [], []
@@ -685,9 +700,11 @@ class _CudaStepRunner:
         device_cache = {}
         self.stream.synchronize()
         with torch.cuda.stream(self.stream):
-            for index in range(steps):
+            for index in range(steps if suffix is None else 2 * steps):
                 step = self.prefill if index == 0 else self.decode
                 started = perf_counter()
+                if index == steps:
+                    tokens = torch.cat([tokens, suffix], dim=1)
                 length = tokens.shape[1]
                 feeds = {"input_ids": tokens}
                 if "attention_mask" in self.info.token_inputs:
@@ -984,7 +1001,8 @@ def _measure_variant(
     freeze = args.arena_retention == "frozen"
     if freeze and not args.warmup:
         raise ValueError("--arena-retention frozen requires --warmup of at least 1")
-    steps = args.new_tokens if mode == "generate" else 2
+    steps = _turn_steps(mode, args.new_tokens)
+    turns = 2 if mode == "second-prompt" else 1
     profile = None
     if args.profile is not None:
         profile = _Profile(
@@ -1001,7 +1019,9 @@ def _measure_variant(
                 raise
             return {"unsupported": str(error).splitlines()[0]}
         folder = directory / "genai"
-        total_length = args.prompt_length + steps
+        total_length = args.prompt_length + steps * turns
+        if turns == 2:
+            total_length += args.second_prompt_length
         _genai_directory(
             model,
             folder,
@@ -1051,21 +1071,33 @@ def _measure_variant(
             runner = _GenerationRunner(model, info, threads, pipeline, args, profile)
     if isinstance(runner, _CudaStepRunner):
         prompt = runner.make_prompt(args.prompt_length)
+        suffix = (
+            runner.make_prompt(args.second_prompt_length, _SECOND_PROMPT_SEED)
+            if turns == 2
+            else None
+        )
     elif device == "cuda":
-        prompt = (
-            _cuda_prompt(info.vocab_size, args.prompt_length, _cuda_torch().device("cuda", 0))
+        cuda = _cuda_torch().device("cuda", 0)
+        prompt = _cuda_prompt(info.vocab_size, args.prompt_length, cuda).cpu().numpy()
+        suffix = (
+            _cuda_prompt(info.vocab_size, args.second_prompt_length, cuda, _SECOND_PROMPT_SEED)
             .cpu()
             .numpy()
+            if turns == 2
+            else None
         )
     else:
         prompt = numpy.random.default_rng(42).integers(
             0, info.vocab_size, size=(1, args.prompt_length), dtype=numpy.int64
         )
+        suffix = (
+            _second_prompt(info.vocab_size, args.second_prompt_length) if turns == 2 else None
+        )
 
     def run(label, call):
         return call() if profile is None else profile.run(label, call)
 
-    run_once = partial(runner.run, prompt, steps, verbose=args.verbose)
+    run_once = partial(runner.run, prompt, steps, suffix=suffix, verbose=args.verbose)
     check_transfers = device == "cuda" and variant.backend == "onnxruntime"
     for index in range(args.warmup):
         if check_transfers and index == 0:
@@ -1089,11 +1121,13 @@ def _measure_variant(
             args.verbose, f"{variant.label}: timed {mode} {index + 1}/{args.repeat}", level=2
         )
         timings, tokens = run(f"repeat {index}", run_once)
-        if len(tokens) != steps or len(timings) != steps:
+        if len(tokens) != steps * turns or len(timings) != steps * turns:
             raise RuntimeError(
                 f"{variant.label} returned {len(tokens)} tokens and {len(timings)} timings; "
-                f"expected {steps} of each for {mode}/{device}."
+                f"expected {steps * turns} of each for {mode}/{device}."
             )
+        # The second-prompt scenario times only the turn following the appended prompt.
+        timings = timings[steps * (turns - 1) :]
         prefill_samples.append(timings[0])
         decode_token_samples.extend(timings[1:])
     # With no warm-up, audit after measuring to preserve the cold first sample.
@@ -1143,21 +1177,36 @@ def _genai_profile(runner, staging):
     return produced[0]
 
 
+def _turn_steps(mode, new_tokens):
+    """Returns the number of model calls in one turn of a scenario."""
+    return 2 if mode == "forward" else new_tokens
+
+
+def _second_prompt(vocab_size, length):
+    """Returns the reproducible host prompt appended by the second-prompt scenario."""
+    import numpy
+
+    return numpy.random.default_rng(_SECOND_PROMPT_SEED).integers(
+        0, vocab_size, size=(1, length), dtype=numpy.int64
+    )
+
+
 def _scenarios(mode, device):
-    modes = ("forward", "generate") if mode == "all" else (mode,)
+    modes = ("forward", "generate", "second-prompt") if mode == "all" else (mode,)
     devices = ("cpu", "cuda") if device == "all" else (device,)
     return [(kind, target) for kind in modes for target in devices]
 
 
 def _variants(mode, device, compare):
     backend = f"onnx-light-{device}"
-    runner = "generation-state" if mode == "generate" and device == "cpu" else "step"
+    generation = mode in ("generate", "second-prompt")
+    runner = "generation-state" if generation and device == "cpu" else "step"
     native = (_Variant(backend, runner),)
-    if mode == "generate":
+    if generation:
         native += (_Variant(backend, "pipeline"),)
     reference = (
         _Variant("onnxruntime-genai", "generator")
-        if mode == "generate"
+        if generation
         else _Variant("onnxruntime", "step")
     )
     return (reference, *native) if compare else native
@@ -1248,12 +1297,21 @@ def _print_summary(model, info, args, rows, prefill_shapes, decode_shapes, valid
         return "n/a" if value is None else f"{value:.3f}{suffix}"
 
     for mode, group in groupby(rows, key=lambda row: row["mode"]):
-        workload = (
-            f"{args.new_tokens} new tokens per run (1 from prefill + "
-            f"{args.new_tokens - 1} from decode)"
-            if mode == "generate"
-            else "full-prompt prefill + one single-token decode pass using the KV cache"
-        )
+        if mode == "generate":
+            workload = (
+                f"{args.new_tokens} new tokens per run (1 from prefill + "
+                f"{args.new_tokens - 1} from decode)"
+            )
+        elif mode == "second-prompt":
+            cached = args.prompt_length + args.new_tokens - 1
+            workload = (
+                f"{args.new_tokens} untimed new tokens, then a "
+                f"{args.second_prompt_length}-token second prompt and {args.new_tokens} new "
+                f"tokens; prefill evaluates the pending token and the second prompt with "
+                f"{cached} cached tokens"
+            )
+        else:
+            workload = "full-prompt prefill + one single-token decode pass using the KV cache"
         layers = "layer" if info.layers == 1 else "layers"
         print(f"\n{mode}: {info.layers} decoder {layers}, {workload}")
         print(
@@ -1356,7 +1414,8 @@ def _run_benchmark(args, parser):
         # CUDA uses the first thread count for host-side execution.
         thread_counts = cpu_threads if device == "cpu" else cpu_threads[:1]
         variants = _variants(mode, device, not args.no_compare)
-        steps = args.new_tokens if mode == "generate" else 2
+        # Counts every model call of a run, both turns included for second-prompt.
+        steps = _turn_steps(mode, args.new_tokens) * (2 if mode == "second-prompt" else 1)
         for index, threads in enumerate(thread_counts):
             results = {}
             for variant in variants if index % 2 == 0 else reversed(variants):
@@ -1425,6 +1484,9 @@ def _run_benchmark(args, parser):
                         "model_path": str(model),
                         "prompt_length": args.prompt_length,
                         "new_tokens": steps,
+                        "second_prompt_length": (
+                            args.second_prompt_length if mode == "second-prompt" else None
+                        ),
                         "warmup": args.warmup,
                         "repeat": args.repeat,
                     }
@@ -1464,7 +1526,8 @@ def profile_benchmark(
     model_opset: int | None = None,
     prefill_length: int = 256,
     new_tokens: int = 10,
-    mode: Literal["forward", "generate"] = "generate",
+    mode: Literal["forward", "generate", "second-prompt"] = "generate",
+    second_prompt_length: int = 32,
     threads: int | None = None,
     warmup: int = 2,
     repeat: int = 2,
@@ -1490,8 +1553,11 @@ def profile_benchmark(
         model_dtype: ``"float32"`` (default), ``"float16"`` or ``"bfloat16"``.
         model_opset: ONNX opset of the exported model, 18 by default.
         prefill_length: Number of prompt tokens.
-        new_tokens: Tokens per generation (``generate`` mode).
-        mode: ``"forward"`` or ``"generate"``.
+        new_tokens: Tokens per generation (``generate`` mode) or per turn
+            (``second-prompt`` mode).
+        mode: ``"forward"``, ``"generate"`` or ``"second-prompt"``.
+        second_prompt_length: Number of tokens appended after the first turn
+            (``second-prompt`` mode).
         threads: Thread count, defaults to the runtime's topology-based count.
         warmup: Number of warm-up runs.
         repeat: Number of timed runs.
@@ -1512,6 +1578,7 @@ def profile_benchmark(
     for name, value, minimum in (
         ("prefill_length", prefill_length, 1),
         ("new_tokens", new_tokens, 2),
+        ("second_prompt_length", second_prompt_length, 1),
         ("warmup", warmup, 0),
         ("repeat", repeat, 1),
         ("verbose", verbose, 0),
@@ -1539,6 +1606,7 @@ def profile_benchmark(
         device="cpu",
         prompt_length=prefill_length,
         new_tokens=new_tokens,
+        second_prompt_length=second_prompt_length,
         threads=None if threads is None else [threads],
         warmup=warmup,
         repeat=repeat,
@@ -1574,7 +1642,8 @@ def profile_benchmark(
                 "backend": variant.backend,
                 "runner": variant.runner,
                 "threads": thread_count,
-                "new_tokens": new_tokens if mode == "generate" else 2,
+                "new_tokens": _turn_steps(mode, new_tokens)
+                * (2 if mode == "second-prompt" else 1),
                 "warmup": warmup,
                 "repeat": repeat,
                 "profile": result["profile"],
@@ -1607,10 +1676,16 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
             " --device cuda --register onnx_light_cuda --no-compare\n"
             "  python -m onnx_light benchmark --test-model qwen2 --mode generate"
             " --device cuda --register onnx_light_cuda --new-tokens 16 --no-compare\n"
+            "\nLatency of a second prompt appended to the generated sequence, reusing its"
+            " KV cache:\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode second-prompt"
+            " --device cpu --second-prompt-length 32 --no-compare\n"
+            "  python -m onnx_light benchmark --test-model qwen2 --mode second-prompt"
+            " --device cuda --register onnx_light_cuda --no-compare\n"
             "\nCompare forward on CPU and CUDA in one table:\n"
             "  python -m onnx_light benchmark --test-model qwen2 --mode forward --device all"
             " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
-            "\nAll four scenarios with both optional kernel packages installed:\n"
+            "\nAll six scenarios with both optional kernel packages installed:\n"
             "  python -m onnx_light benchmark --test-model qwen2 --mode all --device all"
             " --register onnx_light_cpu --register onnx_light_cuda --no-compare\n"
             "\nProfile every experiment into profiles/qwen2-<mode>-<device>-<backend>"
@@ -1645,11 +1720,12 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
     add_model_arguments(parser)
     parser.add_argument(
         "--mode",
-        choices=("forward", "generate", "all"),
+        choices=("forward", "generate", "second-prompt", "all"),
         default="all",
         help=(
             "Forward (full-prompt prefill and one single-token decode), "
-            "multi-token generation, or both (default)."
+            "multi-token generation, a second prompt appended after a first generation "
+            "(only the second turn is timed), or all of them (default)."
         ),
     )
     parser.add_argument(
@@ -1675,6 +1751,16 @@ def add_benchmark_parser(subparsers, add_registration, positive, nonnegative):
         type=lambda value: _decode_steps(value, positive),
         default=10,
         help="New tokens per generation, including the first from prefill (default: 10, min: 2).",
+    )
+    parser.add_argument(
+        "--second-prompt-length",
+        type=positive,
+        default=32,
+        metavar="TOKENS",
+        help=(
+            "Number of prompt tokens appended after the first turn in the second-prompt "
+            "scenario (default: 32)."
+        ),
     )
     parser.add_argument(
         "--threads",

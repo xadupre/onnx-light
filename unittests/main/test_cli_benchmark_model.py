@@ -43,6 +43,7 @@ from onnx_light.tools.benchmark_model import (
     _measure_variant,
     _model_info,
     _scenarios,
+    _second_prompt,
     profile_benchmark,
 )
 
@@ -121,6 +122,7 @@ class TestBenchmarkModel(unittest.TestCase):
             for name, value in (
                 ("prefill_length", 0),
                 ("new_tokens", 1),
+                ("second_prompt_length", 0),
                 ("threads", 0),
                 ("warmup", -1),
                 ("repeat", 0),
@@ -146,6 +148,8 @@ class TestBenchmarkModel(unittest.TestCase):
             ("forward", "cuda"),
             ("generate", "cpu"),
             ("generate", "cuda"),
+            ("second-prompt", "cpu"),
+            ("second-prompt", "cuda"),
         }
         self.assertEqual(set(_scenarios("all", "all")), scenarios)
         for mode, device in scenarios | {("all", "all"), ("forward", "all")}:
@@ -299,6 +303,8 @@ class TestBenchmarkModel(unittest.TestCase):
                     "3",
                     "--new-tokens",
                     "3",
+                    "--second-prompt-length",
+                    "2",
                     "--threads",
                     "1",
                     "2",
@@ -336,12 +342,18 @@ class TestBenchmarkModel(unittest.TestCase):
             )
             self.assertEqual(result.stdout.count("\nforward:"), 1)
             self.assertEqual(result.stdout.count("\ngenerate:"), 1)
+            self.assertEqual(result.stdout.count("\nsecond-prompt:"), 1)
+            self.assertIn(
+                "3 untimed new tokens, then a 2-token second prompt and 3 new tokens; "
+                "prefill evaluates the pending token and the second prompt with 5 cached tokens",
+                result.stdout,
+            )
             self.assertIn("forward: 1 decoder layer, full-prompt prefill", result.stdout)
             self.assertIn("3 new tokens per run (1 from prefill + 2 from decode)", result.stdout)
             self.assertRegex(result.stdout, r"onnx-light-cpu\s+pipeline\s+")
             self.assertNotIn("Validation warning", result.stdout)
             self.assertEqual(result.stderr, "")
-            self.assertEqual(len(set(marker.read_text().splitlines())), 6)
+            self.assertEqual(len(set(marker.read_text().splitlines())), 10)
             self.assertEqual(
                 {name: (model.parent / name).read_bytes() for name in original}, original
             )
@@ -358,6 +370,8 @@ class TestBenchmarkModel(unittest.TestCase):
                         ("forward", "step"),
                         ("generate", "generation-state"),
                         ("generate", "pipeline"),
+                        ("second-prompt", "generation-state"),
+                        ("second-prompt", "pipeline"),
                     )
                     for threads in ("1", "2")
                 ],
@@ -392,7 +406,12 @@ class TestBenchmarkModel(unittest.TestCase):
                     self.assertEqual(row["comparison_backend"], "onnx-light-cpu")
                     self.assertEqual(row["comparison_runner"], "generation-state")
                     self.assertEqual(row["tokens_match"], "True")
-                self.assertEqual(row["new_tokens"], "2" if row["mode"] == "forward" else "3")
+                self.assertEqual(
+                    (row["new_tokens"], row["second_prompt_length"]),
+                    {"forward": ("2", ""), "generate": ("3", ""), "second-prompt": ("6", "2")}[
+                        row["mode"]
+                    ],
+                )
                 self.assertEqual(row["repeat"], "2")
                 self.assertEqual(row["warmup"], "1")
                 self.assertEqual(json.loads(row["prefill_input_shapes"])["input_ids"], [1, 3])
@@ -855,6 +874,8 @@ class TestBenchmarkModel(unittest.TestCase):
                     "1",
                     "--new-tokens",
                     "3",
+                    "--second-prompt-length",
+                    "2",
                     "--warmup",
                     "2",
                     "--repeat",
@@ -862,12 +883,18 @@ class TestBenchmarkModel(unittest.TestCase):
                     "--quiet",
                 ]
             )
+            # The model selects the input token shifted by 2, so the second turn
+            # starts from the last token of the second prompt.
+            last = int(_second_prompt(info.vocab_size, 2)[0, -1])
+            second_turn = [(last + 2) % 4, last, (last + 2) % 4]
             for mode, runner, tokens in (
                 ("forward", "step", [2, 0]),
                 ("generate", "generation-state", [2, 0, 2]),
                 ("generate", "pipeline", [2, 0, 2]),
+                ("second-prompt", "generation-state", [2, 0, 2, *second_turn]),
+                ("second-prompt", "pipeline", [2, 0, 2, *second_turn]),
             ):
-                with self.subTest(runner=runner):
+                with self.subTest(mode=mode, runner=runner):
                     result = _measure_variant(
                         _Variant("onnx-light-cpu", runner),
                         mode,
@@ -954,6 +981,12 @@ class TestBenchmarkModel(unittest.TestCase):
                 "generation-state",
                 "onnxruntime_genai",
             ),
+            (
+                "second-prompt",
+                _Variant("onnxruntime-genai", "generator"),
+                "generation-state",
+                "onnxruntime_genai",
+            ),
         ):
             if importlib.util.find_spec(package) is None:
                 continue
@@ -974,6 +1007,8 @@ class TestBenchmarkModel(unittest.TestCase):
                         "0",
                         "--new-tokens",
                         "3",
+                        "--second-prompt-length",
+                        "2",
                         "--quiet",
                     ]
                 )

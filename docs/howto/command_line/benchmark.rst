@@ -8,14 +8,24 @@ past/present KV caches. ``forward`` runs two model calls: one for the full
 prompt (prefill), then one for a single token using the KV cache from prefill.
 ``generate`` runs prefill followed by as many greedy decode steps as needed
 to reach ``--new-tokens``, without suppressing or stopping at any token ID.
+``second-prompt`` measures a conversation turn: it first generates
+``--new-tokens`` tokens after the prompt, then appends a second prompt of
+``--second-prompt-length`` tokens (default: 32) and generates ``--new-tokens``
+more. Only the second turn is timed. Its prefill evaluates the token selected
+last by the first turn together with the second prompt, reusing the KV cache
+of the first turn instead of processing the whole sequence again. The native
+CPU runners call ``GenerationState.append_prompt``, ONNX Runtime GenAI appends
+the tokens to the same generator, and the CUDA runners feed them to the next
+step with the cache.
 
 ``Prefill (ms)`` is the median latency to process the full prompt and select
 the first new token. ``Decode (ms/token)`` is the median latency per subsequent
 token across all timed decode steps, not the total for a sequence.
 
-By default, both modes run on CPU. Use ``--device all`` to show CPU and CUDA
+By default, all three modes run on CPU. Use ``--device all`` to show CPU and CUDA
 results in the same table; ``--device cuda`` runs only the CUDA variants.
-Use ``--mode forward`` or ``--mode generate`` to run only one workload.
+Use ``--mode forward``, ``--mode generate`` or ``--mode second-prompt`` to run
+only one workload.
 
 Set ``--prefill-length TOKENS`` (also spelled ``--prompt-length``) to change
 the number of prompt tokens processed during prefill, which defaults to 256.
@@ -35,7 +45,7 @@ column for CPU and CUDA. It also shows the repeat count, warm-up count, and
 input tensor shapes at prefill and at the first decode step. The attention
 mask and KV cache lengths grow as decoding continues.
 
-Try all four scenarios with a two-layer Qwen2 from the yobx tests. These
+Try the forward and generation scenarios with a two-layer Qwen2 from the yobx tests. These
 examples require PyTorch and yobx, but do not download a model or require
 ONNX Runtime. CUDA examples also require ``onnx-light-cuda``, a GPU, and a
 CUDA-enabled build of PyTorch.
@@ -49,6 +59,8 @@ CUDA-enabled build of PyTorch.
         --register onnx_light_cuda --no-compare
     python -m onnx_light benchmark --test-model qwen2 --mode generate --device cuda \
         --register onnx_light_cuda --no-compare
+    python -m onnx_light benchmark --test-model qwen2 --mode second-prompt --device cpu \
+        --second-prompt-length 32 --no-compare
 
 With both kernel packages installed, run ``forward`` on both devices or
 run the full matrix:
@@ -122,7 +134,9 @@ end of the benchmark, and the command prints its absolute path on success.
 Both formats contain one row per mode, device, backend, runner
 and thread count, with median timings in ``prefill_ms`` and
 ``decode_ms_per_token``, benchmark settings, and speedups when a comparison
-is available. Every row starts with the model given on the command line
+is available. ``second-prompt`` rows report the second turn in the same
+columns; their ``new_tokens`` counts the tokens of both turns and
+``second_prompt_length`` the appended prompt, empty for other modes. Every row starts with the model given on the command line
 (``model``), its ``layers``, ``opset``, and the cache ``kv_heads``,
 ``head_dim`` and ``cache_dtype``, so reports of several models can be
 concatenated.

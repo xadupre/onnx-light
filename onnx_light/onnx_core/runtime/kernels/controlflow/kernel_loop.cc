@@ -150,13 +150,28 @@ Tensor StackScanOutput(const Tensors &per_iter, int64_t trip_count,
 //   * ``final_state`` supplies the final loop-carried tensors produced by the loop body.
 //   * ``scan_values_per_iter`` supplies the collected per-iteration scan-output tensors.
 //   * ``allocator`` specifies the optional allocator used for stacked scan outputs.
+// Returns ``state`` backed by the execution allocator when ``rt`` is available so a
+// final state returned directly as a graph output is owned by the session.
+Tensor AdoptFinalState(Tensor &&state, RuntimeContext *rt, int slot) {
+  if (rt == nullptr || state.is_device_resident() ||
+      static_cast<DataType>(state.data_type) == DataType::STRING ||
+      rt->OwnsExecutionAllocation(state))
+    return std::move(state);
+  Tensor out = rt->MakeOutputTensor(slot, state.data_type, state.shape, state.size_bytes());
+  if (state.size_bytes() > 0)
+    std::memcpy(out.mutable_bytes(), state.bytes(), state.size_bytes());
+  return out;
+}
+
 Tensors AssembleLoopOutputs(int64_t trip_count, const Tensors &v_initial, Tensors final_state,
                             const std::vector<Tensors> &scan_values_per_iter,
                             RawBufferAllocator *allocator, RuntimeContext *rt = nullptr) {
   Tensors out;
   out.reserve(final_state.size() + scan_values_per_iter.size());
   for (std::size_t i = 0; i < final_state.size(); ++i) {
-    out.push_back(trip_count == 0 ? v_initial[i].ToOwned() : std::move(final_state[i]));
+    out.push_back(trip_count == 0
+                      ? v_initial[i].ToOwned()
+                      : AdoptFinalState(std::move(final_state[i]), rt, static_cast<int>(i)));
   }
   for (std::size_t i = 0; i < scan_values_per_iter.size(); ++i) {
     out.push_back(StackScanOutput(scan_values_per_iter[i], trip_count, allocator, rt,

@@ -331,7 +331,12 @@ Tensors Loop::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
     return session.Run(std::move(bindings), rt, "body");
   };
 
+  // The last iteration is only known once the body has run, so every
+  // loop-carried state returned as a declared output is written into the I/O
+  // arena, which avoids copying the final state.
+  session.RouteOutputsToCaller(rt, 1, n);
   Tensors outputs = RunLoopBody(M, cond, v_initial, k, run_body, rt.execution_allocator(), &rt);
+  session.RouteOutputsToCaller(rt, 0, 0);
 
   // When the loop runs zero iterations the kernel produces UNDEFINED-typed
   // empty scan outputs (it has no template to seed dtype/shape from). Patch

@@ -535,6 +535,12 @@ protected:
     materialize_outputs_ = false;
   }
 
+  /// Routes the producers of the named declared outputs of a nested session to
+  /// the caller's I/O allocator on later runs, so a control-flow kernel can
+  /// return them as declared outputs of its caller without a migration copy.
+  /// An empty set restores execution-arena allocation for every output.
+  void RouteNestedOutputsToIO(std::unordered_set<std::string> names);
+
   /// Constructs a session over a bare :cpp:class:`GraphProto`, owning the
   /// resulting :cpp:class:`ExecutionPlan` in ``default_plan_``. Used
   /// by :cpp:class:`SubgraphSession` so a control-flow subgraph can be a
@@ -614,6 +620,7 @@ private:
                              bool at_consumer = false);
   void BindInvocationSlots(RuntimeContext &rt);
   void ResolveKernelValueSlots();
+  void ApplyOutputIORoles(PreparedKernel &prepared, const NodeProto &node) const;
   uint32_t InvocationSlot(std::string_view name) const;
   const OpsetImports *EffectiveOpsetImports() const noexcept;
   const FunctionMap *EffectiveModelFunctions() const noexcept;
@@ -758,6 +765,8 @@ private:
   /// checks by :cpp:func:`ProducesDeclaredOutput` and
   /// :cpp:func:`VerifyOutputAllocators`.
   std::unordered_set<std::string> output_names_set_;
+  /// Declared outputs of a nested session routed to the I/O allocator.
+  std::unordered_set<std::string> nested_io_outputs_;
   bool kernels_initialized_ = false;
   /// Unique, never reused identifier marking the initializer views this session
   /// keeps in a RuntimeContext across invocations.

@@ -1204,6 +1204,30 @@ uint32_t RuntimeSession::FindInvocationSlot(RuntimeContext &rt, std::string_view
   return FindValueSlot(rt, name);
 }
 
+void RuntimeSession::ApplyOutputIORoles(PreparedKernel &prepared, const NodeProto &node) const {
+  prepared.output_io_roles.clear();
+  prepared.produces_io_output = false;
+  const auto &io_names = route_declared_outputs_to_io_ ? output_names_set_ : nested_io_outputs_;
+  if (!route_declared_outputs_to_io_ && io_names.empty())
+    return;
+  for (const auto &name : node.output()) {
+    const bool to_io = !name.empty() && io_names.contains(name);
+    prepared.output_io_roles.push_back(to_io);
+    prepared.produces_io_output |= to_io;
+  }
+}
+
+void RuntimeSession::RouteNestedOutputsToIO(std::unordered_set<std::string> names) {
+  if (route_declared_outputs_to_io_ || names == nested_io_outputs_)
+    return;
+  nested_io_outputs_ = std::move(names);
+  if (!kernel_slots_bound_)
+    return;
+  const std::vector<const NodeProto *> &nodes = plan_.nodes();
+  for (size_t index = 0; index < kernels_.size(); ++index)
+    ApplyOutputIORoles(kernels_[index], *nodes[index]);
+}
+
 void RuntimeSession::ResolveKernelValueSlots() {
   const std::vector<const NodeProto *> &nodes = plan_.nodes();
   required_input_slots_.clear();
@@ -1222,15 +1246,7 @@ void RuntimeSession::ResolveKernelValueSlots() {
     for (const auto &name : node.output()) {
       prepared.output_slots.push_back(InvocationSlot(name));
     }
-    prepared.output_io_roles.clear();
-    prepared.produces_io_output = false;
-    if (route_declared_outputs_to_io_) {
-      for (const auto &name : node.output()) {
-        const bool to_io = !name.empty() && output_names_set_.contains(name);
-        prepared.output_io_roles.push_back(to_io);
-        prepared.produces_io_output |= to_io;
-      }
-    }
+    ApplyOutputIORoles(prepared, node);
     const bool view_node = compute::IsInPlaceViewNode(node);
     prepared.aliased_view_output = view_node && plan_.alias_views().count(node.output(0)) != 0;
     prepared.owned_view_output = view_node && !prepared.aliased_view_output;
@@ -1564,15 +1580,10 @@ void RuntimeSession::VerifyOutputAllocators(const NodeProto &node, const Prepare
       continue;
     }
     const bool retained_output = rt.retains_output(slot);
-    // A retained output keeps persistent storage in place unless it comes from
-    // the execution arena, owned by the context or supplied by the caller (for
-    // instance the final state of a control-flow body).
     const auto needs_migration = [&](const Tensor &tensor) {
       return tensor.data_type != DataType::STRING && tensor.size_bytes() != 0 &&
              tensor.borrowed_owner().use_count() == 0 &&
-             (!retained_output || rt.OwnsExecutionAllocation(tensor) ||
-              (session_allocator_ != nullptr && tensor.has_allocation() &&
-               tensor.allocation_owner() == session_allocator_));
+             (!retained_output || rt.OwnsExecutionAllocation(tensor));
     };
     if (auto *value = rt.Find<RuntimeValue>(slot)) {
       const auto migrate = [&](auto &&self, RuntimeValue &item, size_t depth) -> void {

@@ -12,6 +12,7 @@ examples and links to its Python and C++ APIs.
 
     proto/intro/index
     proto/index
+    frames
     link/index
     expressions/index
     compute/index

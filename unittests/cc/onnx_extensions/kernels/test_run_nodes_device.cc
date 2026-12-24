@@ -5,6 +5,8 @@
 #include "test_run_nodes_helpers.h"
 
 #include "onnx_core/backend_test/test_case.h"
+#include "onnx_core/compute/inplace_reuse_types.h"
+#include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/memory/device_arena.h"
 #include "onnx_proto/onnx_helper.h"
 
@@ -191,6 +193,173 @@ TEST(RuntimeSession, DeviceAgnosticKernelsShareGpuStorage) {
               (std::vector<int64_t>{1, 2, 3}));
     EXPECT_EQ(rt.Get("size").device(), Device::kCPU);
     EXPECT_EQ(rt.Get("size").AsInt64()[0], 6);
+  }
+}
+
+namespace {
+class HostDeviceBlock final : public core::runtime::DeviceBlock {
+public:
+  explicit HostDeviceBlock(size_t bytes) : bytes_(bytes) {}
+  void *data() const noexcept override { return bytes_.data(); }
+  size_t size_bytes() const noexcept override { return bytes_.size(); }
+
+private:
+  mutable std::vector<uint8_t> bytes_;
+};
+
+// Device arena backed by host memory so device kernels can be tested without a GPU.
+class HostDeviceArena final : public core::runtime::DeviceArena {
+public:
+  HostDeviceArena() : DeviceArena(core::symbolic::Device::kGPU8191) {}
+
+protected:
+  std::unique_ptr<core::runtime::DeviceBlock> AllocateBlock(size_t bytes) override {
+    return std::make_unique<HostDeviceBlock>(bytes);
+  }
+};
+
+// Copies its float input into a fresh device output.
+class DeviceCopyKernel final : public core::runtime::KernelBase {
+public:
+  DeviceCopyKernel(const NodeProto &node, const KernelContext &ctx) : KernelBase(ctx) {
+    set_node(node);
+  }
+  void Run(RuntimeContext &rt) override {
+    const Tensor &x = core::runtime::GetInput(*node_, 0, rt);
+    Tensor y = rt.MakeOutputTensor(0, x.data_type, x.shape, x.size_bytes());
+    std::memcpy(y.device_data(), x.device_data(), x.size_bytes());
+    core::runtime::SetOutput(*node_, 0, std::move(y), rt);
+  }
+};
+
+// Adds one to every float and records whether its output shares the input storage.
+class DeviceAddOneKernel final : public core::runtime::KernelBase {
+public:
+  DeviceAddOneKernel(const NodeProto &node, const KernelContext &ctx, bool in_place,
+                     std::vector<bool> &shared)
+      : KernelBase(ctx), in_place_(in_place), shared_(shared) {
+    set_node(node);
+  }
+  bool MayRunInPlace(int, int output_index) const noexcept override {
+    return in_place_ && output_index == 0;
+  }
+  void Run(RuntimeContext &rt) override {
+    const Tensor &x = core::runtime::GetInput(*node_, 0, rt);
+    Tensor y = rt.MakeOutputTensor(0, x.data_type, x.shape, x.size_bytes());
+    shared_.push_back(y.device_storage() == x.device_storage());
+    const auto *in = static_cast<const float *>(x.device_data());
+    auto *out = static_cast<float *>(y.device_data());
+    for (int64_t i = 0; i < x.element_count(); ++i)
+      out[i] = in[i] + 1.0f;
+    core::runtime::SetOutput(*node_, 0, std::move(y), rt);
+  }
+
+private:
+  bool in_place_;
+  std::vector<bool> &shared_;
+};
+} // namespace
+
+TEST(RuntimeSession, DeviceKernelsReusePlannedDeviceBuffersInPlace) {
+  using core::symbolic::Device;
+  GraphProto graph;
+  graph.add_input()->set_name("x");
+  graph.add_output()->set_name("y");
+  graph.add_node("Copy", {"x"}, {"a"}, "test.device");
+  NodeProto &add = graph.add_node("AddOne", {"a"}, {"b"}, "test.device");
+  add.add_metadata(core::compute::kInPlaceReuseMetadataKey, "0:0:equal");
+  add.add_metadata(core::compute::kReleaseAfterMetadataKey, "a");
+  NodeProto &last = graph.add_node("Copy", {"b"}, {"y"}, "test.device");
+  last.add_metadata(core::compute::kReleaseAfterMetadataKey, "b");
+
+  for (const bool in_place : {false, true}) {
+    for (const bool release : {false, true}) {
+      SCOPED_TRACE(std::to_string(in_place) + "," + std::to_string(release));
+      auto arena = std::make_shared<HostDeviceArena>();
+      RuntimeContext rt(KernelContext(DefaultOpset(26)),
+                        core::runtime::RuntimeContextOptions{.release_intermediates = release,
+                                                             .device = Device::kGPU8191,
+                                                             .device_arena = arena});
+      std::vector<bool> shared;
+      ASSERT_TRUE(rt.RegisterKernelFn(
+          "test.device", "Copy", Device::kGPU8191,
+          [](const NodeProto &node, RuntimeContext &, const KernelContext &ctx) {
+            return std::make_unique<DeviceCopyKernel>(node, ctx);
+          }));
+      ASSERT_TRUE(rt.RegisterKernelFn(
+          "test.device", "AddOne", Device::kGPU8191,
+          [&](const NodeProto &node, RuntimeContext &, const KernelContext &ctx) {
+            return std::make_unique<DeviceAddOneKernel>(node, ctx, in_place, shared);
+          }));
+      Tensor x = Tensor::FromDeviceStorage("x", DataType::FLOAT, {3}, arena->Allocate(12));
+      const float values[] = {-1.5f, 0.0f, 2.0f};
+      std::memcpy(x.device_data(), values, sizeof(values));
+      const auto input_storage = x.device_storage();
+      rt.Set("x", std::move(x));
+      RuntimeSession session(graph, RuntimeSessionOptions{});
+      session.Run(rt);
+
+      ASSERT_EQ(shared, std::vector<bool>{in_place && release});
+      const Tensor &y = rt.Get("y");
+      ASSERT_EQ(y.device(), Device::kGPU8191);
+      const auto *out = static_cast<const float *>(y.device_data());
+      EXPECT_EQ(std::vector<float>(out, out + 3), (std::vector<float>{-0.5f, 1.0f, 3.0f}));
+      // The graph input is never a donor.
+      EXPECT_EQ(rt.Get("x").device_storage(), input_storage);
+      EXPECT_EQ(static_cast<const float *>(input_storage->data())[0], -1.5f);
+    }
+  }
+}
+
+// Each donor below breaks exactly one condition of the device in-place reuse; the
+// owned donor checks that the same setup is otherwise accepted.
+TEST(RuntimeContext, DeviceInPlaceReuseDeclinesUnsafeDonors) {
+  using core::symbolic::Device;
+  const std::vector<float> values{-1.5f, 0.0f, 2.0f};
+  const size_t n_bytes = values.size() * sizeof(float);
+  enum class Donor { kOwned, kShared, kView, kOtherArena, kLarger };
+  for (const Donor kind :
+       {Donor::kOwned, Donor::kShared, Donor::kView, Donor::kOtherArena, Donor::kLarger}) {
+    SCOPED_TRACE(static_cast<int>(kind));
+    auto arena = std::make_shared<HostDeviceArena>();
+    HostDeviceArena other;
+    RuntimeContext rt(
+        KernelContext(DefaultOpset(26)),
+        core::runtime::RuntimeContextOptions{.device = Device::kGPU8191, .device_arena = arena});
+    const size_t donor_bytes = kind == Donor::kLarger ? n_bytes + sizeof(float) : n_bytes;
+    Tensor donor = Tensor::FromDeviceStorage(
+        "a", DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
+        (kind == Donor::kOtherArena ? other : *arena).Allocate(donor_bytes));
+    std::memcpy(donor.device_data(), values.data(), n_bytes);
+    const core::runtime::DeviceStorage *storage = donor.device_storage().get();
+    // Only the shared donor keeps a reference to its storage outside the value slot.
+    std::shared_ptr<core::runtime::DeviceStorage> alias;
+    if (kind == Donor::kShared)
+      alias = donor.device_storage();
+    if (kind == Donor::kView)
+      donor = Tensor(std::move(donor)).BorrowView();
+    const uint32_t slot = core::runtime::BindValueSlot(rt, "a");
+    rt.PutView(slot, std::move(donor));
+    const std::vector<uint32_t> inputs{slot};
+    const std::vector<uint32_t> outputs{core::runtime::BindValueSlot(rt, "b")};
+    const std::vector<int32_t> inplace{0};
+    rt.SetCurrentNodeValueSlots(&inputs, &outputs);
+    rt.SetCurrentInPlaceInputs(&inplace);
+    Tensor out = rt.MakeOutputTensor(0, DataType::FLOAT, {3}, n_bytes);
+    rt.SetCurrentInPlaceInputs(nullptr);
+    rt.SetCurrentNodeValueSlots(nullptr, nullptr);
+    const Tensor &kept = rt.GetTensor(slot);
+    ASSERT_EQ(kept.device_storage().get(), storage);
+    if (kind == Donor::kOwned) {
+      EXPECT_EQ(out.device_storage().get(), storage);
+      EXPECT_TRUE(kept.is_device_view());
+      continue;
+    }
+    EXPECT_NE(out.device_storage().get(), storage);
+    EXPECT_EQ(kept.is_device_view(), kind == Donor::kView);
+    std::memset(out.device_data(), 0, n_bytes);
+    const auto *data = static_cast<const float *>(storage->data());
+    EXPECT_EQ(std::vector<float>(data, data + values.size()), values);
   }
 }
 

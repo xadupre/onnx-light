@@ -809,8 +809,14 @@ public:
   /// slot may keep using the free ``MakeOutputTensor(dtype, shape, bytes,
   /// allocator)`` overload with :cpp:func:`allocator`.
   Tensor MakeOutputTensor(int slot, int32_t data_type, const Shape &shape, size_t n_bytes) {
-    if (device_arena_)
+    if (device_arena_) {
+      if (inplace_inputs_ != nullptr) {
+        Tensor reused;
+        if (TryReuseDeviceInputBuffer(slot, data_type, shape, n_bytes, reused))
+          return reused;
+      }
       return MakeDeviceTensor(data_type, shape, n_bytes);
+    }
     return MakeHostOutputTensor(slot, data_type, shape, n_bytes);
   }
 
@@ -831,6 +837,7 @@ public:
 
   /// Records, for the node being dispatched, the input whose buffer each output
   /// may reuse (``-1`` for none), or ``nullptr`` to disable in-place reuse.
+  /// Host buffers and :cpp:class:`DeviceArena` storage both qualify.
   /// :cpp:class:`RuntimeSession` sets it only for kernels whose
   /// :cpp:func:`KernelBase::MayRunInPlace` accepts the planned reuse.
   void SetCurrentInPlaceInputs(const std::vector<int32_t> *inputs) noexcept {
@@ -1283,6 +1290,12 @@ private:
   /// that nothing else retains, and leaves a read-only view in the input slot.
   bool TryReuseInputBuffer(int output, int32_t data_type, const Shape &shape, size_t n_bytes,
                            RawBufferAllocator *allocator, Tensor &result);
+  /// Device counterpart of :cpp:func:`TryReuseInputBuffer`: shares the input's
+  /// storage with ``result`` when it was allocated by ``device_arena_``, holds
+  /// exactly ``n_bytes`` and no other tensor references it, and leaves a
+  /// read-only device view in the input slot.
+  bool TryReuseDeviceInputBuffer(int output, int32_t data_type, const Shape &shape, size_t n_bytes,
+                                 Tensor &result);
   std::shared_ptr<DeviceArena> device_arena_;
   bool allow_host_tensors_ = false;
   friend class RuntimeSession;

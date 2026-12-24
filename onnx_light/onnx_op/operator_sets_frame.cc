@@ -114,14 +114,23 @@ LightOpSchema MakeFrameGraph() {
 LightOpSchema MakeFrameSQL() {
   return LightOpSchema(
       "FrameSQL", kDomain, 1,
-      "Selects columns of a view with a SQL query. Only 'SELECT * FROM <table>' and "
-      "'SELECT <column>, ... FROM <table>' are supported, with an optional final ';': keywords "
-      "are case-insensitive and identifiers are words or double-quoted strings. Any other "
-      "syntax (WHERE, GROUP BY, ORDER BY, LIMIT, JOIN, expressions, aliases...) raises an "
-      "error. The table is one of 'table_names', the output holds the selected columns in query "
-      "order, like FrameGather along columns.",
-      {{"views", "Views named by 'table_names'.", "V"}}, {{"output", "Selected columns.", "V"}},
-      {{"V", {TensorType::kView}, "A view."}},
+      "Queries a view with a SQL query. The supported subset is 'SELECT * | <column>, ... "
+      "FROM <table> [WHERE <condition>] [ORDER BY <column> [ASC|DESC], ...] [LIMIT <n>] "
+      "[OFFSET <n>]' with an optional final ';'. A condition combines comparisons (=, <>, !=, "
+      "<, <=, >, >=) between columns and literals (numbers, single-quoted strings, TRUE, FALSE) "
+      "and '<column> IS [NOT] NULL' with AND, OR, NOT and parentheses. Missing values (masked "
+      "cells, NaN) follow SQL three-valued logic: a comparison with a missing value is unknown "
+      "and the row is dropped. The sort is stable, missing values come last in ascending order "
+      "and first in descending order. Integers compare exactly, integer literals outside the "
+      "ranges of INT64 and UINT64 raise an error. Keywords are case-insensitive and identifiers "
+      "are words or double-quoted strings; only SELECT and FROM are reserved in the selected "
+      "columns and the table name, the other keywords must be quoted to name a column in WHERE "
+      "or ORDER BY. Any other syntax (GROUP BY, JOIN, expressions, aliases...) raises an error. "
+      "The table is one of 'table_names', the output holds the selected rows and columns in "
+      "query order. With row clauses, encoded blocks are decoded and the output blocks are "
+      "dense.",
+      {{"views", "Views named by 'table_names'.", "V"}},
+      {{"output", "Selected rows and columns.", "V"}}, {{"V", {TensorType::kView}, "A view."}},
       {{"query", "SQL query.", AttributeType::STRING, true, std::monostate{}},
        {"table_names", "Name of every input in the query, unique.", AttributeType::STRINGS, true,
         std::monostate{}}});

@@ -225,6 +225,20 @@ void SeedDeclaredOutputs(ShapesContext &shapes, const NodeProto &node,
         throw BuilderError("GraphBuilder: incompatible declared structured type for '" +
                            std::string(name) + "': " + difference);
       }
+      // Keeps a declared row symbol over an inferred one so that a rebuild is stable.
+      if (declared->second->has_view_type() && inferred.has_view_type() &&
+          declared->second->view_type().has_num_rows() &&
+          declared->second->view_type().num_rows().has_dim_param() &&
+          !(inferred.view_type().has_num_rows() &&
+            inferred.view_type().num_rows().has_dim_value()) &&
+          !(inferred.view_type().has_num_rows() &&
+            inferred.view_type().num_rows().dim_param() ==
+                declared->second->view_type().num_rows().dim_param())) {
+        TypeProto refined = inferred;
+        refined.ref_view_type().ref_num_rows().set_dim_param(
+            declared->second->view_type().num_rows().dim_param());
+        shapes.SetType(name, refined);
+      }
     } else if (!shapes.Has(name) && !shapes.HasSequence(name)) {
       shapes.SetType(name, *declared->second);
     }

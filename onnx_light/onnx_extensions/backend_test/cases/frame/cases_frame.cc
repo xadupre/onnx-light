@@ -95,6 +95,8 @@ struct FrameCase {
   void (*build)(GraphProto &graph);
   /// The tested node writes a chart ``C``; the shape of ``V`` is then the output.
   const char *chart_type = nullptr;
+  /// Shape inference cannot count the rows of ``W`` (a filter), they stay undeclared.
+  bool dynamic_rows = false;
 };
 
 const std::vector<FrameCase> &FrameCases() {
@@ -175,6 +177,26 @@ const std::vector<FrameCase> &FrameCases() {
          AddAttribute(node, "query", std::string("select d, \"a\" from t;"));
          AddAttribute(node, "table_names", std::vector<std::string>{"t"});
        }},
+      {"sql_where_order_limit",
+       "FrameSQL",
+       {1, 2, 2},
+       [](GraphProto &graph) {
+         NodeProto &node = AddNode(graph, "FrameSQL", {"V"}, "W");
+         AddAttribute(node, "query",
+                      std::string("SELECT d, a FROM t WHERE c IS NOT NULL AND d <> 'x' "
+                                  "ORDER BY a DESC LIMIT 1"));
+         AddAttribute(node, "table_names", std::vector<std::string>{"t"});
+       },
+       nullptr,
+       true},
+      {"sql_order_offset",
+       "FrameSQL",
+       {2, 4, 3},
+       [](GraphProto &graph) {
+         NodeProto &node = AddNode(graph, "FrameSQL", {"V"}, "W");
+         AddAttribute(node, "query", std::string("SELECT * FROM t ORDER BY c DESC OFFSET 1"));
+         AddAttribute(node, "table_names", std::vector<std::string>{"t"});
+       }},
       {"graph_hist",
        "FrameGraph",
        {3, 4, 3},
@@ -234,8 +256,11 @@ void CollectFrameTestCases(std::vector<TestCase> &registry, const std::string &o
         // Declares the intermediate view so that shape inference adds no value_info name.
         ValueInfoProto &info = *graph.add_value_info();
         info.set_name("W");
-        info.mutable_type()->mutable_view_type()->mutable_num_rows()->set_dim_value(
-            frame_case.expected[0]);
+        ViewTypeProto &view_type = *info.mutable_type()->mutable_view_type();
+        if (frame_case.dynamic_rows)
+          view_type.mutable_num_rows()->set_dim_param("W_rows");
+        else
+          view_type.mutable_num_rows()->set_dim_value(frame_case.expected[0]);
       }
       AddNode(graph, "FrameShape", {shaped}, "S");
       ValueInfoProto &output = *graph.add_output();

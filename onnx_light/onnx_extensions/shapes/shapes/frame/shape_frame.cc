@@ -436,7 +436,20 @@ void InferSQL(ShapesContext &ctx, const NodeProto &node) {
   std::optional<std::vector<int64_t>> positions;
   if (!view.blocks().empty())
     positions = rules::SqlColumnPositions(select, view.blocks(), view.column_order());
-  ctx.SetType(node.output(0), SelectColumnsType(view, positions));
+  TypeProto result = SelectColumnsType(view, positions);
+  if (select.where >= 0 || select.limit >= 0 || select.offset > 0) {
+    // ORDER BY alone keeps the rows, WHERE keeps an unknown number of them, but no more than
+    // the input: an OFFSET reaching the known input rows leaves none.
+    std::optional<int64_t> rows;
+    const auto known = KnownRows(view);
+    if (select.limit == 0)
+      rows = 0;
+    else if (known.has_value() && (select.where < 0 || select.offset >= *known))
+      rows = rules::SqlLimitRows(select, *known);
+    result.ref_view_type().ref_num_rows() = Dimension();
+    SetRows(result.ref_view_type(), ctx, node.output(0), rows);
+  }
+  ctx.SetType(node.output(0), result);
 }
 
 } // namespace

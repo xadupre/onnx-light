@@ -217,9 +217,13 @@ page.
 Generation
 ----------
 
-KV cache handling goes through ``GenerationState`` and the pipeline paths,
-compared with onnxruntime-genai. See
-:ref:`l-cpp-contiguous-kv-decode-example`.
+Generation feeds the key/value (KV) cache back into the next decode step.
+In the CPU example, eligible caches append into spare contiguous capacity
+without copying the existing tokens; the fallback concatenates the old and
+new values. See :ref:`l-cpp-contiguous-kv-decode-example`. ORT GenAI's
+`past/present buffer sharing option
+<https://onnxruntime.ai/docs/genai/howto/past-present-share-buffer.html>`_
+lets the previous and updated caches use the same preallocated storage.
 
 Known gaps against onnxruntime
 ------------------------------

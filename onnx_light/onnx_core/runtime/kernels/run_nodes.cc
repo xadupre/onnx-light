@@ -368,6 +368,8 @@ void SubgraphSession::RunChild(std::vector<RuntimeContext::SlotValue> inputs, Ru
   }
   for (auto slot : local_slots_)
     scoped_bindings.Shadow(slot);
+  for (auto slot : input_slots_)
+    scoped_bindings.Shadow(slot);
   for (size_t i = 0; i < inputs.size(); ++i) {
     auto &input = inputs[i];
     if (auto *tensor = std::get_if<Tensor>(&input)) {

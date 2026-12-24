@@ -825,7 +825,8 @@ core::builder::MatchResult Reshape2Of3Pattern::Match(core::builder::GraphGraph &
     return NoMatch(candidate, "fewer than two of the surrounding nodes are Reshapes");
   }
   left = left_reshape ? left : nullptr;
-  right = right_reshape ? right : nullptr;
+  // Mul(r, r): both inputs come from the same Reshape, it must be listed once.
+  right = right_reshape && right != left ? right : nullptr;
   next = next_reshape ? next : nullptr;
 
   std::vector<const SymShape *> surrounding_shapes;
@@ -846,6 +847,9 @@ core::builder::MatchResult Reshape2Of3Pattern::Match(core::builder::GraphGraph &
       return NoMatch(candidate, "the output Reshape target shape is unknown");
     }
     surrounding_shapes.push_back(&graph.GetShape(next->output()[0].value()).Shape());
+  }
+  if (left != nullptr && left_reshape && right_reshape && right == nullptr) {
+    surrounding_shapes.push_back(surrounding_shapes.front());
   }
   if (surrounding_shapes.size() < 2 ||
       !std::all_of(surrounding_shapes.begin() + 1, surrounding_shapes.end(),
@@ -890,7 +894,9 @@ Reshape2Of3Pattern::Apply(core::builder::GraphGraph &graph,
   }
 
   std::string right_name;
-  if (right_reshape == nullptr) {
+  if (binary.input()[1].value() == binary.input()[0].value()) {
+    right_name = left_name;
+  } else if (right_reshape == nullptr) {
     right_name = graph.Builder().UniqueName("Reshape2Of3PatternR_" + binary.input()[1].value());
     replacements.push_back(MakeReplacement("Reshape", {binary.input()[1].value(), final_shape},
                                            {right_name}, name, binary));

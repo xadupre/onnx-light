@@ -272,6 +272,39 @@ TEST(Reshape2Of3Pattern, MovesTwoInputReshapesAndRejectsOnlyOneReshape) {
   EXPECT_EQ(pattern.Match(rejected_graph, rejected.Nodes()[1]).pattern, nullptr);
 }
 
+TEST(Reshape2Of3Pattern, KeepsOneDefinitionOfASharedReshapeUsedTwice) {
+  // RMSNorm square: Mul(r, r) where r is also consumed by another node.
+  core::builder::GraphBuilder builder("square", SchemaLookup(), {{"", 28}});
+  builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3}));
+  builder.MakeInput("z", core::symbolic::TensorType::kFloat, Shape({6}));
+  AddShape(builder, "shape", {6});
+  builder.MakeNode("Reshape", {"x", "shape"}, {"r"});
+  builder.MakeNode("Mul", {"r", "r"}, {"sq"});
+  builder.MakeNode("Div", {"r", "z"}, {"div"});
+  builder.MakeOutput("sq");
+  builder.MakeOutput("div");
+  core::builder::GraphGraph graph(builder);
+  onnx_patterns::Reshape2Of3Pattern pattern;
+  const auto match = pattern.Match(graph, builder.Nodes()[1]);
+  ASSERT_EQ(match.pattern, &pattern);
+  EXPECT_EQ(match.nodes[0], &builder.Nodes()[0]);
+  EXPECT_EQ(match.nodes[1], nullptr);
+  const auto replacements = pattern.Apply(graph, match.nodes);
+  int r_definitions = 0;
+  for (const auto &node : replacements) {
+    for (const auto &output : node.output()) {
+      r_definitions += output.value() == "r" ? 1 : 0;
+    }
+  }
+  EXPECT_EQ(r_definitions, 1);
+  ASSERT_EQ(replacements.size(), 3u);
+  EXPECT_EQ(replacements[1].op_type().value(), "Mul");
+  EXPECT_EQ(replacements[1].input()[0].value(), "x");
+  EXPECT_EQ(replacements[1].input()[1].value(), "x");
+  EXPECT_EQ(replacements[2].op_type().value(), "Reshape");
+  EXPECT_EQ(replacements[2].output()[0].value(), "sq");
+}
+
 TEST(StaticConcatReshapePattern, ReplacesOnlyDynamicElementAndRejectsTwoDynamicElements) {
   core::builder::GraphBuilder builder("positive", SchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3}));

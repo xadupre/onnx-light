@@ -1953,11 +1953,11 @@ void RuntimeSession::Run(RuntimeContext &rt) {
     static const std::vector<bool> no_roles;
     rt.SetPreparedOutputRoles(session_io_allocator_ != nullptr ? &prepared.output_io_roles
                                                                : &no_roles);
-    // Planned in-place reuse runs only sequentially on the host and when
-    // released intermediates are not observed after the run.
+    // Planned in-place reuse runs only sequentially and when released
+    // intermediates are not observed after the run. Device kernels are ordered
+    // on their stream, so a reused device buffer is never written early.
     rt.SetCurrentInPlaceInputs(!prepared.inplace_inputs.empty() && launch == nullptr &&
-                                       !execution_executor_ && !rt.device_arena() &&
-                                       rt.release_intermediates()
+                                       !execution_executor_ && rt.release_intermediates()
                                    ? &prepared.inplace_inputs
                                    : nullptr);
 

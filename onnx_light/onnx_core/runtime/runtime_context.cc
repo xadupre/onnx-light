@@ -660,6 +660,37 @@ bool RuntimeContext::TryReuseInputBuffer(int output, int32_t data_type, const Sh
   return true;
 }
 
+bool RuntimeContext::TryReuseDeviceInputBuffer(int output, int32_t data_type, const Shape &shape,
+                                               size_t n_bytes, Tensor &result) {
+  if (output < 0 || static_cast<size_t>(output) >= inplace_inputs_->size())
+    return false;
+  const int32_t input = (*inplace_inputs_)[static_cast<size_t>(output)];
+  if (input < 0 || current_input_slots_ == nullptr ||
+      static_cast<size_t>(input) >= current_input_slots_->size())
+    return false;
+  const uint32_t slot = (*current_input_slots_)[static_cast<size_t>(input)];
+  if (slot == kMissingSlot || slot >= slots_.size() || slots_[slot].retained)
+    return false;
+  // Only intermediates owned by this context's arena qualify: views, adopted
+  // storage and storage shared with another tensor keep their bytes.
+  Tensor *donor = std::get_if<Tensor>(&slots_[slot].value);
+  if (donor == nullptr || n_bytes == 0 || data_type == DataType::STRING ||
+      !donor->is_device_resident() || donor->is_device_view())
+    return false;
+  const std::shared_ptr<DeviceStorage> &storage = donor->device_storage();
+  if (storage.use_count() != 1 || storage->arena() != device_arena_.get() ||
+      storage->size_bytes() != n_bytes || donor->size_bytes() != n_bytes)
+    return false;
+  const int64_t count = shape.product(0, shape.size(), "device allocation");
+  if (PackedByteSize(data_type, count) != n_bytes)
+    return false;
+  Tensor view = donor->BorrowView();
+  result = Tensor::FromDeviceStorage(std::string(), data_type, shape, storage);
+  *donor = std::move(view);
+  ValidateTensorDevice(result);
+  return true;
+}
+
 bool RuntimeContext::kernel_usage_enabled() const noexcept {
   return kernel_usage_->enabled.load(std::memory_order_relaxed);
 }

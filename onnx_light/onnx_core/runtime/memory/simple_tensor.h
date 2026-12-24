@@ -388,6 +388,10 @@ struct Tensor {
 
   bool is_device_resident() const noexcept { return device_storage_ != nullptr; }
 
+  /// Returns whether the tensor is a device view (see :cpp:func:`BorrowView`)
+  /// sharing storage owned elsewhere.
+  bool is_device_view() const noexcept { return device_view_; }
+
   /// Returns the shared device storage, or ``nullptr`` for host tensors.
   const std::shared_ptr<DeviceStorage> &device_storage() const noexcept { return device_storage_; }
 

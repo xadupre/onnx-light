@@ -280,6 +280,15 @@ public:
   uint32_t ChildOutputSlot(size_t index) const { return output_slots_.at(index); }
   bool CanTakeOutput(size_t index) const { return take_outputs_.at(index); }
 
+  /**
+   * Allocates subgraph outputs ``first_output + i`` directly from the I/O
+   * allocator on later runs when output ``i`` (``i < count``) of the node
+   * currently dispatched in ``rt`` is a declared graph output, so a control-flow
+   * kernel returns them without a migration copy. ``count == 0`` restores
+   * execution-arena allocation for every subgraph output.
+   */
+  void RouteOutputsToCaller(const RuntimeContext &rt, size_t first_output, size_t count);
+
 private:
   std::vector<std::string> input_names_;
   std::vector<std::string> output_names_;

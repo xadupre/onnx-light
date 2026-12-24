@@ -944,11 +944,16 @@ std::vector<int64_t> SqlRows(const rules::SqlSelect &select, const ViewProto &vi
     if (columns.count(name) == 0)
       DecodeSqlColumn(view, refs.at(name), num_rows, columns[name]);
   };
-  for (const auto &node : select.conditions)
+  using Kind = rules::SqlCondition::Kind;
+  for (const auto &node : select.conditions) {
+    // AND, OR and NOT have no operand, IS [NOT] NULL only its left one.
+    if (node.kind != Kind::kCompare && node.kind != Kind::kIsNull && node.kind != Kind::kIsNotNull)
+      continue;
     for (const auto *operand : {&node.left, &node.right})
-      if ((node.kind == rules::SqlCondition::Kind::kCompare || operand == &node.left) &&
+      if ((node.kind == Kind::kCompare || operand == &node.left) &&
           operand->kind == rules::SqlOperand::Kind::kColumn)
         decode(operand->text);
+  }
   for (const auto &key : select.order_by)
     decode(key.column);
   if (select.where >= 0) {

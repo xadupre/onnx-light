@@ -235,5 +235,7 @@ The list below must be refreshed from the latest run of
 
 * ORT fuses attention and normalization patterns in its graph optimizers;
   onnx-light relies on ``optimize_model`` patterns, which cover fewer fusions.
-* ORT's allocation planner reuses buffers across the whole graph; onnx-light
-  in-place reuse is limited to the guarded cases above.
+* ORT can assign a previously freed buffer to a later output in its allocation
+  plan. onnx-light also reuses freed buffers across nodes, but normally selects
+  them from the arena at allocation time. Same-node in-place reuse is a separate
+  optimization with the guards described above.

@@ -322,14 +322,14 @@ TEST(RuntimeContext, DeviceInPlaceReuseDeclinesUnsafeDonors) {
        {Donor::kOwned, Donor::kShared, Donor::kView, Donor::kOtherArena, Donor::kLarger}) {
     SCOPED_TRACE(static_cast<int>(kind));
     auto arena = std::make_shared<HostDeviceArena>();
-    HostDeviceArena other;
+    auto other = std::make_shared<HostDeviceArena>();
     RuntimeContext rt(
         KernelContext(DefaultOpset(26)),
         core::runtime::RuntimeContextOptions{.device = Device::kGPU8191, .device_arena = arena});
     const size_t donor_bytes = kind == Donor::kLarger ? n_bytes + sizeof(float) : n_bytes;
     Tensor donor = Tensor::FromDeviceStorage(
         DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
-        (kind == Donor::kOtherArena ? other : *arena).Allocate(donor_bytes));
+        (kind == Donor::kOtherArena ? other : arena)->Allocate(donor_bytes));
     std::memcpy(donor.device_data(), values.data(), n_bytes);
     const core::runtime::DeviceStorage *storage = donor.device_storage().get();
     // Only the shared donor keeps a reference to its storage outside the value slot.

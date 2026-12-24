@@ -272,7 +272,12 @@ Tensors Scan::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
   for (const Tensor &tensor : initial_state)
     state.push_back(tensor.BorrowView());
   std::vector<Tensors> scan_values(k);
+  // The last iteration writes a final state returned as a declared output
+  // directly into the I/O arena; earlier states stay in the execution arena.
+  session.RouteOutputsToCaller(rt, 0, 0);
   for (int64_t iter = 0; iter < trip_count; ++iter) {
+    if (iter + 1 == trip_count)
+      session.RouteOutputsToCaller(rt, 0, n);
     std::vector<std::pair<std::string, Tensor>> bindings;
     bindings.reserve(n + m);
     for (std::size_t i = 0; i < n; ++i) {
@@ -295,6 +300,7 @@ Tensors Scan::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
       scan_values[i].push_back(std::move(body_outputs[n + i]));
     }
   }
+  session.RouteOutputsToCaller(rt, 0, 0);
 
   // When the scan ran zero iterations the body never executed, so the
   // per-iteration scan-output rows are empty and the stacking step cannot

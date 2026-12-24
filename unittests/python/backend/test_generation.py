@@ -113,6 +113,45 @@ class TestGeneration(ExtTestCase):
                 encoder=encoder,
             )
 
+    def test_control_flow_state_bound_to_persistent_output(self):
+        control_flow = {
+            "Scan": " present_state, ys = Scan <num_scan_inputs: int = 1, body: graph = body"
+            " (float[B, 3] s_in, float[B, 1] x) => (float[B, 3] s_out, float[B, 3] y)"
+            " { s_out = Add(s_in, x) y = Identity(s_out) }> (past_state, xs)",
+            "Loop": " present_state = Loop <body: graph = body"
+            " (int64 i, bool c_in, float[B, 3] s_in) => (bool c_out, float[B, 3] s_out)"
+            " { c_out = Identity(c_in) s_out = Add(s_in, one) }> (trips, cond, past_state)",
+        }
+        for op_type, node in control_flow.items():
+            with self.subTest(op_type=op_type):
+                model = parser.parse_model(
+                    '<ir_version: 10, opset_import: ["" : 23]>'
+                    "cached (int64[B, S] input_ids, float[B, 3] past_state)"
+                    " => (float[B, S, 3] logits, float[B, 3] present_state)"
+                    "{ f = Cast <to: int = 1> (input_ids)"
+                    " t = Transpose <perm: ints = [1, 0]> (f)"
+                    " xs = Unsqueeze(t, axes)" + node + " logits = Gather(table, input_ids) }"
+                )
+                model.graph.initializer.extend(
+                    [
+                        transition_model().graph.initializer[0],
+                        onh.from_array(numpy.array([2], dtype=numpy.int64), name="axes"),
+                        onh.from_array(numpy.array(1, dtype=numpy.int64), name="trips"),
+                        onh.from_array(numpy.array(True), name="cond"),
+                        onh.from_array(numpy.array(1, dtype=numpy.float32), name="one"),
+                    ]
+                )
+                model.graph.persistent_bindings.add(
+                    input_name="past_state", output_name="present_state"
+                )
+                feeds = {
+                    "input_ids": numpy.array([[0]], dtype=numpy.int64),
+                    "past_state": numpy.zeros((1, 3), dtype=numpy.float32),
+                }
+                numpy.testing.assert_array_equal(
+                    ReferenceEvaluator(model).generate(feeds, max_new_tokens=3), [[0, 1, 2, 0]]
+                )
+
     def test_retained_native_generation(self):
         model = transition_model()
         evaluator = ReferenceEvaluator(model)

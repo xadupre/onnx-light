@@ -3182,16 +3182,18 @@ TEST(GenerationState, AppendPromptMatchesFullHistoryWithRealAttentionCaches) {
   const auto &feed_data = cases[0].data_sets()[0];
   for (size_t i = 0; i < feed_data.inputs.size(); ++i)
     feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
-  std::vector<Tensor> *sink = nullptr;
+  std::vector<Tensor> appended_logits, full_logits;
+  const size_t logit_bytes = 3 * 2 * sizeof(float);
+  const auto capture = [](std::vector<Tensor> &sink) {
+    return [&sink](const GenerationStep &step) {
+      EXPECT_TRUE(step.raw_logits.has_value());
+      if (step.raw_logits)
+        sink.push_back(*step.raw_logits);
+      return true;
+    };
+  };
   GenerationOptions options;
   options.max_new_tokens = 3;
-  options.max_logit_bytes = 8 * 2 * sizeof(float);
-  options.on_step = [&](const GenerationStep &step) {
-    EXPECT_TRUE(step.raw_logits.has_value());
-    if (sink && step.raw_logits)
-      sink->push_back(*step.raw_logits);
-    return true;
-  };
   // Uniform causal attention averages the embeddings (2, 0) and (0, 4) of tokens 0 and 1.
   // The suffix alone (with the pending token) favors token 0, the full history token 1,
   // so the expected continuation only appears when the cached prefix is attended to.
@@ -3200,9 +3202,7 @@ TEST(GenerationState, AppendPromptMatchesFullHistoryWithRealAttentionCaches) {
   const auto first = Tokens(state.Generate(3));
   ASSERT_EQ(first, (std::vector<int64_t>{0, 1, 1, 1, 1}));
   state.AppendPrompt(Tensor::FromInt64({1, 3}, {0, 0, 0}));
-  std::vector<Tensor> appended_logits, full_logits;
-  sink = &appended_logits;
-  const auto second = Tokens(state.Generate(3));
+  const auto second = Tokens(state.Generate(3, capture(appended_logits), logit_bytes));
 
   std::vector<int64_t> history = first;
   history.insert(history.end(), {0, 0, 0});
@@ -3213,7 +3213,8 @@ TEST(GenerationState, AppendPromptMatchesFullHistoryWithRealAttentionCaches) {
   full_feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64(
                                       {1, static_cast<int64_t>(history.size())}, history)));
   RuntimeContext full;
-  sink = &full_logits;
+  options.on_step = capture(full_logits);
+  options.max_logit_bytes = logit_bytes;
   const auto expected = Tokens(Generate(model, full, full_feeds, options));
   EXPECT_EQ(second, expected);
   history.insert(history.end(), {1, 1, 1});

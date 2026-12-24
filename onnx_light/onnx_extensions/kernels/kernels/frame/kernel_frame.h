@@ -47,7 +47,7 @@ public:
   void Run(core::runtime::RuntimeContext &rt) override;
 };
 
-/// Selects columns of a view with ``SELECT * FROM t`` or ``SELECT c1, ... FROM t``.
+/// Queries a view with ``SELECT ... FROM t [WHERE ...] [ORDER BY ...] [LIMIT n] [OFFSET m]``.
 class FrameSQL : public core::runtime::KernelBase {
 public:
   explicit FrameSQL(const core::runtime::KernelContext &ctx) : KernelBase(ctx) {}

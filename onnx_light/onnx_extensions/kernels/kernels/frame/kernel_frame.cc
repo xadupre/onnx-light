@@ -4,6 +4,8 @@
 
 #include "onnx_extensions/kernels/kernels/frame/kernel_frame.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <numeric>
@@ -14,6 +16,7 @@
 #include <vector>
 
 #include "onnx_core/light_op_schema/frame_rules.h"
+#include "onnx_core/runtime/kernels/cast_helper.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_value.h"
@@ -636,6 +639,354 @@ ViewProto ConcatColumns(const NodeProto &node, const RuntimeContext &rt) {
   return out;
 }
 
+/// Value of a cell in a FrameSQL condition or sort key; NaN and masked cells are null.
+struct SqlCell {
+  enum class Kind : uint8_t { kNull, kInteger, kFloat, kString };
+  Kind kind = Kind::kNull;
+  int64_t integer = 0;
+  double number = 0;
+  const std::string *text = nullptr;
+};
+
+/// Decoded values of a column used by a FrameSQL row clause.
+struct SqlColumn {
+  /// Owns the strings the cells point to.
+  Tensor data;
+  Tensor dictionary;
+  std::vector<SqlCell> cells;
+};
+
+template <typename T> T LoadValue(const uint8_t *bytes) {
+  T value;
+  std::memcpy(&value, bytes, sizeof(T));
+  return value;
+}
+
+SqlCell NumberCell(const uint8_t *bytes, int32_t dtype) {
+  SqlCell cell;
+  const auto integer = [&cell](int64_t value) {
+    cell.kind = SqlCell::Kind::kInteger;
+    cell.integer = value;
+  };
+  const auto floating = [&cell](double value) {
+    if (std::isnan(value))
+      return;
+    cell.kind = SqlCell::Kind::kFloat;
+    cell.number = value;
+  };
+  switch (dtype) {
+  case TensorProto::FLOAT:
+    floating(LoadValue<float>(bytes));
+    break;
+  case TensorProto::DOUBLE:
+    floating(LoadValue<double>(bytes));
+    break;
+  case TensorProto::FLOAT16:
+    floating(Float16BitsToFloat(LoadValue<uint16_t>(bytes)));
+    break;
+  case TensorProto::BFLOAT16:
+    floating(Bfloat16BitsToFloat(LoadValue<uint16_t>(bytes)));
+    break;
+  case TensorProto::INT8:
+    integer(LoadValue<int8_t>(bytes));
+    break;
+  case TensorProto::INT16:
+    integer(LoadValue<int16_t>(bytes));
+    break;
+  case TensorProto::INT32:
+    integer(LoadValue<int32_t>(bytes));
+    break;
+  case TensorProto::INT64:
+  case TensorProto::TIMESTAMP:
+  case TensorProto::DURATION:
+    integer(LoadValue<int64_t>(bytes));
+    break;
+  case TensorProto::UINT8:
+    integer(LoadValue<uint8_t>(bytes));
+    break;
+  case TensorProto::UINT16:
+    integer(LoadValue<uint16_t>(bytes));
+    break;
+  case TensorProto::UINT32:
+    integer(LoadValue<uint32_t>(bytes));
+    break;
+  case TensorProto::UINT64: {
+    const uint64_t value = LoadValue<uint64_t>(bytes);
+    if (value <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+      integer(static_cast<int64_t>(value));
+    else
+      floating(static_cast<double>(value));
+    break;
+  }
+  case TensorProto::BOOL:
+    integer(LoadValue<uint8_t>(bytes) != 0 ? 1 : 0);
+    break;
+  default:
+    EXT_THROW_INVALID("frame.onnx:FrameSQL: element type ", dtype, " cannot be compared.");
+  }
+  return cell;
+}
+
+/// Decodes the values of column ``ref`` of a view of ``rows`` rows.
+void DecodeSqlColumn(const ViewProto &view, const rules::ColumnRef &ref, int64_t rows,
+                     SqlColumn &out) {
+  const ViewBlockProto &block = view.blocks()[ref.block];
+  const int64_t columns = static_cast<int64_t>(block.column_names().size());
+  const int64_t c = static_cast<int64_t>(ref.column);
+  const TensorProto &proto = DenseData(block, "FrameSQL", "a WHERE or ORDER BY clause");
+  Matrix matrix = ReadMatrix(proto, columns, rows, "FrameSQL");
+  const rules::SqlValueKind kind = block.has_dictionary() || matrix.strings
+                                       ? rules::SqlValueKind::kString
+                                       : rules::SqlElementKind(proto.data_type());
+  const rules::SqlValueKind declared = rules::SqlBlockKind(block);
+  EXT_ENFORCE_INVALID(
+      (kind == rules::SqlValueKind::kNumber || kind == rules::SqlValueKind::kString) &&
+          (declared == rules::SqlValueKind::kUnknown || declared == kind),
+      "frame.onnx:FrameSQL: column '", std::string(block.column_names()[ref.column]),
+      "' holds neither numbers nor strings, or its data does not match its type.");
+  out.cells.resize(static_cast<size_t>(rows));
+  if (block.has_dictionary()) {
+    EXT_ENFORCE_INVALID(proto.data_type() == TensorProto::INT32,
+                        "frame.onnx:FrameSQL: dictionary codes must be INT32.");
+    out.dictionary = TensorFromProto(block.dictionary());
+    const auto &words = out.dictionary.AsStrings();
+    for (int64_t r = 0; r < rows; ++r) {
+      const int32_t code = LoadValue<int32_t>(matrix.Bytes(c, r));
+      EXT_ENFORCE_INVALID(code >= -1 && code < static_cast<int64_t>(words.size()),
+                          "frame.onnx:FrameSQL: a code is outside its dictionary.");
+      if (code >= 0) {
+        out.cells[static_cast<size_t>(r)].kind = SqlCell::Kind::kString;
+        out.cells[static_cast<size_t>(r)].text = &words[static_cast<size_t>(code)];
+      }
+    }
+  } else if (matrix.strings) {
+    out.data = std::move(matrix.tensor);
+    const auto &strings = out.data.AsStrings();
+    for (int64_t r = 0; r < rows; ++r) {
+      out.cells[static_cast<size_t>(r)].kind = SqlCell::Kind::kString;
+      out.cells[static_cast<size_t>(r)].text = &strings[static_cast<size_t>(c * rows + r)];
+    }
+  } else {
+    for (int64_t r = 0; r < rows; ++r)
+      out.cells[static_cast<size_t>(r)] = NumberCell(matrix.Bytes(c, r), proto.data_type());
+  }
+  if (!block.has_validity())
+    return;
+  const int32_t mask_type = block.validity().data_type();
+  EXT_ENFORCE_INVALID(mask_type == TensorProto::BOOL || mask_type == TensorProto::UINT8,
+                      "frame.onnx:FrameSQL: a validity mask is neither BOOL nor UINT8.");
+  const Matrix mask = ReadMatrix(block.validity(), columns, rows, "FrameSQL");
+  for (int64_t r = 0; r < rows; ++r)
+    if (*mask.Bytes(c, r) == 0)
+      out.cells[static_cast<size_t>(r)] = SqlCell();
+}
+
+/// Compares an integer with a finite double without losing precision.
+int CompareIntegerFloat(int64_t integer, double number) {
+  // 2^63 is exactly representable, every finite double outside [-2^63, 2^63) is out of range.
+  constexpr double kLimit = 9223372036854775808.0;
+  if (number >= kLimit)
+    return -1;
+  if (number < -kLimit)
+    return 1;
+  const double truncated = std::trunc(number);
+  const int64_t whole = static_cast<int64_t>(truncated);
+  if (integer != whole)
+    return integer < whole ? -1 : 1;
+  return truncated < number ? -1 : (truncated > number ? 1 : 0);
+}
+
+/// Compares two non-null cells, numbers with numbers and strings with strings.
+int CompareCells(const SqlCell &a, const SqlCell &b) {
+  using Kind = SqlCell::Kind;
+  const bool a_string = a.kind == Kind::kString;
+  EXT_ENFORCE_INVALID(a_string == (b.kind == Kind::kString),
+                      "frame.onnx:FrameSQL: cannot compare a number with a string.");
+  if (a_string) {
+    const int compared = a.text->compare(*b.text);
+    return compared < 0 ? -1 : (compared > 0 ? 1 : 0);
+  }
+  if (a.kind == Kind::kInteger && b.kind == Kind::kInteger)
+    return a.integer < b.integer ? -1 : (a.integer > b.integer ? 1 : 0);
+  if (a.kind == Kind::kInteger)
+    return CompareIntegerFloat(a.integer, b.number);
+  if (b.kind == Kind::kInteger)
+    return -CompareIntegerFloat(b.integer, a.number);
+  return a.number < b.number ? -1 : (a.number > b.number ? 1 : 0);
+}
+
+/// Cells of a comparison operand: the cells of a column or one literal.
+struct SqlOperandCells {
+  const std::vector<SqlCell> *column = nullptr;
+  SqlCell literal;
+
+  const SqlCell &At(int64_t row) const {
+    return column != nullptr ? (*column)[static_cast<size_t>(row)] : literal;
+  }
+};
+
+SqlOperandCells OperandCells(const rules::SqlOperand &operand,
+                             const std::unordered_map<std::string, SqlColumn> &columns) {
+  SqlOperandCells cells;
+  switch (operand.kind) {
+  case rules::SqlOperand::Kind::kColumn:
+    cells.column = &columns.at(operand.text).cells;
+    break;
+  case rules::SqlOperand::Kind::kInteger:
+    cells.literal.kind = SqlCell::Kind::kInteger;
+    cells.literal.integer = operand.integer;
+    break;
+  case rules::SqlOperand::Kind::kFloat:
+    cells.literal.kind = SqlCell::Kind::kFloat;
+    cells.literal.number = operand.number;
+    break;
+  case rules::SqlOperand::Kind::kString:
+    cells.literal.kind = SqlCell::Kind::kString;
+    cells.literal.text = &operand.text;
+    break;
+  }
+  return cells;
+}
+
+bool Compares(rules::SqlCompare op, int compared) {
+  switch (op) {
+  case rules::SqlCompare::kEqual:
+    return compared == 0;
+  case rules::SqlCompare::kNotEqual:
+    return compared != 0;
+  case rules::SqlCompare::kLess:
+    return compared < 0;
+  case rules::SqlCompare::kLessEqual:
+    return compared <= 0;
+  case rules::SqlCompare::kGreater:
+    return compared > 0;
+  case rules::SqlCompare::kGreaterEqual:
+    return compared >= 0;
+  }
+  return false;
+}
+
+/// Truth values of SQL three-valued logic.
+constexpr uint8_t kFalse = 0, kTrue = 1, kUnknown = 2;
+
+/**
+ * Evaluates the WHERE condition on every row. The parser appends a node after its children, so
+ * nodes are evaluated in order without recursion; a comparison with a null is unknown and only
+ * rows where the condition is true are kept.
+ */
+std::vector<uint8_t> EvaluateWhere(const rules::SqlSelect &select, int64_t rows,
+                                   const std::unordered_map<std::string, SqlColumn> &columns) {
+  using Kind = rules::SqlCondition::Kind;
+  std::vector<std::vector<uint8_t>> truth(select.conditions.size());
+  for (size_t n = 0; n < select.conditions.size(); ++n) {
+    const rules::SqlCondition &node = select.conditions[n];
+    std::vector<uint8_t> &result = truth[n];
+    result.resize(static_cast<size_t>(rows));
+    if (node.kind == Kind::kCompare || node.kind == Kind::kIsNull ||
+        node.kind == Kind::kIsNotNull) {
+      const SqlOperandCells left = OperandCells(node.left, columns);
+      const SqlOperandCells right =
+          node.kind == Kind::kCompare ? OperandCells(node.right, columns) : SqlOperandCells();
+      for (int64_t r = 0; r < rows; ++r) {
+        const bool left_null = left.At(r).kind == SqlCell::Kind::kNull;
+        uint8_t value = kUnknown;
+        if (node.kind == Kind::kIsNull)
+          value = left_null ? kTrue : kFalse;
+        else if (node.kind == Kind::kIsNotNull)
+          value = left_null ? kFalse : kTrue;
+        else if (!left_null && right.At(r).kind != SqlCell::Kind::kNull)
+          value = Compares(node.op, CompareCells(left.At(r), right.At(r))) ? kTrue : kFalse;
+        result[static_cast<size_t>(r)] = value;
+      }
+      continue;
+    }
+    std::vector<uint8_t> first = std::move(truth[static_cast<size_t>(node.first)]);
+    if (node.kind == Kind::kNot) {
+      for (int64_t r = 0; r < rows; ++r) {
+        const uint8_t a = first[static_cast<size_t>(r)];
+        result[static_cast<size_t>(r)] = a == kUnknown ? kUnknown : (a == kTrue ? kFalse : kTrue);
+      }
+      continue;
+    }
+    const std::vector<uint8_t> second = std::move(truth[static_cast<size_t>(node.second)]);
+    const uint8_t dominant = node.kind == Kind::kAnd ? kFalse : kTrue;
+    for (int64_t r = 0; r < rows; ++r) {
+      const uint8_t a = first[static_cast<size_t>(r)];
+      const uint8_t b = second[static_cast<size_t>(r)];
+      result[static_cast<size_t>(r)] = a == dominant || b == dominant
+                                           ? dominant
+                                           : (a == kUnknown || b == kUnknown ? kUnknown : a);
+    }
+  }
+  return std::move(truth[static_cast<size_t>(select.where)]);
+}
+
+/**
+ * Returns the rows of a view selected by the WHERE, ORDER BY, LIMIT and OFFSET clauses of a
+ * FrameSQL query, in output order. The sort is stable, null values sort after every value in
+ * ascending order and before them in descending order.
+ */
+std::vector<int64_t> SqlRows(const rules::SqlSelect &select, const ViewProto &view) {
+  const int64_t num_rows = RowCount(view, "FrameSQL");
+  std::vector<int64_t> rows;
+  if (select.where < 0 && select.order_by.empty()) {
+    const int64_t count = rules::SqlLimitRows(select, num_rows);
+    rows.reserve(static_cast<size_t>(count));
+    for (int64_t r = 0; r < count; ++r)
+      rows.push_back(select.offset + r);
+    return rows;
+  }
+  std::unordered_map<std::string, rules::ColumnRef> refs;
+  for (const auto &ref : rules::LogicalColumns(view.blocks(), view.column_order()))
+    refs.emplace(std::string(view.blocks()[ref.block].column_names()[ref.column]), ref);
+  std::unordered_map<std::string, SqlColumn> columns;
+  const auto decode = [&](const std::string &name) {
+    if (columns.count(name) == 0)
+      DecodeSqlColumn(view, refs.at(name), num_rows, columns[name]);
+  };
+  for (const auto &node : select.conditions)
+    for (const auto *operand : {&node.left, &node.right})
+      if ((node.kind == rules::SqlCondition::Kind::kCompare || operand == &node.left) &&
+          operand->kind == rules::SqlOperand::Kind::kColumn)
+        decode(operand->text);
+  for (const auto &key : select.order_by)
+    decode(key.column);
+  if (select.where >= 0) {
+    const std::vector<uint8_t> keep = EvaluateWhere(select, num_rows, columns);
+    for (int64_t r = 0; r < num_rows; ++r)
+      if (keep[static_cast<size_t>(r)] == kTrue)
+        rows.push_back(r);
+  } else {
+    rows = Iota(num_rows);
+  }
+  if (!select.order_by.empty()) {
+    std::vector<std::pair<const std::vector<SqlCell> *, bool>> keys;
+    for (const auto &key : select.order_by)
+      keys.emplace_back(&columns.at(key.column).cells, key.descending);
+    std::stable_sort(rows.begin(), rows.end(), [&keys](int64_t a, int64_t b) {
+      for (const auto &[cells, descending] : keys) {
+        const SqlCell &x = (*cells)[static_cast<size_t>(a)];
+        const SqlCell &y = (*cells)[static_cast<size_t>(b)];
+        const bool x_null = x.kind == SqlCell::Kind::kNull;
+        const bool y_null = y.kind == SqlCell::Kind::kNull;
+        int compared = 0;
+        if (x_null || y_null)
+          compared = x_null == y_null ? 0 : (x_null ? 1 : -1);
+        else
+          compared = CompareCells(x, y);
+        if (compared != 0)
+          return descending ? compared > 0 : compared < 0;
+      }
+      return false;
+    });
+  }
+  const int64_t count = rules::SqlLimitRows(select, static_cast<int64_t>(rows.size()));
+  rows.erase(rows.begin(),
+             rows.begin() + std::min<int64_t>(select.offset, static_cast<int64_t>(rows.size())));
+  rows.resize(static_cast<size_t>(count));
+  return rows;
+}
+
 } // namespace
 
 void FrameShape::Run(RuntimeContext &rt) {
@@ -719,6 +1070,15 @@ void FrameSQL::Run(RuntimeContext &rt) {
     InputView(node, i, rt, "FrameSQL");
   const ViewProto &view = InputView(node, select.input, rt, "FrameSQL");
   const auto positions = rules::SqlColumnPositions(select, view.blocks(), view.column_order());
+  if (select.HasRowClauses()) {
+    // Row clauses may use columns which are not selected: they read the input view.
+    const std::vector<int64_t> rows = SqlRows(select, view);
+    ViewProto out = select.all
+                        ? SelectRows(view, rows, "FrameSQL")
+                        : SelectRows(SelectColumns(view, positions, "FrameSQL"), rows, "FrameSQL");
+    rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(out)));
+    return;
+  }
   if (select.all) {
     ViewProto out;
     out.CopyFrom(view);

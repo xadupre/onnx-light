@@ -6,6 +6,7 @@
 #include "onnx_extensions/kernels/kernels/frame/kernel_frame.h"
 #include "onnx_proto/onnx_helper.h"
 #include <gtest/gtest.h>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -448,15 +449,135 @@ TEST(FrameKernels, SqlSelectAllKeepsReorderedColumnOrder) {
   EXPECT_EQ(Order(all), (std::vector<std::string>{"b", "a", "c", "d"}));
 }
 
-TEST(FrameKernels, SqlRejectsAnythingButSelectFrom) {
+namespace {
+
+/// Returns the values of column a (1, 2, 3 on rows 0, 1, 2) selected by a FrameSQL query.
+std::vector<float> SqlRowsOf(RuntimeContext &rt, const std::string &clauses) {
+  const ViewProto out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT a FROM t " + clauses));
+  EXPECT_EQ(out.num_rows(), static_cast<int64_t>(out.blocks()[0].tensor().dims()[1]));
+  return Values<float>(out.blocks()[0].tensor());
+}
+
+} // namespace
+
+TEST(FrameKernels, SqlFiltersWithThreeValuedLogic) {
   RuntimeContext rt;
   rt.PutValue("V", RuntimeValue(MakeView()));
-  for (const char *query :
-       {"SELECT a FROM t WHERE a > 1", "SELECT a FROM t LIMIT 2", "SELECT a FROM t ORDER BY a",
-        "SELECT c, SUM(a) FROM t GROUP BY c", "SELECT a AS b FROM t", "SELECT a + b FROM t",
-        "SELECT *, a FROM t", "SELECT a, a FROM t", "SELECT a FROM t, t", "SELECT FROM t",
-        "SELECT a", "FROM t", "SELECT \"\" FROM t", "SELECT \"a FROM t", "SELECT z FROM t",
-        "SELECT a FROM z", ""})
+  using Floats = std::vector<float>;
+  // c = [7, null, 9], d = ["x", null, "y"].
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE c > 7"), Floats{3.f});
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE NOT c > 7"), Floats{1.f});
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE c IS NULL"), Floats{2.f});
+  EXPECT_EQ(SqlRowsOf(rt, "where c is not null"), (Floats{1.f, 3.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE d = 'x' OR c = 9"), (Floats{1.f, 3.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE d <> 'x'"), Floats{3.f});
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE (a < 2 OR b > 5) AND d IS NOT NULL"), (Floats{1.f, 3.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE c = 9 OR c > 100"), Floats{3.f});
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE a > 1.5 AND a != 3"), Floats{2.f});
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE a = 2 AND -1e30 < c"), Floats{});
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE b >= 5"), (Floats{2.f, 3.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE 1 = 1 AND TRUE = 1"), (Floats{1.f, 2.f, 3.f}));
+}
+
+TEST(FrameKernels, SqlSortsLimitsAndKeepsBlocks) {
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  using Floats = std::vector<float>;
+  EXPECT_EQ(SqlRowsOf(rt, "ORDER BY a DESC"), (Floats{3.f, 2.f, 1.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "ORDER BY c"), (Floats{1.f, 3.f, 2.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "ORDER BY c DESC"), (Floats{2.f, 3.f, 1.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "ORDER BY d DESC, a ASC"), (Floats{2.f, 3.f, 1.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "LIMIT 2"), (Floats{1.f, 2.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "LIMIT 2 OFFSET 2"), Floats{3.f});
+  EXPECT_EQ(SqlRowsOf(rt, "OFFSET 1"), (Floats{2.f, 3.f}));
+  EXPECT_EQ(SqlRowsOf(rt, "OFFSET 5"), Floats{});
+  EXPECT_EQ(SqlRowsOf(rt, "LIMIT 0"), Floats{});
+  EXPECT_EQ(SqlRowsOf(rt, "WHERE a > 1 ORDER BY b DESC LIMIT 1;"), Floats{3.f});
+
+  ViewProto out =
+      RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT d, c FROM t WHERE a >= 2 ORDER BY a DESC"));
+  EXPECT_EQ(out.num_rows(), 2);
+  ASSERT_EQ(out.blocks().size(), 2);
+  EXPECT_EQ(Order(out), (std::vector<std::string>{"d", "c"}));
+  EXPECT_EQ(Values<int64_t>(out.blocks()[0].tensor()), (std::vector<int64_t>{9, 8}));
+  EXPECT_EQ(Values<bool>(out.blocks()[0].validity()), (std::vector<bool>{true, false}));
+  EXPECT_EQ(Values<int32_t>(out.blocks()[1].tensor()), (std::vector<int32_t>{1, -1}));
+  EXPECT_EQ(Strings(out.blocks()[1].dictionary()), (std::vector<std::string>{"x", "y"}));
+
+  ViewProto all = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT * FROM t ORDER BY a DESC"));
+  EXPECT_EQ(all.blocks().size(), 3);
+  EXPECT_EQ(Values<float>(all.blocks()[0].tensor()),
+            (std::vector<float>{3.f, 2.f, 1.f, 6.f, 5.f, 4.f}));
+}
+
+TEST(FrameKernels, SqlComparesStringTensorsAndNaN) {
+  RuntimeContext rt;
+  ViewProto view;
+  view.set_num_rows(3);
+  TensorProto words = Matrix(TensorProto::STRING, 1, 3);
+  for (const char *word : {"b", "a", "c"})
+    words.add_string_data(word);
+  *AddBlock(view, {"s"}, TensorProto::STRING).mutable_tensor() = std::move(words);
+  TensorProto doubles = Matrix(TensorProto::DOUBLE, 1, 3);
+  for (const double value : {2.0, std::numeric_limits<double>::quiet_NaN(), 1.0})
+    doubles.add_double_data(value);
+  *AddBlock(view, {"x"}, TensorProto::DOUBLE).mutable_tensor() = std::move(doubles);
+  rt.PutValue("V", RuntimeValue(std::move(view)));
+  ViewProto out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT s FROM t ORDER BY s"));
+  EXPECT_EQ(Strings(out.blocks()[0].tensor()), (std::vector<std::string>{"a", "b", "c"}));
+  out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT s FROM t WHERE x IS NULL OR s >= 'c'"));
+  EXPECT_EQ(Strings(out.blocks()[0].tensor()), (std::vector<std::string>{"a", "c"}));
+  out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT s FROM t WHERE x < 3 ORDER BY x"));
+  EXPECT_EQ(Strings(out.blocks()[0].tensor()), (std::vector<std::string>{"c", "b"}));
+}
+
+TEST(FrameKernels, SqlRejectsUnsupportedSyntax) {
+  RuntimeContext rt;
+  rt.PutValue("V", RuntimeValue(MakeView()));
+  std::string deep = "SELECT a FROM t WHERE ";
+  for (int i = 0; i < 70; ++i)
+    deep += "(";
+  deep += "a > 1";
+  for (int i = 0; i < 70; ++i)
+    deep += ")";
+  for (const std::string &query : std::vector<std::string>{"SELECT c, SUM(a) FROM t GROUP BY c",
+                                                           "SELECT a AS b FROM t",
+                                                           "SELECT a + b FROM t",
+                                                           "SELECT *, a FROM t",
+                                                           "SELECT a, a FROM t",
+                                                           "SELECT a FROM t, t",
+                                                           "SELECT FROM t",
+                                                           "SELECT a",
+                                                           "FROM t",
+                                                           "SELECT \"\" FROM t",
+                                                           "SELECT \"a FROM t",
+                                                           "SELECT z FROM t",
+                                                           "SELECT a FROM z",
+                                                           "",
+                                                           "SELECT a FROM t WHERE a > 'x'",
+                                                           "SELECT a FROM t WHERE d = 1",
+                                                           "SELECT a FROM t WHERE z > 1",
+                                                           "SELECT a FROM t ORDER BY z",
+                                                           "SELECT a FROM t ORDER a",
+                                                           "SELECT a FROM t LIMIT -1",
+                                                           "SELECT a FROM t LIMIT 1.5",
+                                                           "SELECT a FROM t LIMIT x",
+                                                           "SELECT a FROM t WHERE a = NULL",
+                                                           "SELECT a FROM t WHERE a",
+                                                           "SELECT a FROM t WHERE",
+                                                           "SELECT a FROM t WHERE (a > 1",
+                                                           "SELECT a FROM t WHERE a > 1)",
+                                                           "SELECT a FROM t WHERE "
+                                                           "a > 'x",
+                                                           "SELECT a FROM t WHERE a > 1abc",
+                                                           "SELECT a FROM t WHERE a > 1e",
+                                                           "SELECT a FROM t WHERE a > 1e999",
+                                                           "SELECT a FROM t WHERE a ! 1",
+                                                           "SELECT a FROM t OFFSET 1 LIMIT 1",
+                                                           "SELECT a FROM t WHERE a > 1 GROUP BY a",
+                                                           "SELECT a FROM t JOIN t ON a = a",
+                                                           "SELECT order FROM t",
+                                                           deep})
     EXPECT_THROW(RunKernel<frame::FrameSQL>(rt, SqlNode(query)), std::invalid_argument) << query;
   EXPECT_THROW(RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT a FROM t", {"V"}, {})),
                std::invalid_argument);

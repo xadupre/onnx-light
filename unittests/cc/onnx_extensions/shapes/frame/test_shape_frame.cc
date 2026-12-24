@@ -487,8 +487,35 @@ TEST(FrameShape, SqlSelectsColumnTypes) {
   AddAttribute(unknown, "query", std::string("SELECT z FROM t"));
   AddAttribute(unknown, "table_names", std::vector<std::string>{"t"});
   EXPECT_THROW(ComputeShapeFrame(ctx, unknown), std::invalid_argument);
-  NodeProto where = Node("FrameSQL", {"V"});
-  AddAttribute(where, "query", std::string("SELECT a FROM t WHERE a > 0"));
-  AddAttribute(where, "table_names", std::vector<std::string>{"t"});
-  EXPECT_THROW(ComputeShapeFrame(ctx, where), std::invalid_argument);
+  NodeProto group = Node("FrameSQL", {"V"});
+  AddAttribute(group, "query", std::string("SELECT a FROM t GROUP BY a"));
+  AddAttribute(group, "table_names", std::vector<std::string>{"t"});
+  EXPECT_THROW(ComputeShapeFrame(ctx, group), std::invalid_argument);
+}
+
+TEST(FrameShape, SqlRowClausesSetRows) {
+  ShapesContext ctx;
+  ctx.SetType("V", ViewType());
+  ctx.SetType("N", ViewType(false));
+  const auto infer = [&ctx](const std::string &query, const std::string &input = "V") {
+    NodeProto node = Node("FrameSQL", {input});
+    AddAttribute(node, "query", query);
+    AddAttribute(node, "table_names", std::vector<std::string>{"t"});
+    ComputeShapeFrame(ctx, node);
+    return ctx.GetType("W").view_type();
+  };
+  ViewTypeProto out = infer("SELECT d FROM t ORDER BY c DESC, a");
+  EXPECT_EQ(out.num_rows().dim_value(), 3);
+  EXPECT_EQ(Names(out), (std::vector<std::string>{"d"}));
+  EXPECT_EQ(infer("SELECT * FROM t LIMIT 2 OFFSET 2").num_rows().dim_value(), 1);
+  EXPECT_EQ(infer("SELECT * FROM t OFFSET 4").num_rows().dim_value(), 0);
+  EXPECT_EQ(infer("SELECT * FROM t WHERE c > 1 LIMIT 0").num_rows().dim_value(), 0);
+  out = infer("SELECT a FROM t WHERE d = 'x' AND c IS NOT NULL");
+  EXPECT_FALSE(out.num_rows().has_dim_value());
+  EXPECT_FALSE(std::string(out.num_rows().dim_param()).empty());
+  EXPECT_EQ(infer("SELECT a FROM t ORDER BY a", "N").num_rows().dim_param(), "N");
+  EXPECT_FALSE(infer("SELECT a FROM t LIMIT 2", "N").num_rows().has_dim_value());
+  for (const char *query : {"SELECT a FROM t WHERE d > 1", "SELECT a FROM t WHERE a = 'x'",
+                            "SELECT a FROM t ORDER BY z", "SELECT a FROM t WHERE z IS NULL"})
+    EXPECT_THROW(infer(query), std::invalid_argument) << query;
 }

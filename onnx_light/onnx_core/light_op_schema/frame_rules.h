@@ -6,8 +6,11 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -279,7 +282,43 @@ void CheckChartColumns(const ChartOptions &options, const Blocks &blocks, const 
                           "' names unknown column '", value, "'.");
 }
 
-/// Query of FrameSQL: ``SELECT * FROM table`` or ``SELECT c1, c2 FROM table``.
+/// Comparison operator of a FrameSQL condition.
+enum class SqlCompare { kEqual, kNotEqual, kLess, kLessEqual, kGreater, kGreaterEqual };
+
+/// Operand of a FrameSQL comparison: a column or a literal.
+struct SqlOperand {
+  enum class Kind { kColumn, kInteger, kFloat, kString };
+  Kind kind = Kind::kColumn;
+  /// Column name or string literal.
+  std::string text;
+  /// Value of an integer literal, ``TRUE`` is 1 and ``FALSE`` is 0.
+  int64_t integer = 0;
+  /// Value of a floating-point literal.
+  double number = 0;
+};
+
+/// Node of a FrameSQL ``WHERE`` condition.
+struct SqlCondition {
+  enum class Kind { kCompare, kIsNull, kIsNotNull, kAnd, kOr, kNot };
+  Kind kind = Kind::kCompare;
+  /// Operator of a comparison.
+  SqlCompare op = SqlCompare::kEqual;
+  /// Operands of a comparison, ``left`` is the operand of ``IS [NOT] NULL``.
+  SqlOperand left, right;
+  /// Indices of the sub-conditions of ``AND``, ``OR`` (both) and ``NOT`` (``first``).
+  int first = -1, second = -1;
+};
+
+/// Sort key of a FrameSQL ``ORDER BY`` clause.
+struct SqlOrderKey {
+  std::string column;
+  bool descending = false;
+};
+
+/**
+ * Query of FrameSQL: ``SELECT * | <column>, ... FROM <table> [WHERE <condition>]
+ * [ORDER BY <column> [ASC|DESC], ...] [LIMIT <n>] [OFFSET <n>]``.
+ */
 struct SqlSelect {
   /// Index of the input named by the FROM clause.
   int input = 0;
@@ -287,9 +326,67 @@ struct SqlSelect {
   bool all = false;
   /// Selected columns, in query order, when ``all`` is false.
   std::vector<std::string> columns;
+  /// Nodes of the WHERE condition, ``where`` is the index of its root or -1 without WHERE.
+  std::vector<SqlCondition> conditions;
+  int where = -1;
+  /// Sort keys of the ORDER BY clause, in priority order.
+  std::vector<SqlOrderKey> order_by;
+  /// Maximum number of rows, -1 without LIMIT.
+  int64_t limit = -1;
+  /// Number of rows skipped after sorting.
+  int64_t offset = 0;
+
+  /// Tells whether the query filters, sorts or truncates the rows.
+  bool HasRowClauses() const { return where >= 0 || !order_by.empty() || limit >= 0 || offset > 0; }
 };
 
+/// Kind of the values of a column in a FrameSQL condition or sort key.
+enum class SqlValueKind { kUnknown, kNumber, kString, kUnsupported };
+
+/**
+ * Returns the kind of the values of a column of element type ``elem_type``: numbers (floats,
+ * integers, booleans, timestamps and durations), strings, or unsupported.
+ */
+inline SqlValueKind SqlElementKind(int32_t elem_type) {
+  switch (elem_type) {
+  case TensorProto::FLOAT:
+  case TensorProto::DOUBLE:
+  case TensorProto::FLOAT16:
+  case TensorProto::BFLOAT16:
+  case TensorProto::INT8:
+  case TensorProto::INT16:
+  case TensorProto::INT32:
+  case TensorProto::INT64:
+  case TensorProto::UINT8:
+  case TensorProto::UINT16:
+  case TensorProto::UINT32:
+  case TensorProto::UINT64:
+  case TensorProto::BOOL:
+  case TensorProto::TIMESTAMP:
+  case TensorProto::DURATION:
+    return SqlValueKind::kNumber;
+  case TensorProto::STRING:
+    return SqlValueKind::kString;
+  case TensorProto::UNDEFINED:
+    return SqlValueKind::kUnknown;
+  default:
+    return SqlValueKind::kUnsupported;
+  }
+}
+
+/// Returns the kind of the values of a block, kUnknown when the block has no type.
+template <typename Block> SqlValueKind SqlBlockKind(const Block &block) {
+  if (!block.has_type())
+    return SqlValueKind::kUnknown;
+  if (!block.type().has_tensor_type())
+    return SqlValueKind::kUnsupported;
+  return SqlElementKind(block.type().tensor_type().elem_type());
+}
+
 namespace detail {
+
+/// Maximum nesting of parentheses and NOT in a FrameSQL condition.
+constexpr int kSqlMaxDepth = 64;
 
 inline bool IsSqlSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
@@ -297,56 +394,93 @@ inline bool IsSqlWordStart(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 
-inline bool IsSqlWordChar(char c) { return IsSqlWordStart(c) || (c >= '0' && c <= '9'); }
+inline bool IsSqlDigit(char c) { return c >= '0' && c <= '9'; }
 
-/// One token of a FrameSQL query: a word, a quoted identifier or a symbol.
+inline bool IsSqlWordChar(char c) { return IsSqlWordStart(c) || IsSqlDigit(c); }
+
+/// One token of a FrameSQL query.
 struct SqlToken {
+  enum class Kind { kWord, kQuoted, kString, kNumber, kSymbol };
+  Kind kind = Kind::kWord;
   std::string text;
-  bool quoted = false;
   size_t position = 0;
 };
 
 [[noreturn]] inline void SqlUnsupported(const std::string &query, size_t position,
                                         const std::string &found) {
-  EXT_THROW_INVALID("frame.onnx:FrameSQL only supports 'SELECT * FROM <table>' or 'SELECT "
-                    "<column>, ... FROM <table>', unexpected ",
+  EXT_THROW_INVALID("frame.onnx:FrameSQL only supports 'SELECT * | <column>, ... FROM <table> "
+                    "[WHERE <condition>] [ORDER BY <column> [ASC|DESC], ...] [LIMIT <n>] "
+                    "[OFFSET <n>]', unexpected ",
                     found, " at position ", position, " in query '", query, "'.");
 }
 
+/// Reads a quoted token starting at ``i``, ``quote`` doubled inside escapes itself.
+inline std::string ReadSqlQuoted(const std::string &query, size_t &i, char quote,
+                                 const char *what) {
+  const size_t start = i++;
+  std::string text;
+  for (;;) {
+    if (i >= query.size())
+      SqlUnsupported(query, start, std::string("an unterminated ") + what);
+    if (query[i] == quote) {
+      if (i + 1 < query.size() && query[i + 1] == quote) {
+        text += quote;
+        i += 2;
+        continue;
+      }
+      ++i;
+      return text;
+    }
+    text += query[i++];
+  }
+}
+
 inline std::vector<SqlToken> TokenizeSql(const std::string &query) {
+  using Kind = SqlToken::Kind;
   std::vector<SqlToken> tokens;
   size_t i = 0;
   while (i < query.size()) {
     const char c = query[i];
+    const char next = i + 1 < query.size() ? query[i + 1] : '\0';
+    const size_t start = i;
     if (IsSqlSpace(c)) {
       ++i;
     } else if (IsSqlWordStart(c)) {
-      const size_t start = i;
       while (i < query.size() && IsSqlWordChar(query[i]))
         ++i;
-      tokens.push_back({query.substr(start, i - start), false, start});
-    } else if (c == '"') {
-      const size_t start = i++;
-      std::string text;
-      for (;;) {
-        if (i >= query.size())
-          SqlUnsupported(query, start, "an unterminated quoted identifier");
-        if (query[i] == '"') {
-          if (i + 1 < query.size() && query[i + 1] == '"') {
-            text += '"';
-            i += 2;
-            continue;
-          }
+      tokens.push_back({Kind::kWord, query.substr(start, i - start), start});
+    } else if (IsSqlDigit(c) || (c == '.' && IsSqlDigit(next))) {
+      while (i < query.size() && IsSqlDigit(query[i]))
+        ++i;
+      if (i < query.size() && query[i] == '.')
+        for (++i; i < query.size() && IsSqlDigit(query[i]);)
           ++i;
-          break;
-        }
-        text += query[i++];
+      if (i < query.size() && (query[i] == 'e' || query[i] == 'E')) {
+        ++i;
+        if (i < query.size() && (query[i] == '+' || query[i] == '-'))
+          ++i;
+        if (i >= query.size() || !IsSqlDigit(query[i]))
+          SqlUnsupported(query, start, "a malformed number");
+        while (i < query.size() && IsSqlDigit(query[i]))
+          ++i;
       }
+      if (i < query.size() && (IsSqlWordChar(query[i]) || query[i] == '.'))
+        SqlUnsupported(query, start, "a malformed number");
+      tokens.push_back({Kind::kNumber, query.substr(start, i - start), start});
+    } else if (c == '"') {
+      std::string text = ReadSqlQuoted(query, i, '"', "quoted identifier");
       if (text.empty())
         SqlUnsupported(query, start, "an empty quoted identifier");
-      tokens.push_back({std::move(text), true, start});
-    } else if (c == '*' || c == ',' || c == ';') {
-      tokens.push_back({std::string(1, c), false, i++});
+      tokens.push_back({Kind::kQuoted, std::move(text), start});
+    } else if (c == '\'') {
+      tokens.push_back({Kind::kString, ReadSqlQuoted(query, i, '\'', "string literal"), start});
+    } else if ((c == '<' && (next == '=' || next == '>')) || (c == '>' && next == '=') ||
+               (c == '!' && next == '=')) {
+      tokens.push_back({Kind::kSymbol, query.substr(start, 2), start});
+      i += 2;
+    } else if (c == '*' || c == ',' || c == ';' || c == '(' || c == ')' || c == '=' || c == '<' ||
+               c == '>' || c == '-') {
+      tokens.push_back({Kind::kSymbol, std::string(1, c), i++});
     } else {
       SqlUnsupported(query, i, std::string("'") + c + "'");
     }
@@ -355,7 +489,8 @@ inline std::vector<SqlToken> TokenizeSql(const std::string &query) {
 }
 
 inline bool IsSqlKeyword(const SqlToken &token, const char *keyword) {
-  if (token.quoted || token.text.size() != std::char_traits<char>::length(keyword))
+  if (token.kind != SqlToken::Kind::kWord ||
+      token.text.size() != std::char_traits<char>::length(keyword))
     return false;
   for (size_t i = 0; i < token.text.size(); ++i) {
     char c = token.text[i];
@@ -367,66 +502,272 @@ inline bool IsSqlKeyword(const SqlToken &token, const char *keyword) {
   return true;
 }
 
-/// Tells whether a token is a column or table name: a quoted identifier or a non-keyword word.
-inline bool IsSqlIdentifier(const SqlToken &token) {
-  if (token.quoted)
-    return true;
-  return !token.text.empty() && IsSqlWordStart(token.text[0]) && !IsSqlKeyword(token, "SELECT") &&
-         !IsSqlKeyword(token, "FROM");
+/// Tells whether a token is a reserved keyword of the supported subset.
+inline bool IsSqlReserved(const SqlToken &token) {
+  for (const char *keyword : {"SELECT", "FROM", "WHERE", "ORDER", "BY", "ASC", "DESC", "LIMIT",
+                              "OFFSET", "AND", "OR", "NOT", "IS", "NULL", "TRUE", "FALSE"})
+    if (IsSqlKeyword(token, keyword))
+      return true;
+  return false;
 }
+
+/// Tells whether a token is a column or table name: a quoted identifier or a non-reserved word.
+inline bool IsSqlIdentifier(const SqlToken &token) {
+  return token.kind == SqlToken::Kind::kQuoted ||
+         (token.kind == SqlToken::Kind::kWord && !IsSqlReserved(token));
+}
+
+inline bool IsSqlSymbol(const SqlToken *token, const char *symbol) {
+  return token != nullptr && token->kind == SqlToken::Kind::kSymbol && token->text == symbol;
+}
+
+/// Parses a FrameSQL query, see ParseSqlSelect().
+class SqlParser {
+public:
+  explicit SqlParser(const std::string &query) : query_(query), tokens_(TokenizeSql(query)) {}
+
+  SqlSelect Parse(std::string &table) {
+    SqlSelect select;
+    Expect("SELECT");
+    if (IsSqlSymbol(At(), "*")) {
+      select.all = true;
+      ++i_;
+    } else {
+      std::unordered_set<std::string> seen;
+      for (;;) {
+        const std::string column = Identifier();
+        EXT_ENFORCE_INVALID(seen.insert(column).second, "frame.onnx:FrameSQL: column '", column,
+                            "' is selected twice in query '", query_, "'.");
+        select.columns.push_back(column);
+        if (!IsSqlSymbol(At(), ","))
+          break;
+        ++i_;
+      }
+    }
+    Expect("FROM");
+    table = Identifier();
+    if (Accept("WHERE"))
+      select.where = Condition(select.conditions, 0);
+    if (Accept("ORDER")) {
+      Expect("BY");
+      for (;;) {
+        SqlOrderKey key;
+        key.column = Identifier();
+        if (Accept("DESC"))
+          key.descending = true;
+        else
+          Accept("ASC");
+        select.order_by.push_back(std::move(key));
+        if (!IsSqlSymbol(At(), ","))
+          break;
+        ++i_;
+      }
+    }
+    if (Accept("LIMIT"))
+      select.limit = Count();
+    if (Accept("OFFSET"))
+      select.offset = Count();
+    if (IsSqlSymbol(At(), ";"))
+      ++i_;
+    if (At() != nullptr)
+      Fail();
+    return select;
+  }
+
+private:
+  const SqlToken *At() const { return i_ < tokens_.size() ? &tokens_[i_] : nullptr; }
+
+  [[noreturn]] void Fail() const {
+    if (i_ >= tokens_.size())
+      SqlUnsupported(query_, query_.size(), "the end of the query");
+    SqlUnsupported(query_, tokens_[i_].position, "'" + tokens_[i_].text + "'");
+  }
+
+  bool Accept(const char *keyword) {
+    if (At() == nullptr || !IsSqlKeyword(*At(), keyword))
+      return false;
+    ++i_;
+    return true;
+  }
+
+  void Expect(const char *keyword) {
+    if (!Accept(keyword))
+      Fail();
+  }
+
+  std::string Identifier() {
+    if (At() == nullptr || !IsSqlIdentifier(*At()))
+      Fail();
+    return tokens_[i_++].text;
+  }
+
+  /// Parses the non-negative integer of LIMIT or OFFSET.
+  int64_t Count() {
+    if (At() == nullptr || At()->kind != SqlToken::Kind::kNumber)
+      Fail();
+    const std::string &text = At()->text;
+    int64_t value = 0;
+    const std::from_chars_result parsed =
+        std::from_chars(text.data(), text.data() + text.size(), value);
+    EXT_ENFORCE_INVALID(parsed.ec == std::errc() && parsed.ptr == text.data() + text.size(),
+                        "frame.onnx:FrameSQL: LIMIT and OFFSET expect a non-negative integer, "
+                        "got '",
+                        text, "' in query '", query_, "'.");
+    ++i_;
+    return value;
+  }
+
+  /// Parses a number token, preceded by ``-`` when ``negative`` is true.
+  SqlOperand Number(bool negative) {
+    if (At() == nullptr || At()->kind != SqlToken::Kind::kNumber)
+      Fail();
+    const std::string text = (negative ? "-" : "") + At()->text;
+    SqlOperand operand;
+    int64_t integer = 0;
+    const char *last = text.data() + text.size();
+    const std::from_chars_result parsed = std::from_chars(text.data(), last, integer);
+    if (parsed.ec == std::errc() && parsed.ptr == last) {
+      operand.kind = SqlOperand::Kind::kInteger;
+      operand.integer = integer;
+    } else {
+      // Not an int64: a decimal, an exponent or a large integer, parsed independently of the
+      // global locale.
+      std::istringstream stream(text);
+      stream.imbue(std::locale::classic());
+      double number = 0;
+      stream >> number;
+      EXT_ENFORCE_INVALID(!stream.fail() && stream.eof() && std::isfinite(number),
+                          "frame.onnx:FrameSQL: invalid number '", text, "' in query '", query_,
+                          "'.");
+      operand.kind = SqlOperand::Kind::kFloat;
+      operand.number = number;
+    }
+    ++i_;
+    return operand;
+  }
+
+  SqlOperand Operand() {
+    const SqlToken *token = At();
+    if (token == nullptr)
+      Fail();
+    if (IsSqlSymbol(token, "-")) {
+      ++i_;
+      return Number(true);
+    }
+    if (token->kind == SqlToken::Kind::kNumber)
+      return Number(false);
+    SqlOperand operand;
+    if (token->kind == SqlToken::Kind::kString) {
+      operand.kind = SqlOperand::Kind::kString;
+      operand.text = token->text;
+    } else if (IsSqlKeyword(*token, "TRUE") || IsSqlKeyword(*token, "FALSE")) {
+      operand.kind = SqlOperand::Kind::kInteger;
+      operand.integer = IsSqlKeyword(*token, "TRUE") ? 1 : 0;
+    } else if (IsSqlIdentifier(*token)) {
+      operand.text = token->text;
+    } else {
+      Fail();
+    }
+    ++i_;
+    return operand;
+  }
+
+  static int Add(std::vector<SqlCondition> &nodes, SqlCondition node) {
+    nodes.push_back(std::move(node));
+    return static_cast<int>(nodes.size()) - 1;
+  }
+
+  int Condition(std::vector<SqlCondition> &nodes, int depth) {
+    int left = Conjunction(nodes, depth);
+    while (Accept("OR")) {
+      SqlCondition node;
+      node.kind = SqlCondition::Kind::kOr;
+      node.first = left;
+      node.second = Conjunction(nodes, depth);
+      left = Add(nodes, std::move(node));
+    }
+    return left;
+  }
+
+  int Conjunction(std::vector<SqlCondition> &nodes, int depth) {
+    int left = Negation(nodes, depth);
+    while (Accept("AND")) {
+      SqlCondition node;
+      node.kind = SqlCondition::Kind::kAnd;
+      node.first = left;
+      node.second = Negation(nodes, depth);
+      left = Add(nodes, std::move(node));
+    }
+    return left;
+  }
+
+  int Negation(std::vector<SqlCondition> &nodes, int depth) {
+    EXT_ENFORCE_INVALID(depth < kSqlMaxDepth, "frame.onnx:FrameSQL: the condition nests more than ",
+                        kSqlMaxDepth, " parentheses or NOT in query '", query_, "'.");
+    if (Accept("NOT")) {
+      SqlCondition node;
+      node.kind = SqlCondition::Kind::kNot;
+      node.first = Negation(nodes, depth + 1);
+      return Add(nodes, std::move(node));
+    }
+    if (IsSqlSymbol(At(), "(")) {
+      ++i_;
+      const int inner = Condition(nodes, depth + 1);
+      if (!IsSqlSymbol(At(), ")"))
+        Fail();
+      ++i_;
+      return inner;
+    }
+    return Predicate(nodes);
+  }
+
+  int Predicate(std::vector<SqlCondition> &nodes) {
+    SqlCondition node;
+    node.left = Operand();
+    if (Accept("IS")) {
+      node.kind = Accept("NOT") ? SqlCondition::Kind::kIsNotNull : SqlCondition::Kind::kIsNull;
+      Expect("NULL");
+      return Add(nodes, std::move(node));
+    }
+    static const std::pair<const char *, SqlCompare> operators[] = {
+        {"=", SqlCompare::kEqual},         {"<>", SqlCompare::kNotEqual},
+        {"!=", SqlCompare::kNotEqual},     {"<", SqlCompare::kLess},
+        {"<=", SqlCompare::kLessEqual},    {">", SqlCompare::kGreater},
+        {">=", SqlCompare::kGreaterEqual},
+    };
+    for (const auto &[symbol, op] : operators) {
+      if (IsSqlSymbol(At(), symbol)) {
+        ++i_;
+        node.kind = SqlCondition::Kind::kCompare;
+        node.op = op;
+        node.right = Operand();
+        return Add(nodes, std::move(node));
+      }
+    }
+    Fail();
+  }
+
+  const std::string &query_;
+  std::vector<SqlToken> tokens_;
+  size_t i_ = 0;
+};
 
 } // namespace detail
 
 /**
- * Parses the query of FrameSQL and resolves its table among ``table_names``. Only
- * ``SELECT * FROM <table>`` and ``SELECT <column>, ... FROM <table>`` are supported, with an
- * optional final ``;``. Keywords are case-insensitive, identifiers are words or double-quoted
- * strings (``""`` escapes a quote). Any other syntax throws std::invalid_argument.
+ * Parses the query of FrameSQL and resolves its table among ``table_names``. The supported
+ * subset is ``SELECT * | <column>, ... FROM <table> [WHERE <condition>] [ORDER BY <column>
+ * [ASC|DESC], ...] [LIMIT <n>] [OFFSET <n>]`` with an optional final ``;``. A condition combines
+ * comparisons (``=``, ``<>``, ``!=``, ``<``, ``<=``, ``>``, ``>=``) between columns and literals
+ * (numbers, single-quoted strings, ``TRUE``, ``FALSE``) and ``<column> IS [NOT] NULL`` with
+ * ``AND``, ``OR``, ``NOT`` and parentheses. Keywords are case-insensitive, identifiers are words
+ * or double-quoted strings (``""`` escapes a quote). Any other syntax throws
+ * std::invalid_argument.
  */
 inline SqlSelect ParseSqlSelect(const std::string &query,
                                 const std::vector<std::string> &table_names) {
-  const auto tokens = detail::TokenizeSql(query);
-  size_t i = 0;
-  const auto at = [&](size_t k) -> const detail::SqlToken * {
-    return k < tokens.size() ? &tokens[k] : nullptr;
-  };
-  const auto fail = [&](size_t k) {
-    if (k >= tokens.size())
-      detail::SqlUnsupported(query, query.size(), "the end of the query");
-    detail::SqlUnsupported(query, tokens[k].position, "'" + tokens[k].text + "'");
-  };
-  if (at(i) == nullptr || !detail::IsSqlKeyword(*at(i), "SELECT"))
-    fail(i);
-  ++i;
-  SqlSelect select;
-  if (at(i) != nullptr && !at(i)->quoted && at(i)->text == "*") {
-    select.all = true;
-    ++i;
-  } else {
-    std::unordered_set<std::string> seen;
-    for (;;) {
-      if (at(i) == nullptr || !detail::IsSqlIdentifier(*at(i)))
-        fail(i);
-      EXT_ENFORCE_INVALID(seen.insert(at(i)->text).second, "frame.onnx:FrameSQL: column '",
-                          at(i)->text, "' is selected twice in query '", query, "'.");
-      select.columns.push_back(at(i)->text);
-      ++i;
-      if (at(i) == nullptr || at(i)->quoted || at(i)->text != ",")
-        break;
-      ++i;
-    }
-  }
-  if (at(i) == nullptr || !detail::IsSqlKeyword(*at(i), "FROM"))
-    fail(i);
-  ++i;
-  if (at(i) == nullptr || !detail::IsSqlIdentifier(*at(i)))
-    fail(i);
-  const std::string &table = at(i)->text;
-  ++i;
-  if (at(i) != nullptr && !at(i)->quoted && at(i)->text == ";")
-    ++i;
-  if (at(i) != nullptr)
-    fail(i);
+  std::string table;
+  SqlSelect select = detail::SqlParser(query).Parse(table);
   const auto found = std::find(table_names.begin(), table_names.end(), table);
   EXT_ENFORCE_INVALID(found != table_names.end(), "frame.onnx:FrameSQL: unknown table '", table,
                       "' in query '", query, "'.");
@@ -467,10 +808,60 @@ inline SqlSelect ReadSqlSelect(const NodeProto &node) {
   return ParseSqlSelect(query, table_names);
 }
 
-/// Returns the logical positions of the columns selected by a FrameSQL query.
+/**
+ * Checks the columns used by the WHERE and ORDER BY clauses of a FrameSQL query: they exist,
+ * sort keys hold numbers or strings, and comparisons compare numbers with numbers and strings
+ * with strings. Blocks without a type are not checked.
+ */
+template <typename Blocks, typename Order>
+void CheckSqlRowClauses(const SqlSelect &select, const Blocks &blocks, const Order &order) {
+  std::unordered_map<std::string, SqlValueKind> kinds;
+  for (const auto &ref : LogicalColumns(blocks, order))
+    kinds.emplace(std::string(blocks[ref.block].column_names()[ref.column]),
+                  SqlBlockKind(blocks[ref.block]));
+  const auto column_kind = [&](const std::string &column, const char *clause) {
+    const auto found = kinds.find(column);
+    EXT_ENFORCE_INVALID(found != kinds.end(), "frame.onnx:FrameSQL: unknown column '", column,
+                        "' in ", clause, ".");
+    EXT_ENFORCE_INVALID(found->second != SqlValueKind::kUnsupported,
+                        "frame.onnx:FrameSQL: column '", column, "' in ", clause,
+                        " holds neither numbers nor strings.");
+    return found->second;
+  };
+  const auto operand_kind = [&](const SqlOperand &operand) {
+    switch (operand.kind) {
+    case SqlOperand::Kind::kColumn:
+      return column_kind(operand.text, "WHERE");
+    case SqlOperand::Kind::kString:
+      return SqlValueKind::kString;
+    default:
+      return SqlValueKind::kNumber;
+    }
+  };
+  for (const auto &condition : select.conditions) {
+    if (condition.kind == SqlCondition::Kind::kIsNull ||
+        condition.kind == SqlCondition::Kind::kIsNotNull) {
+      operand_kind(condition.left);
+    } else if (condition.kind == SqlCondition::Kind::kCompare) {
+      const SqlValueKind left = operand_kind(condition.left);
+      const SqlValueKind right = operand_kind(condition.right);
+      EXT_ENFORCE_INVALID(left == SqlValueKind::kUnknown || right == SqlValueKind::kUnknown ||
+                              left == right,
+                          "frame.onnx:FrameSQL: WHERE compares a number with a string.");
+    }
+  }
+  for (const auto &key : select.order_by)
+    column_kind(key.column, "ORDER BY");
+}
+
+/**
+ * Returns the logical positions of the columns selected by a FrameSQL query and checks the
+ * columns of its row clauses, see CheckSqlRowClauses().
+ */
 template <typename Blocks, typename Order>
 std::vector<int64_t> SqlColumnPositions(const SqlSelect &select, const Blocks &blocks,
                                         const Order &order) {
+  CheckSqlRowClauses(select, blocks, order);
   const auto names = LogicalColumnNames(blocks, order);
   std::vector<int64_t> positions;
   if (select.all) {
@@ -488,6 +879,14 @@ std::vector<int64_t> SqlColumnPositions(const SqlSelect &select, const Blocks &b
     positions.push_back(found->second);
   }
   return positions;
+}
+
+/**
+ * Returns the number of rows kept by ``LIMIT`` and ``OFFSET`` out of ``rows`` rows.
+ */
+inline int64_t SqlLimitRows(const SqlSelect &select, int64_t rows) {
+  const int64_t remaining = rows > select.offset ? rows - select.offset : 0;
+  return select.limit >= 0 ? std::min(select.limit, remaining) : remaining;
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::schema::frame

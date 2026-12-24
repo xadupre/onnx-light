@@ -13,13 +13,24 @@ the kind of chart and ``metadata_keys``/``metadata_values`` its options. Types
 ``hist`` (column ``x``, positive integer ``bins``) and ``xy`` (columns ``x`` and
 ``y``) are checked. Charts are typed with ``TypeProto.chart_type``.
 
-``FrameSQL`` selects columns of one of its inputs, named by ``table_names``,
-with a SQL query. Only ``SELECT * FROM t`` and ``SELECT c1, c2 FROM t`` (with an
-optional final ``;``) are supported: keywords are case-insensitive, identifiers
-are words or double-quoted strings. Any other syntax (``WHERE``, ``GROUP BY``,
-``ORDER BY``, ``LIMIT``, ``JOIN``, expressions, aliases) raises an error during
+``FrameSQL`` queries one of its inputs, named by ``table_names``, with a SQL
+query. The supported subset is ``SELECT * | c1, c2 FROM t [WHERE <condition>]
+[ORDER BY c [ASC|DESC], ...] [LIMIT n] [OFFSET m]`` with an optional final
+``;``. A condition combines comparisons (``=``, ``<>``, ``!=``, ``<``, ``<=``,
+``>``, ``>=``) between columns and literals (numbers, single-quoted strings,
+``TRUE``, ``FALSE``) and ``c IS [NOT] NULL`` with ``AND``, ``OR``, ``NOT`` and
+parentheses. ``WHERE`` and ``ORDER BY`` may use columns which are not selected.
+Numbers compare with numbers (floats, integers, booleans, timestamps and
+durations) and strings with strings, dictionary-encoded or not. Missing values
+(masked cells and ``NaN``) follow SQL three-valued logic: a comparison with a
+missing value is unknown and the row is dropped. The sort is stable, missing
+values come last in ascending order and first in descending order. Keywords are
+case-insensitive, identifiers are words or double-quoted strings. Any other
+syntax (``GROUP BY``, ``JOIN``, expressions, aliases) raises an error during
 shape inference and at runtime. The output holds the selected columns in query
-order, like ``FrameGather`` along columns.
+order, like ``FrameGather`` along columns. Shape inference keeps the number of
+rows for ``ORDER BY``, computes it for ``LIMIT``/``OFFSET`` and makes it
+symbolic after ``WHERE``.
 
 .. doxygenfile:: operator_sets_frame.h
    :project: onnx-light

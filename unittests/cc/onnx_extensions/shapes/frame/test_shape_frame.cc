@@ -510,6 +510,8 @@ TEST(FrameShape, SqlRowClausesSetRows) {
   EXPECT_EQ(infer("SELECT * FROM t LIMIT 2 OFFSET 2").num_rows().dim_value(), 1);
   EXPECT_EQ(infer("SELECT * FROM t OFFSET 4").num_rows().dim_value(), 0);
   EXPECT_EQ(infer("SELECT * FROM t WHERE c > 1 LIMIT 0").num_rows().dim_value(), 0);
+  EXPECT_EQ(infer("SELECT * FROM t WHERE c > 1 OFFSET 3").num_rows().dim_value(), 0);
+  EXPECT_FALSE(infer("SELECT * FROM t WHERE c > 1 OFFSET 2").num_rows().has_dim_value());
   out = infer("SELECT a FROM t WHERE d = 'x' AND c IS NOT NULL");
   EXPECT_FALSE(out.num_rows().has_dim_value());
   EXPECT_FALSE(std::string(out.num_rows().dim_param()).empty());

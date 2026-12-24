@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -18,6 +19,7 @@
 #include "onnx_core/light_op_schema/frame_rules.h"
 #include "onnx_core/runtime/kernels/cast_helper.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
+#include "onnx_core/runtime/quantization.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_value.h"
 #include "onnx_extensions/kernels/kernel_run_helpers.h"
@@ -42,6 +44,7 @@ std::vector<int64_t> Iota(int64_t n) {
 /// A decoded [columns, rows] matrix, stored column by column.
 struct Matrix {
   Tensor tensor;
+  int32_t dtype = TensorProto::UNDEFINED;
   int64_t columns = 0;
   int64_t rows = 0;
   size_t width = 0;
@@ -55,20 +58,26 @@ struct Matrix {
   }
 };
 
+Matrix MatrixFromTensor(Tensor tensor, int64_t columns, int64_t rows, const char *op) {
+  EXT_ENFORCE_INVALID(!IsSubByte(tensor.data_type), "frame.onnx:", op,
+                      ": sub-byte element types are not supported.");
+  EXT_ENFORCE_INVALID(
+      tensor.shape.size() == 2 && tensor.shape[0] == columns && tensor.shape[1] == rows,
+      "frame.onnx:", op, ": a block tensor does not have the shape [", columns, ", ", rows, "].");
+  Matrix matrix;
+  matrix.dtype = tensor.data_type;
+  matrix.tensor = std::move(tensor);
+  matrix.columns = columns;
+  matrix.rows = rows;
+  matrix.strings = matrix.dtype == TensorProto::STRING;
+  matrix.width = matrix.strings ? 0 : ElementSize(matrix.dtype);
+  return matrix;
+}
+
 Matrix ReadMatrix(const TensorProto &proto, int64_t columns, int64_t rows, const char *op) {
   EXT_ENFORCE_INVALID(!IsSubByte(proto.data_type()), "frame.onnx:", op,
                       ": sub-byte element types are not supported.");
-  Matrix matrix;
-  matrix.tensor = TensorFromProto(proto);
-  EXT_ENFORCE_INVALID(matrix.tensor.shape.size() == 2 && matrix.tensor.shape[0] == columns &&
-                          matrix.tensor.shape[1] == rows,
-                      "frame.onnx:", op, ": a block tensor does not have the shape [", columns,
-                      ", ", rows, "].");
-  matrix.columns = columns;
-  matrix.rows = rows;
-  matrix.strings = proto.data_type() == TensorProto::STRING;
-  matrix.width = matrix.strings ? 0 : ElementSize(proto.data_type());
-  return matrix;
+  return MatrixFromTensor(TensorFromProto(proto), columns, rows, op);
 }
 
 /// Returns the matrix of the elements (columns[c], rows[r]).
@@ -151,6 +160,63 @@ const TensorProto &DenseData(const ViewBlockProto &block, const char *op, const 
   return block.tensor();
 }
 
+/**
+ * Decodes the blocks of a view on demand, each one once: the values of a dense or an encoded
+ * block, its validity mask and its dictionary. The references it returns stay valid as long as
+ * the object lives.
+ */
+class ViewBlocks {
+public:
+  ViewBlocks(const ViewProto &view, int64_t rows, const char *op)
+      : view_(view), rows_(rows), op_(op), values_(view.blocks().size()),
+        validity_(view.blocks().size()), dictionaries_(view.blocks().size()) {}
+
+  const Matrix &Values(size_t b) {
+    if (!values_[b].has_value()) {
+      const ViewBlockProto &block = view_.blocks()[b];
+      if (block.has_tensor()) {
+        values_[b] = ReadMatrix(block.tensor(), Columns(b), rows_, op_);
+      } else {
+        EXT_ENFORCE_INVALID(block.has_encoded_value(), "frame.onnx:", op_,
+                            ": a block has no data.");
+        values_[b] =
+            MatrixFromTensor(DequantizeTensor(block.encoded_value()), Columns(b), rows_, op_);
+      }
+    }
+    return *values_[b];
+  }
+
+  const Matrix &Validity(size_t b) {
+    if (!validity_[b].has_value())
+      validity_[b] = ReadMatrix(view_.blocks()[b].validity(), Columns(b), rows_, op_);
+    return *validity_[b];
+  }
+
+  const Tensor &Dictionary(size_t b) {
+    if (!dictionaries_[b].has_value())
+      dictionaries_[b] = TensorFromProto(view_.blocks()[b].dictionary());
+    return *dictionaries_[b];
+  }
+
+private:
+  int64_t Columns(size_t b) const {
+    return static_cast<int64_t>(view_.blocks()[b].column_names().size());
+  }
+
+  const ViewProto &view_;
+  int64_t rows_;
+  const char *op_;
+  std::vector<std::optional<Matrix>> values_;
+  std::vector<std::optional<Matrix>> validity_;
+  std::vector<std::optional<Tensor>> dictionaries_;
+};
+
+/// Rows gathered by SelectColumns(), read from the blocks of the view.
+struct RowSelection {
+  const std::vector<int64_t> &rows;
+  ViewBlocks &blocks;
+};
+
 ViewProto SelectRows(const ViewProto &view, const std::vector<int64_t> &rows, const char *op) {
   const int64_t num_rows = RowCount(view, op);
   ViewProto out;
@@ -179,13 +245,19 @@ ViewProto SelectRows(const ViewProto &view, const std::vector<int64_t> &rows, co
   return out;
 }
 
+/**
+ * Selects the columns at logical ``positions``. With ``row_selection``, it also gathers its
+ * rows in one copy, encoded blocks are then decoded.
+ */
 ViewProto SelectColumns(const ViewProto &view, const std::vector<int64_t> &positions,
-                        const char *op) {
+                        const char *op, const RowSelection *row_selection = nullptr) {
   const auto selection = rules::SelectColumns(view.blocks(), view.column_order(), positions);
   ViewProto out;
   const bool has_blocks = !view.blocks().empty();
   const int64_t num_rows = has_blocks ? RowCount(view, op) : view.known_num_rows();
-  if (num_rows >= 0)
+  if (row_selection != nullptr)
+    out.set_num_rows(static_cast<int64_t>(row_selection->rows.size()));
+  else if (num_rows >= 0)
     out.set_num_rows(num_rows);
   for (size_t b = 0; b < selection.per_block.size(); ++b) {
     const auto &selected = selection.per_block[b];
@@ -202,7 +274,14 @@ ViewProto SelectColumns(const ViewProto &view, const std::vector<int64_t> &posit
       indices.push_back(static_cast<int64_t>(c));
     }
     const bool whole = indices == Iota(columns);
-    if (block.has_tensor()) {
+    if (row_selection != nullptr) {
+      const Matrix &values = row_selection->blocks.Values(b);
+      result.ref_tensor() = SelectMatrix(values, values.dtype, indices, row_selection->rows);
+      if (block.has_validity()) {
+        const Matrix &mask = row_selection->blocks.Validity(b);
+        result.ref_validity() = SelectMatrix(mask, mask.dtype, indices, row_selection->rows);
+      }
+    } else if (block.has_tensor()) {
       const auto all_rows = Iota(num_rows);
       result.ref_tensor() = SelectMatrix(ReadMatrix(block.tensor(), columns, num_rows, op),
                                          block.tensor().data_type(), indices, all_rows);
@@ -641,19 +720,14 @@ ViewProto ConcatColumns(const NodeProto &node, const RuntimeContext &rt) {
 
 /// Value of a cell in a FrameSQL condition or sort key; NaN and masked cells are null.
 struct SqlCell {
-  enum class Kind : uint8_t { kNull, kInteger, kFloat, kString };
+  /// kUnsigned holds an integer greater than the maximum of ``int64_t``.
+  enum class Kind : uint8_t { kNull, kInteger, kUnsigned, kFloat, kString };
   Kind kind = Kind::kNull;
   int64_t integer = 0;
+  uint64_t unsigned_integer = 0;
   double number = 0;
+  /// Points into the strings decoded by ViewBlocks or into the query.
   const std::string *text = nullptr;
-};
-
-/// Decoded values of a column used by a FrameSQL row clause.
-struct SqlColumn {
-  /// Owns the strings the cells point to.
-  Tensor data;
-  Tensor dictionary;
-  std::vector<SqlCell> cells;
 };
 
 template <typename T> T LoadValue(const uint8_t *bytes) {
@@ -712,10 +786,12 @@ SqlCell NumberCell(const uint8_t *bytes, int32_t dtype) {
     break;
   case TensorProto::UINT64: {
     const uint64_t value = LoadValue<uint64_t>(bytes);
-    if (value <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+    if (value <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
       integer(static_cast<int64_t>(value));
-    else
-      floating(static_cast<double>(value));
+    } else {
+      cell.kind = SqlCell::Kind::kUnsigned;
+      cell.unsigned_integer = value;
+    }
     break;
   }
   case TensorProto::BOOL:
@@ -727,58 +803,54 @@ SqlCell NumberCell(const uint8_t *bytes, int32_t dtype) {
   return cell;
 }
 
-/// Decodes the values of column ``ref`` of a view of ``rows`` rows.
-void DecodeSqlColumn(const ViewProto &view, const rules::ColumnRef &ref, int64_t rows,
-                     SqlColumn &out) {
+/// Decodes the cells of column ``ref``, strings point into the blocks decoded by ``blocks``.
+std::vector<SqlCell> DecodeSqlColumn(const ViewProto &view, ViewBlocks &blocks,
+                                     const rules::ColumnRef &ref, int64_t rows) {
   const ViewBlockProto &block = view.blocks()[ref.block];
-  const int64_t columns = static_cast<int64_t>(block.column_names().size());
   const int64_t c = static_cast<int64_t>(ref.column);
-  const TensorProto &proto = DenseData(block, "FrameSQL", "a WHERE or ORDER BY clause");
-  Matrix matrix = ReadMatrix(proto, columns, rows, "FrameSQL");
+  const Matrix &matrix = blocks.Values(ref.block);
   const rules::SqlValueKind kind = block.has_dictionary() || matrix.strings
                                        ? rules::SqlValueKind::kString
-                                       : rules::SqlElementKind(proto.data_type());
+                                       : rules::SqlElementKind(matrix.dtype);
   const rules::SqlValueKind declared = rules::SqlBlockKind(block);
   EXT_ENFORCE_INVALID(
       (kind == rules::SqlValueKind::kNumber || kind == rules::SqlValueKind::kString) &&
           (declared == rules::SqlValueKind::kUnknown || declared == kind),
       "frame.onnx:FrameSQL: column '", std::string(block.column_names()[ref.column]),
       "' holds neither numbers nor strings, or its data does not match its type.");
-  out.cells.resize(static_cast<size_t>(rows));
+  std::vector<SqlCell> cells(static_cast<size_t>(rows));
   if (block.has_dictionary()) {
-    EXT_ENFORCE_INVALID(proto.data_type() == TensorProto::INT32,
+    EXT_ENFORCE_INVALID(matrix.dtype == TensorProto::INT32,
                         "frame.onnx:FrameSQL: dictionary codes must be INT32.");
-    out.dictionary = TensorFromProto(block.dictionary());
-    const auto &words = out.dictionary.AsStrings();
+    const auto &words = blocks.Dictionary(ref.block).AsStrings();
     for (int64_t r = 0; r < rows; ++r) {
       const int32_t code = LoadValue<int32_t>(matrix.Bytes(c, r));
       EXT_ENFORCE_INVALID(code >= -1 && code < static_cast<int64_t>(words.size()),
                           "frame.onnx:FrameSQL: a code is outside its dictionary.");
       if (code >= 0) {
-        out.cells[static_cast<size_t>(r)].kind = SqlCell::Kind::kString;
-        out.cells[static_cast<size_t>(r)].text = &words[static_cast<size_t>(code)];
+        cells[static_cast<size_t>(r)].kind = SqlCell::Kind::kString;
+        cells[static_cast<size_t>(r)].text = &words[static_cast<size_t>(code)];
       }
     }
   } else if (matrix.strings) {
-    out.data = std::move(matrix.tensor);
-    const auto &strings = out.data.AsStrings();
     for (int64_t r = 0; r < rows; ++r) {
-      out.cells[static_cast<size_t>(r)].kind = SqlCell::Kind::kString;
-      out.cells[static_cast<size_t>(r)].text = &strings[static_cast<size_t>(c * rows + r)];
+      cells[static_cast<size_t>(r)].kind = SqlCell::Kind::kString;
+      cells[static_cast<size_t>(r)].text = &matrix.String(c, r);
     }
   } else {
     for (int64_t r = 0; r < rows; ++r)
-      out.cells[static_cast<size_t>(r)] = NumberCell(matrix.Bytes(c, r), proto.data_type());
+      cells[static_cast<size_t>(r)] = NumberCell(matrix.Bytes(c, r), matrix.dtype);
   }
   if (!block.has_validity())
-    return;
+    return cells;
   const int32_t mask_type = block.validity().data_type();
   EXT_ENFORCE_INVALID(mask_type == TensorProto::BOOL || mask_type == TensorProto::UINT8,
                       "frame.onnx:FrameSQL: a validity mask is neither BOOL nor UINT8.");
-  const Matrix mask = ReadMatrix(block.validity(), columns, rows, "FrameSQL");
+  const Matrix &mask = blocks.Validity(ref.block);
   for (int64_t r = 0; r < rows; ++r)
     if (*mask.Bytes(c, r) == 0)
-      out.cells[static_cast<size_t>(r)] = SqlCell();
+      cells[static_cast<size_t>(r)] = SqlCell();
+  return cells;
 }
 
 /// Compares an integer with a finite double without losing precision.
@@ -796,6 +868,22 @@ int CompareIntegerFloat(int64_t integer, double number) {
   return truncated < number ? -1 : (truncated > number ? 1 : 0);
 }
 
+/// Compares an integer greater than the maximum of ``int64_t`` with a finite double.
+int CompareUnsignedFloat(uint64_t integer, double number) {
+  // 2^63 and 2^64 are exactly representable, ``integer`` is in [2^63, 2^64).
+  constexpr double kLow = 9223372036854775808.0;
+  constexpr double kHigh = 18446744073709551616.0;
+  if (number >= kHigh)
+    return -1;
+  if (number < kLow)
+    return 1;
+  const double truncated = std::trunc(number);
+  const uint64_t whole = static_cast<uint64_t>(truncated);
+  if (integer != whole)
+    return integer < whole ? -1 : 1;
+  return truncated < number ? -1 : (truncated > number ? 1 : 0);
+}
+
 /// Compares two non-null cells, numbers with numbers and strings with strings.
 int CompareCells(const SqlCell &a, const SqlCell &b) {
   using Kind = SqlCell::Kind;
@@ -806,13 +894,21 @@ int CompareCells(const SqlCell &a, const SqlCell &b) {
     const int compared = a.text->compare(*b.text);
     return compared < 0 ? -1 : (compared > 0 ? 1 : 0);
   }
-  if (a.kind == Kind::kInteger && b.kind == Kind::kInteger)
-    return a.integer < b.integer ? -1 : (a.integer > b.integer ? 1 : 0);
-  if (a.kind == Kind::kInteger)
-    return CompareIntegerFloat(a.integer, b.number);
-  if (b.kind == Kind::kInteger)
-    return -CompareIntegerFloat(b.integer, a.number);
-  return a.number < b.number ? -1 : (a.number > b.number ? 1 : 0);
+  const auto compare = [](auto x, auto y) { return x < y ? -1 : (x > y ? 1 : 0); };
+  if (a.kind == Kind::kFloat && b.kind == Kind::kFloat)
+    return compare(a.number, b.number);
+  if (b.kind == Kind::kFloat)
+    return a.kind == Kind::kInteger ? CompareIntegerFloat(a.integer, b.number)
+                                    : CompareUnsignedFloat(a.unsigned_integer, b.number);
+  if (a.kind == Kind::kFloat)
+    return b.kind == Kind::kInteger ? -CompareIntegerFloat(b.integer, a.number)
+                                    : -CompareUnsignedFloat(b.unsigned_integer, a.number);
+  // Both are integers, every kUnsigned value is greater than every kInteger value.
+  if (a.kind == Kind::kUnsigned && b.kind == Kind::kUnsigned)
+    return compare(a.unsigned_integer, b.unsigned_integer);
+  if (a.kind == Kind::kUnsigned || b.kind == Kind::kUnsigned)
+    return a.kind == Kind::kUnsigned ? 1 : -1;
+  return compare(a.integer, b.integer);
 }
 
 /// Cells of a comparison operand: the cells of a column or one literal.
@@ -826,15 +922,19 @@ struct SqlOperandCells {
 };
 
 SqlOperandCells OperandCells(const rules::SqlOperand &operand,
-                             const std::unordered_map<std::string, SqlColumn> &columns) {
+                             const std::unordered_map<std::string, std::vector<SqlCell>> &columns) {
   SqlOperandCells cells;
   switch (operand.kind) {
   case rules::SqlOperand::Kind::kColumn:
-    cells.column = &columns.at(operand.text).cells;
+    cells.column = &columns.at(operand.text);
     break;
   case rules::SqlOperand::Kind::kInteger:
     cells.literal.kind = SqlCell::Kind::kInteger;
     cells.literal.integer = operand.integer;
+    break;
+  case rules::SqlOperand::Kind::kUnsigned:
+    cells.literal.kind = SqlCell::Kind::kUnsigned;
+    cells.literal.unsigned_integer = operand.unsigned_integer;
     break;
   case rules::SqlOperand::Kind::kFloat:
     cells.literal.kind = SqlCell::Kind::kFloat;
@@ -874,8 +974,9 @@ constexpr uint8_t kFalse = 0, kTrue = 1, kUnknown = 2;
  * nodes are evaluated in order without recursion; a comparison with a null is unknown and only
  * rows where the condition is true are kept.
  */
-std::vector<uint8_t> EvaluateWhere(const rules::SqlSelect &select, int64_t rows,
-                                   const std::unordered_map<std::string, SqlColumn> &columns) {
+std::vector<uint8_t>
+EvaluateWhere(const rules::SqlSelect &select, int64_t rows,
+              const std::unordered_map<std::string, std::vector<SqlCell>> &columns) {
   using Kind = rules::SqlCondition::Kind;
   std::vector<std::vector<uint8_t>> truth(select.conditions.size());
   for (size_t n = 0; n < select.conditions.size(); ++n) {
@@ -926,8 +1027,8 @@ std::vector<uint8_t> EvaluateWhere(const rules::SqlSelect &select, int64_t rows,
  * FrameSQL query, in output order. The sort is stable, null values sort after every value in
  * ascending order and before them in descending order.
  */
-std::vector<int64_t> SqlRows(const rules::SqlSelect &select, const ViewProto &view) {
-  const int64_t num_rows = RowCount(view, "FrameSQL");
+std::vector<int64_t> SqlRows(const rules::SqlSelect &select, const ViewProto &view,
+                             int64_t num_rows, ViewBlocks &blocks) {
   std::vector<int64_t> rows;
   if (select.where < 0 && select.order_by.empty()) {
     const int64_t count = rules::SqlLimitRows(select, num_rows);
@@ -939,10 +1040,10 @@ std::vector<int64_t> SqlRows(const rules::SqlSelect &select, const ViewProto &vi
   std::unordered_map<std::string, rules::ColumnRef> refs;
   for (const auto &ref : rules::LogicalColumns(view.blocks(), view.column_order()))
     refs.emplace(std::string(view.blocks()[ref.block].column_names()[ref.column]), ref);
-  std::unordered_map<std::string, SqlColumn> columns;
+  std::unordered_map<std::string, std::vector<SqlCell>> columns;
   const auto decode = [&](const std::string &name) {
     if (columns.count(name) == 0)
-      DecodeSqlColumn(view, refs.at(name), num_rows, columns[name]);
+      columns.emplace(name, DecodeSqlColumn(view, blocks, refs.at(name), num_rows));
   };
   using Kind = rules::SqlCondition::Kind;
   for (const auto &node : select.conditions) {
@@ -967,7 +1068,7 @@ std::vector<int64_t> SqlRows(const rules::SqlSelect &select, const ViewProto &vi
   if (!select.order_by.empty()) {
     std::vector<std::pair<const std::vector<SqlCell> *, bool>> keys;
     for (const auto &key : select.order_by)
-      keys.emplace_back(&columns.at(key.column).cells, key.descending);
+      keys.emplace_back(&columns.at(key.column), key.descending);
     std::stable_sort(rows.begin(), rows.end(), [&keys](int64_t a, int64_t b) {
       for (const auto &[cells, descending] : keys) {
         const SqlCell &x = (*cells)[static_cast<size_t>(a)];
@@ -1076,12 +1177,14 @@ void FrameSQL::Run(RuntimeContext &rt) {
   const ViewProto &view = InputView(node, select.input, rt, "FrameSQL");
   const auto positions = rules::SqlColumnPositions(select, view.blocks(), view.column_order());
   if (select.HasRowClauses()) {
-    // Row clauses may use columns which are not selected: they read the input view.
-    const std::vector<int64_t> rows = SqlRows(select, view);
-    ViewProto out = select.all
-                        ? SelectRows(view, rows, "FrameSQL")
-                        : SelectRows(SelectColumns(view, positions, "FrameSQL"), rows, "FrameSQL");
-    rt.PutValue(OutputValueSlot(node, 0, rt), RuntimeValue(std::move(out)));
+    // Row clauses may use columns which are not selected: they read the input view, then one
+    // gather copies the selected cells of the selected rows. Each block is decoded once.
+    const int64_t num_rows = RowCount(view, "FrameSQL");
+    ViewBlocks blocks(view, num_rows, "FrameSQL");
+    const std::vector<int64_t> rows = SqlRows(select, view, num_rows, blocks);
+    const RowSelection row_selection{rows, blocks};
+    rt.PutValue(OutputValueSlot(node, 0, rt),
+                RuntimeValue(SelectColumns(view, positions, "FrameSQL", &row_selection)));
     return;
   }
   if (select.all) {

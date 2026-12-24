@@ -287,12 +287,14 @@ enum class SqlCompare { kEqual, kNotEqual, kLess, kLessEqual, kGreater, kGreater
 
 /// Operand of a FrameSQL comparison: a column or a literal.
 struct SqlOperand {
-  enum class Kind { kColumn, kInteger, kFloat, kString };
+  enum class Kind { kColumn, kInteger, kUnsigned, kFloat, kString };
   Kind kind = Kind::kColumn;
   /// Column name or string literal.
   std::string text;
   /// Value of an integer literal, ``TRUE`` is 1 and ``FALSE`` is 0.
   int64_t integer = 0;
+  /// Value of an integer literal greater than the maximum of ``int64_t`` (kind kUnsigned).
+  uint64_t unsigned_integer = 0;
   /// Value of a floating-point literal.
   double number = 0;
 };
@@ -517,6 +519,16 @@ inline bool IsSqlIdentifier(const SqlToken &token) {
          (token.kind == SqlToken::Kind::kWord && !IsSqlReserved(token));
 }
 
+/**
+ * Tells whether a token is a name in the SELECT list or after FROM, where only ``SELECT`` and
+ * ``FROM`` are reserved: the keywords of the row clauses remain valid names there.
+ */
+inline bool IsSqlName(const SqlToken &token) {
+  return token.kind == SqlToken::Kind::kQuoted ||
+         (token.kind == SqlToken::Kind::kWord && !IsSqlKeyword(token, "SELECT") &&
+          !IsSqlKeyword(token, "FROM"));
+}
+
 inline bool IsSqlSymbol(const SqlToken *token, const char *symbol) {
   return token != nullptr && token->kind == SqlToken::Kind::kSymbol && token->text == symbol;
 }
@@ -535,7 +547,7 @@ public:
     } else {
       std::unordered_set<std::string> seen;
       for (;;) {
-        const std::string column = Identifier();
+        const std::string column = Name();
         EXT_ENFORCE_INVALID(seen.insert(column).second, "frame.onnx:FrameSQL: column '", column,
                             "' is selected twice in query '", query_, "'.");
         select.columns.push_back(column);
@@ -545,7 +557,7 @@ public:
       }
     }
     Expect("FROM");
-    table = Identifier();
+    table = Name();
     if (Accept("WHERE"))
       select.where = Condition(select.conditions, 0);
     if (Accept("ORDER")) {
@@ -601,6 +613,12 @@ private:
     return tokens_[i_++].text;
   }
 
+  std::string Name() {
+    if (At() == nullptr || !IsSqlName(*At()))
+      Fail();
+    return tokens_[i_++].text;
+  }
+
   /// Parses the non-negative integer of LIMIT or OFFSET.
   int64_t Count() {
     if (At() == nullptr || At()->kind != SqlToken::Kind::kNumber)
@@ -626,12 +644,23 @@ private:
     int64_t integer = 0;
     const char *last = text.data() + text.size();
     const std::from_chars_result parsed = std::from_chars(text.data(), last, integer);
+    const bool integral = std::all_of(At()->text.begin(), At()->text.end(), IsSqlDigit);
     if (parsed.ec == std::errc() && parsed.ptr == last) {
       operand.kind = SqlOperand::Kind::kInteger;
       operand.integer = integer;
+    } else if (integral) {
+      // An integer outside int64_t: kept exactly up to the maximum of uint64_t, never rounded.
+      uint64_t value = 0;
+      const char *digits = At()->text.data();
+      const char *end = digits + At()->text.size();
+      const std::from_chars_result large = std::from_chars(digits, end, value);
+      EXT_ENFORCE_INVALID(!negative && large.ec == std::errc() && large.ptr == end,
+                          "frame.onnx:FrameSQL: integer '", text,
+                          "' is outside the range of INT64 and UINT64 in query '", query_, "'.");
+      operand.kind = SqlOperand::Kind::kUnsigned;
+      operand.unsigned_integer = value;
     } else {
-      // Not an int64: a decimal, an exponent or a large integer, parsed independently of the
-      // global locale.
+      // A decimal or an exponent, parsed independently of the global locale.
       std::istringstream stream(text);
       stream.imbue(std::locale::classic());
       double number = 0;

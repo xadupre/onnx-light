@@ -121,10 +121,14 @@ LightOpSchema MakeFrameSQL() {
       "and '<column> IS [NOT] NULL' with AND, OR, NOT and parentheses. Missing values (masked "
       "cells, NaN) follow SQL three-valued logic: a comparison with a missing value is unknown "
       "and the row is dropped. The sort is stable, missing values come last in ascending order "
-      "and first in descending order. Keywords are case-insensitive and identifiers are words "
-      "or double-quoted strings. Any other syntax (GROUP BY, JOIN, expressions, aliases...) "
-      "raises an error. The table is one of 'table_names', the output holds the selected rows "
-      "and columns in query order.",
+      "and first in descending order. Integers compare exactly, integer literals outside the "
+      "ranges of INT64 and UINT64 raise an error. Keywords are case-insensitive and identifiers "
+      "are words or double-quoted strings; only SELECT and FROM are reserved in the selected "
+      "columns and the table name, the other keywords must be quoted to name a column in WHERE "
+      "or ORDER BY. Any other syntax (GROUP BY, JOIN, expressions, aliases...) raises an error. "
+      "The table is one of 'table_names', the output holds the selected rows and columns in "
+      "query order. With row clauses, encoded blocks are decoded and the output blocks are "
+      "dense.",
       {{"views", "Views named by 'table_names'.", "V"}},
       {{"output", "Selected rows and columns.", "V"}}, {{"V", {TensorType::kView}, "A view."}},
       {{"query", "SQL query.", AttributeType::STRING, true, std::monostate{}},

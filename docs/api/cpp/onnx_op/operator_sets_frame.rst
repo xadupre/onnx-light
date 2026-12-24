@@ -24,13 +24,18 @@ Numbers compare with numbers (floats, integers, booleans, timestamps and
 durations) and strings with strings, dictionary-encoded or not. Missing values
 (masked cells and ``NaN``) follow SQL three-valued logic: a comparison with a
 missing value is unknown and the row is dropped. The sort is stable, missing
-values come last in ascending order and first in descending order. Keywords are
-case-insensitive, identifiers are words or double-quoted strings. Any other
-syntax (``GROUP BY``, ``JOIN``, expressions, aliases) raises an error during
-shape inference and at runtime. The output holds the selected columns in query
-order, like ``FrameGather`` along columns. Shape inference keeps the number of
-rows for ``ORDER BY``, computes it for ``LIMIT``/``OFFSET`` and makes it
-symbolic after ``WHERE``.
+values come last in ascending order and first in descending order. Integers
+compare exactly, integer literals outside the ranges of ``INT64`` and
+``UINT64`` raise an error. Keywords are case-insensitive, identifiers are words
+or double-quoted strings. Only ``SELECT`` and ``FROM`` are reserved in the
+selected columns and the table name; the other keywords must be quoted to name
+a column in ``WHERE`` or ``ORDER BY``. Any other syntax (``GROUP BY``,
+``JOIN``, expressions, aliases) raises an error during shape inference and at
+runtime. The output holds the selected columns in query order, like
+``FrameGather`` along columns. With row clauses, encoded blocks are decoded and
+the output blocks are dense. Shape inference keeps the number of rows for
+``ORDER BY``, computes it for ``LIMIT``/``OFFSET`` and makes it symbolic after
+``WHERE``, unless ``OFFSET`` skips every known input row.
 
 .. doxygenfile:: operator_sets_frame.h
    :project: onnx-light

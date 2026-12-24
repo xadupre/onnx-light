@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include "onnx_core/runtime/quantization.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_extensions/kernels/kernels/frame/kernel_frame.h"
 #include "onnx_proto/onnx_helper.h"
@@ -529,6 +530,69 @@ TEST(FrameKernels, SqlComparesStringTensorsAndNaN) {
   EXPECT_EQ(Strings(out.blocks()[0].tensor()), (std::vector<std::string>{"a", "c"}));
   out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT s FROM t WHERE x < 3 ORDER BY x"));
   EXPECT_EQ(Strings(out.blocks()[0].tensor()), (std::vector<std::string>{"c", "b"}));
+}
+
+TEST(FrameKernels, SqlComparesLargeUnsignedIntegersExactly) {
+  RuntimeContext rt;
+  ViewProto view;
+  view.set_num_rows(3);
+  const std::vector<uint64_t> values{9223372036854775809ULL, 9223372036854775808ULL, 1};
+  TensorProto data = Matrix(TensorProto::UINT64, 1, 3);
+  data.set_raw_data(values.data(), values.size() * sizeof(uint64_t));
+  *AddBlock(view, {"u"}, TensorProto::UINT64).mutable_tensor() = std::move(data);
+  rt.PutValue("V", RuntimeValue(std::move(view)));
+  const auto rows = [&rt](const std::string &clauses) {
+    const ViewProto out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT u FROM t " + clauses));
+    return Values<uint64_t>(out.blocks()[0].tensor());
+  };
+  using U64 = std::vector<uint64_t>;
+  EXPECT_EQ(rows("ORDER BY u"), (U64{1, 9223372036854775808ULL, 9223372036854775809ULL}));
+  EXPECT_EQ(rows("WHERE u = 9223372036854775808"), U64{9223372036854775808ULL});
+  EXPECT_EQ(rows("WHERE u > 9223372036854775808"), U64{9223372036854775809ULL});
+  EXPECT_EQ(rows("WHERE u >= 9223372036854775807 AND u < 9.3e18"),
+            (U64{9223372036854775809ULL, 9223372036854775808ULL}));
+  EXPECT_EQ(rows("WHERE u < 18446744073709551615 AND u > -1"), values);
+  for (const char *query : {"SELECT u FROM t WHERE u = 18446744073709551616",
+                            "SELECT u FROM t WHERE u > -9223372036854775809"})
+    EXPECT_THROW(RunKernel<frame::FrameSQL>(rt, SqlNode(query)), std::invalid_argument) << query;
+}
+
+TEST(FrameKernels, SqlDecodesEncodedBlocks) {
+  RuntimeContext rt;
+  ViewProto view;
+  view.set_num_rows(3);
+  TensorProto floats = Matrix(TensorProto::FLOAT, 1, 3);
+  for (const float value : {1.f, 2.f, 3.f})
+    floats.add_float_data(value);
+  *AddBlock(view, {"a"}, TensorProto::FLOAT).mutable_tensor() = std::move(floats);
+  TensorProto keys = Matrix(TensorProto::FLOAT, 1, 3);
+  for (const float value : {3.f, 1.f, 2.f})
+    keys.add_float_data(value);
+  *AddBlock(view, {"e"}, TensorProto::FLOAT).mutable_encoded_value() =
+      QuantizeTensorProto(keys, MakeQuantizationPlan(QuantizationFormat::kInt8, 3));
+  rt.PutValue("V", RuntimeValue(std::move(view)));
+  ViewProto out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT * FROM t LIMIT 2"));
+  ASSERT_EQ(out.blocks().size(), 2);
+  EXPECT_EQ(Values<float>(out.blocks()[1].tensor()), (std::vector<float>{3.f, 1.f}));
+  out = RunKernel<frame::FrameSQL>(rt, SqlNode("SELECT a FROM t WHERE e > 1 ORDER BY e"));
+  EXPECT_EQ(Values<float>(out.blocks()[0].tensor()), (std::vector<float>{3.f, 1.f}));
+}
+
+TEST(FrameKernels, SqlKeepsClauseKeywordsAsSelectedAndTableNames) {
+  RuntimeContext rt;
+  ViewProto view;
+  view.set_num_rows(2);
+  TensorProto data = Matrix(TensorProto::INT64, 1, 2);
+  for (const int64_t value : {5, 4})
+    data.add_int64_data(value);
+  *AddBlock(view, {"limit"}, TensorProto::INT64).mutable_tensor() = std::move(data);
+  rt.PutValue("V", RuntimeValue(std::move(view)));
+  ViewProto out = RunKernel<frame::FrameSQL>(
+      rt, SqlNode("SELECT limit FROM order ORDER BY \"limit\" LIMIT 1", {"V"}, {"order"}));
+  EXPECT_EQ(Values<int64_t>(out.blocks()[0].tensor()), std::vector<int64_t>{4});
+  EXPECT_THROW(RunKernel<frame::FrameSQL>(
+                   rt, SqlNode("SELECT * FROM order ORDER BY limit", {"V"}, {"order"})),
+               std::invalid_argument);
 }
 
 TEST(FrameKernels, SqlRejectsUnsupportedSyntax) {

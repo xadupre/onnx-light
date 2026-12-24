@@ -5,6 +5,7 @@ onnx_light.tools
     :maxdepth: 1
 
     benchmark_model
+    diagnose_model
     dot
     kernel_baseline
     kernel_inventory

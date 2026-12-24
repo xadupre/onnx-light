@@ -447,6 +447,14 @@ ONNX_LIGHT_PROTO_API void LoadExternalDataForModel(ModelProto &model, const std:
 ONNX_LIGHT_PROTO_API bool HaveSameDeferredWeightSource(const TensorProto &left,
                                                        const TensorProto &right);
 
+/** Returns whether a deferred or external tensor payload has not been loaded. */
+ONNX_LIGHT_PROTO_API bool HasUnavailableTensorData(const TensorProto &tensor);
+
+/** Returns whether standalone comparison is unsafe due to deferred or unloaded external data. */
+ONNX_LIGHT_PROTO_API bool HasDeferredOrUnloadedTensorData(const NodeProto &node);
+ONNX_LIGHT_PROTO_API bool HasDeferredOrUnloadedTensorData(const GraphProto &graph);
+ONNX_LIGHT_PROTO_API bool HasDeferredOrUnloadedTensorData(const FunctionProto &function);
+
 /**
  * IteratorTensorProto is an iterator that traverses all TensorProto objects.
  */

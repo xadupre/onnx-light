@@ -28,6 +28,9 @@
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {
 
+/// Reads a semicolon-separated lifetime annotation, decoding percent-escaped names if marked.
+std::vector<std::string> ReadLifetimeNames(const NodeProto &node, const char *key);
+
 /**
  * Maps every value produced by a view node (:cpp:func:`IsInPlaceViewNode`)
  * that shares its input buffer to that input. A view output declared as a

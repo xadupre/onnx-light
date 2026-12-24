@@ -44,6 +44,13 @@ def import_source(module_file_path, module_name):
 
 
 class TestDocumentationExamples(ExtTestCase):
+    def test_plot_model_diagnostic(self):
+        self.assertTrue(
+            self.run_test(
+                os.path.join(ROOT, "docs", "examples", "builder"), "plot_model_diagnostic.py"
+            )
+        )
+
     def test_tensor_statistics_results(self):
         import runpy
         import matplotlib.pyplot as plt

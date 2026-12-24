@@ -16,6 +16,10 @@ commands. Each page below describes one command, with its arguments and examples
       - Adds inferred shapes and optional memory and shape-tag metadata to a model.
     * - :doc:`python -m onnx_light optimize <optimize>`
       - Optimizes a model using default patterns, named groups, or explicit patterns.
+    * - :doc:`python -m onnx_light diagnostic <diagnostic>`
+      - Reports optimization opportunities without modifying the model.
+    * - :doc:`python -m onnx_light diagnose <diagnose>`
+      - Alias for the diagnostic command.
     * - :doc:`python -m onnx_light pipeline-export <pipeline-export>`
       - Exports pipeline stages as standard ONNX models.
     * - :doc:`python -m onnx_light partition <partition>`
@@ -39,6 +43,8 @@ commands. Each page below describes one command, with its arguments and examples
     onnx_light
     fillshape
     optimize
+    diagnostic
+    diagnose
     pipeline-export
     partition
     show

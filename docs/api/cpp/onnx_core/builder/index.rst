@@ -11,5 +11,6 @@ companion :cpp:class:`PatternRegistry`).
 
     graph_builder
     graph_graph
+    model_diagnostic
     pattern_optimization
     pattern_registry

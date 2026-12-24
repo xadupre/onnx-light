@@ -52,9 +52,16 @@ ModelProto OptimizeModel(const ModelProto &model, const ModelOptimizationOptions
         throw BuilderError("OptimizeModel: a pattern cannot be null.");
     }
     graph = std::make_unique<GraphGraph>(builder, *options.patterns);
-  } else {
+  } else if (options.device == symbolic::Device::kUndefined) {
     graph = std::make_unique<GraphGraph>(builder);
+  } else {
+    std::vector<std::shared_ptr<PatternOptimization>> patterns;
+    for (auto &pattern : CreateRegisteredPatterns(options.device))
+      patterns.push_back(std::move(pattern));
+    graph = std::make_unique<GraphGraph>(builder, std::move(patterns));
   }
+  if (options.device != symbolic::Device::kUndefined)
+    graph->SetTargetDevice(options.device);
   graph->Optimize(options.max_iter, report, options.folding_options, options.remove_unused,
                   options.callback, options.parallel, options.canonicalize,
                   options.move_shape_and_size_nodes, options.keep_names);
@@ -2116,6 +2123,88 @@ static bool ProducesKeptValue(const NodeProto &node,
                      [&](const auto &name) { return keep_names.contains(name.value()); });
 }
 
+bool GraphGraph::HasUnresolvedMatchAttributes(const MatchResult &match) const {
+  for (const NodeProto *node : match.nodes) {
+    if (node == nullptr)
+      continue;
+    if (HasUnresolvedAttributeReferences(*node))
+      return true;
+    for (const auto &input : node->input()) {
+      const NodeProto *producer = NodeBefore(input);
+      if (producer != nullptr && producer->op_type() == "Constant" &&
+          RewriteDomain(producer->domain()) == "ai.onnx" &&
+          HasUnresolvedAttributeReferences(*producer))
+        return true;
+    }
+  }
+  return false;
+}
+
+OptimizationReport
+GraphGraph::InspectPatterns(const ModelProto &model,
+                            std::vector<std::shared_ptr<PatternOptimization>> patterns,
+                            GraphBuilder::SchemaLookupFn schema_lookup, symbolic::Device device) {
+  GraphBuilder function_orderer("function_orderer", schema_lookup);
+  ModelProto ordered_model = utils::CopyWithSharedTensorStorage(model);
+  ordered_model.ref_functions() =
+      function_orderer.DependencyOrderFunctions(std::move(ordered_model.ref_functions()));
+  GraphBuilder builder(ordered_model, std::move(schema_lookup));
+  OriginalFunctions originals;
+  for (const auto &function : ordered_model.functions())
+    originals.emplace(
+        ShapesContext::LocalFunctionKey(function.domain(), function.name(), function.overload()),
+        &function);
+  GraphGraph graph(builder, std::move(patterns), {}, nullptr, 0, &originals);
+  graph.SetTargetDevice(device);
+  OptimizationReport report;
+  std::vector<std::set<std::string>> fast_op_types;
+  for (const auto &pattern : graph.patterns_) {
+    report.patterns.push_back(PatternOptimizationStatistics{.pattern_name = pattern->Name()});
+    fast_op_types.push_back(pattern->FastOpType());
+  }
+  std::unordered_set<GraphBuilder *> visited;
+  graph.InspectPatternsImpl(report, fast_op_types, visited);
+  return report;
+}
+
+void GraphGraph::InspectPatternsImpl(OptimizationReport &report,
+                                     const std::vector<std::set<std::string>> &fast_op_types,
+                                     std::unordered_set<GraphBuilder *> &visited) {
+  if (!visited.insert(&builder_).second)
+    return;
+  const PatternCandidates candidate_index(builder_.nodes_);
+  std::vector<std::size_t> merged;
+  for (std::size_t p = 0; p < patterns_.size(); ++p) {
+    auto &stats = report.patterns[p];
+    for (const auto index : candidate_index.Select(fast_op_types[p], merged)) {
+      ++stats.attempts;
+      const MatchResult match = patterns_[p]->Match(*this, builder_.nodes_[index]);
+      if (match.no_match) {
+        RecordNoMatch(stats, match.no_match->source_file, match.no_match->source_line,
+                      match.no_match->reason);
+      } else if (match.pattern != nullptr) {
+        if (HasUnresolvedMatchAttributes(match))
+          RecordNoMatch(stats, {}, 0, "The match depends on unresolved function attributes.");
+        else
+          ++stats.matches;
+      }
+    }
+  }
+  const auto inspect_child = [&](GraphBuilder &child, GraphGraph *parent, std::size_t position) {
+    if (!visited.contains(&child)) {
+      GraphGraph graph(child, patterns_, {}, parent, position, original_functions_);
+      graph.InspectPatternsImpl(report, fast_op_types, visited);
+    }
+  };
+  for (std::size_t i = 0; i < builder_.nodes_.size(); ++i)
+    for (GraphBuilder *subgraph : builder_.ReferencedSubgraphs(builder_.nodes_[i]))
+      inspect_child(*subgraph, this, i);
+  for (const auto &subgraph : builder_.subgraphs_)
+    inspect_child(*subgraph, this, builder_.nodes_.size());
+  for (const auto &function : builder_.local_functions_)
+    inspect_child(*function, nullptr, 0);
+}
+
 RewritingProto GraphGraph::OptimizeImpl(
     int max_iter, OptimizationReport *report, const std::vector<std::string> &graph_path,
     const ConstantFoldingOptions &folding_options, bool remove_unused, RewritingProto &collection,
@@ -2267,22 +2356,6 @@ RewritingProto GraphGraph::OptimizeImpl(
   }
 
   std::size_t priority_index = 0;
-  const auto unsafe_match = [&](const MatchResult &match) {
-    for (const NodeProto *node : match.nodes) {
-      if (node == nullptr)
-        continue;
-      if (HasUnresolvedAttributeReferences(*node))
-        return true;
-      for (const auto &input : node->input()) {
-        const NodeProto *producer = NodeBefore(input);
-        if (producer != nullptr && producer->op_type() == "Constant" &&
-            RewriteDomain(producer->domain()) == "ai.onnx" &&
-            HasUnresolvedAttributeReferences(*producer))
-          return true;
-      }
-    }
-    return false;
-  };
   for (int iteration = 0; iteration < max_iter; ++iteration) {
     if (report != nullptr) {
       ++report->iterations;
@@ -2325,7 +2398,7 @@ RewritingProto GraphGraph::OptimizeImpl(
           throw BuilderError("GraphGraph::Optimize: a non-empty match is required.");
         }
 
-        if (unsafe_match(match)) {
+        if (HasUnresolvedMatchAttributes(match)) {
           if (report != nullptr) {
             RecordNoMatch(report->patterns[pattern_index], {}, 0,
                           "The match depends on unresolved function attributes.");
@@ -2454,7 +2527,7 @@ RewritingProto GraphGraph::OptimizeImpl(
                                        ? match
                                        : match.pattern->Match(*this, *accepted_match.candidate);
       if (verified.pattern != match.pattern || verified.nodes != match.nodes ||
-          verified.insert_at != match.insert_at || unsafe_match(verified)) {
+          verified.insert_at != match.insert_at || HasUnresolvedMatchAttributes(verified)) {
         if (report != nullptr && verified.no_match.has_value()) {
           RecordNoMatch(report->patterns[accepted_match.pattern_index],
                         verified.no_match->source_file, verified.no_match->source_line,

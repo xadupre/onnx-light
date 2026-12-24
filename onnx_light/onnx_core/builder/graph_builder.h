@@ -370,6 +370,10 @@ public:
   /// Validates and appends a view. The initializers its blocks refer to must already exist in
   /// this builder. Cleanup passes never remove a view nor the initializers it refers to.
   const std::string &MakeViewInitializer(const ViewProto &value);
+  /// Returns the names of all views and charts and of every initializer their blocks refer to.
+  static std::unordered_set<std::string>
+  ViewNamesAndReferences(const utils::RepeatedProtoField<ExtendedInitializerProto> &initializers);
+
   /// Validates and appends a chart, following the rules of MakeViewInitializer.
   const std::string &MakeChartInitializer(const ChartProto &value);
   /// Returns encoded, paged-cache, view and chart initializers in declaration order.
@@ -1016,10 +1020,6 @@ private:
   // Appends to ``refs`` the value names ``node`` depends on: its explicit
   // inputs plus the implicit inputs of any nested subgraph it references.
   void CollectNodeReferences(const NodeProto &node, std::vector<std::string> &refs) const;
-
-  // Returns the names of all views and charts and of every initializer their blocks refer to.
-  static std::unordered_set<std::string>
-  ViewNamesAndReferences(const utils::RepeatedProtoField<ExtendedInitializerProto> &initializers);
 
   // Validates a view or a chart against the catalogue of this builder and the given initializers.
   void ValidateViewInitializer(

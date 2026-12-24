@@ -54,30 +54,7 @@ std::vector<std::string> SplitNames(const std::string &value) {
   return names;
 }
 
-std::vector<std::string> ReadLifetimeNames(const NodeProto &node, const char *key) {
-  std::vector<std::string> names = SplitNames(ReadNodeMetadata(node, key));
-  const std::string encoding = ReadNodeMetadata(node, compute::kLifetimeNamesEncodingMetadataKey);
-  if (encoding.empty()) {
-    return names;
-  }
-  EXT_ENFORCE_INVALID(encoding == "percent", "ExecutionPlan: unknown lifetime name encoding.");
-  for (std::string &name : names) {
-    std::string decoded;
-    for (size_t i = 0; i < name.size(); ++i) {
-      if (name[i] != '%') {
-        decoded += name[i];
-        continue;
-      }
-      const std::string escape = name.substr(i, 3);
-      EXT_ENFORCE_INVALID(escape == "%25" || escape == "%3B",
-                          "ExecutionPlan: invalid encoded lifetime name.");
-      decoded += escape == "%25" ? '%' : ';';
-      i += 2;
-    }
-    name = std::move(decoded);
-  }
-  return names;
-}
+using compute::ReadLifetimeNames;
 
 /// Parses the ``kInPlaceReuseMetadataKey`` value (``;``-separated
 /// ``output_index:input_index:kind`` triplets, ``kind`` being ``equal`` or

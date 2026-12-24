@@ -3121,6 +3121,113 @@ TEST(GenerationState, AppendPromptContinuesWithoutReplayingTheCachedPrefix) {
   }
 }
 
+TEST(GenerationState, AppendPromptExtendsLeftPaddedMultiAxisControls) {
+  onnx_kernels::RegisterKernelFunctions();
+  auto model = PreparationModel(true);
+  auto &graph = *model.mutable_graph();
+  PreparationInfo(*graph.add_input(), "position_ids", TensorProto::INT64, {2, 2, -1});
+  PreparationInfo(*graph.add_output(), "seen_positions", TensorProto::INT64, {2, 2, -1});
+  PreparationNode(graph, "InspectControls", {"position_ids", "attention_mask"}, "seen_positions")
+      .set_domain("test.pipeline");
+  auto *opset = model.add_opset_import();
+  opset->set_domain("test.pipeline");
+  opset->set_version(1);
+  // Positions are laid out as [axis, row, column]; row 0 is left padded.
+  RuntimeValueMap feeds{
+      {"input_ids", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 2, 1, 2, 0}))},
+      {"attention_mask", RuntimeValue(Tensor::FromInt64({2, 3}, {0, 1, 1, 1, 1, 1}))},
+      {"position_ids",
+       RuntimeValue(Tensor::FromInt64({2, 2, 3}, {0, 7, 8, 3, 4, 5, 0, 17, 18, 13, 14, 15}))},
+      {"past", RuntimeValue(Tensor::FromFloat({2, 0, 4}, {}))}};
+  const std::vector<Shape> expected_shapes{{2, 2, 3}, {2, 2, 1}, {2, 2, 3}, {2, 2, 1}};
+  const std::vector<std::vector<int64_t>> expected_positions{
+      {0, 7, 8, 3, 4, 5, 0, 17, 18, 13, 14, 15},
+      {19, 16, 19, 16},
+      {20, 21, 22, 17, 18, 19, 20, 21, 22, 17, 18, 19},
+      {23, 20, 23, 20}};
+  const std::vector<std::vector<int64_t>> expected_masks{
+      {0, 1, 1, 1, 1, 1},
+      {0, 1, 1, 1, 1, 1, 1, 1},
+      {0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+      {0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}};
+  RuntimeContext context;
+  size_t inspected = 0;
+  context.RegisterCustomKernel("test.pipeline", "InspectControls",
+                               [&](const NodeProto &node, RuntimeContext &rt) {
+                                 const auto index = inspected++;
+                                 SCOPED_TRACE(index);
+                                 ASSERT_LT(index, expected_positions.size());
+                                 const auto &positions = rt.Get("position_ids");
+                                 EXPECT_EQ(positions.shape, expected_shapes[index]);
+                                 EXPECT_EQ(Tokens(positions), expected_positions[index]);
+                                 EXPECT_EQ(Tokens(rt.Get("attention_mask")), expected_masks[index]);
+                                 rt.Put(node.output(0), positions.BorrowView());
+                               });
+  GenerationState state(model, context, feeds);
+  state.Generate(1);
+  state.Generate(1);
+  state.AppendPrompt(Tensor::FromInt64({2, 2}, {3, 0, 1, 2}));
+  EXPECT_EQ(inspected, 2u);
+  EXPECT_EQ(Tokens(state.Generate(2)).size(), 2u * 9u);
+  EXPECT_EQ(inspected, 4u);
+}
+
+TEST(GenerationState, AppendPromptMatchesFullHistoryWithRealAttentionCaches) {
+  onnx_kernels::RegisterKernelFunctions();
+  auto cases =
+      core::backend_test::CollectTestCasesByName("^test_cc_generation_attention_persistent$");
+  ASSERT_EQ(cases.size(), 1u);
+  const ModelProto &model = cases[0].model();
+  RuntimeValueMap feeds;
+  const auto &feed_data = cases[0].data_sets()[0];
+  for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+    feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
+  std::vector<Tensor> *sink = nullptr;
+  GenerationOptions options;
+  options.max_new_tokens = 3;
+  options.max_logit_bytes = 8 * 2 * sizeof(float);
+  options.on_step = [&](const GenerationStep &step) {
+    EXPECT_TRUE(step.raw_logits.has_value());
+    if (sink && step.raw_logits)
+      sink->push_back(*step.raw_logits);
+    return true;
+  };
+  // Uniform causal attention averages the embeddings (2, 0) and (0, 4) of tokens 0 and 1.
+  // The suffix alone (with the pending token) favors token 0, the full history token 1,
+  // so the expected continuation only appears when the cached prefix is attended to.
+  RuntimeContext context;
+  GenerationState state(model, context, feeds, options);
+  const auto first = Tokens(state.Generate(3));
+  ASSERT_EQ(first, (std::vector<int64_t>{0, 1, 1, 1, 1}));
+  state.AppendPrompt(Tensor::FromInt64({1, 3}, {0, 0, 0}));
+  std::vector<Tensor> appended_logits, full_logits;
+  sink = &appended_logits;
+  const auto second = Tokens(state.Generate(3));
+
+  std::vector<int64_t> history = first;
+  history.insert(history.end(), {0, 0, 0});
+  RuntimeValueMap full_feeds;
+  for (size_t i = 0; i < feed_data.inputs.size(); ++i)
+    if (feed_data.input_names[i] != "input_ids")
+      full_feeds.emplace(feed_data.input_names[i], RuntimeValue(feed_data.inputs[i].ToOwned()));
+  full_feeds.emplace("input_ids", RuntimeValue(Tensor::FromInt64(
+                                      {1, static_cast<int64_t>(history.size())}, history)));
+  RuntimeContext full;
+  sink = &full_logits;
+  const auto expected = Tokens(Generate(model, full, full_feeds, options));
+  EXPECT_EQ(second, expected);
+  history.insert(history.end(), {1, 1, 1});
+  EXPECT_EQ(second, history);
+  ASSERT_EQ(appended_logits.size(), 3u);
+  ASSERT_EQ(full_logits.size(), 3u);
+  for (size_t step = 0; step < full_logits.size(); ++step) {
+    ASSERT_EQ(appended_logits[step].shape, (Shape{1, 2}));
+    ASSERT_EQ(full_logits[step].shape, (Shape{1, 2}));
+    for (int64_t token = 0; token < 2; ++token)
+      EXPECT_NEAR(appended_logits[step].AsFloat()[token], full_logits[step].AsFloat()[token], 1e-5);
+  }
+}
+
 TEST(GenerationState, AppendPromptContinuesAfterEosAndObserverStops) {
   onnx_kernels::RegisterKernelFunctions();
   auto model = PreparationModel(true);

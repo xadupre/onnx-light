@@ -43,11 +43,52 @@ The context must have the same kernel registrations and execution setup as for
 all tokens emitted so far; Python callers can use ``numpy.from_dlpack(result)``.
 
 Each state is bound to one immutable model/pipeline, context, copied initial feeds
-and sampling/EOS settings. A resume call cannot replace any of these. New prompt
-suffixes and conversation turns are not supported; construct a new state with
-the new prompt instead. Initial caches must describe an empty prefix. Reset
-discards caches, pending tokens, finished rows and RNG progress, and starts the
-original request again. EOS-finished rows stay finished until reset.
+and sampling/EOS settings. A resume call cannot replace any of these. Initial
+caches must describe an empty prefix. Reset discards caches, pending tokens,
+finished rows, appended turns and RNG progress, and starts the original request
+again. EOS-finished rows stay finished until ``AppendPrompt`` starts a new turn.
+
+Second turn
+-----------
+
+``AppendPrompt`` (``append_prompt`` in Python) appends the tokenized suffix of a
+new user turn to the conversation. The suffix holds only the new tokens,
+including chat-template separators; tokenization and templating stay with the
+caller. The next ``Generate`` evaluates only the tokens missing from the caches:
+the pending token of the previous reply (also after EOS, a token budget or an
+observer stop), then the suffix. The cached prefix is neither copied nor
+replayed, and the result equals a fresh greedy generation from the complete
+token history.
+
+.. code-block:: cpp
+
+    GenerationState state(model, context, feeds, options);
+    Tensor first = state.Generate(max_new_tokens);
+    state.AppendPrompt(Tensor::FromInt64({batch, n}, second_turn_tokens));
+    Tensor second = state.Generate(max_new_tokens); // History, first reply, suffix, reply.
+
+.. code-block:: python
+
+    state = runtime.GenerationState(model, context, feeds, options)
+    first = state.generate(max_new_tokens)
+    state.append_prompt(numpy.array([[...]], dtype=numpy.int64))
+    second = state.generate(max_new_tokens)
+
+Turn-local stop state (finished rows) is cleared; the RNG continues from where
+the previous reply stopped, so a state is not reseeded between turns. A single
+model or a pipeline (including an optional embedding model or separate decode
+model) must use persistent bindings to carry the caches. The decode path must
+support processing the pending token and suffix together in a single step.
+For example, a decode input declared with a sequence width of one cannot accept
+a suffix. Unsupported
+requests throw ``std::invalid_argument`` (``ValueError`` in Python) before any
+change and leave the state resumable: no reply generated yet (or after
+``Reset``), a failed request, a suffix that is not a nonempty host INT64
+``[batch, sequence]`` tensor of nonnegative IDs with the request's batch size, a
+batch row that stopped before the last emitted token (it carries padding), or a
+model without persistent bindings. A later execution failure, including when
+the model cannot handle the suffix despite compatible declared shapes, requires
+``Reset``.
 
 In C++, models, context and allocator owners must outlive the state and remain
 unchanged. Python keeps the model and context alive, but external allocator owners

@@ -140,6 +140,40 @@ class TestGeneration(ExtTestCase):
         del model, context, evaluator
         numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(8)), expected)
 
+    def test_generation_state_append_prompt(self):
+        model = parser.parse_model(
+            '<ir_version: 10, opset_import: ["" : 23]>'
+            "cached (int64[B, S] input_ids, int64[B, P] past_ids)"
+            " => (float[B, S, 3] logits, int64[B, T] present_ids)"
+            "{ present_ids = Concat <axis: int = 1> (past_ids, input_ids)"
+            " logits = Gather(table, input_ids) }"
+        )
+        model.graph.initializer.append(transition_model().graph.initializer[0])
+        model.graph.persistent_bindings.add(input_name="past_ids", output_name="present_ids")
+        context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(23)))
+        feeds = {
+            "input_ids": numpy.array([[0]], dtype=numpy.int64),
+            "past_ids": numpy.empty((1, 0), dtype=numpy.int64),
+        }
+        options = runtime.GenerationOptions()
+        options.max_new_tokens = 2
+        state = runtime.GenerationState(model, context, feeds, options)
+        with self.assertRaises(ValueError):
+            state.append_prompt(numpy.array([[1]], dtype=numpy.int64))
+        numpy.testing.assert_array_equal(
+            numpy.from_dlpack(state.generate(2)), numpy.array([[0, 1, 2]])
+        )
+        for bad in [numpy.zeros((2, 1), numpy.int64), numpy.zeros((1, 0), numpy.int64)]:
+            with self.assertRaises(ValueError):
+                state.append_prompt(bad)
+        state.append_prompt(numpy.array([[1, 2]], dtype=numpy.int64))
+        full = {**feeds, "input_ids": numpy.array([[0, 1, 2, 1, 2]], dtype=numpy.int64)}
+        expected = numpy.from_dlpack(runtime.generate(model, context, full, options))
+        numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(2)), expected)
+        numpy.testing.assert_array_equal(expected, [[0, 1, 2, 1, 2, 0, 1]])
+        state.reset()
+        numpy.testing.assert_array_equal(numpy.from_dlpack(state.generate(2)), [[0, 1, 2]])
+
     def test_loaded_pipeline_generation(self):
         import os
         import tempfile

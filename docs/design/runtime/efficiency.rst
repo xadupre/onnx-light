@@ -122,9 +122,14 @@ redundant Cast chains. It also annotates nodes with metadata consumed by
 
 * ``onnx_light.inplace_reuse``: an input buffer that an output may reuse;
 * ``onnx_light.release_after``: values to release right after the node;
-* ``onnx_light.not_used_after``: values that no later node reads;
-* shape-tag releases and peak-memory scratch buffers, which bound the arena
-  capacity returned by ``ExecutionPlan::arena_capacity()``.
+* ``onnx_light.not_used_after``: graph inputs and initializers that reach
+  their last use at this node but are not released;
+* ``onnx_light.release_after_shape_tag``: the subset of released values
+  tagged as shapes;
+* ``onnx_light.peak_memory``: a concrete scratch-size estimate in bytes.
+  A positive estimate adds temporary-buffer actions to the plan. If the
+  plan includes any scratch, ``ExecutionPlan::arena_capacity()`` reserves
+  one extra slot. Kernels allocate their own workspace at runtime.
 
 .. _l-design-runtime-efficiency-inplace:
 

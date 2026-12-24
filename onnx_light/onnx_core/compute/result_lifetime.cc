@@ -6,8 +6,45 @@
 
 #include "onnx_core/compute/inplace_reuse.h"
 #include "onnx_core/graph/graph_manipulations.h"
+#include "onnx_proto/onnx_verify.h"
 
 namespace ONNX_LIGHT_NAMESPACE::core::compute {
+
+std::vector<std::string> ReadLifetimeNames(const NodeProto &node, const char *key) {
+  const auto find = [&](const char *name) -> std::string_view {
+    for (const auto &entry : node.metadata_props())
+      if (entry.key() == name)
+        return entry.value().sv();
+    return {};
+  };
+  auto value = find(key);
+  const auto encoding = find(kLifetimeNamesEncodingMetadataKey);
+  EXT_ENFORCE_INVALID(encoding.empty() || encoding == "percent",
+                      "ExecutionPlan: unknown lifetime name encoding.");
+  std::vector<std::string> names;
+  while (!value.empty()) {
+    const auto end = value.find(';');
+    const auto part = value.substr(0, end);
+    if (!part.empty()) {
+      std::string &name = names.emplace_back();
+      for (std::size_t i = 0; i < part.size(); ++i) {
+        if (encoding.empty() || part[i] != '%') {
+          name += part[i];
+          continue;
+        }
+        const auto escape = part.substr(i, 3);
+        EXT_ENFORCE_INVALID(escape == "%25" || escape == "%3B",
+                            "ExecutionPlan: invalid encoded lifetime name.");
+        name += escape == "%25" ? '%' : ';';
+        i += 2;
+      }
+    }
+    if (end == std::string_view::npos)
+      break;
+    value.remove_prefix(end + 1);
+  }
+  return names;
+}
 
 const std::string &AliasRoot(const AliasParentMap &alias_parent, const std::string &name) {
   const std::string *current = &name;

@@ -93,6 +93,12 @@ public:
   /// Establishes canonical value names and export-stable Shape/Size ordering before capture.
   std::size_t Canonicalize(bool move_shape_and_size_nodes = true);
 
+  /// Collects pattern matches and near misses on the original model without applying rewrites.
+  static OptimizationReport
+  InspectPatterns(const ModelProto &model,
+                  std::vector<std::shared_ptr<PatternOptimization>> patterns,
+                  GraphBuilder::SchemaLookupFn schema_lookup, symbolic::Device device);
+
   /**
    * Applies patterns and cleanup passes until convergence.
    *
@@ -243,6 +249,10 @@ public:
 
 private:
   using OriginalFunctions = std::unordered_map<std::string, const FunctionProto *>;
+  bool HasUnresolvedMatchAttributes(const MatchResult &match) const;
+  void InspectPatternsImpl(OptimizationReport &report,
+                           const std::vector<std::set<std::string>> &fast_op_types,
+                           std::unordered_set<GraphBuilder *> &visited);
 
   std::size_t CanonicalizeImpl(bool &reference_changed, bool move_shape_and_size_nodes = true,
                                const std::unordered_set<std::string> &keep_names = {});

@@ -81,6 +81,21 @@ TEST(ModelDiagnostic, CleanModelHasNoDuplicates) {
   EXPECT_FALSE(report.Reaches(ModelDiagnostic::Severity::kWarning));
 }
 
+TEST(ModelDiagnostic, ExternalWeightsSkipConstantComparison) {
+  auto model = CleanModel();
+  auto &tensor = model.mutable_graph()->ref_initializer()[0];
+  tensor.Clear();
+  tensor.set_name("w1");
+  tensor.set_data_type(TensorProto::FLOAT);
+  tensor.add_dims(2);
+  tensor.add_dims(2);
+  tensor.set_data_location(TensorProto::EXTERNAL);
+  const auto report = Diagnose(model, {"duplicate.constant"});
+  ASSERT_EQ(report.skipped.size(), 1u);
+  EXPECT_EQ(report.skipped[0].check, "duplicate.constant");
+  EXPECT_NE(report.skipped[0].reason.find("external data not loaded"), std::string::npos);
+}
+
 TEST(ModelDiagnostic, ViewOutputForcesCopy) {
   GraphBuilder builder("g", SchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, MakeShape({2, 3}));

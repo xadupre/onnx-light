@@ -48,7 +48,9 @@ def _validate_checks(names: list[str] | None, option: str) -> None:
 
     available = registered_diagnostic_checks()
     for name in names or []:
-        if not fnmatch.filter(available, name):
+        if any(char in name for char in "?[]"):
+            raise ValueError(f"{option}: {name!r} uses unsupported wildcard syntax; use '*'.")
+        if not any(fnmatch.fnmatchcase(check, name) for check in available):
             raise ValueError(
                 f"{option}: {name!r} matches no check. Available checks: {', '.join(available)}."
             )
@@ -153,6 +155,7 @@ def run_diagnose(args: argparse.Namespace) -> int:
         an invalid model.
     """
     from onnx_light.onnx import ModelProto, load
+    from onnx_light.onnx_lib.checker import ValidationError, check_model
     from onnx_light.onnx_core.optimization import (
         ModelOptimizationOptions,
         diagnose,
@@ -169,15 +172,18 @@ def run_diagnose(args: argparse.Namespace) -> int:
         selection = args.patterns
         patterns = None
         if selection == "none":
-            skip_checks = [*skip_checks, "pattern.*"]
+            patterns = []
         elif selection not in (None, "default"):
             patterns = _optimization_patterns(selection)
+        if patterns == []:
+            skip_checks = [*skip_checks, "pattern.*"]
         if not os.path.isfile(args.model):
             return _fail(f"model file not found: {args.model!r}")
         model = load(args.model, load_external_data=False)
         if not isinstance(model, ModelProto):
             return _fail("diagnose requires an ONNX model, not a pipeline.")
-    except (ValueError, OSError, RuntimeError) as exc:
+        check_model(model, check_external_data_files=False)
+    except (ValueError, OSError, RuntimeError, ValidationError) as exc:
         return _fail(str(exc))
 
     devices = ["cpu", "cuda"] if args.device == "all" else [args.device]
@@ -200,7 +206,7 @@ def run_diagnose(args: argparse.Namespace) -> int:
         reports = {device: run(model, device) for device in devices}
         diffs: dict[str, dict | None] = dict.fromkeys(devices)
         if args.optimize:
-            optimized = optimize_model(model, ModelOptimizationOptions())
+            optimized = optimize_model(model, ModelOptimizationOptions(patterns=patterns))
             for device in devices:
                 diffs[device] = _diff(reports[device], run(optimized, device))
     except (ValueError, RuntimeError) as exc:

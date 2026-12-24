@@ -215,8 +215,10 @@ Devices and plugin kernels
 The plugin kernels (``onnx-light-cpu``, ``onnx-light-cuda``) follow a
 slot-aware output allocation contract, parse attributes once per node, cache
 broadcast plans, keep small metadata on the stack, and reduce CUDA decode
-overhead. Refer to the plugin documentation for details rather than this
-page.
+overhead. See `CPU kernel registration
+<https://github.com/xadupre/onnx-light-cpu/blob/e1a3a261247ed54752667de27455ed2c1c4dc6bb/docs/design/registering_kernels.rst>`_
+and `CUDA technical details
+<https://github.com/xadupre/onnx-light-cuda/blob/87997568b7b8e06f831a22ef83245f6fba9955be/docs/technical_details.rst>`_.
 
 .. _l-design-runtime-efficiency-generation:
 

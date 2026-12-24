@@ -1,4 +1,4 @@
-"""Command-line implementation of ``python -m onnx_light diagnose``."""
+"""Command-line implementation of ``python -m onnx_light diagnostic``."""
 
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ def _fail(message: str) -> int:
 
 
 def cmd_diagnose(args: argparse.Namespace) -> None:
-    """Runs the ``diagnose`` subcommand and exits with the documented status."""
+    """Runs the ``diagnostic`` subcommand and exits with the documented status."""
     sys.exit(run_diagnose(args))
 
 
@@ -244,13 +244,14 @@ def add_diagnose_parser(
     add_registration_argument: Callable[[argparse.ArgumentParser], None],
     parse_nonnegative_int: Callable[[str], int],
 ) -> argparse.ArgumentParser:
-    """Adds the ``diagnose`` subcommand to *subparsers*.
+    """Adds the ``diagnostic`` subcommand to *subparsers*.
 
     Returns:
         The created parser.
     """
     parser = subparsers.add_parser(
-        "diagnose",
+        "diagnostic",
+        aliases=["diagnose"],
         help="Diagnose a model without modifying it.",
         description=(
             "Reports forced view copies, duplicated information and patterns that could "
@@ -258,10 +259,10 @@ def add_diagnose_parser(
         ),
         epilog=(
             "examples:\n"
-            "  python -m onnx_light diagnose model.onnx\n"
-            "  python -m onnx_light diagnose model.onnx --check 'view.*,duplicate.*' "
+            "  python -m onnx_light diagnostic model.onnx\n"
+            "  python -m onnx_light diagnostic model.onnx --check 'view.*,duplicate.*' "
             "--format json -o report.json\n"
-            "  python -m onnx_light diagnose model.onnx --fail-on warning"
+            "  python -m onnx_light diagnostic model.onnx --fail-on warning"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

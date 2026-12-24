@@ -1,7 +1,7 @@
 # Copyright (c) ONNX Project Contributors
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Tests ``onnx_light.diagnose`` and ``python -m onnx_light diagnose``."""
+"""Tests ``onnx_light.diagnose`` and ``python -m onnx_light diagnostic``."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ class TestDiagnose(ExtTestCase):
             code = 0
             with contextlib.redirect_stdout(out):
                 try:
-                    main(["diagnose", path, *arguments])
+                    main(["diagnostic", path, *arguments])
                 except SystemExit as exc:
                     code = exc.code
             return code, out.getvalue()

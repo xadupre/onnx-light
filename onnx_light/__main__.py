@@ -12,14 +12,14 @@ optimize
         onnx-light optimize model.onnx --output model.opt.onnx --patterns L1,L2
         onnx-light optimize model.onnx --output model.opt.onnx --patterns NotNot,CastCast
 
-diagnose
+diagnostic
     Diagnoses a model without modifying it (forced view copies, duplicated
     information, applicable patterns) and writes a text, JSON, markdown or
     HTML report. Exits with 1 when ``--fail-on`` is reached.
 
     Usage::
 
-        python -m onnx_light diagnose model.onnx --format json -o report.json
+        python -m onnx_light diagnostic model.onnx --format json -o report.json
 
 pipeline-export
     Exports a pipeline's stages as standard ONNX models.

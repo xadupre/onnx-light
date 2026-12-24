@@ -170,7 +170,7 @@ def run_diagnose(args: argparse.Namespace) -> int:
         _validate_checks(checks, "--check")
         _validate_checks(skip_checks, "--skip-check")
         selection = args.patterns
-        patterns = None
+        patterns: list[str] | None = None
         if selection == "none":
             patterns = []
         elif selection not in (None, "default"):

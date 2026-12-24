@@ -685,7 +685,7 @@ bool RuntimeContext::TryReuseDeviceInputBuffer(int output, int32_t data_type, co
   if (PackedByteSize(data_type, count) != n_bytes)
     return false;
   Tensor view = donor->BorrowView();
-  result = Tensor::FromDeviceStorage(std::string(), data_type, shape, storage);
+  result = Tensor::FromDeviceStorage(data_type, shape, storage);
   *donor = std::move(view);
   ValidateTensorDevice(result);
   return true;

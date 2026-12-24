@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE::core::backend_test {
 
@@ -136,37 +137,60 @@ void TestCase::set_rebuild(std::function<BuiltCase(bool)> rebuild) {
 namespace {
 
 // Fills the missing ``map_names`` / ``input_names`` / ``output_names`` of
-// ``data_set`` from the graph of ``model``: maps follow the map-typed graph
-// inputs, tensor inputs follow the remaining graph inputs and outputs follow the
-// graph outputs, all in declaration order.
-void FillDataSetNames(const ModelProto &model, DataSet &data_set) {
-  if (!model.has_graph())
-    return;
-  const GraphProto &graph = model.graph();
-  if (data_set.map_names.empty() && !data_set.maps.empty()) {
-    for (const ValueInfoProto &input : graph.input()) {
-      if (data_set.map_names.size() == data_set.maps.size())
-        break;
-      if (input.type().has_map_type())
-        data_set.map_names.push_back(input.name());
+// ``data_set`` from the graph of ``model`` and checks that every value has a name.
+// Maps follow the map-typed graph inputs and tensor inputs follow the remaining
+// graph inputs, either all of them or only those without an initializer; names
+// are only inferred when the values cover exactly one of these lists. Outputs
+// follow the graph outputs in declaration order.
+void FillDataSetNames(const ModelProto &model, DataSet &data_set, const std::string &case_name) {
+  if (model.has_graph()) {
+    const GraphProto &graph = model.graph();
+    if (data_set.map_names.empty() && !data_set.maps.empty()) {
+      std::vector<std::string> map_inputs;
+      for (const ValueInfoProto &input : graph.input()) {
+        if (input.type().has_map_type())
+          map_inputs.push_back(input.name());
+      }
+      if (map_inputs.size() == data_set.maps.size())
+        data_set.map_names = std::move(map_inputs);
+    }
+    if (data_set.input_names.empty() && !data_set.inputs.empty()) {
+      std::unordered_set<std::string> map_names(data_set.map_names.begin(),
+                                                data_set.map_names.end());
+      std::unordered_set<std::string> initializers;
+      for (const TensorProto &initializer : graph.initializer())
+        initializers.insert(initializer.name());
+      std::vector<std::string> eligible;
+      std::vector<std::string> required;
+      for (const ValueInfoProto &input : graph.input()) {
+        if (input.type().has_map_type() || map_names.count(input.name()) != 0)
+          continue;
+        eligible.push_back(input.name());
+        if (initializers.count(input.name()) == 0)
+          required.push_back(input.name());
+      }
+      if (eligible.size() == data_set.inputs.size())
+        data_set.input_names = std::move(eligible);
+      else if (required.size() == data_set.inputs.size())
+        data_set.input_names = std::move(required);
+    }
+    if (data_set.output_names.empty() && !data_set.outputs.empty()) {
+      for (const ValueInfoProto &output : graph.output()) {
+        if (data_set.output_names.size() == data_set.outputs.size())
+          break;
+        data_set.output_names.push_back(output.name());
+      }
     }
   }
-  if (data_set.input_names.empty() && !data_set.inputs.empty()) {
-    std::unordered_set<std::string> map_names(data_set.map_names.begin(), data_set.map_names.end());
-    for (const ValueInfoProto &input : graph.input()) {
-      if (data_set.input_names.size() == data_set.inputs.size())
-        break;
-      if (!input.type().has_map_type() && map_names.count(input.name()) == 0)
-        data_set.input_names.push_back(input.name());
-    }
-  }
-  if (data_set.output_names.empty() && !data_set.outputs.empty()) {
-    for (const ValueInfoProto &output : graph.output()) {
-      if (data_set.output_names.size() == data_set.outputs.size())
-        break;
-      data_set.output_names.push_back(output.name());
-    }
-  }
+  EXT_ENFORCE_INVALID(data_set.input_names.size() == data_set.inputs.size(), "Backend test case '",
+                      case_name, "' has ", data_set.inputs.size(), " input tensors but ",
+                      data_set.input_names.size(), " input names.");
+  EXT_ENFORCE_INVALID(data_set.output_names.size() == data_set.outputs.size(),
+                      "Backend test case '", case_name, "' has ", data_set.outputs.size(),
+                      " output tensors but ", data_set.output_names.size(), " output names.");
+  EXT_ENFORCE_INVALID(data_set.map_names.size() == data_set.maps.size(), "Backend test case '",
+                      case_name, "' has ", data_set.maps.size(), " maps but ",
+                      data_set.map_names.size(), " map names.");
 }
 
 } // namespace
@@ -188,7 +212,7 @@ void TestCase::Materialize() {
     }
   }
   for (DataSet &data_set : built.data_sets)
-    FillDataSetNames(built.model, data_set);
+    FillDataSetNames(built.model, data_set, name);
   model_ = std::make_shared<ModelProto>(std::move(built.model));
   if (!data_sets_) {
     data_sets_ = std::make_shared<std::vector<DataSet>>(std::move(built.data_sets));
@@ -262,7 +286,7 @@ std::vector<DataSet> &TestCase::data_sets() {
   }
   if (model_) {
     for (DataSet &data_set : *data_sets_)
-      FillDataSetNames(*model_, data_set);
+      FillDataSetNames(*model_, data_set, name);
   }
   return *data_sets_;
 }
@@ -275,7 +299,7 @@ const std::vector<DataSet> &TestCase::data_sets() const {
   // Eagerly assembled cases bypass Materialize, so their names are filled here.
   if (model_) {
     for (DataSet &data_set : *data_sets_)
-      FillDataSetNames(*model_, data_set);
+      FillDataSetNames(*model_, data_set, name);
   }
   return *data_sets_;
 }

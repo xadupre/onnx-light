@@ -291,7 +291,7 @@ TEST(RuntimeSession, DeviceKernelsReusePlannedDeviceBuffersInPlace) {
           [&](const NodeProto &node, RuntimeContext &, const KernelContext &ctx) {
             return std::make_unique<DeviceAddOneKernel>(node, ctx, in_place, shared);
           }));
-      Tensor x = Tensor::FromDeviceStorage("x", DataType::FLOAT, {3}, arena->Allocate(12));
+      Tensor x = Tensor::FromDeviceStorage(DataType::FLOAT, {3}, arena->Allocate(12));
       const float values[] = {-1.5f, 0.0f, 2.0f};
       std::memcpy(x.device_data(), values, sizeof(values));
       const auto input_storage = x.device_storage();
@@ -328,7 +328,7 @@ TEST(RuntimeContext, DeviceInPlaceReuseDeclinesUnsafeDonors) {
         core::runtime::RuntimeContextOptions{.device = Device::kGPU8191, .device_arena = arena});
     const size_t donor_bytes = kind == Donor::kLarger ? n_bytes + sizeof(float) : n_bytes;
     Tensor donor = Tensor::FromDeviceStorage(
-        "a", DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
+        DataType::FLOAT, {static_cast<int64_t>(donor_bytes / sizeof(float))},
         (kind == Donor::kOtherArena ? other : *arena).Allocate(donor_bytes));
     std::memcpy(donor.device_data(), values.data(), n_bytes);
     const core::runtime::DeviceStorage *storage = donor.device_storage().get();

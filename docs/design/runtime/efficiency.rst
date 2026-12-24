@@ -168,8 +168,8 @@ Per-node overhead reductions
 Small costs paid once per node add up on decode workloads with thousands of
 tiny kernels. The runtime avoids them with:
 
-* allocation-free ``ExecutionArena`` bookkeeping (intrusive LRU list,
-  recycled free buckets);
+* reduced ``ExecutionArena`` bookkeeping allocations through an intrusive LRU
+  list and recycled free-bucket map nodes;
 * chunked ``SlotStorage`` instead of ``std::deque``;
 * inline ``Tensor`` and ``AllocationHandle`` moves;
 * a single-lookup device validation and a ``VerifyOutputAllocators`` fast

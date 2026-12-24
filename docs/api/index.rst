@@ -12,3 +12,4 @@ API
 
 
 .. automodule:: onnx_light
+    :members: diagnose

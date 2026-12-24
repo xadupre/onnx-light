@@ -181,14 +181,91 @@ class TestDiagnose(ExtTestCase):
                 [s.reason for s in report.skipped], ["deferred data not loaded for 2 tensor(s)"]
             )
 
+    def test_constant_attribute_encodings_match_initializers(self):
+        i64 = onnxl.TensorProto.INT64
+        string = onnxl.TensorProto.STRING
+        cases = [
+            ("value_int", 7, i64, [], [7]),
+            ("value_ints", [7, 8], i64, [2], [7, 8]),
+            ("value_float", 0.5, FLOAT, [], [0.5]),
+            ("value_floats", [0.5, 1.0], FLOAT, [2], [0.5, 1.0]),
+            ("value_string", "a", string, [], ["a"]),
+            ("value_strings", ["a", "b"], string, [2], ["a", "b"]),
+        ]
+        for attribute, value, dtype, shape, elements in cases:
+            with self.subTest(attribute=attribute):
+                node = oh.make_node("Constant", [], ["y"], **{attribute: value})
+                output = oh.make_tensor_value_info("y", dtype, shape)
+                weight = oh.make_tensor("w", dtype, shape, elements)
+                model = oh.make_model(
+                    oh.make_graph([node], "g", [], [output], initializer=[weight]),
+                    opset_imports=[oh.make_opsetid("", 18)],
+                )
+                report = onnx_light.diagnose(model, checks=["duplicate.constant"])
+                self.assertEqual([list(d.values) for d in report.diagnostics], [["y", "w"]])
+
+    def test_deferred_weights_skip_node_function_and_subgraph_comparisons(self):
+        def constant(output, value):
+            weight = onh.from_array(numpy.full((2, 2), value, dtype=numpy.float32), "w")
+            return oh.make_node("Constant", [], [output], value=weight)
+
+        def branch(value):
+            output = oh.make_tensor_value_info("r", FLOAT, [2, 2])
+            return oh.make_graph([constant("r", value)], "branch", [], [output])
+
+        model = _float_model(
+            [
+                constant("a", 1),
+                constant("b", 2),
+                oh.make_node("If", ["cond"], ["y"], then_branch=branch(1), else_branch=branch(2)),
+            ],
+            [],
+            ["a", "b", "y"],
+        )
+        model.graph.input.append(oh.make_tensor_value_info("cond", onnxl.TensorProto.BOOL, []))
+        for name, value in (("First", 1), ("Second", 2)):
+            model.functions.append(
+                oh.make_function(
+                    "local", name, [], ["r"], [constant("r", value)], model.opset_import
+                )
+            )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "nested.onnx")
+            onnxl.save(model, path)
+            deferred = onnxl.load(path, defer_weights=True, raw_data_threshold=0)
+            self.assertTrue(deferred.functions[0].node[0].attribute[0].t.has_deferred_weight())
+            checks = ["duplicate.node", "duplicate.function", "duplicate.subgraph"]
+            report = onnx_light.diagnose(deferred, checks=checks)
+            self.assertEqual(len(report.diagnostics), 0)
+            self.assertEqual(
+                {s.check for s in report.skipped if "unavailable tensor data" in s.reason},
+                set(checks),
+            )
+
     def test_metadata_refinement_is_not_a_type_conflict(self):
         model = _float_model([oh.make_node("Abs", ["x"], ["y"])], ["x"], ["y"], [None, 2])
         model.graph.value_info.append(oh.make_tensor_value_info("y", FLOAT, [2, 2]))
         report = onnx_light.diagnose(model, checks=["duplicate.metadata"])
         self.assertEqual([d.severity for d in report.diagnostics], ["info"])
-        model.graph.value_info[0].type.tensor_type.shape.dim[1].dim_value = 3
+        model.graph.value_info.append(oh.make_tensor_value_info("y", FLOAT, [3, 2]))
         report = onnx_light.diagnose(model, checks=["duplicate.metadata"])
-        self.assertEqual([d.severity for d in report.diagnostics], ["error"])
+        self.assertEqual([d.severity for d in report.diagnostics], ["info", "error"])
+
+    def test_duplicate_node_is_conservative_for_unregistered_custom_ops(self):
+        model = _float_model(
+            [
+                oh.make_node("PluginRng", [], ["a"], domain="plugin"),
+                oh.make_node("PluginRng", [], ["b"], domain="plugin"),
+                oh.make_node("Abs", ["a"], ["y"]),
+                oh.make_node("Abs", ["b"], ["z"]),
+            ],
+            [],
+            ["y", "z"],
+        )
+        model.opset_import.append(oh.make_opsetid("plugin", 1))
+        self.assertEqual(
+            len(onnx_light.diagnose(model, checks=["duplicate.node"]).diagnostics), 0
+        )
 
     def test_nondeterminism_propagates_through_functions_and_graph_attributes(self):
         random = oh.make_node("RandomUniform", [], ["r"], shape=[2, 2])
@@ -248,6 +325,19 @@ class TestDiagnose(ExtTestCase):
             oh.make_node("Add", ["a|b", "c"], ["y5"]),
         ]
         model = _float_model(nodes, ["a", "a|b", "b|c", "c"], [f"y{i}" for i in range(1, 6)])
+        model.opset_import.append(oh.make_opsetid("local", 1))
+        for overload in ("first", "second"):
+            model.functions.append(
+                oh.make_function(
+                    "local",
+                    "F",
+                    ["x"],
+                    ["y"],
+                    [oh.make_node("Abs", ["x"], ["y"])],
+                    model.opset_import,
+                    overload=overload,
+                )
+            )
         report = onnx_light.diagnose(model, checks=["duplicate.node"])
         self.assertEqual([list(d.values) for d in report.diagnostics], [["y5"]])
 

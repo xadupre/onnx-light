@@ -52,9 +52,16 @@ ModelProto OptimizeModel(const ModelProto &model, const ModelOptimizationOptions
         throw BuilderError("OptimizeModel: a pattern cannot be null.");
     }
     graph = std::make_unique<GraphGraph>(builder, *options.patterns);
-  } else {
+  } else if (options.device == symbolic::Device::kUndefined) {
     graph = std::make_unique<GraphGraph>(builder);
+  } else {
+    std::vector<std::shared_ptr<PatternOptimization>> patterns;
+    for (auto &pattern : CreateRegisteredPatterns(options.device))
+      patterns.push_back(std::move(pattern));
+    graph = std::make_unique<GraphGraph>(builder, std::move(patterns));
   }
+  if (options.device != symbolic::Device::kUndefined)
+    graph->SetTargetDevice(options.device);
   graph->Optimize(options.max_iter, report, options.folding_options, options.remove_unused,
                   options.callback, options.parallel, options.canonicalize,
                   options.move_shape_and_size_nodes, options.keep_names);

@@ -3843,7 +3843,7 @@ private:
   std::vector<Snapshot> snapshots_;
 };
 
-class DeferredSourceVisitor {
+template <auto Matches> class TensorPredicateVisitor {
 public:
   template <typename T>
   bool operator()(const char *, bool present, bool, const T &value, const T &) {
@@ -3852,7 +3852,7 @@ public:
 
   template <typename T> bool Contains(const T &value) {
     if constexpr (std::is_same_v<T, TensorProto>) {
-      return value.HasDeferredWeight();
+      return Matches(value);
     } else if constexpr (requires { T::proto_id; }) {
       return !VisitProtoFields(value, value, *this);
     } else if constexpr (requires {
@@ -4152,6 +4152,31 @@ ModelProto utils::detail::MakeExternalDataExportCopy(ModelProto &model) {
   return utils::CopyWithSharedTensorStorage(model);
 }
 
+bool HasUnavailableTensorData(const TensorProto &tensor) {
+  if (tensor.HasDeferredWeight() && !tensor.has_raw_data())
+    return true;
+  return tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL &&
+         tensor.raw_data().empty() && tensor.float_data().empty() && tensor.int32_data().empty() &&
+         tensor.int64_data().empty() && tensor.double_data().empty() &&
+         tensor.uint64_data().empty() && tensor.string_data().empty();
+}
+
+using UnavailableTensorVisitor = TensorPredicateVisitor<[](const TensorProto &tensor) {
+  return tensor.HasDeferredWeight() || HasUnavailableTensorData(tensor);
+}>;
+
+bool HasDeferredOrUnloadedTensorData(const NodeProto &node) {
+  return UnavailableTensorVisitor().Contains(node);
+}
+
+bool HasDeferredOrUnloadedTensorData(const GraphProto &graph) {
+  return UnavailableTensorVisitor().Contains(graph);
+}
+
+bool HasDeferredOrUnloadedTensorData(const FunctionProto &function) {
+  return UnavailableTensorVisitor().Contains(function);
+}
+
 void utils::detail::CollectLayoutTensors(void *source, uint16_t proto_id,
                                          std::vector<LayoutTensor> &tensors, GraphProto *graph) {
   ValidateDeferredSubmessageExport(source, proto_id);
@@ -4181,6 +4206,8 @@ void utils::detail::CollectLayoutTensors(void *source, uint16_t proto_id,
 }
 
 void utils::detail::ValidateDeferredSubmessageExport(const void *source, uint16_t proto_id) {
+  using DeferredSourceVisitor =
+      TensorPredicateVisitor<[](const TensorProto &tensor) { return tensor.HasDeferredWeight(); }>;
   bool contains_sources;
 #define CHECK_DEFERRED_CASE(cls, id)                                                               \
   case onnx_light::proto_serialization_detail::ProtoId::id:                                        \

@@ -128,6 +128,26 @@ TEST(PatternRegistry, FiltersDeviceSpecificPatterns) {
   }
   const auto explicit_pattern = core::builder::CreateRegisteredPattern("test.GPUOnly");
   EXPECT_EQ(explicit_pattern->device, Device::kGPU0);
+
+  core::builder::GraphBuilder source("device_optimization");
+  source.MakeInput("x", core::symbolic::TensorType::kFloat, core::symbolic::SymShape{});
+  source.MakeOutput("x");
+  const ModelProto model = source.ToModel();
+  for (const auto device : {Device::kCPU, Device::kGPU0}) {
+    core::builder::ModelOptimizationOptions options;
+    options.device = device;
+    core::builder::OptimizationReport report;
+    core::builder::OptimizeModel(model, options, {}, &report);
+    const auto selected = [&](const char *name) {
+      return std::any_of(report.patterns.begin(), report.patterns.end(),
+                         [name](const auto &stats) { return stats.pattern_name == name; });
+    };
+    EXPECT_EQ(selected("test.CPUOnly"), device == Device::kCPU);
+    EXPECT_EQ(selected("test.GPUOnly"), device == Device::kGPU0);
+    options.patterns.emplace();
+    core::builder::OptimizeModel(model, options, {}, &report);
+    EXPECT_TRUE(report.patterns.empty());
+  }
 }
 
 TEST(PatternRegistry, RecursiveOptimizationInheritsOnlyUndefinedDevices) {

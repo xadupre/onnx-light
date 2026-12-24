@@ -169,6 +169,7 @@ def run_diagnose(args: argparse.Namespace) -> int:
     from onnx_light.onnx import ModelProto, load
     from onnx_light.onnx_lib.checker import ValidationError, check_model
     from onnx_light.onnx_core.optimization import (
+        Device,
         ModelOptimizationOptions,
         diagnose,
         optimize_model,
@@ -221,8 +222,11 @@ def run_diagnose(args: argparse.Namespace) -> int:
             report.filter_min_severity(min_severity)
         diffs: dict[str, dict | None] = dict.fromkeys(devices)
         if args.optimize:
-            optimized = optimize_model(model, ModelOptimizationOptions(patterns=patterns))
             for device in devices:
+                target = Device.kCPU if device == "cpu" else Device.kGPU0
+                optimized = optimize_model(
+                    model, ModelOptimizationOptions(patterns=patterns, device=target)
+                )
                 after = run(optimized, device)
                 after.filter_min_severity(min_severity)
                 diffs[device] = _diff(reports[device], after)

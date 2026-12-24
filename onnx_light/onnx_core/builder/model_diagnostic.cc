@@ -627,20 +627,6 @@ Diagnostics CheckViewShapeReaderExtension(DiagnosticContext &ctx) {
 
 // ── duplicate.* ──────────────────────────────────────────────────────────
 
-bool IsExternal(const TensorProto &tensor) {
-  return tensor.has_data_location() && tensor.data_location() == TensorProto::EXTERNAL;
-}
-
-// Returns false when the payload is stored outside of the model and was not loaded.
-bool HasInlineContent(const TensorProto &tensor) {
-  if (!IsExternal(tensor))
-    return true;
-  return !tensor.raw_data().empty() || !tensor.float_data().empty() ||
-         !tensor.int32_data().empty() || !tensor.int64_data().empty() ||
-         !tensor.double_data().empty() || !tensor.uint64_data().empty() ||
-         !tensor.string_data().empty();
-}
-
 struct TensorPayload {
   runtime::Tensor numeric;
   unsigned tail_mask = 0xff;
@@ -720,6 +706,7 @@ struct TensorSource {
 Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers) {
   Diagnostics found;
   std::vector<TensorSource> sources;
+  std::deque<TensorProto> normalized;
   std::size_t external = 0, deferred = 0, invalid = 0;
   for (const Scope &scope : ctx.scopes) {
     if (scope.initializers == nullptr)
@@ -731,19 +718,29 @@ Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers
       if (!overridable.contains(Text(initializer.name())))
         sources.push_back({&initializer, &scope, true, Text(initializer.name()), nullptr, 0});
   }
-  for (const Scope &scope : ctx.scopes) {
-    std::size_t index = 0;
-    for (const auto &node : *scope.nodes) {
-      if (node.op_type() == "Constant" && IsDefaultDomain(Text(node.domain()))) {
-        for (const auto &attribute : node.attribute())
-          if (attribute.name() == "value" && attribute.has_t())
-            sources.push_back({&attribute.t(), &scope, false,
-                               node.output().empty() ? std::string() : Text(node.output(0)), &node,
-                               index});
+  if (!want_initializers)
+    for (const Scope &scope : ctx.scopes) {
+      std::size_t index = 0;
+      for (const auto &node : *scope.nodes) {
+        const auto *attribute = compute::ConstantValueAttribute(node);
+        if (attribute != nullptr) {
+          const TensorProto *tensor;
+          if (attribute->type() == AttributeProto::TENSOR) {
+            tensor = &attribute->t();
+          } else {
+            auto value = compute::ConstantTensor(node);
+            if (!value) {
+              ++index;
+              continue;
+            }
+            normalized.push_back(std::move(*value));
+            tensor = &normalized.back();
+          }
+          sources.push_back({tensor, &scope, false, Text(node.output(0)), &node, index});
+        }
+        ++index;
       }
-      ++index;
     }
-  }
   std::unordered_map<std::size_t, std::vector<std::size_t>> buckets;
   for (std::size_t i = 0; i < sources.size(); ++i) {
     const TensorProto &tensor = *sources[i].tensor;
@@ -751,7 +748,7 @@ Diagnostics CheckTensorDuplicates(DiagnosticContext &ctx, bool want_initializers
       ++deferred;
       continue;
     }
-    if (!HasInlineContent(tensor)) {
+    if (HasUnavailableTensorData(tensor)) {
       ++external;
       continue;
     }
@@ -844,8 +841,8 @@ std::unordered_set<const NodeProto *> NondeterministicNodes(const ModelProto &mo
         callers->second.push_back(&node);
       } else {
         const auto domain = NormaliseDomain(node.domain());
-        if (domain == kDefaultOnnxDomain &&
-            (node.op_type() == "Dropout" || compute::IsNonDeterministicOp(domain, node.op_type())))
+        if ((domain == kDefaultOnnxDomain && node.op_type() == "Dropout") ||
+            compute::IsNonDeterministicOp(domain, node.op_type()))
           mark(&node);
       }
       for (const auto &attribute : node.attribute()) {
@@ -911,6 +908,10 @@ Diagnostics CheckDuplicateNode(DiagnosticContext &ctx) {
     std::size_t index = 0;
     for (const auto &node : *scope.nodes) {
       const std::size_t position = index++;
+      if (HasDeferredOrUnloadedTensorData(node)) {
+        ctx.Skip("duplicate.node", "some nodes contain unavailable tensor data");
+        continue;
+      }
       if (node.output().empty() || nondeterministic.contains(&node))
         continue;
       std::string key;
@@ -962,6 +963,10 @@ Diagnostics CheckDuplicateFunction(DiagnosticContext &ctx) {
   Diagnostics found;
   std::unordered_map<std::string, std::string> seen;
   for (const auto &function : ctx.model.functions()) {
+    if (HasDeferredOrUnloadedTensorData(function)) {
+      ctx.Skip("duplicate.function", "some functions contain unavailable tensor data");
+      continue;
+    }
     FunctionProto copy = utils::CopyWithSharedTensorStorage(function);
     copy.clear_name();
     std::string bytes;
@@ -1056,22 +1061,25 @@ Diagnostics CheckDuplicateMetadata(DiagnosticContext &ctx) {
   Diagnostics found;
   for (const Scope &scope : ctx.scopes) {
     if (scope.value_info != nullptr) {
-      std::unordered_map<std::string, const ValueInfoProto *> declared;
+      std::unordered_map<std::string, std::vector<const ValueInfoProto *>> declared;
       if (scope.inputs != nullptr)
         for (const auto &value : *scope.inputs)
-          declared.emplace(Text(value.name()), &value);
+          declared[Text(value.name())].push_back(&value);
       if (scope.outputs != nullptr)
         for (const auto &value : *scope.outputs)
-          declared.emplace(Text(value.name()), &value);
+          declared[Text(value.name())].push_back(&value);
       for (const auto &value : *scope.value_info) {
         const std::string name = Text(value.name());
-        const auto previous = declared.find(name);
-        if (previous == declared.end()) {
-          declared.emplace(name, &value);
+        auto &previous = declared[name];
+        const bool repeated = !previous.empty();
+        const bool conflict =
+            value.has_type() &&
+            std::any_of(previous.begin(), previous.end(), [&](const auto *other) {
+              return other->has_type() && ConflictingTypes(other->type(), value.type());
+            });
+        previous.push_back(&value);
+        if (!repeated)
           continue;
-        }
-        const bool conflict = value.has_type() && previous->second->has_type() &&
-                              ConflictingTypes(previous->second->type(), value.type());
         ModelDiagnostic d = MakeDiagnostic(
             "duplicate.metadata", conflict ? Severity::kError : Severity::kInfo, scope,
             conflict ? "'" + name + "' is declared several times with conflicting types"
@@ -1136,15 +1144,20 @@ Diagnostics CheckDuplicateSubgraph(DiagnosticContext &ctx) {
       }
       if (bodies.empty())
         continue;
-      std::vector<std::string> keys;
+      std::vector<std::optional<std::string>> keys;
       for (const GraphProto *body : bodies) {
+        if (HasDeferredOrUnloadedTensorData(*body)) {
+          ctx.Skip("duplicate.subgraph", "some subgraphs contain unavailable tensor data");
+          keys.push_back(std::nullopt);
+          continue;
+        }
         GraphProto copy = utils::CopyWithSharedTensorStorage(*body);
         copy.clear_name();
         std::string bytes;
         copy.SerializeToString(bytes);
         keys.push_back(std::move(bytes));
       }
-      if (Text(node.op_type()) == "If" && keys.size() == 2 && keys[0] == keys[1]) {
+      if (Text(node.op_type()) == "If" && keys.size() == 2 && keys[0] && keys[0] == keys[1]) {
         ModelDiagnostic d = MakeDiagnostic("duplicate.subgraph", Severity::kWarning, scope,
                                            "the then and else branches are identical");
         SetNode(d, node, position);
@@ -1153,10 +1166,10 @@ Diagnostics CheckDuplicateSubgraph(DiagnosticContext &ctx) {
         continue;
       }
       for (std::size_t b = 0; b < keys.size(); ++b) {
-        if (keys[b].empty())
+        if (!keys[b] || keys[b]->empty())
           continue;
         const std::string label = NodeLabel(node, position);
-        const auto inserted = seen.emplace(keys[b], label);
+        const auto inserted = seen.emplace(*keys[b], label);
         if (inserted.second || inserted.first->second == label)
           continue;
         ModelDiagnostic d =

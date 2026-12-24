@@ -313,7 +313,7 @@ private:
 
 /// Configures model optimization through :cpp:func:`OptimizeModel`.
 struct ModelOptimizationOptions {
-  /// Uses the default registered device-independent patterns when absent.
+  /// Uses the default registered patterns for the target device when absent.
   std::optional<std::vector<std::shared_ptr<PatternOptimization>>> patterns;
   /// Maximum pattern iterations; -1 selects the optimizer default.
   int max_iter = -1;
@@ -331,6 +331,8 @@ struct ModelOptimizationOptions {
   bool move_shape_and_size_nodes = true;
   /// Preserves the named values and their producers in the main graph.
   std::vector<std::string> keep_names;
+  /// Selects the target device; kUndefined uses only device-independent defaults.
+  symbolic::Device device = symbolic::Device::kUndefined;
 };
 
 /**

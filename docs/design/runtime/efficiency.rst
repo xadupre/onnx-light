@@ -199,8 +199,10 @@ ORT's CPU provider lacks many fp16 kernels. ``InsertCastTransformer``
 (``onnxruntime/core/optimizer/insert_cast_transformer.cc``) wraps them in
 ``InsertedPrecisionFreeCast_*`` nodes and ``RemoveDuplicateCastTransformer``
 removes lossless round trips; both run even with optimizations disabled
-(``onnxruntime/core/session/inference_session.cc``). onnx-light instead relies
-on native fp16 kernels where they exist. Consequences when reading profiles:
+(``onnxruntime/core/session/inference_session.cc``). onnx-light kernels
+accept fp16 inputs where supported, but some built-in CPU kernels, such as
+``MatMul``, convert to fp32 and back internally. Profiles charge those
+conversions to the operator, not to a separate ``Cast`` node. By contrast,
 ORT ``Cast`` times include the inserted casts, and Cast pairs that cancel
 vanish in ORT micro-benchmarks, so per-operator totals are not comparable
 one-to-one. See :ref:`l-benchmark-methodology`.

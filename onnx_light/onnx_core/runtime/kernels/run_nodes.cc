@@ -378,15 +378,18 @@ void SubgraphSession::RunChild(std::vector<std::pair<std::string, Tensor>> bindi
 
 void SubgraphSession::RouteOutputsToCaller(const RuntimeContext &rt, size_t first_output,
                                            size_t count) {
-  std::unordered_set<std::string> names;
+  std::vector<bool> io_outputs;
   if (rt.io_allocator() != nullptr && !rt.device_arena()) {
     const std::vector<bool> &roles = rt.output_slot_io_roles();
     for (size_t i = 0; i < count && i < roles.size() && first_output + i < output_names_.size();
-         ++i)
-      if (roles[i] && take_outputs_[first_output + i])
-        names.insert(output_names_[first_output + i]);
+         ++i) {
+      if (roles[i] && take_outputs_[first_output + i]) {
+        io_outputs.resize(output_names_.size());
+        io_outputs[first_output + i] = true;
+      }
+    }
   }
-  RouteNestedOutputsToIO(std::move(names));
+  RouteNestedOutputsToIO(std::move(io_outputs));
 }
 
 Tensors SubgraphSession::Run(std::vector<std::pair<std::string, Tensor>> bindings,

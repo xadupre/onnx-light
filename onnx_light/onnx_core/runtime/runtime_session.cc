@@ -1204,32 +1204,52 @@ uint32_t RuntimeSession::FindInvocationSlot(RuntimeContext &rt, std::string_view
   return FindValueSlot(rt, name);
 }
 
-void RuntimeSession::ApplyOutputIORoles(PreparedKernel &prepared, const NodeProto &node) const {
+void RuntimeSession::ApplyOutputIORoles(PreparedKernel &prepared, const NodeProto &node,
+                                        const std::vector<uint32_t> &nested_io_slots) const {
   prepared.output_io_roles.clear();
   prepared.produces_io_output = false;
-  const auto &io_names = route_declared_outputs_to_io_ ? output_names_set_ : nested_io_outputs_;
-  if (!route_declared_outputs_to_io_ && io_names.empty())
+  if (route_declared_outputs_to_io_) {
+    for (const auto &name : node.output()) {
+      const bool to_io = !name.empty() && output_names_set_.contains(name);
+      prepared.output_io_roles.push_back(to_io);
+      prepared.produces_io_output |= to_io;
+    }
     return;
-  for (const auto &name : node.output()) {
-    const bool to_io = !name.empty() && io_names.contains(name);
+  }
+  if (nested_io_slots.empty())
+    return;
+  for (const auto slot : prepared.output_slots) {
+    const bool to_io =
+        slot != RuntimeContext::kMissingSlot &&
+        std::find(nested_io_slots.begin(), nested_io_slots.end(), slot) != nested_io_slots.end();
     prepared.output_io_roles.push_back(to_io);
     prepared.produces_io_output |= to_io;
   }
 }
 
-void RuntimeSession::RouteNestedOutputsToIO(std::unordered_set<std::string> names) {
-  if (route_declared_outputs_to_io_ || names == nested_io_outputs_)
+std::vector<uint32_t> RuntimeSession::NestedIOSlots() const {
+  std::vector<uint32_t> slots;
+  for (size_t i = 0; i < nested_io_outputs_.size() && i < output_slots_.size(); ++i)
+    if (nested_io_outputs_[i] && output_slots_[i] != RuntimeContext::kMissingSlot)
+      slots.push_back(output_slots_[i]);
+  return slots;
+}
+
+void RuntimeSession::RouteNestedOutputsToIO(std::vector<bool> io_outputs) {
+  if (route_declared_outputs_to_io_ || io_outputs == nested_io_outputs_)
     return;
-  nested_io_outputs_ = std::move(names);
+  nested_io_outputs_ = std::move(io_outputs);
   if (!kernel_slots_bound_)
     return;
+  const std::vector<uint32_t> nested_io_slots = NestedIOSlots();
   const std::vector<const NodeProto *> &nodes = plan_.nodes();
   for (size_t index = 0; index < kernels_.size(); ++index)
-    ApplyOutputIORoles(kernels_[index], *nodes[index]);
+    ApplyOutputIORoles(kernels_[index], *nodes[index], nested_io_slots);
 }
 
 void RuntimeSession::ResolveKernelValueSlots() {
   const std::vector<const NodeProto *> &nodes = plan_.nodes();
+  const std::vector<uint32_t> nested_io_slots = NestedIOSlots();
   required_input_slots_.clear();
   for (const auto &name : required_inputs_)
     required_input_slots_.push_back(InvocationSlot(name));
@@ -1246,7 +1266,7 @@ void RuntimeSession::ResolveKernelValueSlots() {
     for (const auto &name : node.output()) {
       prepared.output_slots.push_back(InvocationSlot(name));
     }
-    ApplyOutputIORoles(prepared, node);
+    ApplyOutputIORoles(prepared, node, nested_io_slots);
     const bool view_node = compute::IsInPlaceViewNode(node);
     prepared.aliased_view_output = view_node && plan_.alias_views().count(node.output(0)) != 0;
     prepared.owned_view_output = view_node && !prepared.aliased_view_output;

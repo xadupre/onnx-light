@@ -882,8 +882,8 @@ Tensor ContinueGeneration(GenerationExecution &state, const GenerationOptions &o
 void ValidateResumeShapes(const GenerationExecution &state, const GenerationOptions &options,
                           int64_t length, int64_t pending_width, int64_t max_length) {
   const bool decode = state.persistent || state.split;
-  for (const auto *stage :
-       {state.split ? state.pipeline.decode : state.pipeline.prefill, state.pipeline.embedding}) {
+  const auto *language = state.split ? state.pipeline.decode : state.pipeline.prefill;
+  for (const auto *stage : {language, state.pipeline.embedding}) {
     if (stage == nullptr)
       continue;
     for (const auto &name :
@@ -899,6 +899,21 @@ void ValidateResumeShapes(const GenerationExecution &state, const GenerationOpti
       const bool grows = mask_input || !decode;
       ValidateGenerationTensor(GenerationValue(stage->graph().input(), name), TensorProto::INT64,
                                shape, grows ? sequence_axis : -1, grows ? max_length - 1 : -1);
+    }
+  }
+  if (pending_width > 1 && state.embedded) {
+    for (const auto &output : state.pipeline.embedding->graph().output()) {
+      const auto &input = GenerationValue(language->graph().input(), output.name());
+      for (const auto *value : {&output, &input}) {
+        const auto &type = value->type();
+        if (!type.has_tensor_type() || !type.tensor_type().has_shape() ||
+            type.tensor_type().shape().dim_size() < 3)
+          continue;
+        const auto &sequence = type.tensor_type().shape().dim(1);
+        EXT_ENFORCE_INVALID(!sequence.has_dim_value() || sequence.dim_value() == pending_width,
+                            "Generate: shape mismatch for embedding-connected value '",
+                            value->name(), "'.");
+      }
     }
   }
 }
@@ -1975,23 +1990,19 @@ void AppendPromptToExecution(GenerationExecution &state, const GenerationOptions
   EXT_ENFORCE_INVALID(state.execution_allocator == state.context.execution_allocator() &&
                           state.io_allocator == state.context.io_allocator(),
                       "GenerationState: incompatible context allocators.");
-  EXT_ENFORCE_INVALID(!state.split || state.persistent,
-                      "GenerationState: AppendPrompt requires cached decoding when the decode "
-                      "model is separate.");
+  EXT_ENFORCE_INVALID(state.persistent,
+                      "GenerationState: AppendPrompt requires persistent cache bindings.");
   EXT_ENFORCE_INVALID(std::all_of(state.next_mask.begin(), state.next_mask.end(),
                                   [](int64_t value) { return value == 1; }),
                       "GenerationState: AppendPrompt does not support rows that finished before "
                       "the last emitted token.");
   EXT_ENFORCE_INVALID(suffix.data_type == DataType::INT64 && suffix.shape.size() == 2 &&
-                          suffix.shape[0] == state.batch && suffix.shape[1] > 0,
-                      "GenerationState: AppendPrompt expects a nonempty INT64 [batch, sequence] "
-                      "tensor with the request's batch size.");
-  ValidateStorage(suffix);
+                          suffix.shape[0] == state.batch && suffix.shape[1] > 0 &&
+                          !suffix.is_device_resident(),
+                      "GenerationState: AppendPrompt expects a nonempty host INT64 "
+                      "[batch, sequence] tensor with the request's batch size.");
   const int64_t added = suffix.shape[1];
-  const std::vector<int64_t> values = IntValues(suffix);
-  EXT_ENFORCE_INVALID(std::all_of(values.begin(), values.end(), [](auto id) { return id >= 0; }),
-                      "GenerationState: token IDs must be nonnegative.");
-  EXT_ENFORCE_INVALID(added < std::numeric_limits<int64_t>::max() - state.length - 1,
+  EXT_ENFORCE_INVALID(added <= std::numeric_limits<int64_t>::max() - state.length - 1,
                       "GenerationState: requested sequence length overflows.");
   const int64_t length = state.length + added;
   const int64_t width = state.pending_width + added;
@@ -2007,9 +2018,12 @@ void AppendPromptToExecution(GenerationExecution &state, const GenerationOptions
                                                     sizeof(int64_t) / state.batch /
                                                     static_cast<uint64_t>(length + 1)),
       "GenerationState: requested position size overflows.");
+  ValidateResumeShapes(state, options, length, width, length + 1);
+  ValidateStorage(suffix);
+  const std::vector<int64_t> values = IntValues(suffix);
+  EXT_ENFORCE_INVALID(std::all_of(values.begin(), values.end(), [](auto id) { return id >= 0; }),
+                      "GenerationState: token IDs must be nonnegative.");
   const std::vector<int64_t> &base =
-      state.pending_width > 1 ? state.pending_positions : state.next_positions;
-  std::vector<int64_t> positions =
       state.pending_width > 1 ? state.pending_positions : state.next_positions;
   for (int64_t row = 0; row < rows; ++row) {
     const int64_t last = base[(row + 1) * state.pending_width - 1];
@@ -2023,11 +2037,9 @@ void AppendPromptToExecution(GenerationExecution &state, const GenerationOptions
     for (int64_t column = 0; column < added; ++column)
       block.push_back(last + 1 + column);
   }
+  std::vector<int64_t> positions = base;
   AppendColumns(positions, block, static_cast<size_t>(added));
-  ValidateResumeShapes(state, options, length, width, length + 1);
-  std::vector<int64_t> tokens = state.tokens;
-  AppendColumns(tokens, values, static_cast<size_t>(added));
-  state.tokens = std::move(tokens);
+  AppendColumns(state.tokens, values, static_cast<size_t>(added));
   state.pending_positions = std::move(positions);
   state.length = length;
   state.pending_width = width;

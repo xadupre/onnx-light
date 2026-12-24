@@ -305,7 +305,7 @@ public:
   /**
    * Starts a new turn by appending tokenized suffix tokens to the conversation.
    *
-   * The suffix is an INT64 [batch, sequence] tensor of nonnegative IDs holding only the new
+   * The suffix is a host INT64 [batch, sequence] tensor of nonnegative IDs holding only the new
    * tokens, including chat-template separators; tokenization and templating stay with the
    * caller. The next Generate call evaluates only tokens absent from the caches: the pending
    * token sampled by the previous reply (including EOS, or the token kept after a token
@@ -316,9 +316,9 @@ public:
    *
    * Requires a prior Generate call that emitted a token (otherwise Reset restarts the
    * prompt), a request that did not fail, a suffix batch equal to the request batch, and
-   * no row that stopped before the last emitted token (such rows carry padding). A request
-   * with a separate decode model additionally requires persistent bindings, and the models
-   * must accept the suffix width in their decode (or full-prefix) inputs. Violations throw
+   * no row that stopped before the last emitted token (such rows carry padding). The model
+   * or pipeline must use persistent cache bindings and support processing the pending token
+   * and suffix together in a decode step. Violations of the declared input contract throw
    * std::invalid_argument before any mutation, leaving the state resumable. A later
    * execution failure invalidates the state until Reset, as for Generate.
    */

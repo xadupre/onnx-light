@@ -75,17 +75,19 @@ token history.
     second = state.generate(max_new_tokens)
 
 Turn-local stop state (finished rows) is cleared; the RNG continues from where
-the previous reply stopped, so a state is not reseeded between turns. Supported
-configurations: a single model, with or without persistent bindings (without,
-the full prefix is evaluated, as for any step), optionally with an embedding
-model, and pipelines with a separate decode model only when persistent bindings
-carry the caches. The model inputs must accept the suffix width. Unsupported
+the previous reply stopped, so a state is not reseeded between turns. A single
+model or a pipeline (including an optional embedding model or separate decode
+model) must use persistent bindings to carry the caches. The decode path must
+support processing the pending token and suffix together in a single step.
+For example, a decode input declared with a sequence width of one cannot accept
+a suffix. Unsupported
 requests throw ``std::invalid_argument`` (``ValueError`` in Python) before any
 change and leave the state resumable: no reply generated yet (or after
-``Reset``), a failed request, a suffix that is not a nonempty INT64
+``Reset``), a failed request, a suffix that is not a nonempty host INT64
 ``[batch, sequence]`` tensor of nonnegative IDs with the request's batch size, a
 batch row that stopped before the last emitted token (it carries padding), or a
-decode model without persistent bindings. A later execution failure requires
+model without persistent bindings. A later execution failure, including when
+the model cannot handle the suffix despite compatible declared shapes, requires
 ``Reset``.
 
 In C++, models, context and allocator owners must outlive the state and remain

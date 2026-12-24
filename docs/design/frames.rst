@@ -69,8 +69,10 @@ Design boundaries
 ``frame.onnx`` opset 1 provides ``FrameShape``, ``FrameConcat``, ``FrameSlice``,
 ``FrameGather``, ``FrameSQL`` and ``FrameGraph``. Selection preserves block
 grouping where possible and carries validity masks and dictionaries along.
-Runtime row selection materializes dense blocks; initializers referenced by a
-view are resolved once before execution.
+Runtime row selection materializes dense blocks. Row selection with ``FrameSlice``
+or ``FrameGather`` requires dense input blocks; ``FrameSQL`` row clauses can
+decode encoded blocks. Initializers referenced by a view are resolved once
+before execution.
 
 ``FrameSQL`` intentionally supports a small query subset—column ``SELECT``,
 ``WHERE``, ``ORDER BY``, ``LIMIT`` and ``OFFSET``—rather than full SQL. It is

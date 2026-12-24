@@ -434,7 +434,7 @@ class _GenaiRunner:
         # GenAI requires a valid EOS ID. Select from raw logits to bypass EOS handling.
         for index in range(steps if suffix is None else 2 * steps):
             started = perf_counter()
-            if index == steps:
+            if suffix is not None and index == steps:
                 tokens = numpy.concatenate([tokens, suffix.astype(numpy.int32)], axis=1)
             generator.append_tokens(tokens)
             logits = generator.get_logits()
@@ -555,7 +555,7 @@ class _GenerationRunner:
         tokens = prompt
         for index in range(steps if suffix is None else 2 * steps):
             started = perf_counter()
-            if index == steps:
+            if suffix is not None and index == steps:
                 self.state.append_prompt(suffix)
             tokens = self.state.generate(1)
             timings.append(perf_counter() - started)
@@ -590,7 +590,7 @@ class _StepRunner:
         device_cache = {}
         for index in range(steps if suffix is None else 2 * steps):
             started = perf_counter()
-            if index == steps:
+            if suffix is not None and index == steps:
                 tokens = numpy.concatenate([tokens, suffix], axis=1)
             length = tokens.shape[1]
             feeds = {"input_ids": tokens}
@@ -703,7 +703,7 @@ class _CudaStepRunner:
             for index in range(steps if suffix is None else 2 * steps):
                 step = self.prefill if index == 0 else self.decode
                 started = perf_counter()
-                if index == steps:
+                if suffix is not None and index == steps:
                     tokens = torch.cat([tokens, suffix], dim=1)
                 length = tokens.shape[1]
                 feeds = {"input_ids": tokens}

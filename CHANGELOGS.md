@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `SerializeToString` now checks that it wrote exactly the predicted size.
 - Shape inference, `GraphBuilder` and graph annotations record initializer `min`/`max` bounds only for tensors of at most 1024 elements, so their cost no longer grows with weight size.
-- `SerializeToString` and `ParseFromIstream` ask Linux for transparent huge pages on buffers of 32 MiB or more before filling them, cutting first-touch page faults by 512× (640 MiB model: 0.30 s → 0.11 s) ([#6372](https://github.com/xadupre/onnx-light/issues/6372)).
+- `SerializeToString` and `ParseFromIstream` ask Linux for transparent huge pages on buffers of 32 MiB or more before filling them, cutting first-touch page faults by 100× (640 MiB model: 0.36 s → 0.13–0.30 s depending on available huge pages) ([#6372](https://github.com/xadupre/onnx-light/issues/6372)).
 
 ## [0.3.0] – Unreleased
 

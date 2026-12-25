@@ -221,14 +221,17 @@ public:
 
   /**
    * Evaluates the subgraph once in ``rt``, seeded with the cached initializers
-   * and read-only views of ``bindings``. Returns the subgraph's outputs in the
+   * and read-only views of ``inputs``. Returns the subgraph's outputs in the
    * order declared by the graph the session was built from.
    *
-   * ``bindings`` is taken by value so callers can move allocator-backed
+   * ``inputs[i]`` binds the subgraph's ``i``-th formal input; trailing formal
+   * inputs without a matching entry stay unbound. Formal inputs are resolved
+   * to value slots once per value directory, not by name on every call.
+   * ``inputs`` is taken by value so callers can move allocator-backed
    * tensors into the subgraph without retaining dangling ownership in the
    * caller.
    *
-   * @param bindings  Formal-input ↔ actual-input tensor pairs for this call.
+   * @param inputs    Actual inputs, in formal-input order.
    * @param rt        The caller's runtime context; used to propagate events
    *                   and to record the caller-visible allocator.
    * @param attr_name Attribute name identifying the subgraph within its
@@ -238,10 +241,10 @@ public:
    *                  event produced during the run.
    *
    * @throws std::invalid_argument if a subgraph output has an empty name or
-   *         is not produced by the subgraph.
+   *         is not produced by the subgraph, or if ``inputs`` has more
+   *         entries than the subgraph declares formal inputs.
    */
-  Tensors Run(std::vector<std::pair<std::string, Tensor>> bindings, RuntimeContext &rt,
-              const std::string &attr_name = "");
+  Tensors Run(Tensors inputs, RuntimeContext &rt, const std::string &attr_name = "");
 
   /**
    * Lower-level counterpart of :cpp:func:`Run` for callers that need to
@@ -249,16 +252,17 @@ public:
    * only the declared tensor outputs — e.g. ``If``, whose branches may
    * produce sequence-typed outputs that :cpp:func:`Run` cannot represent, or ``Loop``'s
    * sequence-typed
-   * loop-carried state, which needs ``sequence_bindings`` bound before the
+   * loop-carried state, which needs sequence inputs bound before the
    * subgraph runs.
    *
-   * Installs read-only views of ``bindings`` / ``sequence_bindings`` in
-   * ``rt``, evaluates the cached :cpp:class:`RuntimeSession` once, calls
-   * ``consume_outputs`` while declared outputs remain available, and then
-   * restores every caller value shadowed by a subgraph-local produced name.
+   * Installs read-only views of ``inputs`` in ``rt``, evaluates the cached
+   * :cpp:class:`RuntimeSession` once, calls ``consume_outputs`` while
+   * declared outputs remain available, and then restores every caller value
+   * shadowed by a subgraph-local produced name.
    *
-   * @param bindings           Formal-input <-> actual-input tensor pairs.
-   * @param sequence_bindings  Formal-input <-> actual-input sequence pairs.
+   * @param inputs             Actual inputs in formal-input order; each entry
+   *                           holds a ``Tensor`` or a ``Sequence``, and
+   *                           ``std::monostate`` leaves that input unbound.
    * @param rt                 The caller's runtime context; used to propagate
    *                           events and to record the caller-visible allocator.
    * @param consume_outputs    Callback that transfers declared outputs from
@@ -266,13 +270,12 @@ public:
    * @param attr_name          Attribute name identifying the subgraph within
    *                           its owning control-flow node.
    */
-  void RunChild(std::vector<std::pair<std::string, Tensor>> bindings,
-                std::vector<std::pair<std::string, Sequence>> sequence_bindings, RuntimeContext &rt,
+  void RunChild(std::vector<RuntimeContext::SlotValue> inputs, RuntimeContext &rt,
                 const std::function<void()> &consume_outputs, const std::string &attr_name = "");
 
-  /// ``Tensor``-bindings-only overload of :cpp:func:`RunChild`.
-  void RunChild(std::vector<std::pair<std::string, Tensor>> bindings, RuntimeContext &rt,
-                const std::function<void()> &consume_outputs, const std::string &attr_name = "");
+  /// ``Tensor``-inputs-only overload of :cpp:func:`RunChild`.
+  void RunChild(Tensors inputs, RuntimeContext &rt, const std::function<void()> &consume_outputs,
+                const std::string &attr_name = "");
 
   uint32_t ChildOutputSlot(size_t index) const { return output_slots_.at(index); }
   bool CanTakeOutput(size_t index) const { return take_outputs_.at(index); }
@@ -287,8 +290,10 @@ public:
   void RouteOutputsToCaller(const RuntimeContext &rt, size_t first_output, size_t count);
 
 private:
+  std::vector<std::string> input_names_;
   std::vector<std::string> output_names_;
   std::vector<std::string> local_names_;
+  std::vector<uint32_t> input_slots_;
   std::vector<uint32_t> local_slots_;
   std::vector<bool> take_outputs_;
   uint64_t binding_directory_identity_ = 0;

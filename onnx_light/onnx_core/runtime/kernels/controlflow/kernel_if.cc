@@ -75,7 +75,7 @@ Tensors If::operator()(RuntimeContext &rt, const Tensor &cond, const GraphProto 
   // consistent with one another.
   SubgraphSession session(branch, ctx_.opset_imports, rt.value_store_owner(),
                           std::unordered_set<std::string>{}, ctx_.model_functions);
-  return session.Run({}, rt, branch_name);
+  return session.Run(Tensors{}, rt, branch_name);
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::runtime

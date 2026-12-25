@@ -317,6 +317,9 @@ SubgraphSession::SubgraphSession(const GraphProto &graph, const OpsetImports *op
     : RuntimeSession(graph, opset_imports, 0, std::move(value_store), std::move(immutable_inputs),
                      model_functions, outer_ranges) {
   SetNestedExecution();
+  input_names_.reserve(graph.input().size());
+  for (const auto &input : graph.input())
+    input_names_.push_back(input.name());
   const auto &outs = graph.output();
   output_names_.reserve(outs.size());
   for (size_t i = 0; i < outs.size(); ++i) {
@@ -345,14 +348,19 @@ SubgraphSession::SubgraphSession(const GraphProto &graph, const OpsetImports *op
   }
 }
 
-void SubgraphSession::RunChild(std::vector<std::pair<std::string, Tensor>> bindings,
-                               std::vector<std::pair<std::string, Sequence>> sequence_bindings,
-                               RuntimeContext &rt, const std::function<void()> &consume_outputs,
+void SubgraphSession::RunChild(std::vector<RuntimeContext::SlotValue> inputs, RuntimeContext &rt,
+                               const std::function<void()> &consume_outputs,
                                const std::string &attr_name) {
+  EXT_ENFORCE_INVALID(inputs.size() <= input_names_.size(), "RunNode: subgraph '", attr_name,
+                      "' received ", inputs.size(), " input(s), but declares only ",
+                      input_names_.size(), ".");
   ScopedNestedSessionState nested_state(rt, attr_name);
   ScopedRuntimeBindings scoped_bindings(rt);
   BindInvocationSlots(rt);
   if (binding_directory_identity_ != rt.value_directory_identity()) {
+    input_slots_.clear();
+    for (const auto &name : input_names_)
+      input_slots_.push_back(InvocationSlot(name));
     local_slots_.clear();
     for (const auto &name : local_names_)
       local_slots_.push_back(InvocationSlot(name));
@@ -360,20 +368,31 @@ void SubgraphSession::RunChild(std::vector<std::pair<std::string, Tensor>> bindi
   }
   for (auto slot : local_slots_)
     scoped_bindings.Shadow(slot);
-  for (const auto &kv : bindings) {
-    scoped_bindings.Bind(InvocationSlot(kv.first), kv.second);
-  }
-  for (auto &kv : sequence_bindings) {
-    scoped_bindings.Bind(InvocationSlot(kv.first), std::move(kv.second));
+  for (auto slot : input_slots_)
+    scoped_bindings.Shadow(slot);
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    auto &input = inputs[i];
+    if (auto *tensor = std::get_if<Tensor>(&input)) {
+      scoped_bindings.Bind(input_slots_[i], *tensor);
+    } else if (auto *sequence = std::get_if<Sequence>(&input)) {
+      scoped_bindings.Bind(input_slots_[i], std::move(*sequence));
+    } else {
+      EXT_ENFORCE_INVALID(std::holds_alternative<std::monostate>(input), "RunNode: subgraph '",
+                          attr_name, "' input ", i, " must be a tensor or a sequence.");
+    }
   }
   RuntimeSession::Run(rt);
   consume_outputs();
 }
 
-void SubgraphSession::RunChild(std::vector<std::pair<std::string, Tensor>> bindings,
-                               RuntimeContext &rt, const std::function<void()> &consume_outputs,
+void SubgraphSession::RunChild(Tensors inputs, RuntimeContext &rt,
+                               const std::function<void()> &consume_outputs,
                                const std::string &attr_name) {
-  RunChild(std::move(bindings), {}, rt, consume_outputs, attr_name);
+  std::vector<RuntimeContext::SlotValue> values;
+  values.reserve(inputs.size());
+  for (auto &tensor : inputs)
+    values.emplace_back(std::move(tensor));
+  RunChild(std::move(values), rt, consume_outputs, attr_name);
 }
 
 void SubgraphSession::RouteOutputsToCaller(const RuntimeContext &rt, size_t first_output,
@@ -392,12 +411,11 @@ void SubgraphSession::RouteOutputsToCaller(const RuntimeContext &rt, size_t firs
   RouteNestedOutputsToIO(std::move(io_outputs));
 }
 
-Tensors SubgraphSession::Run(std::vector<std::pair<std::string, Tensor>> bindings,
-                             RuntimeContext &rt, const std::string &attr_name) {
+Tensors SubgraphSession::Run(Tensors inputs, RuntimeContext &rt, const std::string &attr_name) {
   Tensors outputs;
   outputs.reserve(output_names_.size());
   RunChild(
-      std::move(bindings), rt,
+      std::move(inputs), rt,
       [&]() {
         for (size_t i = 0; i < output_names_.size(); ++i) {
           const auto slot = ChildOutputSlot(i);
@@ -456,7 +474,7 @@ void RunIfNode(const NodeProto &node, RuntimeContext &rt, SubgraphSession &then_
   SubgraphSession &session = taken ? then_session : else_session;
   std::vector<RuntimeContext::SlotValue> results(branch.output_size());
   session.RunChild(
-      {}, rt,
+      Tensors{}, rt,
       [&]() {
         for (int i = 0; i < branch.output_size(); ++i) {
           const auto slot = session.ChildOutputSlot(i);
@@ -525,23 +543,18 @@ void RunLoopWithSequenceState(const NodeProto &node, const GraphProto &body, con
   std::vector<Tensors> scan_values(k);
   int64_t trip_count = 0;
   for (int64_t iter = 0; iter < max_trip && cond_value; ++iter) {
-    const std::string &iter_name = body.input(0).name();
-    const std::string &cond_name = body.input(1).name();
-    std::vector<std::pair<std::string, Tensor>> tensor_bindings;
-    std::vector<std::pair<std::string, Sequence>> sequence_bindings;
-    tensor_bindings.emplace_back(iter_name, MakeInt64Scalar(iter, rt.allocator()));
-    tensor_bindings.emplace_back(cond_name, MakeBoolScalar(cond_value, rt.allocator()));
+    std::vector<RuntimeContext::SlotValue> inputs;
+    inputs.reserve(2 + n);
+    inputs.emplace_back(MakeInt64Scalar(iter, rt.allocator()));
+    inputs.emplace_back(MakeBoolScalar(cond_value, rt.allocator()));
     for (std::size_t i = 0; i < n; ++i) {
-      const std::string &bname = body.input(static_cast<int>(2 + i)).name();
-      if (is_seq_state[i]) {
-        sequence_bindings.emplace_back(bname, std::move(sequence_state[i]));
-      } else {
-        Tensor t = std::move(tensor_state[i]);
-        tensor_bindings.emplace_back(bname, std::move(t));
-      }
+      if (is_seq_state[i])
+        inputs.emplace_back(std::move(sequence_state[i]));
+      else
+        inputs.emplace_back(std::move(tensor_state[i]));
     }
     body_session.RunChild(
-        std::move(tensor_bindings), std::move(sequence_bindings), rt,
+        std::move(inputs), rt,
         [&]() {
           cond_value = ParseBoolScalar(rt.GetTensor(body_session.ChildOutputSlot(0)),
                                        "RunNode: Loop body output 'cond_out'");
@@ -916,24 +929,16 @@ void RunSequenceMapNode(const NodeProto &node, RuntimeContext &rt, SubgraphSessi
   // iteration and across repeated invocations of this node.
 
   for (std::size_t i = 0; i < n; ++i) {
-    std::vector<std::pair<std::string, Tensor>> bindings;
-    bindings.reserve(1u + num_additional);
-
-    Tensor elem0 = input_sequence.values[i].BorrowView();
-    bindings.emplace_back(body.input(0).name(), std::move(elem0));
-
+    Tensors inputs;
+    inputs.reserve(1u + num_additional);
+    inputs.push_back(input_sequence.values[i].BorrowView());
     for (std::size_t k = 0; k < num_additional; ++k) {
-      const std::string param_name = body.input(static_cast<int>(1 + k)).name();
-      Tensor t;
-      if (additional_sequences[k] != nullptr) {
-        t = additional_sequences[k]->values[i].BorrowView();
-      } else {
-        t = additional_tensors[k]->BorrowView();
-      }
-      bindings.emplace_back(param_name, std::move(t));
+      inputs.push_back(additional_sequences[k] != nullptr
+                           ? additional_sequences[k]->values[i].BorrowView()
+                           : additional_tensors[k]->BorrowView());
     }
 
-    Tensors iter_outputs = body_session.Run(std::move(bindings), rt, "body");
+    Tensors iter_outputs = body_session.Run(std::move(inputs), rt, "body");
     EXT_ENFORCE_INVALID(iter_outputs.size() == m, "RunNode: SequenceMap body produced ",
                         iter_outputs.size(), " output(s) at iteration ", i, ", expected ", m, ".");
     for (std::size_t k = 0; k < m; ++k) {

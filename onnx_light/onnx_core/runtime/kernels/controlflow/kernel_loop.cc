@@ -320,15 +320,13 @@ Tensors Loop::operator()(RuntimeContext &rt, const GraphProto &body, SubgraphSes
   const std::size_t k = static_cast<std::size_t>(body.output_size()) - 1 - n;
 
   auto run_body = [&](int64_t iter, bool cond_in, const Tensors &state) -> Tensors {
-    std::vector<std::pair<std::string, Tensor>> bindings;
-    bindings.reserve(2 + n);
-    bindings.emplace_back(body.input(0).name(), MakeInt64Scalar(iter, rt.execution_allocator()));
-    bindings.emplace_back(body.input(1).name(), MakeBoolScalar(cond_in, rt.execution_allocator()));
-    for (std::size_t i = 0; i < n; ++i) {
-      Tensor t = state[i].BorrowView();
-      bindings.emplace_back(body.input(static_cast<int>(2 + i)).name(), std::move(t));
-    }
-    return session.Run(std::move(bindings), rt, "body");
+    Tensors inputs;
+    inputs.reserve(2 + n);
+    inputs.push_back(MakeInt64Scalar(iter, rt.execution_allocator()));
+    inputs.push_back(MakeBoolScalar(cond_in, rt.execution_allocator()));
+    for (std::size_t i = 0; i < n; ++i)
+      inputs.push_back(state[i].BorrowView());
+    return session.Run(std::move(inputs), rt, "body");
   };
 
   // The last iteration is only known once the body has run, so every

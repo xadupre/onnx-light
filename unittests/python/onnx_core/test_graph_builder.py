@@ -2601,7 +2601,11 @@ class TestGraphBuilder(ExtTestCase):
             "Scale",
             ["X"],
             ["Y"],
-            [cst, oh.make_node("Mul", ["X", "alpha"], ["Y"])],
+            [
+                cst,
+                oh.make_node("Neg", ["alpha"], ["neg_alpha"]),
+                oh.make_node("Mul", ["X", "neg_alpha"], ["Y"]),
+            ],
             [oh.make_opsetid("", 23)],
             attributes=["alpha"],
         )
@@ -2622,7 +2626,9 @@ class TestGraphBuilder(ExtTestCase):
         options.enabled = True
         builder.constant_fold(options)
         folded = builder.to_onnx()
-        refs = [(a.name, a.ref_attr_name) for n in folded.functions[0].node for a in n.attribute]
+        nodes = folded.functions[0].node
+        self.assertEqual([n.op_type for n in nodes], ["Constant", "Neg", "Mul"])
+        refs = [(a.name, a.ref_attr_name) for n in nodes for a in n.attribute]
         self.assertEqual(refs, [("value_float", "alpha")])
 
 

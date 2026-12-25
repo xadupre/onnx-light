@@ -30,6 +30,11 @@ template <typename ParseFn> ProtoBoolParseStatus RunProtoBoolParse(ParseFn &&par
   }
 }
 
+/// Resizes `str` using initialized storage until callers can fill it inside an overwrite callback.
+template <typename String> inline void ResizeUninitialized(String &str, size_t size) {
+  str.resize(size);
+}
+
 } // namespace proto_adapter_detail
 
 template <typename Derived> Derived ProtoMessageAdapter<Derived>::SharedCopy() const {
@@ -144,7 +149,7 @@ bool ProtoMessageAdapter<Derived>::ParseFromIstream(std::istream *input) {
     input->seekg(start);
     if (end_pos != std::streampos(-1) && end_pos >= start) {
       const auto size = static_cast<std::streamsize>(end_pos - start);
-      buffer.resize(static_cast<size_t>(size));
+      proto_adapter_detail::ResizeUninitialized(buffer, static_cast<size_t>(size));
       input->read(buffer.data(), size);
       buffer.resize(static_cast<size_t>(input->gcount()));
       seekable_read_done = true;
@@ -212,15 +217,23 @@ bool ProtoMessageAdapter<Derived>::SerializeToString(std::string &out,
     out.clear();
     return false;
   }
-  out.resize(static_cast<size_t>(total_size.size()));
-  utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),
-                                          total_size.size());
-  size_stream.swap_size_cache(stream);
-  if (opts.is_parallel())
-    stream.StartThreadPool(opts.num_threads);
-  derived().SerializeToStream(stream, opts);
-  if (stream.HasParallelizationStarted())
-    stream.WaitForDelayedBlock();
+  proto_adapter_detail::ResizeUninitialized(out, static_cast<size_t>(total_size.size()));
+  // The buffer is not zero-filled: on failure, clear it rather than expose uninitialized bytes.
+  try {
+    utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),
+                                            total_size.size());
+    size_stream.swap_size_cache(stream);
+    if (opts.is_parallel())
+      stream.StartThreadPool(opts.num_threads);
+    derived().SerializeToStream(stream, opts);
+    if (stream.HasParallelizationStarted())
+      stream.WaitForDelayedBlock();
+    EXT_ENFORCE(stream.size() == total_size.size(), "SerializeToString: wrote ", stream.size(),
+                " bytes but SerializeSize predicted ", total_size.size(), ".");
+  } catch (...) {
+    out.clear();
+    throw;
+  }
   return true;
 }
 

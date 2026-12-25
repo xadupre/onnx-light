@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Bug Fixes
 
+- A model-local function whose outputs are declared graph outputs (for example persistent outputs) now allocates them directly in the caller's I/O arena, so `ReferenceEvaluator.generate` no longer fails with "backed by an allocator other than the session's I/O allocator" when a function such as `com.microsoft.LinearAttention` produces a persistent output ([#6362](https://github.com/xadupre/onnx-light/issues/6362)).
 - `GraphBuilder.constant_fold` no longer folds nodes with an attribute holding a `ref_attr_name` (for example a `Constant` in a local function body referencing a function attribute), nor the nodes depending on them ([#6361](https://github.com/xadupre/onnx-light/issues/6361)).
 - `Reshape2Of3Pattern` no longer duplicates a Reshape feeding both inputs of a binary node (`Mul(r, r)`, the RMSNorm square): `Match` lists it once, and the optimizer no longer fails with `GraphBuilder: multiple definitions` on Qwen3 models when the Reshape is also used elsewhere.
 - `python -m onnx_light benchmark --mode generate` uses ONNX Runtime GenAI as its baseline on CUDA as well as CPU, instead of a hand-written ONNX Runtime step loop, and gives GenAI the same CUDA prompt as the onnx-light CUDA runners.

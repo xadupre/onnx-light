@@ -465,6 +465,8 @@ RuntimeSession::RuntimeSession(const FunctionProto &function,
       parallel_region_collector_(std::move(options.parallel_region_collector)),
       verbose_(options.verbose) {
   SetNestedExecution();
+  for (const std::string &name : function.output())
+    output_names_.push_back(name);
   if (!function.opset_import().empty())
     owned_opset_imports_ = ParseOpsetImports(function.opset_import());
 }

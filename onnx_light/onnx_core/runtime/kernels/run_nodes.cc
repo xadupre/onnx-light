@@ -1286,6 +1286,7 @@ public:
       tensor_bindings.emplace_back(param_slot, tensor->BorrowView());
     }
 
+    const std::vector<bool> *caller_roles = &rt.output_slot_io_roles();
     std::vector<uint32_t> caller_output_slots;
     caller_output_slots.reserve(node_->output_size());
     for (int i = 0; i < node_->output_size(); ++i)
@@ -1309,6 +1310,19 @@ public:
           RuntimeSessionOptions{.value_store = value_store_, .immutable_inputs = immutable_inputs_},
           model_functions_);
     }
+    // Let the body producers of formal outputs bound to declared caller outputs
+    // allocate in the caller's I/O arena, so no migration copy is needed.
+    std::vector<bool> io_outputs;
+    if (rt.io_allocator() != nullptr && !rt.device_arena()) {
+      const std::vector<bool> &roles = *caller_roles;
+      for (size_t i = 0; i < roles.size() && i < last_formal_outputs_.size(); ++i) {
+        if (roles[i] && last_formal_outputs_[i]) {
+          io_outputs.resize(last_formal_outputs_.size());
+          io_outputs[i] = true;
+        }
+      }
+    }
+    session_->RouteNestedOutputsToIO(std::move(io_outputs));
     session_->Run(rt);
 
     // Propagate formal outputs back to the caller's value maps.

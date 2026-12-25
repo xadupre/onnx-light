@@ -305,9 +305,10 @@ onnxruntime manages CPU memory with ``BFCArena``
        reuse the parent allocators
 
 When each design is preferable
-  * **Stable shapes**: the onnx-light slot design reaches a steady state with
-    no lock and no sub-allocation bookkeeping, and every buffer is exactly
-    the size it needs.
+  * **Stable shapes**: when the retention policy keeps warm buffers, the
+    onnx-light slot design can reuse them across runs without arena locking
+    or byte-range sub-allocation. A reused buffer can retain more capacity
+    than the request needs.
   * **Dynamic shapes or KV-cache growth**: buffers of changing sizes can leave
     uncoalesced free slots of the wrong size, where ``BFCArena`` coalesces
     adjacent chunks and splits regions more flexibly.

@@ -1599,7 +1599,7 @@ TEST(onnx_serialize, SerializeToStringReusesLargeBufferWithoutStaleBytes) {
   ASSERT_TRUE(large.SerializeToString(out));
   TensorProto parsed;
   ASSERT_TRUE(parsed.ParseFromString(out));
-  EXPECT_EQ(parsed.ref_raw_data().size(), large.ref_raw_data().size());
+  ASSERT_EQ(parsed.ref_raw_data().size(), large.ref_raw_data().size());
   EXPECT_EQ(std::memcmp(parsed.ref_raw_data().data(), large.ref_raw_data().data(),
                         large.ref_raw_data().size()),
             0);

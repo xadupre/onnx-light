@@ -25,12 +25,17 @@ class TestReleaseWheelWorkflow(unittest.TestCase):
         for filename in ("build_release_wheel.yml", "build_weekly_wheels.yml"):
             with self.subTest(workflow=filename):
                 job = self._read_linux_job(filename)
-                self.assertIn(
-                    "CIBW_BEFORE_ALL_LINUX: command -v ccache || dnf -y install ccache", job
-                )
+                self.assertIn("(command -v ccache || dnf -y install ccache)", job)
                 self.assertIn("CMAKE_CXX_COMPILER_LAUNCHER=ccache", job)
                 self.assertIn(f"CIBW_BEFORE_BUILD_LINUX: {self.cleanup}", job)
                 self.assertIn("CMAKE_ARGS=-DONNX_HARDENING=ON", job)
+
+    def test_linux_wheel_builds_use_gcc_toolset_15(self):
+        for filename in ("build_release_wheel.yml", "build_weekly_wheels.yml"):
+            with self.subTest(workflow=filename):
+                job = self._read_linux_job(filename)
+                self.assertIn("dnf -y install gcc-toolset-15-gcc-c++ &&", job)
+                self.assertIn("PATH=/opt/rh/gcc-toolset-15/root/usr/bin:$PATH", job)
 
     def test_linux_cleanup_targets_only_native_build_directory(self):
         self.assertEqual(self.cleanup, 'rm -rf "{project}/build"')

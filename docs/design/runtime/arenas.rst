@@ -222,3 +222,106 @@ The design preserves the following invariants:
 5. A new run cannot reuse storage pinned by an output from an older run.
 6. Borrowed input memory is never inserted into an arena free list.
 7. Transferring an allocation between owners does not move or copy its bytes.
+
+Design points
++++++++++++++
+
+Why the execution arena cannot grow in place
+  :cpp:class:`ExecutionArena` stores its slots in a fixed
+  ``std::vector<RawBuffer>`` and ``Free`` recovers the slot index from the
+  buffer pointer by pointer arithmetic (``SlotIndex``). Growing the vector
+  would move the slots and invalidate the ``RawBuffer *`` held by live
+  tensors. :cpp:func:`RuntimeContext::BindExecutionPlan` therefore installs a
+  larger arena instead of growing the current one.
+
+Capacity is a slot count, not bytes
+  Each ``RawBuffer`` owns its own heap storage, so byte sizes already grow per
+  buffer. ``ExecutionPlan::arena_capacity()`` only bounds the number of slots
+  needed at once. Model-local function call sites are counted as if they were
+  inlined, so a replacement is rare in practice.
+
+Arena replacement copies nothing
+  Live tensors stay in their ``RawBuffer`` and keep a raw pointer to their
+  owning arena (``Tensor::allocation_owner()``). They free directly into that
+  arena and the new arena does not route anything. The costs are:
+
+  * the retired arena stops caching (``ExecutionArena::Retire`` and
+    ``StopCaching``), so its retained warm buffers are lost;
+  * retired arenas stay in ``retired_execution_arena_owners_`` until the
+    context is destroyed, because tensors do not keep them alive.
+
+Contrast with the I/O arena
+  :cpp:class:`IOArena` already grows in place. It stores its slots in a
+  ``std::deque<RawBuffer>``, which keeps slot addresses stable, and finds the
+  slot on ``Free`` through a ``std::unordered_map<RawBuffer *, size_t>``.
+
+Threading model
+  In the default CPU path, the root :cpp:class:`RuntimeContext` shares its
+  execution and I/O arenas with nested contexts. Neither arena uses a mutex.
+  Concurrent runs use independent sessions and root contexts, avoiding arena
+  lock contention but potentially duplicating retained buffers. Retention is
+  unbounded by default; a fixed cap limits retained free storage per arena.
+
+Local functions
+  ``ModelLocalFunctionKernel`` runs the function body on the caller's context:
+  there is no per-function arena. Its :cpp:class:`RuntimeSession` (plan and
+  kernels) is cached per call site across runs.
+
+Comparison with onnxruntime's BFCArena
+++++++++++++++++++++++++++++++++++++++
+
+onnxruntime manages CPU memory with ``BFCArena``
+(``onnxruntime/core/framework/bfc_arena.{h,cc}``).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 42 42
+
+   * - Aspect
+     - onnx-light ``ExecutionArena``
+     - onnxruntime ``BFCArena``
+   * - Unit managed
+     - slots, each with independent heap storage
+     - byte chunks sub-allocated in large regions
+   * - Growth
+     - replaces the arena (execution) or grows a ``deque`` (I/O)
+     - ``Extend`` adds a region (``kNextPowerOfTwo`` or ``kSameAsRequested``)
+       and never moves existing ones
+   * - Pointer to owner on free
+     - pointer arithmetic (execution) or hash map (I/O)
+     - binary search over sorted regions (``RegionManager::RegionFor``)
+   * - Fragmentation
+     - no coalescing; oversized buffers may be reused. If no free buffer fits,
+       the arena uses an unused slot if available, or grows the largest
+       undersized free buffer if one exists
+     - adjacent free chunks are coalesced
+   * - Memory return
+     - retention cap, LRU eviction, ``Trim``, run-based policies
+     - regions are kept until allocator destruction unless ``Shrink`` releases
+       eligible regions with no live chunks
+   * - Locking
+     - none (arena per context)
+     - ``std::mutex`` on every allocation and free
+   * - Sharing
+     - per context; functions and subgraphs share the caller's arenas
+     - per session/allocator; local functions inlined at load, subgraphs
+       reuse the parent allocators
+
+When each design is preferable
+  * **Stable shapes**: when the retention policy keeps warm buffers, the
+    onnx-light slot design can reuse them across runs without arena locking
+    or byte-range sub-allocation. A reused buffer can retain more capacity
+    than the request needs.
+  * **Dynamic shapes or KV-cache growth**: buffers of changing sizes can leave
+    uncoalesced free slots of the wrong size, where ``BFCArena`` coalesces
+    adjacent chunks and splits regions more flexibly.
+  * **Many concurrent requests**: per-context arenas avoid lock contention
+    but duplicate retained memory; a shared ``BFCArena`` pays a mutex per
+    allocation and free but pools memory across requests.
+
+Possible follow-up
+  The execution arena could grow in place, either with chunked slot blocks
+  located by binary search (as ``RegionManager`` does) or with the I/O arena's
+  ``deque`` plus hash map. This would avoid replacing the arena and losing its
+  warm buffers, at the cost of a slower ``Free`` (search or hashing instead of
+  pointer arithmetic) and more complex slot bookkeeping.

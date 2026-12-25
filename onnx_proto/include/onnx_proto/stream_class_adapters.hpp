@@ -30,6 +30,20 @@ template <typename ParseFn> ProtoBoolParseStatus RunProtoBoolParse(ParseFn &&par
   }
 }
 
+/// Resizes `str` to `size` without zero-filling new characters when the standard library allows
+/// it. The caller must overwrite every new character before reading it.
+inline void ResizeUninitialized(std::string &str, size_t size) {
+#if defined(__cpp_lib_string_resize_and_overwrite)
+  str.resize_and_overwrite(size, [](char *, size_t n) { return n; });
+#elif defined(__GLIBCXX__) && defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE >= 13
+  str.__resize_and_overwrite(size, [](char *, size_t n) { return n; });
+#elif defined(_MSVC_STL_UPDATE) && _MSVC_STL_UPDATE >= 202111L
+  str._Resize_and_overwrite(size, [](char *, size_t n) { return n; });
+#else
+  str.resize(size);
+#endif
+}
+
 } // namespace proto_adapter_detail
 
 template <typename Derived> Derived ProtoMessageAdapter<Derived>::SharedCopy() const {
@@ -144,7 +158,7 @@ bool ProtoMessageAdapter<Derived>::ParseFromIstream(std::istream *input) {
     input->seekg(start);
     if (end_pos != std::streampos(-1) && end_pos >= start) {
       const auto size = static_cast<std::streamsize>(end_pos - start);
-      buffer.resize(static_cast<size_t>(size));
+      proto_adapter_detail::ResizeUninitialized(buffer, static_cast<size_t>(size));
       input->read(buffer.data(), size);
       buffer.resize(static_cast<size_t>(input->gcount()));
       seekable_read_done = true;
@@ -212,15 +226,23 @@ bool ProtoMessageAdapter<Derived>::SerializeToString(std::string &out,
     out.clear();
     return false;
   }
-  out.resize(static_cast<size_t>(total_size.size()));
-  utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),
-                                          total_size.size());
-  size_stream.swap_size_cache(stream);
-  if (opts.is_parallel())
-    stream.StartThreadPool(opts.num_threads);
-  derived().SerializeToStream(stream, opts);
-  if (stream.HasParallelizationStarted())
-    stream.WaitForDelayedBlock();
+  proto_adapter_detail::ResizeUninitialized(out, static_cast<size_t>(total_size.size()));
+  // The buffer is not zero-filled: on failure, clear it rather than expose uninitialized bytes.
+  try {
+    utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),
+                                            total_size.size());
+    size_stream.swap_size_cache(stream);
+    if (opts.is_parallel())
+      stream.StartThreadPool(opts.num_threads);
+    derived().SerializeToStream(stream, opts);
+    if (stream.HasParallelizationStarted())
+      stream.WaitForDelayedBlock();
+    EXT_ENFORCE(stream.size() == total_size.size(), "SerializeToString: wrote ", stream.size(),
+                " bytes but SerializeSize predicted ", total_size.size(), ".");
+  } catch (...) {
+    out.clear();
+    throw;
+  }
   return true;
 }
 

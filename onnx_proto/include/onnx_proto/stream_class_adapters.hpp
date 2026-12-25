@@ -32,16 +32,16 @@ template <typename ParseFn> ProtoBoolParseStatus RunProtoBoolParse(ParseFn &&par
 
 /// Resizes `str` to `size` without zero-filling new characters when the standard library allows
 /// it. The caller must overwrite every new character before reading it.
-inline void ResizeUninitialized(std::string &str, size_t size) {
-#if defined(__cpp_lib_string_resize_and_overwrite)
-  str.resize_and_overwrite(size, [](char *, size_t n) { return n; });
-#elif defined(__GLIBCXX__) && defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE >= 13
-  str.__resize_and_overwrite(size, [](char *, size_t n) { return n; });
-#elif defined(_MSVC_STL_UPDATE) && _MSVC_STL_UPDATE >= 202111L
-  str._Resize_and_overwrite(size, [](char *, size_t n) { return n; });
-#else
-  str.resize(size);
-#endif
+template <typename String> inline void ResizeUninitialized(String &str, size_t size) {
+  auto keep = [](char *, size_t n) { return n; };
+  if constexpr (requires { str.resize_and_overwrite(size, keep); })
+    str.resize_and_overwrite(size, keep);
+  else if constexpr (requires { str.__resize_and_overwrite(size, keep); })
+    str.__resize_and_overwrite(size, keep);
+  else if constexpr (requires { str._Resize_and_overwrite(size, keep); })
+    str._Resize_and_overwrite(size, keep);
+  else
+    str.resize(size);
 }
 
 } // namespace proto_adapter_detail

@@ -290,8 +290,9 @@ onnxruntime manages CPU memory with ``BFCArena``
      - pointer arithmetic (execution) or hash map (I/O)
      - binary search over sorted regions (``RegionManager::RegionFor``)
    * - Fragmentation
-     - no coalescing; a large free buffer may serve a small request; the
-       largest buffer is reallocated on a miss
+     - no coalescing; oversized buffers may be reused. If no free buffer fits,
+       the arena uses an unused slot if available, or grows the largest
+       undersized free buffer if one exists
      - adjacent free chunks are coalesced
    * - Memory return
      - retention cap, LRU eviction, ``Trim``, run-based policies

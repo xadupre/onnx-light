@@ -78,12 +78,19 @@ jobs:
           CIBW_ARCHS_LINUX: x86_64
           # See .github/workflows/build.yml for the manylinux_2_28 rationale.
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          # The image's default gcc-toolset-14 raises false-positive
+          # -Warray-bounds errors under -O3 -Werror, so manylinux builds use
+          # gcc-toolset-15. The musllinux image has no dnf and keeps its compiler;
+          # the PATH entry below does not exist there and is ignored.
+          CIBW_BEFORE_ALL_LINUX: >
+            if command -v dnf >/dev/null; then dnf -y install gcc-toolset-15-gcc-c++; fi
           # ONNX_LIGHT_BUILD_KERNELS=OFF compiles the reduced variant without the
           # operator-kernel runtime and the backend-test registries.
           # ONNX_LIGHT_REDUCED=1 adds the "0reduced" wheel build tag (see the
           # [[tool.scikit-build.overrides]] block in pyproject.toml) so the
           # reduced wheel file name differs from the full wheel.
           CIBW_ENVIRONMENT: >
+            PATH=/opt/rh/gcc-toolset-15/root/usr/bin:$PATH
             CMAKE_ARGS=-DONNX_LIGHT_BUILD_KERNELS=OFF
             CMAKE_BUILD_PARALLEL_LEVEL=${{ steps.cpu_count.outputs.count }}
             ONNX_LIGHT_REDUCED=1

@@ -655,6 +655,12 @@ bool SymTensorFromValueInfo(const ValueInfoProto &vi, SymTensor &out);
 /// 15 or 16 models).
 inline constexpr int64_t kOptimValueAsShapeMaxElements = static_cast<int64_t>(kMaxOptimRank) + 1;
 
+/// Maximum element count of a tensor whose payload
+/// :cpp:func:`SymTensorFromTensorProto` scans to record ``min``/``max``
+/// bounds. Larger tensors, typically weights, keep only their dtype and
+/// shape so that shape inference does not read every weight byte.
+inline constexpr int64_t kMinMaxScanMaxElements = 1024;
+
 /**
  * Populates ``out`` from a ``TensorProto`` (typically a graph initializer).
  *
@@ -669,9 +675,11 @@ inline constexpr int64_t kOptimValueAsShapeMaxElements = static_cast<int64_t>(kM
  *   - the ``min``/``max`` value bounds derived from the actual content.
  *     Both integer (INT8/16/32/64, UINT8/16/32/64) and floating-point
  *     (FLOAT, DOUBLE) element types are supported. The bounds are skipped
- *     for empty tensors, floating-point tensors containing any NaN, and
- *     tensors whose payload cannot be decoded (no typed field and no
- *     ``raw_data``, unsupported dtype, etc.). Infinities are retained;
+ *     for empty tensors, tensors with more than
+ *     :cpp:var:`kMinMaxScanMaxElements` elements, floating-point tensors
+ *     containing any NaN, and tensors whose payload cannot be decoded
+ *     (no typed field and no ``raw_data``, unsupported dtype, etc.).
+ *     Infinities are retained;
  *   - the :cpp:func:`SymTensor::ValueAsShape` annotation when the
  *     element type is integer, the rank is at most one, and the element
  *     count is strictly less than :cpp:var:`kOptimValueAsShapeMaxElements`

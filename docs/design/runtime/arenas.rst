@@ -295,7 +295,8 @@ onnxruntime manages CPU memory with ``BFCArena``
      - adjacent free chunks are coalesced
    * - Memory return
      - retention cap, LRU eviction, ``Trim``, run-based policies
-     - regions kept until session end unless ``Shrink`` is requested
+     - regions are kept until allocator destruction unless ``Shrink`` releases
+       eligible regions with no live chunks
    * - Locking
      - none (arena per context)
      - ``std::mutex`` on every allocation and free

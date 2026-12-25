@@ -1055,6 +1055,28 @@ TEST(OnnxOptimTensorProto, FloatingBoundsValidateCountsAndPreferTypedFields) {
   }
 }
 
+TEST(OnnxOptimTensorProto, BoundsSkipTensorsAboveScanLimit) {
+  for (int64_t count :
+       {core::symbolic::kMinMaxScanMaxElements, core::symbolic::kMinMaxScanMaxElements + 1}) {
+    SCOPED_TRACE(count);
+    TensorProto tp = MakeTensorProto("w", TensorProto::FLOAT, {count});
+    std::vector<float> values(static_cast<size_t>(count), 1.0f);
+    values.back() = -2.0f;
+    tp.set_raw_data(
+        std::string(reinterpret_cast<const char *>(values.data()), values.size() * sizeof(float)));
+    core::symbolic::SymTensor tensor;
+    ASSERT_TRUE(core::symbolic::SymTensorFromTensorProto(tp, tensor));
+    EXPECT_EQ(tensor.Shape()[0].AsInt(), count);
+    const bool scanned = count <= core::symbolic::kMinMaxScanMaxElements;
+    ASSERT_EQ(tensor.HasMin(), scanned);
+    ASSERT_EQ(tensor.HasMax(), scanned);
+    if (scanned) {
+      EXPECT_DOUBLE_EQ(tensor.Min(), -2.0);
+      EXPECT_DOUBLE_EQ(tensor.Max(), 1.0);
+    }
+  }
+}
+
 template <typename T> void CheckIntegerBounds(TensorProto::DataType dtype) {
   const std::vector<T> values = {std::numeric_limits<T>::max(), std::numeric_limits<T>::min()};
   for (bool typed : {false, true}) {

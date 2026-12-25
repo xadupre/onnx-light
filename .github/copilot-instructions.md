@@ -16,6 +16,10 @@
 - Do not automatically invoke `review-team`, a multi-agent workflow, or a whole-repository audit. The full review team remains available only when explicitly requested.
 - Keep unrelated findings out of the change and follow the PR scope rules.
 
+### Changelog and Version Numbers
+- Never edit `CHANGELOGS.md` (or any other changelog or release-notes file) in a code PR. Concurrent PRs editing the same file only create merge conflicts; the changelog is updated separately.
+- Never announce a version change, in the changelog, PR description, or elsewhere.
+
 ### Docstring Style
 - Write docstrings using **third-person singular** verbs (e.g., "Returns the value.", "Computes the output shape.", not "Return the value." or "Compute the output shape.")
 - Use **`Returns:`** as the section header for return value documentation, never `Return:`

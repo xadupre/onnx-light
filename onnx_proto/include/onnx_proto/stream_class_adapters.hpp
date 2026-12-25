@@ -31,18 +31,9 @@ template <typename ParseFn> ProtoBoolParseStatus RunProtoBoolParse(ParseFn &&par
   }
 }
 
-/// Resizes `str` to `size` without zero-filling new characters when the standard library allows
-/// it. The caller must overwrite every new character before reading it.
+/// Resizes `str` using initialized storage until callers can fill it inside an overwrite callback.
 template <typename String> inline void ResizeUninitialized(String &str, size_t size) {
-  auto keep = [](char *, size_t n) { return n; };
-  if constexpr (requires { str.resize_and_overwrite(size, keep); })
-    str.resize_and_overwrite(size, keep);
-  else if constexpr (requires { str.__resize_and_overwrite(size, keep); })
-    str.__resize_and_overwrite(size, keep);
-  else if constexpr (requires { str._Resize_and_overwrite(size, keep); })
-    str._Resize_and_overwrite(size, keep);
-  else
-    str.resize(size);
+  str.resize(size);
 }
 
 /// Minimum buffer size for which AdviseHugePages is called on serialization buffers. glibc
@@ -170,8 +161,9 @@ bool ProtoMessageAdapter<Derived>::ParseFromIstream(std::istream *input) {
     input->seekg(start);
     if (end_pos != std::streampos(-1) && end_pos >= start) {
       const auto size = static_cast<std::streamsize>(end_pos - start);
+      buffer.reserve(static_cast<size_t>(size));
+      proto_adapter_detail::AdviseHugePages(buffer.data(), buffer.capacity());
       proto_adapter_detail::ResizeUninitialized(buffer, static_cast<size_t>(size));
-      proto_adapter_detail::AdviseHugePages(buffer.data(), buffer.size());
       input->read(buffer.data(), size);
       buffer.resize(static_cast<size_t>(input->gcount()));
       seekable_read_done = true;
@@ -239,8 +231,9 @@ bool ProtoMessageAdapter<Derived>::SerializeToString(std::string &out,
     out.clear();
     return false;
   }
+  out.reserve(static_cast<size_t>(total_size.size()));
+  proto_adapter_detail::AdviseHugePages(out.data(), out.capacity());
   proto_adapter_detail::ResizeUninitialized(out, static_cast<size_t>(total_size.size()));
-  proto_adapter_detail::AdviseHugePages(out.data(), out.size());
   // The buffer is not zero-filled: on failure, clear it rather than expose uninitialized bytes.
   try {
     utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),

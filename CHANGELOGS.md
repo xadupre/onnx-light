@@ -7,8 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- Version bumped to 0.3.1 ([#6367](https://github.com/xadupre/onnx-light/issues/6367)).
 - `SerializeToString` and `ParseFromIstream` no longer zero-fill their output buffer before overwriting it (about 12% faster serialization of a 640 MiB model); `SerializeToString` now checks that it wrote exactly the predicted size.
+- Shape inference, `GraphBuilder` and graph annotations record initializer `min`/`max` bounds only for tensors of at most 1024 elements, so their cost no longer grows with weight size.
 
 ## [0.3.0] – Unreleased
 

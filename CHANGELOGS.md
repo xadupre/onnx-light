@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.3.1] – Unreleased
+
+### Changed
+
+- Version bumped to 0.3.1 ([#6367](https://github.com/xadupre/onnx-light/issues/6367)).
+
 ## [0.3.0] – Unreleased
 
 ### New Features

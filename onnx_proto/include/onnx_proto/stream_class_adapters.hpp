@@ -41,7 +41,7 @@ template <typename String> inline void ResizeUninitialized(String &str, size_t s
 /// heap.
 inline constexpr size_t kHugePageAdviceMinBytes = size_t{32} << 20;
 
-/// Advises huge pages for a large, not yet written std::string buffer.
+/// Advises huge pages for a large std::string buffer that has not been written yet.
 inline void AdviseHugePages(void *data, size_t size) noexcept {
   if (size >= kHugePageAdviceMinBytes)
     utils::AdviseHugePages(data, size);

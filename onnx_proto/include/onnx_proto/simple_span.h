@@ -12,9 +12,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#ifdef __linux__
-#include <sys/mman.h>
-#endif
 
 namespace ONNX_LIGHT_NAMESPACE::utils {
 
@@ -24,22 +21,11 @@ inline constexpr size_t kHugePageBytes = size_t{2} << 20;
 /**
  * Asks Linux to back the 2 MiB-aligned interior of a buffer that has not been written yet with
  * transparent huge pages, which divides the number of first-touch page faults by 512. This is
- * only a hint: failures are ignored and other platforms do nothing.
+ * only a hint: failures are ignored and other platforms do nothing. It is defined out of line so
+ * that public headers do not include <sys/mman.h>, whose macros (such as MAP_TYPE) collide with
+ * user identifiers.
  */
-inline void AdviseHugePages(void *data, size_t size) noexcept {
-#if defined(__linux__) && defined(MADV_HUGEPAGE)
-  if (data == nullptr)
-    return;
-  constexpr uintptr_t kHugePage = kHugePageBytes;
-  const uintptr_t begin = (reinterpret_cast<uintptr_t>(data) + kHugePage - 1) & ~(kHugePage - 1);
-  const uintptr_t end = (reinterpret_cast<uintptr_t>(data) + size) & ~(kHugePage - 1);
-  if (end > begin)
-    (void)::madvise(reinterpret_cast<void *>(begin), end - begin, MADV_HUGEPAGE);
-#else
-  (void)data;
-  (void)size;
-#endif
-}
+ONNX_LIGHT_PROTO_API void AdviseHugePages(void *data, size_t size) noexcept;
 
 namespace detail {
 /** Copies a complete proto's fields while explicitly sharing eligible tensor storage. */
@@ -277,7 +263,7 @@ public:
 private:
   /** Allocates uninitialized storage, backed by huge pages on Linux when n is large. */
   static inline std::shared_ptr<uint8_t[]> allocate(size_t n) {
-#if defined(__linux__) && defined(MADV_HUGEPAGE)
+#ifdef __linux__
     if (n >= kHugePageMinBytes) {
       auto *ptr = static_cast<uint8_t *>(::operator new[](n, std::align_val_t{kHugePageBytes}));
       std::shared_ptr<uint8_t[]> storage(

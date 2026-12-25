@@ -718,7 +718,7 @@ bool SymTensorFromTensorProto(const TensorProto &tp, SymTensor &out) {
   // data is absent (no typed field, no raw_data) or in an unsupported
   // dtype are left unannotated.
   bool payload_readable = false;
-  if (count_known) {
+  if (count_known && count <= kMinMaxScanMaxElements) {
     payload_readable = tensor_values_detail::WithNumericTensorValues(
         tp, static_cast<uint64_t>(count), [&tensor, count](const auto &values) {
           if (count > 0) {

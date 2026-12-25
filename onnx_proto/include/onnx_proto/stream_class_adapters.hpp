@@ -34,18 +34,9 @@ template <typename ParseFn> ProtoBoolParseStatus RunProtoBoolParse(ParseFn &&par
   }
 }
 
-/// Resizes `str` to `size` without zero-filling new characters when the standard library allows
-/// it. The caller must overwrite every new character before reading it.
+/// Resizes `str` using initialized storage until callers can fill it inside an overwrite callback.
 template <typename String> inline void ResizeUninitialized(String &str, size_t size) {
-  auto keep = [](char *, size_t n) { return n; };
-  if constexpr (requires { str.resize_and_overwrite(size, keep); })
-    str.resize_and_overwrite(size, keep);
-  else if constexpr (requires { str.__resize_and_overwrite(size, keep); })
-    str.__resize_and_overwrite(size, keep);
-  else if constexpr (requires { str._Resize_and_overwrite(size, keep); })
-    str._Resize_and_overwrite(size, keep);
-  else
-    str.resize(size);
+  str.resize(size);
 }
 
 /// Minimum buffer size for which AdviseHugePages asks for transparent huge pages. glibc serves

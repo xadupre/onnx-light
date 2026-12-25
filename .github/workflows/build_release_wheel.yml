@@ -54,7 +54,12 @@ jobs:
           CIBW_SKIP: "*-musllinux_*"
           CIBW_ARCHS: ${{ matrix.arch }}
           # Keep cached C++ objects in the container across Python versions.
-          CIBW_BEFORE_ALL_LINUX: command -v ccache || dnf -y install ccache
+          # The image's default gcc-toolset-14 raises false-positive
+          # -Warray-bounds errors under -Werror, so builds use gcc-toolset-15
+          # (put first on PATH in CIBW_ENVIRONMENT).
+          CIBW_BEFORE_ALL_LINUX: >
+            dnf -y install gcc-toolset-15-gcc-c++ &&
+            (command -v ccache || dnf -y install ccache)
           # Each Python version uses a separate build/{wheel_tag} directory.
           # Remove the previous native build before starting the next wheel.
           CIBW_BEFORE_BUILD_LINUX: rm -rf "{project}/build"
@@ -67,6 +72,7 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_ENVIRONMENT: >
+            PATH=/opt/rh/gcc-toolset-15/root/usr/bin:$PATH
             CMAKE_BUILD_PARALLEL_LEVEL=${{ steps.cpu_count.outputs.count }}
             CMAKE_CXX_COMPILER_LAUNCHER=ccache
             CMAKE_ARGS=-DONNX_HARDENING=ON

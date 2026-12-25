@@ -1610,6 +1610,80 @@ TEST(onnx_serialize, SerializeToStringReusesLargeBufferWithoutStaleBytes) {
   EXPECT_EQ(out, fresh);
 }
 
+TEST(onnx_simple_span, OwnedByteBufferLargeAllocationKeepsCopySemantics) {
+  const size_t n = utils::OwnedByteBuffer::kHugePageMinBytes + 13;
+  utils::OwnedByteBuffer buffer;
+  buffer.resize(n);
+  for (size_t i = 0; i < n; ++i)
+    buffer.data()[i] = static_cast<uint8_t>((i * 31) & 0xFF);
+#ifdef __linux__
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(std::as_const(buffer).data()) % utils::kHugePageBytes, 0u);
+#endif
+
+  utils::OwnedByteBuffer shared;
+  shared.share_from(buffer);
+  shared.data()[0] = 255;
+  ASSERT_FALSE(buffer.is_shared());
+  EXPECT_EQ(std::as_const(buffer).data()[0], 0);
+  EXPECT_EQ(std::memcmp(std::as_const(shared).data() + 1, std::as_const(buffer).data() + 1, n - 1),
+            0);
+
+  const utils::OwnedByteBuffer copied(buffer);
+  ASSERT_EQ(copied.size(), n);
+  EXPECT_EQ(std::memcmp(copied.data(), std::as_const(buffer).data(), n), 0);
+
+  utils::OwnedByteBuffer grown;
+  for (size_t i = 0; i < n; ++i)
+    grown.push_back(static_cast<uint8_t>((i * 31) & 0xFF));
+  ASSERT_EQ(grown.size(), n);
+  EXPECT_EQ(std::memcmp(std::as_const(grown).data(), std::as_const(buffer).data(), n), 0);
+}
+
+TEST(onnx_proto, ModelProto_MmapCopyLargeRawData) {
+  // Above the populate threshold of the mapping, with odd sizes, so prefaulting the source runs
+  // for sequential reads and delayed parallel blocks.
+  const std::string temp_filename = "test_mmap_copy_large_raw_data.tmp";
+  const int64_t n = (int64_t{5} << 20) + 3;
+  ModelProto model;
+  TensorProto &tensor = *model.add_graph()->add_initializer();
+  tensor.set_name("w");
+  tensor.set_data_type(TensorProto::DataType::UINT8);
+  tensor.ref_dims().push_back(n);
+  tensor.ref_raw_data().resize(static_cast<size_t>(n));
+  for (int64_t i = 0; i < n; ++i)
+    tensor.ref_raw_data().data()[i] = static_cast<uint8_t>((i * 7 + 3) & 0xFF);
+  {
+    utils::FileWriteStream out(temp_filename);
+    SerializeOptions sopts;
+    model.SerializeToStream(out, sopts);
+  }
+
+  for (int64_t alignment : {int64_t{0}, int64_t{4096}}) {
+    for (int num_threads : {1, 4}) {
+      SCOPED_TRACE("alignment=" + std::to_string(alignment) +
+                   " num_threads=" + std::to_string(num_threads));
+      ParseOptions options;
+      options.alignment = alignment;
+      options.num_threads = num_threads;
+      options.min_parallel_block_size = 1024;
+      ModelProto parsed;
+      {
+        utils::MmapFileStream stream(temp_filename);
+        ParseModelProtoFromStream(parsed, stream, options);
+      }
+      ASSERT_EQ(parsed.ref_graph().ref_initializer().size(), 1u);
+      const utils::ByteSpan &raw = parsed.ref_graph().ref_initializer()[0].ref_raw_data();
+      EXPECT_FALSE(raw.is_borrowed());
+      ASSERT_EQ(raw.size(), static_cast<size_t>(n));
+      EXPECT_EQ(std::memcmp(raw.data(), tensor.ref_raw_data().data(), raw.size()), 0);
+      if (alignment > 1) {
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(raw.data()) % static_cast<uintptr_t>(alignment), 0u);
+      }
+    }
+  }
+  std::filesystem::remove(temp_filename);
+}
+
 TEST(onnx_stream, NestedStringWriteStreams) {
   utils::StringWriteStream innerStream;
 

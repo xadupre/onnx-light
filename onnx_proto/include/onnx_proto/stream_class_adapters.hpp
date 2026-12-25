@@ -1,6 +1,7 @@
 #pragma once
 
 #include "onnx_ort_flatbuffers.h"
+#include <cstdint>
 #include <cstring>
 #include <istream>
 #include <iterator>
@@ -11,6 +12,9 @@
 #include <io.h>
 #else
 #include <unistd.h>
+#endif
+#ifdef __linux__
+#include <sys/mman.h>
 #endif
 
 namespace ONNX_LIGHT_NAMESPACE {
@@ -42,6 +46,28 @@ template <typename String> inline void ResizeUninitialized(String &str, size_t s
     str._Resize_and_overwrite(size, keep);
   else
     str.resize(size);
+}
+
+/// Minimum buffer size for which AdviseHugePages asks for transparent huge pages. glibc serves
+/// allocations of this size with a dedicated mmap, so the advice does not touch the shared heap.
+inline constexpr size_t kHugePageAdviceMinBytes = size_t{32} << 20;
+
+/// Asks Linux to back the 2 MiB-aligned interior of a large, not yet written buffer with
+/// transparent huge pages, which divides the number of first-touch page faults by 512. This is
+/// only a hint: failures are ignored and other platforms do nothing.
+inline void AdviseHugePages(void *data, size_t size) noexcept {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+  if (data == nullptr || size < kHugePageAdviceMinBytes)
+    return;
+  constexpr uintptr_t kHugePage = uintptr_t{2} << 20;
+  const uintptr_t begin = (reinterpret_cast<uintptr_t>(data) + kHugePage - 1) & ~(kHugePage - 1);
+  const uintptr_t end = (reinterpret_cast<uintptr_t>(data) + size) & ~(kHugePage - 1);
+  if (end > begin)
+    (void)::madvise(reinterpret_cast<void *>(begin), end - begin, MADV_HUGEPAGE);
+#else
+  (void)data;
+  (void)size;
+#endif
 }
 
 } // namespace proto_adapter_detail
@@ -159,6 +185,7 @@ bool ProtoMessageAdapter<Derived>::ParseFromIstream(std::istream *input) {
     if (end_pos != std::streampos(-1) && end_pos >= start) {
       const auto size = static_cast<std::streamsize>(end_pos - start);
       proto_adapter_detail::ResizeUninitialized(buffer, static_cast<size_t>(size));
+      proto_adapter_detail::AdviseHugePages(buffer.data(), buffer.size());
       input->read(buffer.data(), size);
       buffer.resize(static_cast<size_t>(input->gcount()));
       seekable_read_done = true;
@@ -227,6 +254,7 @@ bool ProtoMessageAdapter<Derived>::SerializeToString(std::string &out,
     return false;
   }
   proto_adapter_detail::ResizeUninitialized(out, static_cast<size_t>(total_size.size()));
+  proto_adapter_detail::AdviseHugePages(out.data(), out.size());
   // The buffer is not zero-filled: on failure, clear it rather than expose uninitialized bytes.
   try {
     utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),

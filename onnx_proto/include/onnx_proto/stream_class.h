@@ -643,6 +643,9 @@ public:
   bool SerializeToOstream(std::ostream *output) const;
   bool SerializeToOStream(std::ostream *output) const;
   bool SerializeToZeroCopyStream(utils::BinaryWriteStream *output) const;
+  /** Serializes the message into *out*, replacing its content. The existing capacity of *out* is
+   *  reused without zero-filling, so reusing the same string across calls avoids page faults on
+   *  large models. On failure, *out* is cleared. */
   bool SerializeToString(std::string &out) const;
   bool SerializeToString(std::string *out) const;
   bool SerializeToString(std::string &out, SerializeOptions &opts) const;

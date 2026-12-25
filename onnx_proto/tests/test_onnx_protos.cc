@@ -1579,6 +1579,37 @@ TEST(onnx_stream, BorrowedStringWriteStreamNoReallocation) {
   EXPECT_THROW(stream.write_string("hello"), std::runtime_error);
 }
 
+TEST(onnx_serialize, SerializeToStringReusesLargeBufferWithoutStaleBytes) {
+  // Above kHugePageAdviceMinBytes, with an odd size, so the huge-page hint and the
+  // non-zero-filling resize both run.
+  auto make_tensor = [](int64_t n, uint8_t seed) {
+    TensorProto t;
+    t.set_name("w");
+    t.set_data_type(TensorProto::DataType::UINT8);
+    t.ref_dims().push_back(n);
+    t.ref_raw_data().resize(static_cast<size_t>(n));
+    for (int64_t i = 0; i < n; ++i)
+      t.ref_raw_data().data()[i] = static_cast<uint8_t>((i * 31 + seed) & 0xFF);
+    return t;
+  };
+  const TensorProto large = make_tensor((int64_t{33} << 20) + 7, 1);
+  const TensorProto small = make_tensor(1001, 2);
+
+  std::string out;
+  ASSERT_TRUE(large.SerializeToString(out));
+  TensorProto parsed;
+  ASSERT_TRUE(parsed.ParseFromString(out));
+  EXPECT_EQ(parsed.ref_raw_data().size(), large.ref_raw_data().size());
+  EXPECT_EQ(std::memcmp(parsed.ref_raw_data().data(), large.ref_raw_data().data(),
+                        large.ref_raw_data().size()),
+            0);
+
+  ASSERT_TRUE(small.SerializeToString(out));
+  std::string fresh;
+  ASSERT_TRUE(small.SerializeToString(fresh));
+  EXPECT_EQ(out, fresh);
+}
+
 TEST(onnx_stream, NestedStringWriteStreams) {
   utils::StringWriteStream innerStream;
 

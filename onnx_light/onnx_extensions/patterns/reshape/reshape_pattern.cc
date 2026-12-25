@@ -57,6 +57,28 @@ bool ReadConstantInts(core::builder::GraphGraph &graph, const std::string &name,
   return tensor != nullptr && ReadIntegerValues(*tensor, values);
 }
 
+// Composes the constant targets of ``Reshape(Reshape(x, first), second)`` into one target
+// for ``x``. A zero in ``second`` copies the intermediate dimension: ``first[i]`` when it is
+// positive, or ``x[i]`` when ``first[i]`` is zero too, which the composed zero still copies.
+bool ComposeReshapeTargets(const NodeProto &first, const NodeProto &second,
+                           const std::vector<int64_t> &first_shape,
+                           const std::vector<int64_t> &second_shape,
+                           std::vector<int64_t> &composed) {
+  if (GetAttributeOr<int64_t>(first, "allowzero", 0) != 0 ||
+      GetAttributeOr<int64_t>(second, "allowzero", 0) != 0) {
+    return false;
+  }
+  composed = second_shape;
+  for (std::size_t i = 0; i < composed.size(); ++i) {
+    if (composed[i] != 0)
+      continue;
+    if (i >= first_shape.size() || first_shape[i] < 0)
+      return false;
+    composed[i] = first_shape[i];
+  }
+  return true;
+}
+
 bool IsShapeOne(core::builder::GraphGraph &graph, const std::string &name) {
   if (!graph.HasShape(name)) {
     return false;
@@ -534,6 +556,11 @@ core::builder::MatchResult ReshapeReshapePattern::Match(core::builder::GraphGrap
   if (second_constant && !HasInt(second_shape, 0)) {
     return core::builder::MatchResult{this, {&candidate, next}, next};
   }
+  std::vector<int64_t> composed;
+  if (first_constant && second_constant &&
+      ComposeReshapeTargets(candidate, *next, first_shape, second_shape, composed)) {
+    return core::builder::MatchResult{this, {&candidate, next}, next};
+  }
   if (first_constant && second_constant) {
     if (std::all_of(second_shape.begin(), second_shape.end(),
                     [](int64_t value) { return value > 0; })) {
@@ -602,6 +629,14 @@ core::builder::MatchResult ReshapeReshapePattern::Match(core::builder::GraphGrap
        Rank(graph, candidate.output()[0].value()) != Rank(graph, next->output()[0].value()))) {
     return NoMatch(candidate, "the second target cannot be safely applied to the original input");
   }
+  if (second_constant && std::count(second_shape.begin(), second_shape.end(), 0) > 1 &&
+      !(Rank(graph, candidate.input()[0].value()) != Rank(graph, next->output()[0].value()) &&
+        Rank(graph, candidate.output()[0].value()) == Rank(graph, next->output()[0].value())) &&
+      !(first_constant && first_shape.size() >= second_shape.size() &&
+        std::all_of(first_shape.begin(), first_shape.end(),
+                    [](int64_t value) { return value > 0; }))) {
+    return NoMatch(candidate, "the second target has several zeros that cannot be resolved");
+  }
   return core::builder::MatchResult{this, {&candidate, next}, next};
 }
 
@@ -622,6 +657,18 @@ ReshapeReshapePattern::Apply(core::builder::GraphGraph &graph,
   const bool first_constant = ReadConstantInts(graph, first.input()[1].value(), first_shape);
   const bool second_constant = ReadConstantInts(graph, second.input()[1].value(), second_shape);
   std::string target = second.input()[1].value();
+
+  std::vector<int64_t> composed;
+  if (first_constant && second_constant &&
+      ComposeReshapeTargets(first, second, first_shape, second_shape, composed)) {
+    if (composed != second_shape)
+      target = AddShapeInitializer(graph, "ReshapeReshapePattern_composed", composed);
+    utils::RepeatedProtoField<NodeProto> replacements;
+    replacements.push_back(
+        MakeReplacement("Reshape", {first.input()[0].value(), target}, {second.output()[0].value()},
+                        "ReshapeReshapePattern--" + second.name().value(), second));
+    return replacements;
+  }
 
   if (second_constant) {
     bool valid = true;

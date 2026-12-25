@@ -211,6 +211,48 @@ TEST(ReshapeReshapePattern, KeepsSecondTargetAndRejectsSharedIntermediate) {
   EXPECT_EQ(pattern.Match(rejected_graph, rejected.Nodes()[0]).pattern, nullptr);
 }
 
+TEST(ReshapeReshapePattern, ComposesSeveralZerosInSecondTarget) {
+  onnx_patterns::ReshapeReshapePattern pattern;
+  {
+    // [2,3,2,2,4] -> [0,0,4,4] -> [0,0,16]: both zeros copy x's leading dimensions.
+    core::builder::GraphBuilder builder("copied", SchemaLookup(), {{"", 28}});
+    builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3, 2, 2, 4}));
+    AddShape(builder, "first", {0, 0, 4, 4});
+    AddShape(builder, "second", {0, 0, 16});
+    builder.MakeNode("Reshape", {"x", "first"}, {"middle"});
+    builder.MakeNode("Reshape", {"middle", "second"}, {"out"});
+    core::builder::GraphGraph graph(builder);
+    const auto match = pattern.Match(graph, builder.Nodes()[0]);
+    ASSERT_EQ(match.pattern, &pattern);
+    const auto replacements = pattern.Apply(graph, match.nodes);
+    ASSERT_EQ(replacements.size(), 1u);
+    EXPECT_EQ(replacements[0].input()[0].value(), "x");
+    EXPECT_EQ(replacements[0].input()[1].value(), "second");
+    EXPECT_EQ(replacements[0].output()[0].value(), "out");
+  }
+  {
+    // [2,3,8] -> [0,3,2,4] -> [0,0,8]: the second zero takes the first target's value.
+    core::builder::GraphBuilder builder("substituted", SchemaLookup(), {{"", 28}});
+    builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3, 8}));
+    AddShape(builder, "first", {0, 3, 2, 4});
+    AddShape(builder, "second", {0, 0, 8});
+    builder.MakeNode("Reshape", {"x", "first"}, {"middle"});
+    builder.MakeNode("Reshape", {"middle", "second"}, {"out"});
+    core::builder::GraphGraph graph(builder);
+    const auto match = pattern.Match(graph, builder.Nodes()[0]);
+    ASSERT_EQ(match.pattern, &pattern);
+    const auto replacements = pattern.Apply(graph, match.nodes);
+    ASSERT_EQ(replacements.size(), 1u);
+    EXPECT_EQ(replacements[0].input()[0].value(), "x");
+    std::vector<int64_t> target;
+    for (const TensorProto &tensor : builder.Initializers()) {
+      if (tensor.name().value() == replacements[0].input()[1].value())
+        ReadIntegerValues(tensor, target);
+    }
+    EXPECT_EQ(target, (std::vector<int64_t>{0, 3, 8}));
+  }
+}
+
 TEST(ReshapeReshapeBinaryPattern, MovesEqualReshapesAfterBinaryAndRejectsDifferentTargets) {
   core::builder::GraphBuilder builder("positive", SchemaLookup(), {{"", 28}});
   builder.MakeInput("x", core::symbolic::TensorType::kFloat, Shape({2, 3}));

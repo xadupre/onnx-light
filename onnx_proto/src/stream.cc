@@ -39,6 +39,21 @@
 
 namespace ONNX_LIGHT_NAMESPACE::utils {
 
+void AdviseHugePages(void *data, size_t size) noexcept {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+  if (data == nullptr)
+    return;
+  constexpr uintptr_t kHugePage = kHugePageBytes;
+  const uintptr_t begin = (reinterpret_cast<uintptr_t>(data) + kHugePage - 1) & ~(kHugePage - 1);
+  const uintptr_t end = (reinterpret_cast<uintptr_t>(data) + size) & ~(kHugePage - 1);
+  if (end > begin)
+    (void)::madvise(reinterpret_cast<void *>(begin), end - begin, MADV_HUGEPAGE);
+#else
+  (void)data;
+  (void)size;
+#endif
+}
+
 namespace {
 
 using detail::external_path_from_utf8;

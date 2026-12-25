@@ -13,9 +13,6 @@
 #else
 #include <unistd.h>
 #endif
-#ifdef __linux__
-#include <sys/mman.h>
-#endif
 
 namespace ONNX_LIGHT_NAMESPACE {
 
@@ -39,26 +36,15 @@ template <typename String> inline void ResizeUninitialized(String &str, size_t s
   str.resize(size);
 }
 
-/// Minimum buffer size for which AdviseHugePages asks for transparent huge pages. glibc serves
-/// allocations of this size with a dedicated mmap, so the advice does not touch the shared heap.
+/// Minimum buffer size for which AdviseHugePages is called on serialization buffers. glibc
+/// serves allocations of this size with a dedicated mmap, so the advice does not touch the shared
+/// heap.
 inline constexpr size_t kHugePageAdviceMinBytes = size_t{32} << 20;
 
-/// Asks Linux to back the 2 MiB-aligned interior of a large, not yet written buffer with
-/// transparent huge pages, which divides the number of first-touch page faults by 512. This is
-/// only a hint: failures are ignored and other platforms do nothing.
+/// Advises huge pages for a large std::string buffer that has not been written yet.
 inline void AdviseHugePages(void *data, size_t size) noexcept {
-#if defined(__linux__) && defined(MADV_HUGEPAGE)
-  if (data == nullptr || size < kHugePageAdviceMinBytes)
-    return;
-  constexpr uintptr_t kHugePage = uintptr_t{2} << 20;
-  const uintptr_t begin = (reinterpret_cast<uintptr_t>(data) + kHugePage - 1) & ~(kHugePage - 1);
-  const uintptr_t end = (reinterpret_cast<uintptr_t>(data) + size) & ~(kHugePage - 1);
-  if (end > begin)
-    (void)::madvise(reinterpret_cast<void *>(begin), end - begin, MADV_HUGEPAGE);
-#else
-  (void)data;
-  (void)size;
-#endif
+  if (size >= kHugePageAdviceMinBytes)
+    utils::AdviseHugePages(data, size);
 }
 
 } // namespace proto_adapter_detail

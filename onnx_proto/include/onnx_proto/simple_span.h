@@ -14,6 +14,18 @@
 
 namespace ONNX_LIGHT_NAMESPACE::utils {
 
+/** Size of a transparent huge page on Linux x86-64 and most arm64 kernels. */
+inline constexpr size_t kHugePageBytes = size_t{2} << 20;
+
+/**
+ * Asks Linux to back the 2 MiB-aligned interior of a buffer that has not been written yet with
+ * transparent huge pages, which divides the number of first-touch page faults by 512. This is
+ * only a hint: failures are ignored and other platforms do nothing. It is defined out of line so
+ * that public headers do not include <sys/mman.h>, whose macros (such as MAP_TYPE) collide with
+ * user identifiers.
+ */
+ONNX_LIGHT_PROTO_API void AdviseHugePages(void *data, size_t size) noexcept;
+
 namespace detail {
 /** Copies a complete proto's fields while explicitly sharing eligible tensor storage. */
 ONNX_LIGHT_PROTO_API void CopyProtoWithSharedTensorStorage(void *destination, const void *source,

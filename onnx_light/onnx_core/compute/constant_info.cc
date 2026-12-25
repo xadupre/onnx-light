@@ -124,6 +124,37 @@ bool NodeSubgraphsHaveNonDeterministicOp(const NodeProto &node) {
   return false;
 }
 
+// Returns whether ``node`` (or a nested subgraph node) has an attribute bound to a
+// function attribute (``ref_attr_name``): its value depends on the caller.
+bool NodeHasRefAttribute(const NodeProto &node);
+
+bool GraphHasRefAttribute(const GraphProto &graph) {
+  for (std::size_t i = 0; i < graph.node().size(); ++i) {
+    if (NodeHasRefAttribute(graph.node()[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool NodeHasRefAttribute(const NodeProto &node) {
+  for (std::size_t a = 0; a < node.attribute().size(); ++a) {
+    const AttributeProto &attr = node.attribute()[a];
+    if (!attr.ref_attr_name().empty()) {
+      return true;
+    }
+    if (attr.has_g() && GraphHasRefAttribute(attr.g())) {
+      return true;
+    }
+    for (std::size_t g = 0; g < attr.graphs().size(); ++g) {
+      if (GraphHasRefAttribute(attr.graphs()[g])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // Shared driver: iterates ``nodes`` to a fixed point (robust to any
 // topological ordering), starting from the already-seeded ``constants`` set.
 template <typename Nodes>
@@ -243,6 +274,9 @@ bool IsNodeConstant(const NodeProto &node, const std::unordered_set<std::string>
     return false;
   }
   if (NodeSubgraphsHaveNonDeterministicOp(node)) {
+    return false;
+  }
+  if (NodeHasRefAttribute(node)) {
     return false;
   }
   const std::vector<std::string> referenced =

@@ -2590,6 +2590,47 @@ class TestGraphBuilder(ExtTestCase):
         options.enabled = False
         self.assertEqual(builder.constant_fold(options), 0)
 
+    def test_constant_fold_keeps_ref_attr_name_in_function(self):
+        from onnx_light.onnx_core.graph_builder import ConstantFoldingOptions
+
+        cst = oh.make_node("Constant", [], ["alpha"])
+        ref = cst.attribute.add()
+        ref.name, ref.ref_attr_name, ref.type = "value_float", "alpha", onnxl.AttributeProto.FLOAT
+        fn = oh.make_function(
+            "custom",
+            "Scale",
+            ["X"],
+            ["Y"],
+            [
+                cst,
+                oh.make_node("Neg", ["alpha"], ["neg_alpha"]),
+                oh.make_node("Mul", ["X", "neg_alpha"], ["Y"]),
+            ],
+            [oh.make_opsetid("", 23)],
+            attributes=["alpha"],
+        )
+        graph = oh.make_graph(
+            [oh.make_node("Scale", ["X"], ["Y"], domain="custom", alpha=3.0)],
+            "g",
+            [oh.make_tensor_value_info("X", FLOAT, [2])],
+            [oh.make_tensor_value_info("Y", FLOAT, [2])],
+        )
+        model = oh.make_model(
+            graph,
+            opset_imports=[oh.make_opsetid("", 23), oh.make_opsetid("custom", 1)],
+            functions=[fn],
+            ir_version=10,
+        )
+        builder = GraphBuilder(model)
+        options = ConstantFoldingOptions()
+        options.enabled = True
+        builder.constant_fold(options)
+        folded = builder.to_onnx()
+        nodes = folded.functions[0].node
+        self.assertEqual([n.op_type for n in nodes], ["Constant", "Neg", "Mul"])
+        refs = [(a.name, a.ref_attr_name) for n in nodes for a in n.attribute]
+        self.assertEqual(refs, [("value_float", "alpha")])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

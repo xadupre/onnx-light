@@ -248,7 +248,7 @@ bool ProtoMessageAdapter<Derived>::SerializeToString(std::string &out,
   out.reserve(static_cast<size_t>(total_size.size()));
   proto_adapter_detail::AdviseHugePages(out.data(), out.capacity());
   proto_adapter_detail::ResizeUninitialized(out, static_cast<size_t>(total_size.size()));
-  // The buffer is not zero-filled: on failure, clear it rather than expose uninitialized bytes.
+  // On failure, clear the buffer rather than expose a partially written message.
   try {
     utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),
                                             total_size.size());

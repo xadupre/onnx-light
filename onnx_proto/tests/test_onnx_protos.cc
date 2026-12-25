@@ -1580,8 +1580,7 @@ TEST(onnx_stream, BorrowedStringWriteStreamNoReallocation) {
 }
 
 TEST(onnx_serialize, SerializeToStringReusesLargeBufferWithoutStaleBytes) {
-  // Above kHugePageAdviceMinBytes, with an odd size, so the huge-page hint and the
-  // non-zero-filling resize both run.
+  // Above kHugePageAdviceMinBytes, with an odd size, so the huge-page hint runs.
   auto make_tensor = [](int64_t n, uint8_t seed) {
     TensorProto t;
     t.set_name("w");

@@ -997,6 +997,43 @@ TEST(PersistentValueState, FunctionAttributesUseOrdinaryBinding) {
   EXPECT_EQ(Number(state_session.Run(context, {{"tokens", Number(0)}}).at("present")), -0.25f);
 }
 
+TEST(PersistentValueState, FunctionProducesPersistentOutputInIOArenaWithSuppliedAllocator) {
+  ModelProto model = Model();
+  model.add_opset_import()->set_version(18);
+  auto *function = model.add_functions();
+  function->set_domain("test.feedback");
+  function->set_name("Wrapped");
+  function->add_input("x");
+  function->add_input("t");
+  function->add_output("y");
+  auto *opset = function->add_opset_import();
+  opset->set_domain("test.feedback");
+  opset->set_version(1);
+  auto *body = function->add_node();
+  body->set_domain("test.feedback");
+  body->set_op_type("Produce");
+  body->add_input("x");
+  body->add_input("t");
+  body->add_output("y");
+  auto *call = model.mutable_graph()->mutable_node(0);
+  call->set_op_type("Wrapped");
+  SimpleRawBufferAllocator execution(8);
+  RuntimeContext context(KernelContext(DefaultOpset(18)),
+                         RuntimeContextOptions{.allocator = &execution});
+  context.RegisterCustomKernel(
+      "test.feedback", "Produce", [](const NodeProto &node, RuntimeContext &rt) {
+        Tensor result = rt.MakeOutputTensor(0, DataType::FLOAT, Shape{1}, sizeof(float));
+        result.AsFloat()[0] =
+            rt.Get(node.input(0)).AsFloat()[0] + rt.Get(node.input(1)).AsFloat()[0];
+        rt.Put(node.output(0), std::move(result), RuntimeEventKind::kOutput);
+      });
+  RuntimeSession state_session(model, {{"past", Number(1)}});
+  PersistentValueState &state = state_session.persistent_state();
+  EXPECT_EQ(Number(state_session.Run(context, {{"tokens", Number(2)}}).at("present")), 3);
+  EXPECT_EQ(Number(state_session.Run(context, {{"tokens", Number(2)}}).at("present")), 5);
+  EXPECT_EQ(Number(state.Values().at("past")), 5);
+}
+
 TEST(PersistentValueState, TransfersOwnedStructuredOutputsWithoutCopying) {
   ModelProto model = Model(true);
   RuntimeContext context(KernelContext(DefaultOpset(18)));

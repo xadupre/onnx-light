@@ -528,19 +528,19 @@ public:
    */
   static std::vector<std::string> CollectNodeInputs(const NodeProto &node);
 
+  /// Routes the producers of the declared outputs of a nested session flagged in
+  /// ``io_outputs`` (indexed like the graph or function outputs) to the caller's
+  /// I/O allocator on later runs, so a control-flow or function-call kernel can
+  /// return them as declared outputs of its caller without a migration copy. An
+  /// empty vector restores execution-arena allocation for every output.
+  void RouteNestedOutputsToIO(std::vector<bool> io_outputs);
+
 protected:
   /// Marks a function or control-flow body as nested in its caller's invocation.
   void SetNestedExecution() noexcept {
     route_declared_outputs_to_io_ = false;
     materialize_outputs_ = false;
   }
-
-  /// Routes the producers of the declared outputs of a nested session flagged in
-  /// ``io_outputs`` (indexed like the graph outputs) to the caller's I/O
-  /// allocator on later runs, so a control-flow kernel can return them as
-  /// declared outputs of its caller without a migration copy. An empty vector
-  /// restores execution-arena allocation for every output.
-  void RouteNestedOutputsToIO(std::vector<bool> io_outputs);
 
   /// Constructs a session over a bare :cpp:class:`GraphProto`, owning the
   /// resulting :cpp:class:`ExecutionPlan` in ``default_plan_``. Used

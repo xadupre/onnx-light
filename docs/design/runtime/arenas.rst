@@ -256,10 +256,11 @@ Contrast with the I/O arena
   slot on ``Free`` through a ``std::unordered_map<RawBuffer *, size_t>``.
 
 Threading model
-  There is one arena per :cpp:class:`RuntimeContext` and no mutex. Concurrent
-  requests use independent contexts. The trade-off is no lock contention, but
-  retained buffers are duplicated per concurrent context (bounded by the
-  retention cap).
+  In the default CPU path, the root :cpp:class:`RuntimeContext` shares its
+  execution and I/O arenas with nested contexts. Neither arena uses a mutex.
+  Concurrent runs use independent sessions and root contexts, avoiding arena
+  lock contention but potentially duplicating retained buffers. Retention is
+  unbounded by default; a fixed cap limits retained free storage per arena.
 
 Local functions
   ``ModelLocalFunctionKernel`` runs the function body on the caller's context:

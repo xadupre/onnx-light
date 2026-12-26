@@ -1,6 +1,7 @@
 #pragma once
 
 #include "onnx_ort_flatbuffers.h"
+#include <cstdint>
 #include <cstring>
 #include <istream>
 #include <iterator>
@@ -33,6 +34,17 @@ template <typename ParseFn> ProtoBoolParseStatus RunProtoBoolParse(ParseFn &&par
 /// Resizes `str` using initialized storage until callers can fill it inside an overwrite callback.
 template <typename String> inline void ResizeUninitialized(String &str, size_t size) {
   str.resize(size);
+}
+
+/// Minimum buffer size for which AdviseHugePages is called on serialization buffers. glibc
+/// serves allocations of this size with a dedicated mmap, so the advice does not touch the shared
+/// heap.
+inline constexpr size_t kHugePageAdviceMinBytes = size_t{32} << 20;
+
+/// Advises huge pages for a large std::string buffer that has not been written yet.
+inline void AdviseHugePages(void *data, size_t size) noexcept {
+  if (size >= kHugePageAdviceMinBytes)
+    utils::AdviseHugePages(data, size);
 }
 
 } // namespace proto_adapter_detail
@@ -149,6 +161,8 @@ bool ProtoMessageAdapter<Derived>::ParseFromIstream(std::istream *input) {
     input->seekg(start);
     if (end_pos != std::streampos(-1) && end_pos >= start) {
       const auto size = static_cast<std::streamsize>(end_pos - start);
+      buffer.reserve(static_cast<size_t>(size));
+      proto_adapter_detail::AdviseHugePages(buffer.data(), buffer.capacity());
       proto_adapter_detail::ResizeUninitialized(buffer, static_cast<size_t>(size));
       input->read(buffer.data(), size);
       buffer.resize(static_cast<size_t>(input->gcount()));
@@ -217,8 +231,10 @@ bool ProtoMessageAdapter<Derived>::SerializeToString(std::string &out,
     out.clear();
     return false;
   }
+  out.reserve(static_cast<size_t>(total_size.size()));
+  proto_adapter_detail::AdviseHugePages(out.data(), out.capacity());
   proto_adapter_detail::ResizeUninitialized(out, static_cast<size_t>(total_size.size()));
-  // The buffer is not zero-filled: on failure, clear it rather than expose uninitialized bytes.
+  // On failure, clear the buffer rather than expose a partially written message.
   try {
     utils::BorrowedStringWriteStream stream(reinterpret_cast<uint8_t *>(out.data()),
                                             total_size.size());

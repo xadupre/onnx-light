@@ -64,6 +64,33 @@ using detail::OpenExternalDataFile;
 using detail::ReadExternalDataFile;
 using detail::relative_external_data_path;
 
+/** Minimum copy size for which a mapped source is prefaulted before the copy. */
+constexpr offset_t kPopulateMinBytes = offset_t{1} << 20;
+
+/**
+ * Maps every page of a read-only file mapping range in one call. Copying from a mapping otherwise
+ * takes a page fault for every few pages; populating it first halves the copy time of large
+ * weights. This is only a hint: kernels older than 5.14 reject it and other platforms do nothing.
+ */
+void PopulateForRead(const uint8_t *data, offset_t size) noexcept {
+#if defined(__linux__)
+#ifdef MADV_POPULATE_READ
+  constexpr int kMadvPopulateRead = MADV_POPULATE_READ;
+#else
+  constexpr int kMadvPopulateRead = 22;
+#endif
+  if (data == nullptr || size < kPopulateMinBytes)
+    return;
+  const uintptr_t page = static_cast<uintptr_t>(::sysconf(_SC_PAGESIZE));
+  const uintptr_t begin = reinterpret_cast<uintptr_t>(data) & ~(page - 1);
+  const uintptr_t end = reinterpret_cast<uintptr_t>(data) + static_cast<uintptr_t>(size);
+  (void)::madvise(reinterpret_cast<void *>(begin), end - begin, kMadvPopulateRead);
+#else
+  (void)data;
+  (void)size;
+#endif
+}
+
 std::shared_ptr<int> OpenDeferredModelSource(const std::string &file_path) {
   const auto path = std::filesystem::absolute(external_path_from_utf8(file_path));
   return OpenExternalDataFile(external_path_to_utf8(path.parent_path()),
@@ -763,6 +790,8 @@ const uint8_t *StringStream::read_bytes(offset_t n_bytes, uint8_t *pre_allocated
               "[StringStream::read_bytes] out of bounds: pos=", pos_, ", n_bytes=", n_bytes,
               ", size=", size_);
   if (pre_allocated_buffer != nullptr) {
+    if (populate_before_copy_)
+      PopulateForRead(data_ + pos_, n_bytes);
     memcpy(pre_allocated_buffer, data_ + pos_, n_bytes);
     pos_ += n_bytes;
     return pre_allocated_buffer;
@@ -820,8 +849,11 @@ void StringStream::ReadDelayedBlock(DelayedBlock &block) {
   EXT_ENFORCE(block.stream_id == 0,
               "Only one stream is allowed to read delayed blocks, but stream_id=", block.stream_id);
   blocks_.push_back(block);
-  thread_pool_->SubmitTask(
-      [this, block]() { memcpy(block.data, this->data_ + block.offset, block.size); });
+  thread_pool_->SubmitTask([this, block]() {
+    if (populate_before_copy_)
+      PopulateForRead(this->data_ + block.offset, static_cast<offset_t>(block.size));
+    memcpy(block.data, this->data_ + block.offset, block.size);
+  });
   pos_ += block.size;
 }
 
@@ -1766,6 +1798,7 @@ void MmapFileStream::PinDeferredSource() {
   auto mapping = size > 0 ? MapExternalDataFile(*file) : std::shared_ptr<uint8_t>{};
   mmap_ = std::move(mapping);
   Setup(mmap_.get(), size);
+  populate_before_copy_ = true;
   deferred_file_ = std::move(file);
 }
 
@@ -1778,6 +1811,7 @@ MmapFileStream::MmapFileStream(const std::string &file_path)
   // mmap_ is empty when fsize == 0; Setup with a null pointer is fine because
   // size==0 means NotEnd() is immediately false and no read can be issued.
   Setup(mmap_.get(), fsize);
+  populate_before_copy_ = true;
 }
 
 MmapFileStream::~MmapFileStream() { thread_pool_.reset(); }

@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <new>
 #include <stdint.h>
 #include <string>
 #include <utility>
@@ -204,7 +205,7 @@ public:
   /** Detaches shared storage before mutation. */
   inline void detach() {
     if (is_shared()) {
-      std::shared_ptr<uint8_t[]> next(new uint8_t[capacity_]);
+      std::shared_ptr<uint8_t[]> next = allocate(capacity_);
       if (size_ > 0)
         std::memcpy(next.get(), storage_.get(), size_);
       storage_ = std::move(next);
@@ -235,7 +236,7 @@ public:
       clear();
       return;
     }
-    std::shared_ptr<uint8_t[]> next(new uint8_t[n]);
+    std::shared_ptr<uint8_t[]> next = allocate(n);
     std::memcpy(next.get(), src, n);
     storage_ = std::move(next);
     size_ = n;
@@ -256,12 +257,29 @@ public:
     storage_[size_++] = v;
   }
 
+  /** Minimum allocation size for which the storage is 2 MiB-aligned and uses huge pages. */
+  static constexpr size_t kHugePageMinBytes = size_t{4} << 20;
+
 private:
+  /** Allocates uninitialized storage, backed by huge pages on Linux when n is large. */
+  static inline std::shared_ptr<uint8_t[]> allocate(size_t n) {
+#ifdef __linux__
+    if (n >= kHugePageMinBytes) {
+      auto *ptr = static_cast<uint8_t *>(::operator new[](n, std::align_val_t{kHugePageBytes}));
+      std::shared_ptr<uint8_t[]> storage(
+          ptr, [](uint8_t *p) { ::operator delete[](p, std::align_val_t{kHugePageBytes}); });
+      AdviseHugePages(ptr, n);
+      return storage;
+    }
+#endif
+    return std::shared_ptr<uint8_t[]>(new uint8_t[n]);
+  }
+
   /** Ensures the buffer can store at least n bytes. */
   inline void reserve(size_t n) {
     if (n <= capacity_)
       return;
-    std::shared_ptr<uint8_t[]> next(new uint8_t[n]);
+    std::shared_ptr<uint8_t[]> next = allocate(n);
     if (size_ > 0)
       std::memcpy(next.get(), storage_.get(), size_);
     storage_ = std::move(next);

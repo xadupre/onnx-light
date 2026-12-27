@@ -930,6 +930,9 @@ ComputePeakMemoryAttention(Device, const NodeProto &node,
     int64_t heads = 0, kv_heads = 0;
     bool has_q = false, has_kv = false;
     for (const auto &attr : node.attribute()) {
+      if (!attr.ref_attr_name().empty() &&
+          (attr.name() == "q_num_heads" || attr.name() == "kv_num_heads"))
+        return core::shapes::UnknownPeakMemory("", "Attention");
       if (attr.name() == "q_num_heads") {
         heads = attr.i();
         has_q = true;

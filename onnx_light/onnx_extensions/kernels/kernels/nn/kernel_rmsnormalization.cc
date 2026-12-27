@@ -256,7 +256,7 @@ PeakMemoryEstimate ComputePeakMemoryRMSNormalization(Device, const NodeProto &no
   int64_t axis = -1;
   for (const auto &attr : node.attribute()) {
     if (attr.name() == "axis") {
-      if (attr.type() != AttributeProto::INT)
+      if (!attr.ref_attr_name().empty() || attr.type() != AttributeProto::INT)
         return core::shapes::UnknownPeakMemory(node.domain(), node.op_type());
       axis = attr.i();
     }

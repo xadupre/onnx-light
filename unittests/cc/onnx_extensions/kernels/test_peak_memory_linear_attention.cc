@@ -61,6 +61,18 @@ TEST(ComputePeakMemoryLinearAttention, BoundsPromotionsResultsAndOneAuxiliaryBuf
   EXPECT_EQ(Estimate(LinearAttentionNode("delta", false), inputs).worst_case.AsInt(), 32);
 }
 
+TEST(ComputePeakMemoryLinearAttention, ReferencedAttributesAreUnknown) {
+  const std::vector<SymShape> inputs(3, SymShape({1, 1, 1}));
+  for (int i = 0; i < 3; ++i) {
+    auto node = LinearAttentionNode();
+    auto *attr = node.mutable_attribute(i);
+    attr->set_ref_attr_name(attr->name());
+    attr->clear_i();
+    attr->clear_s();
+    EXPECT_TRUE(Estimate(node, inputs).worst_case.IsExpr());
+  }
+}
+
 TEST(ComputePeakMemoryLinearAttention, OmittedStateIncludesItsTemporaryFinalCopy) {
   auto node = LinearAttentionNode("delta");
   node.add_input("past_state");

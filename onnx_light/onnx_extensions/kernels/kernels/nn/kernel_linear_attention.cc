@@ -566,6 +566,8 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   int64_t q_heads = 0, kv_heads = 0;
   bool use_beta = true;
   for (const auto &attr : node.attribute()) {
+    if (!attr.ref_attr_name().empty())
+      return core::shapes::UnknownPeakMemory("", "LinearAttention");
     if (attr.name() == "q_num_heads" || attr.name() == "kv_num_heads") {
       EXT_ENFORCE_INVALID(attr.type() == AttributeProto::INT && attr.i() > 0,
                           "LinearAttention scratch: head counts must be positive integers.");

@@ -446,6 +446,8 @@ protected:
   offset_t size_;
   /** Non-owning pointer to the backing byte buffer. */
   const uint8_t *data_;
+  /** Prefaults large copy sources in one call; set by streams backed by a file mapping. */
+  bool populate_before_copy_ = false;
 
 protected:
   // parallelization

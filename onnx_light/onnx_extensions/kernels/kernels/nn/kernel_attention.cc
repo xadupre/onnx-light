@@ -1057,6 +1057,9 @@ ComputePeakMemoryAttention(Device, const NodeProto &node,
   const DimType qkv = dim_add(dim_add(elements(0), elements(1)), elements(2));
   const DimType y = dim_multi_mul({b, h, tq, value_width});
 
+  // For packed inputs, Y = B*Hq*Tq*(hidden_v /: Hkv) elements, with exact division.
+  // The head counts can be symbolic. The packed bound starts at
+  // 4*(input_elements + qkv + 2*Y) bytes, before cache and score workspace.
   // Shapes alone cannot select a dtype. Bound FLOAT16/BFLOAT16 promotions
   // and FLOAT32 intermediate results; declared final outputs are excluded.
   DimType bytes = dim_mul(int64_t{4}, dim_add(input_elements, y));

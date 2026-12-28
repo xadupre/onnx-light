@@ -282,6 +282,9 @@ PeakMemoryEstimate ComputePeakMemoryRMSNormalization(Device, const NodeProto &no
   using core::expressions::dim_add;
   using core::expressions::dim_max;
   using core::symbolic::ToDimType;
+  // With a referenced axis, r is any normalized rank from max(1, rank(scale)) to rank(X).
+  // If n(r) is the product of the last r dimensions of X, the bound in bytes is
+  // 8*(rank(scale) + max_r(max(1, n(r)) + r)) + 4*(elements(X) + elements(scale)).
   const auto index_and_coordinates = [](const SymDim &elements, size_t rank) {
     return dim_add(dim_max(ToDimType(elements), int64_t{1}), static_cast<int64_t>(rank));
   };

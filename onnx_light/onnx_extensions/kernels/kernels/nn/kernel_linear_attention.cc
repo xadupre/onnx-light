@@ -617,6 +617,8 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   const bool has_state = present_input(3);
   if (has_state && input_shapes[3].Rank() != 4)
     return core::shapes::UnknownPeakMemory("", "LinearAttention");
+  // With symbolic head counts Hq and Hkv, Y = B*T*Hq*(hidden_v /: Hkv) elements.
+  // Without past_state, S = B*(hidden_k /: Hkv)*hidden_v. The /: operator divides exactly.
   const DimType state =
       has_state ? elements(3)
                 : dim_multi_mul(
@@ -628,7 +630,8 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   DimType input_elements = int64_t{0};
   for (size_t slot = 0; slot < input_shapes.size(); ++slot)
     input_elements = dim_add(input_elements, elements(slot));
-  // Covers promotions, FLOAT32 results and temporary half-precision demotions.
+  // Promotions and staging use at most 4*input_elements + 6*(Y + S) bytes.
+  // Add 4*S for an omitted state output, and 4*B*hidden_v when a delta rule may run.
   // The final declared output/state buffers are accounted for by shape analysis.
   DimType bytes =
       dim_add(dim_mul(int64_t{4}, input_elements), dim_mul(int64_t{6}, dim_add(output, state)));

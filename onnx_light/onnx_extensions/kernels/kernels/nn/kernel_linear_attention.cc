@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
@@ -563,16 +564,24 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   if (unresolved)
     return core::shapes::UnknownPeakMemory("", "LinearAttention");
 
-  int64_t q_heads = 0, kv_heads = 0;
+  std::optional<SymDim> q_heads, kv_heads;
   bool use_beta = true;
   for (const auto &attr : node.attribute()) {
-    if (!attr.ref_attr_name().empty())
-      return core::shapes::UnknownPeakMemory("", "LinearAttention");
     if (attr.name() == "q_num_heads" || attr.name() == "kv_num_heads") {
-      EXT_ENFORCE_INVALID(attr.type() == AttributeProto::INT && attr.i() > 0,
-                          "LinearAttention scratch: head counts must be positive integers.");
-      (attr.name() == "q_num_heads" ? q_heads : kv_heads) = attr.i();
+      auto &heads = attr.name() == "q_num_heads" ? q_heads : kv_heads;
+      if (!attr.ref_attr_name().empty()) {
+        heads = peak_memory_detail::PeakMemoryFunctionAttributeSymbol(attr.ref_attr_name().sv());
+      } else {
+        EXT_ENFORCE_INVALID(attr.type() == AttributeProto::INT && attr.i() > 0,
+                            "LinearAttention scratch: head counts must be positive integers.");
+        heads.emplace(attr.i());
+      }
     } else if (attr.name() == "update_rule") {
+      if (!attr.ref_attr_name().empty()) {
+        // Delta rules use the most scratch, so no string symbol is needed.
+        use_beta = true;
+        continue;
+      }
       const auto &rule = attr.s();
       EXT_ENFORCE_INVALID(
           attr.type() == AttributeProto::STRING &&
@@ -581,12 +590,15 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
       use_beta = rule == "delta" || rule == "gated_delta";
     }
   }
-  if (q_heads != 0 && kv_heads != 0)
-    EXT_ENFORCE_INVALID(q_heads % kv_heads == 0,
+  if (q_heads && kv_heads && q_heads->IsInt() && kv_heads->IsInt())
+    EXT_ENFORCE_INVALID(q_heads->AsInt() % kv_heads->AsInt() == 0,
                         "LinearAttention scratch: incompatible head counts.");
+  if (peak_memory_detail::PeakMemoryAttributeSymbolsCollide(
+          input_shapes, {q_heads ? &*q_heads : nullptr, kv_heads ? &*kv_heads : nullptr}))
+    return core::shapes::UnknownPeakMemory("", "LinearAttention");
   // A zero-width head permits arbitrarily many query heads. Symbolic widths
   // may also resolve to zero, so they cannot bound missing query-head metadata.
-  if (q_heads == 0 && (!input_shapes[0][2].IsInt() || input_shapes[0][2].AsInt() == 0))
+  if (!q_heads && (!input_shapes[0][2].IsInt() || input_shapes[0][2].AsInt() == 0))
     return core::shapes::UnknownPeakMemory("", "LinearAttention");
   using namespace core::expressions;
   using core::symbolic::ToDimType;
@@ -606,17 +618,13 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   if (has_state && input_shapes[3].Rank() != 4)
     return core::shapes::UnknownPeakMemory("", "LinearAttention");
   const DimType state =
-      has_state
-          ? elements(3)
-          : dim_multi_mul(
-                {batch, dim_exact_div(hidden_k, int64_t{kv_heads > 0 ? kv_heads : 1}), hidden_v});
-  const DimType output =
-      q_heads > 0 && kv_heads > 0
-          ? dim_multi_mul(
-                {batch, sequence, int64_t{q_heads}, dim_exact_div(hidden_v, int64_t{kv_heads})})
-          : dim_multi_mul({batch, sequence,
-                           q_heads > 0 ? DimType{q_heads} : ToDimType(input_shapes[0][2]),
-                           hidden_v});
+      has_state ? elements(3)
+                : dim_multi_mul(
+                      {batch, kv_heads ? dim_exact_div(hidden_k, ToDimType(*kv_heads)) : hidden_k,
+                       hidden_v});
+  const DimType output = dim_multi_mul(
+      {batch, sequence, q_heads ? ToDimType(*q_heads) : ToDimType(input_shapes[0][2]),
+       q_heads && kv_heads ? dim_exact_div(hidden_v, ToDimType(*kv_heads)) : hidden_v});
   DimType input_elements = int64_t{0};
   for (size_t slot = 0; slot < input_shapes.size(); ++slot)
     input_elements = dim_add(input_elements, elements(slot));

@@ -61,16 +61,48 @@ TEST(ComputePeakMemoryLinearAttention, BoundsPromotionsResultsAndOneAuxiliaryBuf
   EXPECT_EQ(Estimate(LinearAttentionNode("delta", false), inputs).worst_case.AsInt(), 32);
 }
 
-TEST(ComputePeakMemoryLinearAttention, ReferencedAttributesAreUnknown) {
+TEST(ComputePeakMemoryLinearAttention, ReferencedHeadsProduceAnEvaluableBound) {
+  auto node = LinearAttentionNode("linear");
+  node.mutable_attribute(0)->set_ref_attr_name("q");
+  node.mutable_attribute(0)->clear_i();
+  node.mutable_attribute(1)->set_ref_attr_name("k/v");
+  node.mutable_attribute(1)->clear_i();
+  const std::vector<SymShape> inputs = {
+      {SymDim("q"), 1, 8}, {SymDim("q"), 1, 4}, {SymDim("q"), 1, 8}};
+  const auto estimate = Estimate(node, inputs);
+  ASSERT_TRUE(estimate.worst_case.IsExpr());
+  const auto &expr = estimate.worst_case.AsExpr();
+  EXPECT_EQ(core::expressions::evaluate_expression(
+                expr, {{"q", 1}, {"peak_memory_attr_71", 2}, {"peak_memory_attr_6b2f76", 1}}),
+            368);
+  EXPECT_EQ(core::expressions::evaluate_expression(
+                expr, {{"q", 1}, {"peak_memory_attr_71", 4}, {"peak_memory_attr_6b2f76", 2}}),
+            272);
+  auto colliding_inputs = inputs;
+  for (auto &shape : colliding_inputs)
+    shape[0] = SymDim("peak_memory_attr_71");
+  EXPECT_EQ(Estimate(node, colliding_inputs),
+            core::shapes::UnknownPeakMemory("", "LinearAttention"));
+}
+
+TEST(ComputePeakMemoryLinearAttention, ReferencedUpdateRuleUsesWorstCaseButScaleIsIrrelevant) {
+  auto node = LinearAttentionNode("linear");
   const std::vector<SymShape> inputs(3, SymShape({1, 1, 1}));
-  for (int i = 0; i < 3; ++i) {
-    auto node = LinearAttentionNode();
-    auto *attr = node.mutable_attribute(i);
-    attr->set_ref_attr_name(attr->name());
-    attr->clear_i();
-    attr->clear_s();
-    EXPECT_TRUE(Estimate(node, inputs).worst_case.IsExpr());
-  }
+  const auto linear = Estimate(node, inputs);
+  auto *scale = node.add_attribute();
+  scale->set_name("scale");
+  scale->set_type(AttributeProto::FLOAT);
+  scale->set_ref_attr_name("attention_scale");
+  EXPECT_EQ(Estimate(node, inputs), linear);
+
+  auto *rule = node.mutable_attribute(2);
+  rule->set_ref_attr_name("rule");
+  rule->clear_s();
+  EXPECT_EQ(Estimate(node, inputs).worst_case.AsInt(), 28);
+  node.mutable_attribute(0)->set_ref_attr_name("heads");
+  node.mutable_attribute(0)->clear_i();
+  node.mutable_attribute(1)->set_i(0);
+  EXPECT_THROW(Estimate(node, inputs), std::invalid_argument);
 }
 
 TEST(ComputePeakMemoryLinearAttention, OmittedStateIncludesItsTemporaryFinalCopy) {

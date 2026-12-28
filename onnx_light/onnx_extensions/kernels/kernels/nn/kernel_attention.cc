@@ -17,8 +17,10 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -925,30 +927,28 @@ ComputePeakMemoryAttention(Device, const NodeProto &node,
   }
 
   SymDim q_num_heads = packed ? SymDim(int64_t{0}) : q_shape[1];
-  int64_t packed_kv_heads = 1;
+  SymDim packed_kv_heads(int64_t{1});
   if (packed) {
-    int64_t heads = 0, kv_heads = 0;
-    bool has_q = false, has_kv = false;
+    std::optional<SymDim> heads, kv_heads;
     for (const auto &attr : node.attribute()) {
-      if (!attr.ref_attr_name().empty() &&
-          (attr.name() == "q_num_heads" || attr.name() == "kv_num_heads"))
-        return core::shapes::UnknownPeakMemory("", "Attention");
-      if (attr.name() == "q_num_heads") {
-        heads = attr.i();
-        has_q = true;
-      } else if (attr.name() == "kv_num_heads") {
-        kv_heads = attr.i();
-        has_kv = true;
-      }
+      if (attr.name() != "q_num_heads" && attr.name() != "kv_num_heads")
+        continue;
+      auto &count = attr.name() == "q_num_heads" ? heads : kv_heads;
+      count =
+          attr.ref_attr_name().empty()
+              ? SymDim(attr.i())
+              : peak_memory_detail::PeakMemoryFunctionAttributeSymbol(attr.ref_attr_name().sv());
     }
-    if (!has_q || !has_kv)
+    if (!heads || !kv_heads)
       return core::shapes::UnknownPeakMemory("", "Attention");
-    EXT_ENFORCE_INVALID(heads > 0 && kv_heads > 0,
+    EXT_ENFORCE_INVALID((!heads->IsInt() || heads->AsInt() > 0) &&
+                            (!kv_heads->IsInt() || kv_heads->AsInt() > 0),
                         "Attention scratch: q_num_heads and kv_num_heads must be positive.");
-    EXT_ENFORCE_INVALID(heads % kv_heads == 0,
-                        "Attention scratch: q_num_heads must be a multiple of kv_num_heads.");
-    q_num_heads = SymDim(heads);
-    packed_kv_heads = kv_heads;
+    if (heads->IsInt() && kv_heads->IsInt())
+      EXT_ENFORCE_INVALID(heads->AsInt() % kv_heads->AsInt() == 0,
+                          "Attention scratch: q_num_heads must be a multiple of kv_num_heads.");
+    q_num_heads = std::move(*heads);
+    packed_kv_heads = std::move(*kv_heads);
   }
 
   const SymDim &batch = q_shape[0];
@@ -1026,7 +1026,8 @@ ComputePeakMemoryAttention(Device, const NodeProto &node,
       unresolved |= unresolved_dimension(dim);
     }
   }
-  if (unresolved)
+  if (unresolved || (packed && peak_memory_detail::PeakMemoryAttributeSymbolsCollide(
+                                   input_shapes, {&q_num_heads, &packed_kv_heads})))
     return core::shapes::UnknownPeakMemory("", "Attention");
 
   using namespace core::expressions;
@@ -1047,10 +1048,9 @@ ComputePeakMemoryAttention(Device, const NodeProto &node,
   const DimType tq = ToDimType(q_seq_len);
   const DimType length = ToDimType(total_seq_len);
   const auto &v_shape = input_shapes[2];
-  const DimType kv_heads = packed ? DimType{int64_t{1}} : ToDimType(k_shape[1]);
-  const DimType value_width = packed
-                                  ? dim_exact_div(ToDimType(v_shape[2]), DimType{packed_kv_heads})
-                                  : ToDimType(v_shape[3]);
+  const DimType kv_heads = ToDimType(packed ? packed_kv_heads : k_shape[1]);
+  const DimType value_width =
+      packed ? dim_exact_div(ToDimType(v_shape[2]), kv_heads) : ToDimType(v_shape[3]);
   DimType input_elements = int64_t{0};
   for (size_t slot = 0; slot < std::min(size_t{6}, input_shapes.size()); ++slot)
     input_elements = dim_add(input_elements, elements(slot));

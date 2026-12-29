@@ -2,7 +2,7 @@
 .. _l-example-plot-model-diagnostic:
 
 Finding optimization opportunities in an ONNX model
-==================================================
+===================================================
 
 Use :func:`onnx_light.diagnose` to inspect a model before optimizing it.
 This example finds a duplicate initializer and a pair of transposes

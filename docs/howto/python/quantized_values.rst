@@ -515,6 +515,7 @@ runtime JIT or accelerated kernels are required for format decoding.
 The pinned CUDA GPTQ repacker also contains producer-specific sign-bit and
 zero conversions that differ from the CPU row reader (including a literal
 four-bit zero mask). Those conversions are not implicitly applied here.
+
 .. _l-gptqmodel-fp8-checkpoints:
 
 Native GPTQModel FP8 weight checkpoints

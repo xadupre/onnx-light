@@ -642,7 +642,9 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   const SymDim maximum = core::symbolic::FromDimType(bytes);
   if (maximum.IsInt() && maximum.AsInt() == 0)
     return core::shapes::PeakMemoryEstimate::Exact(maximum);
-  return {maximum, std::nullopt};
+  return {maximum, std::nullopt,
+          peak_memory_detail::PeakMemoryAttributeSymbols(
+              {q_heads ? &*q_heads : nullptr, kv_heads ? &*kv_heads : nullptr})};
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel

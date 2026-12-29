@@ -51,6 +51,15 @@ inline bool PeakMemoryAttributeSymbolsCollide(const std::vector<SymShape> &input
   });
 }
 
+inline std::vector<std::string>
+PeakMemoryAttributeSymbols(std::initializer_list<const SymDim *> symbols) {
+  std::vector<std::string> result;
+  for (const auto *symbol : symbols)
+    if (symbol && symbol->IsExpr())
+      result.push_back(symbol->AsExpr());
+  return result;
+}
+
 inline bool PeakMemoryShapesAvailable(const std::vector<SymShape> &inputs, size_t minimum,
                                       size_t maximum) {
   bool available = inputs.size() >= minimum && inputs.size() <= maximum;

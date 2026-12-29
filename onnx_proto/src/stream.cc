@@ -64,9 +64,6 @@ using detail::OpenExternalDataFile;
 using detail::ReadExternalDataFile;
 using detail::relative_external_data_path;
 
-/** Minimum copy size for which a mapped source is prefaulted before the copy. */
-constexpr offset_t kPopulateMinBytes = offset_t{1} << 20;
-
 /**
  * Maps every page of a read-only file mapping range in one call. Copying from a mapping otherwise
  * takes a page fault for every few pages; populating it first halves the copy time of large
@@ -74,6 +71,7 @@ constexpr offset_t kPopulateMinBytes = offset_t{1} << 20;
  */
 void PopulateForRead(const uint8_t *data, offset_t size) noexcept {
 #if defined(__linux__)
+  constexpr offset_t kPopulateMinBytes = offset_t{1} << 20;
 #ifdef MADV_POPULATE_READ
   constexpr int kMadvPopulateRead = MADV_POPULATE_READ;
 #else

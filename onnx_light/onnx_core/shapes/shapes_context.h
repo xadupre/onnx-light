@@ -354,6 +354,8 @@ public:
   std::string InferredDimensionName(const std::string &preferred);
   /// Records symbols from a declared type, even when it has no inferred descriptor.
   void RecordDimensionNames(const TypeProto &type);
+  /// Checks whether an identifier is used by a dimension in this scope.
+  bool HasDimensionName(const std::string &name) const;
 
   /// Returns this context's cache used by shape and memory expression simplification.
   expressions::SimplifiedExpressionCache &ExpressionCache() const noexcept {

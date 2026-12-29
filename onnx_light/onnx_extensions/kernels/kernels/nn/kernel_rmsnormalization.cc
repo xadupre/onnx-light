@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
@@ -253,32 +254,55 @@ PeakMemoryEstimate ComputePeakMemoryRMSNormalization(Device, const NodeProto &no
     return core::shapes::UnknownPeakMemory(node.domain(), node.op_type());
   const auto &x = inputs[0];
   const auto &scale = inputs[1];
-  int64_t axis = -1;
+  std::optional<int64_t> axis = -1;
   for (const auto &attr : node.attribute()) {
-    if (attr.name() == "axis") {
+    if (attr.name() != "axis")
+      continue;
+    if (!attr.ref_attr_name().empty()) {
+      axis.reset();
+    } else {
       if (attr.type() != AttributeProto::INT)
         return core::shapes::UnknownPeakMemory(node.domain(), node.op_type());
       axis = attr.i();
     }
   }
-  const int64_t rank = static_cast<int64_t>(x.Rank());
-  EXT_ENFORCE_INVALID(axis >= -rank && axis < rank,
-                      "RMSNormalization peak memory: axis out of range.");
-  if (axis < 0)
-    axis += rank;
-  const auto normalized_rank = x.Rank() - static_cast<size_t>(axis);
-  EXT_ENFORCE_INVALID(scale.Rank() <= normalized_rank,
+
+  size_t min_normalized_rank = std::max<size_t>(1, scale.Rank());
+  size_t max_normalized_rank = x.Rank();
+  if (axis) {
+    const int64_t rank = static_cast<int64_t>(x.Rank());
+    EXT_ENFORCE_INVALID(*axis >= -rank && *axis < rank,
+                        "RMSNormalization peak memory: axis out of range.");
+    const int64_t normalized_axis = *axis < 0 ? *axis + rank : *axis;
+    min_normalized_rank = max_normalized_rank = x.Rank() - static_cast<size_t>(normalized_axis);
+  }
+  EXT_ENFORCE_INVALID(scale.Rank() <= max_normalized_rank,
                       "RMSNormalization peak memory: scale rank exceeds normalized rank.");
-  const SymDim norm = peak_memory_detail::PeakMemoryElements(x, static_cast<size_t>(axis));
-  const SymDim index_count = core::symbolic::FromDimType(
-      core::expressions::dim_max(core::symbolic::ToDimType(norm), int64_t{1}));
+
+  using core::expressions::dim_add;
+  using core::expressions::dim_max;
+  using core::symbolic::ToDimType;
+  // With a referenced axis, r is any normalized rank from max(1, rank(scale)) to rank(X).
+  // If n(r) is the product of the last r dimensions of X, the bound in bytes is
+  // 8*(rank(scale) + max_r(max(1, n(r)) + r)) + 4*(elements(X) + elements(scale)).
+  const auto index_and_coordinates = [](const SymDim &elements, size_t rank) {
+    return dim_add(dim_max(ToDimType(elements), int64_t{1}), static_cast<int64_t>(rank));
+  };
+  SymDim norm = peak_memory_detail::PeakMemoryElements(x, x.Rank() - min_normalized_rank);
+  auto indices = index_and_coordinates(norm, min_normalized_rank);
+  // Longer suffixes can contain a zero dimension, so axis 0 is not always
+  // the largest workspace. Reuse each suffix product for the next candidate.
+  for (size_t rank = min_normalized_rank + 1; rank <= max_normalized_rank; ++rank) {
+    norm = peak_memory_detail::PeakMemoryMultiply(norm, x[x.Rank() - rank]);
+    indices = dim_max(indices, index_and_coordinates(norm, rank));
+  }
+
   // scale_index is at least one INT64. Coordinate/stride buffers and the
   // half-precision promotions have disjoint lifetimes. This conservative bound
   // also covers the FLOAT copy used for mixed-dtype in-place outputs.
   const SymDim indexing = peak_memory_detail::PeakMemoryMultiply(
       SymDim(int64_t{8}),
-      peak_memory_detail::PeakMemoryAdd(
-          index_count, SymDim(static_cast<int64_t>(scale.Rank() + normalized_rank))));
+      core::symbolic::FromDimType(dim_add(indices, static_cast<int64_t>(scale.Rank()))));
   const SymDim promotion = peak_memory_detail::PeakMemoryMultiply(
       SymDim(int64_t{4}),
       peak_memory_detail::PeakMemoryAdd(peak_memory_detail::PeakMemoryElements(x),

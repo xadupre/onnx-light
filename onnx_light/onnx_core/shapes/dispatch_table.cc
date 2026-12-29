@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "onnx_core/expressions/expressions.h"
 #include "onnx_core/graph/graph_manipulations.h"
 #include "onnx_proto/onnx_helper.h"
 
@@ -174,6 +175,41 @@ PeakMemoryEstimate UnknownPeakMemory(const std::string &domain, const std::strin
   return {symbolic::SymDim(std::move(symbol)), std::nullopt};
 }
 
+void SeparatePeakMemoryAttributeSymbols(
+    PeakMemoryEstimate &estimate, const std::function<bool(const std::string &)> &is_dimension) {
+  std::unordered_map<std::string, std::string> replacements;
+  std::unordered_set<std::string> occupied;
+  for (const std::string &symbol : estimate.attribute_symbols) {
+    if (!is_dimension(symbol) || replacements.contains(symbol))
+      continue;
+    if (replacements.empty()) {
+      if (estimate.worst_case.IsExpr())
+        expressions::collect_expression_names(estimate.worst_case.AsExpr(), occupied);
+      if (estimate.average_case && estimate.average_case->IsExpr())
+        expressions::collect_expression_names(estimate.average_case->AsExpr(), occupied);
+      occupied.insert(estimate.attribute_symbols.begin(), estimate.attribute_symbols.end());
+    }
+    std::string candidate;
+    size_t suffix = 0;
+    do {
+      candidate = symbol + "_" + std::to_string(++suffix);
+    } while (is_dimension(candidate) || !occupied.insert(candidate).second);
+    replacements.emplace(symbol, std::move(candidate));
+  }
+  if (replacements.empty())
+    return;
+  const auto rename = [&](symbolic::SymDim &dim) {
+    if (dim.IsExpr())
+      dim = symbolic::SymDim(expressions::rename_expression(dim.AsExpr(), replacements));
+  };
+  rename(estimate.worst_case);
+  if (estimate.average_case)
+    rename(*estimate.average_case);
+  for (auto &symbol : estimate.attribute_symbols)
+    if (const auto it = replacements.find(symbol); it != replacements.end())
+      symbol = it->second;
+}
+
 PeakMemoryEstimate ComputePeakMemory(const std::string &domain, const std::string &op_type,
                                      Device device, const std::vector<SymShape> &input_shapes) {
   NodeProto node;
@@ -218,7 +254,12 @@ PeakMemoryEstimate ComputePeakMemory(const ShapesContext &ctx, Device device,
       input_shapes.push_back(ctx.Get(input).Shape());
     }
   }
-  return ComputePeakMemory(it->second, device, node, input_shapes);
+  auto estimate = ComputePeakMemory(it->second, device, node, input_shapes);
+  if (!estimate.attribute_symbols.empty()) {
+    SeparatePeakMemoryAttributeSymbols(
+        estimate, [&](const std::string &name) { return ctx.HasDimensionName(name); });
+  }
+  return estimate;
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::core::shapes

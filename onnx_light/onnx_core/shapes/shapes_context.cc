@@ -151,6 +151,32 @@ bool ShapesContext::RecordDimensionName(const std::string &expr) {
   return true;
 }
 
+bool ShapesContext::HasDimensionName(const std::string &name) const {
+  if (dimension_names_)
+    return dimension_names_->used.contains(name);
+  const auto contains_name = [&](const SymDim &dim) {
+    if (!dim.IsExpr() || dim.AsExpr().find(name) == std::string::npos)
+      return false;
+    std::unordered_set<std::string> names;
+    expressions::collect_expression_names(dim.AsExpr(), names);
+    return names.contains(name);
+  };
+  const auto in_shape = [&](const SymShape &shape) {
+    return std::any_of(shape.Dims().begin(), shape.Dims().end(), contains_name);
+  };
+  for (const auto &[_, tensor] : tensors_)
+    if (in_shape(tensor.Shape()) || (tensor.HasValueAsShape() && in_shape(tensor.ValueAsShape())))
+      return true;
+  for (const auto &[_, sequence] : sequences_) {
+    if (contains_name(sequence.Length()))
+      return true;
+    for (const auto &shape : sequence.ElemShapes())
+      if (in_shape(shape))
+        return true;
+  }
+  return false;
+}
+
 void ShapesContext::RecordDimensionNames(const SymShape &shape) {
   for (const auto &dim : shape.Dims()) {
     if (dim.IsExpr()) {

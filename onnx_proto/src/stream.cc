@@ -64,8 +64,10 @@ using detail::OpenExternalDataFile;
 using detail::ReadExternalDataFile;
 using detail::relative_external_data_path;
 
+#if defined(__linux__)
 /** Minimum copy size for which a mapped source is prefaulted before the copy. */
 constexpr offset_t kPopulateMinBytes = offset_t{1} << 20;
+#endif
 
 /**
  * Maps every page of a read-only file mapping range in one call. Copying from a mapping otherwise

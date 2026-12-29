@@ -150,13 +150,13 @@ def _attention(node, q, k, v, mask=None, past_key=None, past_value=None, nonpad_
     k_positions = np.arange(k.shape[2])[None, :]
     blocked = np.zeros((q.shape[2], k.shape[2]), dtype=bool)
     if get_int("is_causal", 0):
-        blocked = blocked | (k_positions > q_positions)
+        blocked = blocked | np.greater(k_positions, q_positions)
     left = get_int("left_window_size", -1)
     right = get_int("right_window_size", -1)
     if left >= 0:
-        blocked = blocked | (k_positions < q_positions - left)
+        blocked = blocked | np.less(k_positions, q_positions - left)
     if right >= 0:
-        blocked = blocked | (k_positions > q_positions + right)
+        blocked = blocked | np.greater(k_positions, q_positions + right)
     if nonpad_kv_seqlen is not None:
         blocked = blocked | (
             np.arange(k.shape[2])[None, None, None, :] >= nonpad_kv_seqlen[:, None, None, None]

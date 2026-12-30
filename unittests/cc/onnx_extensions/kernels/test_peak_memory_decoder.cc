@@ -107,6 +107,32 @@ TEST(ComputePeakMemoryDecoder, IndexingAndNormalizationHaveNonzeroBounds) {
             8);
 }
 
+TEST(ComputePeakMemoryDecoder, RmsReferencedAxisBoundsEveryValidSuffix) {
+  onnx_kernels::RegisterPeakMemoryFunctions();
+  auto node = DecoderNode("RMSNormalization", "axis", 0);
+  node.mutable_attribute(0)->clear_i();
+  node.mutable_attribute(0)->set_ref_attr_name("normalization_axis");
+  const auto bound =
+      core::shapes::ComputePeakMemory(Device::kCPU, node, {{2, SymDim("N"), 4}, {4}});
+  ASSERT_TRUE(bound.worst_case.IsExpr());
+  EXPECT_EQ(core::expressions::evaluate_expression(bound.worst_case.AsExpr(), {{"N", 3}}), 336);
+  EXPECT_EQ(core::expressions::evaluate_expression(bound.worst_case.AsExpr(), {{"N", 0}}), 64);
+  EXPECT_FALSE(bound.average_case);
+}
+
+TEST(ComputePeakMemoryDecoder, RmsReferencedAxisRespectsScaleRank) {
+  onnx_kernels::RegisterPeakMemoryFunctions();
+  auto node = DecoderNode("RMSNormalization", "axis", 0);
+  node.mutable_attribute(0)->clear_i();
+  node.mutable_attribute(0)->set_ref_attr_name("normalization_axis");
+  const int64_t large = int64_t{1} << 32;
+  const auto bound = core::shapes::ComputePeakMemory(
+      Device::kCPU, node, {{SymDim(int64_t{0}), large, large}, {1, 1, 1}});
+  EXPECT_EQ(bound.worst_case, SymDim(int64_t{60}));
+  EXPECT_THROW(core::shapes::ComputePeakMemory(Device::kCPU, node, {{1, 1}, {1, 1, 1}}),
+               std::invalid_argument);
+}
+
 TEST(ComputePeakMemoryDecoder, ScatterAccountsForMeanWorkspace) {
   onnx_kernels::RegisterPeakMemoryFunctions();
   for (const std::string op : {"ScatterElements", "ScatterND"}) {

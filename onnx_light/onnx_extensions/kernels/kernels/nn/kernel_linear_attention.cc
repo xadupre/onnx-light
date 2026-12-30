@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
@@ -563,14 +564,24 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   if (unresolved)
     return core::shapes::UnknownPeakMemory("", "LinearAttention");
 
-  int64_t q_heads = 0, kv_heads = 0;
+  std::optional<SymDim> q_heads, kv_heads;
   bool use_beta = true;
   for (const auto &attr : node.attribute()) {
     if (attr.name() == "q_num_heads" || attr.name() == "kv_num_heads") {
-      EXT_ENFORCE_INVALID(attr.type() == AttributeProto::INT && attr.i() > 0,
-                          "LinearAttention scratch: head counts must be positive integers.");
-      (attr.name() == "q_num_heads" ? q_heads : kv_heads) = attr.i();
+      auto &heads = attr.name() == "q_num_heads" ? q_heads : kv_heads;
+      if (!attr.ref_attr_name().empty()) {
+        heads = peak_memory_detail::PeakMemoryFunctionAttributeSymbol(attr.ref_attr_name().sv());
+      } else {
+        EXT_ENFORCE_INVALID(attr.type() == AttributeProto::INT && attr.i() > 0,
+                            "LinearAttention scratch: head counts must be positive integers.");
+        heads.emplace(attr.i());
+      }
     } else if (attr.name() == "update_rule") {
+      if (!attr.ref_attr_name().empty()) {
+        // Delta rules use the most scratch, so no string symbol is needed.
+        use_beta = true;
+        continue;
+      }
       const auto &rule = attr.s();
       EXT_ENFORCE_INVALID(
           attr.type() == AttributeProto::STRING &&
@@ -579,12 +590,15 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
       use_beta = rule == "delta" || rule == "gated_delta";
     }
   }
-  if (q_heads != 0 && kv_heads != 0)
-    EXT_ENFORCE_INVALID(q_heads % kv_heads == 0,
+  if (q_heads && kv_heads && q_heads->IsInt() && kv_heads->IsInt())
+    EXT_ENFORCE_INVALID(q_heads->AsInt() % kv_heads->AsInt() == 0,
                         "LinearAttention scratch: incompatible head counts.");
+  if (peak_memory_detail::PeakMemoryAttributeSymbolsCollide(
+          input_shapes, {q_heads ? &*q_heads : nullptr, kv_heads ? &*kv_heads : nullptr}))
+    return core::shapes::UnknownPeakMemory("", "LinearAttention");
   // A zero-width head permits arbitrarily many query heads. Symbolic widths
   // may also resolve to zero, so they cannot bound missing query-head metadata.
-  if (q_heads == 0 && (!input_shapes[0][2].IsInt() || input_shapes[0][2].AsInt() == 0))
+  if (!q_heads && (!input_shapes[0][2].IsInt() || input_shapes[0][2].AsInt() == 0))
     return core::shapes::UnknownPeakMemory("", "LinearAttention");
   using namespace core::expressions;
   using core::symbolic::ToDimType;
@@ -603,22 +617,21 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   const bool has_state = present_input(3);
   if (has_state && input_shapes[3].Rank() != 4)
     return core::shapes::UnknownPeakMemory("", "LinearAttention");
+  // With symbolic head counts Hq and Hkv, Y = B*T*Hq*(hidden_v /: Hkv) elements.
+  // Without past_state, S = B*(hidden_k /: Hkv)*hidden_v. The /: operator divides exactly.
   const DimType state =
-      has_state
-          ? elements(3)
-          : dim_multi_mul(
-                {batch, dim_exact_div(hidden_k, int64_t{kv_heads > 0 ? kv_heads : 1}), hidden_v});
-  const DimType output =
-      q_heads > 0 && kv_heads > 0
-          ? dim_multi_mul(
-                {batch, sequence, int64_t{q_heads}, dim_exact_div(hidden_v, int64_t{kv_heads})})
-          : dim_multi_mul({batch, sequence,
-                           q_heads > 0 ? DimType{q_heads} : ToDimType(input_shapes[0][2]),
-                           hidden_v});
+      has_state ? elements(3)
+                : dim_multi_mul(
+                      {batch, kv_heads ? dim_exact_div(hidden_k, ToDimType(*kv_heads)) : hidden_k,
+                       hidden_v});
+  const DimType output = dim_multi_mul(
+      {batch, sequence, q_heads ? ToDimType(*q_heads) : ToDimType(input_shapes[0][2]),
+       q_heads && kv_heads ? dim_exact_div(hidden_v, ToDimType(*kv_heads)) : hidden_v});
   DimType input_elements = int64_t{0};
   for (size_t slot = 0; slot < input_shapes.size(); ++slot)
     input_elements = dim_add(input_elements, elements(slot));
-  // Covers promotions, FLOAT32 results and temporary half-precision demotions.
+  // Promotions and staging use at most 4*input_elements + 6*(Y + S) bytes.
+  // Add 4*S for an omitted state output, and 4*B*hidden_v when a delta rule may run.
   // The final declared output/state buffers are accounted for by shape analysis.
   DimType bytes =
       dim_add(dim_mul(int64_t{4}, input_elements), dim_mul(int64_t{6}, dim_add(output, state)));
@@ -629,7 +642,9 @@ ComputePeakMemoryLinearAttention(Device, const NodeProto &node,
   const SymDim maximum = core::symbolic::FromDimType(bytes);
   if (maximum.IsInt() && maximum.AsInt() == 0)
     return core::shapes::PeakMemoryEstimate::Exact(maximum);
-  return {maximum, std::nullopt};
+  return {maximum, std::nullopt,
+          peak_memory_detail::PeakMemoryAttributeSymbols(
+              {q_heads ? &*q_heads : nullptr, kv_heads ? &*kv_heads : nullptr})};
 }
 
 } // namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel

@@ -35,18 +35,26 @@ namespace core::shapes {
 struct PeakMemoryEstimate {
   symbolic::SymDim worst_case{"peak_memory_unknown"};
   std::optional<symbolic::SymDim> average_case;
+  /// Workspace identifiers originating from function attributes, not tensor dimensions.
+  std::vector<std::string> attribute_symbols;
 
   PeakMemoryEstimate() = default;
   /// Constructs a concrete upper bound without assuming an average.
   PeakMemoryEstimate(int64_t bytes) : worst_case(bytes) {}
-  PeakMemoryEstimate(symbolic::SymDim maximum, std::optional<symbolic::SymDim> average)
-      : worst_case(std::move(maximum)), average_case(std::move(average)) {}
+  PeakMemoryEstimate(symbolic::SymDim maximum, std::optional<symbolic::SymDim> average,
+                     std::vector<std::string> attributes = {})
+      : worst_case(std::move(maximum)), average_case(std::move(average)),
+        attribute_symbols(std::move(attributes)) {}
   static PeakMemoryEstimate Exact(symbolic::SymDim bytes) { return {bytes, bytes}; }
   bool operator==(const PeakMemoryEstimate &) const = default;
 };
 
 /// Returns an unresolved operator-wide bound, covering every invocation and device.
 PeakMemoryEstimate UnknownPeakMemory(const std::string &domain, const std::string &op_type);
+
+/// Renames workspace attribute identifiers that overlap with tensor dimensions.
+void SeparatePeakMemoryAttributeSymbols(
+    PeakMemoryEstimate &estimate, const std::function<bool(const std::string &)> &is_dimension);
 
 /** Node-aware peak-memory estimator, with access to attributes and optional input names. */
 using ComputePeakMemoryNodeFn = std::function<PeakMemoryEstimate(

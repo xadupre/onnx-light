@@ -261,13 +261,20 @@ public:
   static constexpr size_t kHugePageMinBytes = size_t{4} << 20;
 
 private:
+#ifdef __linux__
+  struct __attribute__((visibility("hidden"))) HugePageDelete {
+    void operator()(uint8_t *p) const noexcept {
+      ::operator delete[](p, std::align_val_t{kHugePageBytes});
+    }
+  };
+#endif
+
   /** Allocates uninitialized storage, backed by huge pages on Linux when n is large. */
   static inline std::shared_ptr<uint8_t[]> allocate(size_t n) {
 #ifdef __linux__
     if (n >= kHugePageMinBytes) {
       auto *ptr = static_cast<uint8_t *>(::operator new[](n, std::align_val_t{kHugePageBytes}));
-      std::shared_ptr<uint8_t[]> storage(
-          ptr, [](uint8_t *p) { ::operator delete[](p, std::align_val_t{kHugePageBytes}); });
+      std::shared_ptr<uint8_t[]> storage(ptr, HugePageDelete{});
       AdviseHugePages(ptr, n);
       return storage;
     }

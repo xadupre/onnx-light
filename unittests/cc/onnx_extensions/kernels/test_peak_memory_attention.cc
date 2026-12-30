@@ -76,6 +76,34 @@ TEST(ComputePeakMemoryAttention, PackedLayoutIncludesReorderingAndIntermediateY)
             core::shapes::UnknownPeakMemory("", "Attention"));
 }
 
+TEST(ComputePeakMemoryAttention, PackedReferencedHeadsProduceAnEvaluableBound) {
+  auto node = AttentionNode(true);
+  node.mutable_attribute(0)->set_ref_attr_name("q");
+  node.mutable_attribute(0)->clear_i();
+  node.mutable_attribute(1)->set_ref_attr_name("k");
+  node.mutable_attribute(1)->clear_i();
+  const std::vector<SymShape> inputs = {{1, 2, 8}, {1, 3, 4}, {1, 3, 8}};
+  const auto estimate = Estimate(node, inputs);
+  ASSERT_TRUE(estimate.worst_case.IsExpr());
+  const auto &expr = estimate.worst_case.AsExpr();
+  EXPECT_EQ(core::expressions::evaluate_expression(
+                expr, {{"peak_memory_attr_71", 2}, {"peak_memory_attr_6b", 1}}),
+            696);
+  EXPECT_EQ(core::expressions::evaluate_expression(
+                expr, {{"peak_memory_attr_71", 4}, {"peak_memory_attr_6b", 2}}),
+            720);
+
+  node.mutable_attribute(1)->clear_ref_attr_name();
+  node.mutable_attribute(1)->set_i(2);
+  const auto mixed = Estimate(node, inputs);
+  ASSERT_TRUE(mixed.worst_case.IsExpr());
+  EXPECT_EQ(core::expressions::evaluate_expression(mixed.worst_case.AsExpr(),
+                                                   {{"peak_memory_attr_71", 4}}),
+            720);
+  node.mutable_attribute(1)->set_i(0);
+  EXPECT_THROW(Estimate(node, inputs), std::invalid_argument);
+}
+
 TEST(ComputePeakMemoryAttention, IncludesTemporaryCachesAndOptionalMaskPromotion) {
   auto node = AttentionNode();
   node.add_input("mask");

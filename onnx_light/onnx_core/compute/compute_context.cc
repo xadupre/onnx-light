@@ -308,11 +308,22 @@ NodeMemoryProfile MakeEmptyNodeMemoryProfile() {
   return profile;
 }
 
-void UpdateNodeMemoryBoundaries(NodeMemoryProfile &profile, const SymDim &scratch,
+void UpdateNodeMemoryBoundaries(NodeMemoryProfile &profile, const PeakMemoryEstimate *scratch,
                                 expressions::SimplifiedExpressionCache *cache) {
-  const expressions::DimType during =
-      expressions::dim_add(NodeMemoryProfileScalar(profile, kNodeMemoryTotalBytesKey),
-                           symbolic::ToDimType(scratch), cache);
+  const auto &total = std::get<expressions::DimType>(profile.at(kNodeMemoryTotalBytesKey));
+  auto workspace =
+      scratch ? symbolic::ToDimType(scratch->worst_case) : expressions::DimType{int64_t{0}};
+  if (scratch && !scratch->attribute_symbols.empty()) {
+    if (const auto *live = std::get_if<std::string>(&total)) {
+      std::unordered_set<std::string> dimensions;
+      expressions::collect_expression_names(*live, dimensions);
+      auto separate = *scratch;
+      shapes::SeparatePeakMemoryAttributeSymbols(
+          separate, [&](const std::string &name) { return dimensions.contains(name); });
+      workspace = symbolic::ToDimType(separate.worst_case);
+    }
+  }
+  const expressions::DimType during = expressions::dim_add(total, workspace, cache);
   NodeMemoryProfileScalar(profile, kNodeMemoryDuringBytesKey) = during;
   NodeMemoryProfileScalar(profile, kNodeMemoryReleasedBytesKey) = expressions::dim_sub(
       during, NodeMemoryProfileScalar(profile, kNodeMemoryAfterBytesKey), cache);
@@ -330,12 +341,37 @@ PeakMemoryEstimate MaxWorkspace(const PeakMemoryEstimate &a, const PeakMemoryEst
     return a;
   if (a.worst_case.IsInt() && a.worst_case.AsInt() == 0)
     return b;
-  const SymDim maximum = symbolic::FromDimType(expressions::dim_max(
-      symbolic::ToDimType(a.worst_case), symbolic::ToDimType(b.worst_case), cache));
-  // The maximum of expectations is not the expectation of the maximum.
-  const bool exact = a.average_case && b.average_case && *a.average_case == a.worst_case &&
-                     *b.average_case == b.worst_case;
-  return {maximum, exact ? std::optional<SymDim>{maximum} : std::nullopt};
+  const auto combine = [&](const PeakMemoryEstimate &lhs, const PeakMemoryEstimate &rhs) {
+    const SymDim maximum = symbolic::FromDimType(expressions::dim_max(
+        symbolic::ToDimType(lhs.worst_case), symbolic::ToDimType(rhs.worst_case), cache));
+    // The maximum of expectations is not the expectation of the maximum.
+    const bool exact = lhs.average_case && rhs.average_case &&
+                       *lhs.average_case == lhs.worst_case && *rhs.average_case == rhs.worst_case;
+    auto attributes = lhs.attribute_symbols;
+    for (const auto &name : rhs.attribute_symbols)
+      if (std::find(attributes.begin(), attributes.end(), name) == attributes.end())
+        attributes.push_back(name);
+    return PeakMemoryEstimate(maximum, exact ? std::optional<SymDim>{maximum} : std::nullopt,
+                              std::move(attributes));
+  };
+  if (a.attribute_symbols.empty() && b.attribute_symbols.empty())
+    return combine(a, b);
+
+  std::unordered_set<std::string> dimensions;
+  for (const PeakMemoryEstimate *estimate : {&a, &b}) {
+    std::unordered_set<std::string> names;
+    if (estimate->worst_case.IsExpr())
+      expressions::collect_expression_names(estimate->worst_case.AsExpr(), names);
+    for (const auto &symbol : estimate->attribute_symbols)
+      names.erase(symbol);
+    dimensions.merge(names);
+  }
+  auto lhs = a;
+  auto rhs = b;
+  const auto is_dimension = [&](const std::string &name) { return dimensions.contains(name); };
+  shapes::SeparatePeakMemoryAttributeSymbols(lhs, is_dimension);
+  shapes::SeparatePeakMemoryAttributeSymbols(rhs, is_dimension);
+  return combine(lhs, rhs);
 }
 
 PeakMemoryEstimate NodeWorkspace(const NodeProto &node, const ShapesContext &ctx, Device device,
@@ -2045,8 +2081,7 @@ void ComputeContext::RefreshIncrementalMemory(const utils::RepeatedProtoField<No
     NodeMemoryProfileScalar(profile, kNodeMemoryAfterBytesKey) =
         already_sum.Build(&expression_cache);
     UpdateNodeMemoryBoundaries(
-        profile, index < peak_memory_.size() ? peak_memory_[index].worst_case : SymDim(int64_t{0}),
-        &expression_cache);
+        profile, index < peak_memory_.size() ? &peak_memory_[index] : nullptr, &expression_cache);
   }
   incr_memory_alive_ = std::move(alive);
   memory_matches_shapes_ = true;
@@ -2063,7 +2098,7 @@ void ComputeContext::AppendNodePeakMemory(const NodeProto &node, std::size_t nod
   peak_memory_[node_index] = NodeWorkspace(
       node, shapes_, device, EstimateFunctionBodyMemory(node, shapes_, device, materialize));
   if (memory_matches_shapes_ && node_index < memory_.size()) {
-    UpdateNodeMemoryBoundaries(memory_[node_index], peak_memory_[node_index].worst_case,
+    UpdateNodeMemoryBoundaries(memory_[node_index], &peak_memory_[node_index],
                                &shapes_.ExpressionCache());
   }
 }
@@ -2292,7 +2327,7 @@ void ComputeContext::ComputeInPlaceReuseGraphImpl(
       after_sum.Add(entry.second.bytes);
     }
     NodeMemoryProfileScalar(profile, kNodeMemoryAfterBytesKey) = after_sum.Build(&expression_cache);
-    UpdateNodeMemoryBoundaries(profile, SymDim(int64_t{0}), &expression_cache);
+    UpdateNodeMemoryBoundaries(profile, nullptr, &expression_cache);
   }
 
   reuse_ = std::move(result);
@@ -2489,8 +2524,7 @@ ComputeContext::ComputePeakMemoryNodes(const utils::RepeatedProtoField<NodeProto
         node, shapes_, device,
         EstimateFunctionBodyMemory(node, shapes_, device, {}, false, &function_memory));
     if (memory_matches_shapes_ && i < memory_.size()) {
-      UpdateNodeMemoryBoundaries(memory_[i], peak_memory_[i].worst_case,
-                                 &shapes_.ExpressionCache());
+      UpdateNodeMemoryBoundaries(memory_[i], &peak_memory_[i], &shapes_.ExpressionCache());
     }
   }
   return peak_memory_;

@@ -27,8 +27,8 @@ Source: https://github.com/openssl/openssl
 ------------------------------------------------------------------------------
 Ported code
 ------------------------------------------------------------------------------
-See LICENSES-PORTED.txt for the MIT notices covering code from ONNX Runtime,
-Microsoft GSL, and yet-another-onnx-builder.
+See LICENSES-PORTED.txt for the MIT notices covering the Float8 conversion
+code, the narrow_cast helper, and the symbolic dimension expression utilities.
 
 ------------------------------------------------------------------------------
 ggml-iq-codebooks

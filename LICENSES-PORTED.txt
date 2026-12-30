@@ -26,10 +26,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-yet-another-onnx-builder (MIT)
-
-The symbolic dimension expression utilities were ported from this project.
-https://github.com/xadupre/yet-another-onnx-builder/blob/main/LICENSE
+Symbolic dimension expression utilities (MIT)
 
 Copyright (c) 2026 Xavier Dupré
 

@@ -8,7 +8,14 @@ dynamic = ["version"]
 description = "onnx without protobuf"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE", "onnx_proto/include/onnx_proto/dlpack/LICENSE"]
+license-files = [
+    "LICENSE",
+    "NOTICE",
+    "LICENSES-NATIVE.txt",
+    "LICENSES-PORTED.txt",
+    "onnx_proto/include/onnx_proto/blake3/LICENSE",
+    "onnx_proto/include/onnx_proto/dlpack/LICENSE",
+]
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.2",

@@ -174,26 +174,32 @@ def _scale_function(inputs, outputs, attrs, weight_type):
         per_block = op("Mul", peak_safe, cast(divisor, TensorProto.DOUBLE))
         op("Constant", name="unused_zero_points", value=onh.from_array(np.array(0, np.uint8)))
 
-    def round_scale(scale):
-        local = f.round_scale(op("Mul", op("Abs", scale), per_block), scale_type)
-        return op("Mul", op("Div", local, per_block), op("Sign", scale))
+    def round_scale(scale, unit=one):
+        rounded = f.round_scale(op("Mul", op("Abs", scale), unit), scale_type)
+        return op("Mul", rounded, op("Sign", scale))
 
     def codes_and_scale(scale, zp):
         if divisor is None:
-            divided = op("Div", normalized, scale)
+            effective = scale
+            divided = op("Div", w, effective)
         else:
-            effective = f.nvfp4_effective_scale(op("Mul", scale, per_block), divisor)
+            effective = f.nvfp4_effective_scale(scale, divisor)
             divided = f.nvfp4_normalize(w, effective, weight_type)
-            scale = op("Div", cast(effective, TensorProto.DOUBLE), peak_safe)
+            effective = cast(effective, TensorProto.DOUBLE)
         if bits:
             code = f.round_code(op("Add", divided, zp), max_code)
-            return op("Sub", code, zp), scale
+            return op("Sub", code, zp), effective
         code = f.to_double(f.low_cast(divided, attrs["element_type"]), attrs["element_type"])
-        return code, scale
+        return code, effective
+
+    if scale_type == TensorProto.FLOAT8E8M0 or method in (2, 3, 4):
+        # Bound squared residuals even when W is subnormal and its rounded scale is not.
+        loss_unit = op("Max", peak_safe, c(2.0**-160, np.float64))
+        loss_weights = op("Div", w, loss_unit)
 
     def error(scale, zp):
         code, effective = codes_and_scale(scale, zp)
-        diff = op("Sub", normalized, op("Mul", effective, code))
+        diff = op("Sub", loss_weights, op("Mul", op("Div", effective, loss_unit), code))
         return reduce("ReduceSum", op("Mul", weight, op("Mul", diff, diff)), 2)
 
     if attrs["symmetric"]:
@@ -217,7 +223,7 @@ def _scale_function(inputs, outputs, attrs, weight_type):
         )
         zp = f.round_code(op("Div", op("Neg", lo), initial), max_code)
         zp = op("Where", nonzero, zp, c(float(midpoint), np.float64))
-    initial = round_scale(initial)
+    initial = round_scale(initial, per_block)
 
     def refine(scale, zp):
         q, _ = codes_and_scale(scale, zp)
@@ -239,7 +245,7 @@ def _scale_function(inputs, outputs, attrs, weight_type):
             intercept = op("Sub", q_avg, op("Div", w_avg, ratio))
             candidate_zp = f.round_code(intercept, max_code)
             zp = op("Where", valid, candidate_zp, zp)
-        return op("Where", valid, round_scale(ratio), scale), zp
+        return op("Where", valid, round_scale(ratio, per_block), scale), zp
 
     scale = initial
     if scale_type == TensorProto.FLOAT8E8M0:
@@ -247,8 +253,7 @@ def _scale_function(inputs, outputs, attrs, weight_type):
         best, best_error = None, None
         for exponent in range(-127, 128):
             local = c(2.0**exponent, np.float64)
-            candidate = op("Div", local, per_block)
-            cost = error(candidate, zp)
+            cost = error(local, zp)
             if best is None:
                 best, best_error = local, cost
             else:
@@ -279,8 +284,6 @@ def _scale_function(inputs, outputs, attrs, weight_type):
             for _ in range(1 if method == 2 else attrs["iterations"]):
                 candidate, candidate_zp = refine(candidate, candidate_zp)
                 consider(candidate, candidate_zp)
-    if scale_type != TensorProto.FLOAT8E8M0:
-        scale = op("Mul", scale, per_block)
     empty_scale = _SCALE_BOUNDS[scale_type][0] if scale_type == TensorProto.FLOAT8E8M0 else 1.0
     scale = op("Where", nonzero, scale, c(empty_scale, np.float64))
     f.low_cast(op("Squeeze", scale, c([2])), scale_type, name="scales")

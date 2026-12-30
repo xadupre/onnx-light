@@ -22,6 +22,41 @@ quantization = import_module("onnx_light.onnx_core.quantization")
 
 
 class TestBlockQuantizer(unittest.TestCase):
+    def test_portable_fp4_keeps_finite_scale_for_subnormal_double_weights(self):
+        w = np.zeros((1, 16), dtype=np.float64)
+        method = quantization.BlockQuantizationScaleMethod
+        for value, search in (
+            (1e-320, method.LEAST_SQUARES),
+            (np.nextafter(0.0, 1.0), method.ABSMAX),
+        ):
+            with self.subTest(value=value, search=search):
+                w[0, 0] = value
+                q, s = quantization.quantize_weight(
+                    w,
+                    TensorProto.FLOAT4E2M1,
+                    16,
+                    search,
+                    scale_type=TensorProto.FLOAT16,
+                    portable=True,
+                )
+                np.testing.assert_array_equal(onh.to_array(s), np.array([[2.0**-24]], np.float16))
+                self.assertEqual(q.raw_data, bytes(8))
+
+    def test_fp4_least_squares_uses_the_exported_codes_at_a_rounding_tie(self):
+        w = np.zeros((1, 16), dtype=np.float64)
+        w[0, :2] = [6, 0.25000001]
+        for portable in (False, True):
+            with self.subTest(portable=portable):
+                q, s = quantization.quantize_weight(
+                    w,
+                    TensorProto.FLOAT4E2M1,
+                    16,
+                    quantization.BlockQuantizationScaleMethod.LEAST_SQUARES,
+                    portable=portable,
+                )
+                np.testing.assert_array_equal(onh.to_array(s), np.array([[1]], np.float32))
+                self.assertEqual(q.raw_data, b"\x07" + bytes(7))
+
     def test_graph_builder_accepts_single_output_for_symmetric_operators(self):
         model = quantization.make_block_quantizer_model(TensorProto.INT2, 16)
         input_shape = model.graph.input[0].type.tensor_type.shape

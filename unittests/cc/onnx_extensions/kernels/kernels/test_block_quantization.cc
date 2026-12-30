@@ -159,6 +159,19 @@ TEST(BlockQuantization, RejectsInvalidImportanceInParallelBlock) {
   EXPECT_FALSE(rt.Has("scales"));
 }
 
+TEST(BlockQuantization, ExactFindsTheScaleOnTheCorrectSideOfAnFp4RoundingTie) {
+  const KernelContext ctx{DefaultOpset(24)};
+  auto node = MakeNode("BlockQuantizationScales", TensorProto::FLOAT4E2M1, 16);
+  AddAttribute<int64_t>(node, "method", 5);
+  BlockQuantizationScales kernel(ctx);
+  kernel.set_node(node);
+  RuntimeContext rt(ctx);
+  rt.Set("W", Tensor::FromDouble({1, 2}, {6., 0.25000001}));
+  rt.Set("importance", Tensor::FromFloat({1, 2}, {1.f, 8e-6f}));
+  kernel.Run(rt);
+  EXPECT_EQ(rt.Get("scales").AsFloat()[0], std::nextafter(1.f, 0.f));
+}
+
 TEST(BlockQuantization, ExactMatchesExhaustiveNvfp4ScaleSearch) {
   const KernelContext ctx{DefaultOpset(24)};
   const std::vector<float> w{-7.7f, -1.25f, 0.031f, 2.6f, -4.5f, 13.8f,

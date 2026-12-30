@@ -233,27 +233,51 @@ struct BlockSearch {
   Real NormalizedScale(Candidate c) const { return (Real{EffectiveScale(c)} / magnitude) * c.sign; }
 
   double SampleCode(const Sample &sample, int zero, Real scale, float effective) const {
-    if (!o.global_scale)
-      return Code(sample.value / scale, zero);
-    const float ratio = double_source ? static_cast<float>(sample.raw / effective)
-                                      : static_cast<float>(sample.raw) / effective;
-    return Float4E2M1NibbleToFloat(FloatRoundToFloat4E2M1Nibble(ratio));
+    if (o.bits)
+      return RoundCode(sample.value / scale + zero, maximum) - zero;
+    const float ratio = o.global_scale && !double_source
+                            ? static_cast<float>(sample.raw) / effective
+                            : static_cast<float>(sample.raw / static_cast<double>(effective));
+    switch (o.element_type) {
+    case TensorProto::FLOAT4E2M1:
+      return Float4E2M1NibbleToFloat(FloatRoundToFloat4E2M1Nibble(ratio));
+    case TensorProto::FLOAT8E4M3FN:
+      return Float8E4M3FNBitsToFloat(FloatToFloat8E4M3FNBits(ratio));
+    case TensorProto::FLOAT8E4M3FNUZ:
+      return Float8E4M3FNUZBitsToFloat(FloatToFloat8E4M3FNUZBits(ratio));
+    case TensorProto::FLOAT8E5M2:
+      return Float8E5M2BitsToFloat(FloatToFloat8E5M2Bits(ratio));
+    default:
+      return Float8E5M2FNUZBitsToFloat(FloatToFloat8E5M2FNUZBits(ratio));
+    }
   }
 
-  double Code(Real normalized, int zero) const {
-    if (o.bits)
-      return RoundCode(normalized + zero, maximum) - zero;
-    const auto v = std::abs(normalized);
-    auto upper = std::lower_bound(float_codes.begin(), float_codes.end(), v);
-    if (upper == float_codes.end())
-      return std::copysign(float_codes.back(), normalized);
-    if (upper != float_codes.begin()) {
-      const auto lower = upper - 1;
-      if (v - *lower < *upper - v ||
-          (v - *lower == *upper - v && (lower - float_codes.begin()) % 2 == 0))
-        upper = lower;
+  Real FloatTransition(const Sample &sample, double from, Real estimate) const {
+    const auto transitioned = [&](uint32_t code) {
+      return std::abs(SampleCode(sample, 0, 0, static_cast<float>(encoding.Decode(code)))) <
+             std::abs(from);
+    };
+    const uint32_t first = encoding.Min(), end = encoding.Max() + 1;
+    const auto guess = Make(estimate, 0).code;
+    const bool past = transitioned(guess);
+    uint32_t lo = past ? first : guess + 1, hi = past ? guess : end;
+    if (past && (guess == first || !transitioned(guess - 1)))
+      lo = guess;
+    else if (!past && (lo == end || transitioned(lo)))
+      hi = lo;
+    while (lo < hi) {
+      const auto mid = lo + (hi - lo) / 2;
+      if (transitioned(mid))
+        hi = mid;
+      else
+        lo = mid + 1;
     }
-    return std::copysign(*upper, normalized);
+    if (lo == first)
+      return 0;
+    if (lo == end)
+      return std::numeric_limits<Real>::infinity();
+    // Split between the two encoded scales so ties use the same code as packing.
+    return ((Real{encoding.Decode(lo - 1)} + encoding.Decode(lo)) / 2) / magnitude;
   }
 
   Real Error(Candidate c) const {
@@ -327,7 +351,10 @@ struct BlockSearch {
     const auto add_event = [&](size_t i, size_t index, int step) {
       if (codes[index] != 0) {
         const Real boundary = (Real{codes[index]} + codes[index + step]) / 2;
-        events.push({sign * samples[i].value / boundary, i, index, step});
+        const auto &sample = samples[i];
+        const Real estimate = sign * sample.value / boundary;
+        const Real scale = o.bits ? estimate : FloatTransition(sample, codes[index], estimate);
+        events.push({scale, i, index, step});
       }
     };
     for (size_t i = 0; i < samples.size(); ++i) {

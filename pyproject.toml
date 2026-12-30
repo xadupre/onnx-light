@@ -62,6 +62,13 @@ docs = [
 [tool.scikit-build]
 cmake.version = ">=4.0"
 wheel.packages = ["onnx_light"]
+# C++ implementation sources are not used by the installed package, except the
+# inputs of onnx_light.tools.kernel_inventory. The sdist keeps every source.
+wheel.exclude = [
+    "onnx_light/**/*.cc",
+    "!onnx_light/onnx_extensions/kernels/kernel_dispatch_table.cc",
+    "!onnx_light/onnx_extensions/kernels/kernels/**/*.cc",
+]
 sdist.include = [
     "sbom.cdx.json",
     "cmake/wheel_sbom.py",

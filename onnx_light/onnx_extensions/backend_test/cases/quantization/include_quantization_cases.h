@@ -20,6 +20,13 @@ using namespace ::onnx_light::core::backend_test; // NOLINT(google-build-using-n
 /// Registers graph-level Quantize calibration cases.
 ONNX_LIGHT_BACKEND_TEST_LOCAL void RegisterQuantizeCases(std::vector<TestCase> &registry,
                                                          TestMode mode = TestMode::TEST);
+/// Registers offline block scale search cases.
+ONNX_LIGHT_BACKEND_TEST_LOCAL void
+RegisterBlockQuantizationScalesCases(std::vector<TestCase> &registry,
+                                     TestMode mode = TestMode::TEST);
+/// Registers ORT MatMulNBits input-packing cases.
+ONNX_LIGHT_BACKEND_TEST_LOCAL void RegisterPackMatMulNBitsCases(std::vector<TestCase> &registry,
+                                                                TestMode mode = TestMode::TEST);
 /// Registers Dequantize cases with encoded initializers.
 ONNX_LIGHT_BACKEND_TEST_LOCAL void RegisterDequantizeCases(std::vector<TestCase> &registry,
                                                            TestMode mode = TestMode::TEST);

@@ -10,6 +10,8 @@ void CollectQuantizationTestCases(std::vector<TestCase> &registry, const std::st
                                   TestMode mode) {
   static const OpRegisterModeMap kEntries = {
       {"Quantize", &RegisterQuantizeCases},
+      {"BlockQuantizationScales", &RegisterBlockQuantizationScalesCases},
+      {"PackMatMulNBits", &RegisterPackMatMulNBitsCases},
       {"Dequantize", &RegisterDequantizeCases},
       {"QuantizeLinear", &RegisterQuantizeLinearCases},
       {"DequantizeLinear", &RegisterDequantizeLinearCases},

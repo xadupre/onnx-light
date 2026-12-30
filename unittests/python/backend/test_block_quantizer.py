@@ -3,39 +3,27 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import unittest
+from importlib import import_module
 
 import numpy as np
 
 import onnx_light.onnx.helper as oh
 import onnx_light.onnx.numpy_helper as onh
+from onnx_light.ext_test_case import import_or_skip
 from onnx_light.onnx import TensorProto
 from onnx_light.onnx.inliner import inline_local_functions
-from onnx_light.onnx.reference import ReferenceEvaluator
 from onnx_light.onnx_core.graph_builder import GraphBuilder
 from onnx_light.onnx_core.optimization import RewritingProto, apply_rewritings_to_model
-from onnx_light.onnx_core.quantization import (
-    BlockQuantizationScaleMethod,
-    MatMulNBitsInputs,
-    QuantizationFormat,
-    export_matmul_nbits_inputs,
-    export_mxfp4_weights,
-    export_mxfp8_weights,
-    export_nvfp4_weights,
-    make_block_quantizer_model,
-    make_matmul_nbits_plan,
-    quantize_mxfp4_weights,
-    quantize_mxfp8_weights,
-    quantize_nvfp4_weights,
-    quantize_tensor_proto,
-    quantize_weight,
-)
 from onnx_light.onnx_core.shape_inference import infer_shapes_model
-from onnx_light.onnx_py._onnxpykernels import runtime
+
+runtime = import_or_skip("onnx_light.onnx_py._onnxpykernels", "runtime")
+ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvaluator")
+quantization = import_module("onnx_light.onnx_core.quantization")
 
 
 class TestBlockQuantizer(unittest.TestCase):
     def test_shape_inference_recovers_partial_block_geometry(self):
-        model = make_block_quantizer_model(TensorProto.INT2, 16, symmetric=False)
+        model = quantization.make_block_quantizer_model(TensorProto.INT2, 16, symmetric=False)
         input_shape = model.graph.input[0].type.tensor_type.shape
         input_shape.dim[0].dim_value = 2
         input_shape.dim[1].dim_value = 35
@@ -61,18 +49,20 @@ class TestBlockQuantizer(unittest.TestCase):
         w = (np.arange(66, dtype=np.float32).reshape(2, 33) - 25.0) / 9
         w[0, :16] = 0
         for element_type, profile in (
-            (TensorProto.INT2, QuantizationFormat.ORT_MATMULNBITS_INT2),
-            (TensorProto.INT4, QuantizationFormat.ORT_MATMULNBITS_INT4),
-            (TensorProto.INT8, QuantizationFormat.ORT_MATMULNBITS_INT8),
+            (TensorProto.INT2, quantization.QuantizationFormat.ORT_MATMULNBITS_INT2),
+            (TensorProto.INT4, quantization.QuantizationFormat.ORT_MATMULNBITS_INT4),
+            (TensorProto.INT8, quantization.QuantizationFormat.ORT_MATMULNBITS_INT8),
         ):
             for symmetric in (True, False):
                 with self.subTest(element_type=element_type, symmetric=symmetric):
-                    result = quantize_weight(w, element_type, 16, symmetric=symmetric)
-                    self.assertIsInstance(result, MatMulNBitsInputs)
+                    result = quantization.quantize_weight(
+                        w, element_type, 16, symmetric=symmetric
+                    )
+                    self.assertIsInstance(result, quantization.MatMulNBitsInputs)
                     self.assertEqual((result.k, result.n, result.block_size), (33, 2, 16))
                     scales = onh.to_array(result.scales)
                     self.assertEqual(scales[0, 0], 1)
-                    plan = make_matmul_nbits_plan(profile, 33, 2, 16)
+                    plan = quantization.make_matmul_nbits_plan(profile, 33, 2, 16)
                     midpoint = 1 << (result.bits - 1)
                     packed = None if symmetric else onh.to_array(result.zero_points)
                     stride = 8 // result.bits
@@ -89,8 +79,8 @@ class TestBlockQuantizer(unittest.TestCase):
                         block.zero_point = zero
                         run.set_block(i, block)
                     plan.set_run(0, run)
-                    expected = export_matmul_nbits_inputs(
-                        quantize_tensor_proto(onh.from_array(w.T), plan)
+                    expected = quantization.export_matmul_nbits_inputs(
+                        quantization.quantize_tensor_proto(onh.from_array(w.T), plan)
                     )
                     self.assertEqual(result.weights.raw_data, expected.weights.raw_data)
                     self.assertEqual(result.scales.raw_data, expected.scales.raw_data)
@@ -102,8 +92,8 @@ class TestBlockQuantizer(unittest.TestCase):
                         )
 
     def test_kernel_replacement_and_symbolic_dimensions(self):
-        model = make_block_quantizer_model(
-            TensorProto.INT4, 16, BlockQuantizationScaleMethod.EXACT
+        model = quantization.make_block_quantizer_model(
+            TensorProto.INT4, 16, quantization.BlockQuantizationScaleMethod.EXACT
         )
         ev = ReferenceEvaluator(model)
 
@@ -124,7 +114,7 @@ class TestBlockQuantizer(unittest.TestCase):
                 np.testing.assert_array_equal(b[:, 1, 0], 9)
                 np.testing.assert_array_equal(b[:, 1, 1:], 0)
         with self.assertRaisesRegex(TypeError, "BlockQuantizationScaleMethod"):
-            make_block_quantizer_model(TensorProto.INT4, 16, 0)
+            quantization.make_block_quantizer_model(TensorProto.INT4, 16, 0)
 
     def test_native_and_standard_function_layouts(self):
         w = np.linspace(-9, 8, 70, dtype=np.float32).reshape(2, 35)
@@ -138,8 +128,10 @@ class TestBlockQuantizer(unittest.TestCase):
                 options = dict(
                     scale_type=scale_type, global_scale=global_scale, symmetric=symmetric
                 )
-                native = make_block_quantizer_model(typ, block_size, **options)
-                portable = make_block_quantizer_model(typ, block_size, portable=True, **options)
+                native = quantization.make_block_quantizer_model(typ, block_size, **options)
+                portable = quantization.make_block_quantizer_model(
+                    typ, block_size, portable=True, **options
+                )
                 portable = inline_local_functions(portable)
                 self.assertFalse(any(node.domain == "ai.rt" for node in portable.graph.node))
                 expected = ReferenceEvaluator(native).run(None, {"W": w})
@@ -157,25 +149,33 @@ class TestBlockQuantizer(unittest.TestCase):
             [0, 0.5, 1, 1.5, 2, 3, 4, 6, -0.0, -0.5, -1, -1.5, -2, -3, -4, -6], dtype=np.float32
         )
         w = np.tile(levels, 2).reshape(1, 32)
-        q, s = quantize_weight(w, TensorProto.FLOAT4E2M1, 32, scale_type=TensorProto.FLOAT8E8M0)
-        expected = export_mxfp4_weights(quantize_mxfp4_weights(tensor(w)))
+        q, s = quantization.quantize_weight(
+            w, TensorProto.FLOAT4E2M1, 32, scale_type=TensorProto.FLOAT8E8M0
+        )
+        expected = quantization.export_mxfp4_weights(
+            quantization.quantize_mxfp4_weights(tensor(w))
+        )
         self.assertEqual(q.raw_data, expected.weight_packed.raw_data())
         self.assertEqual(s.raw_data, expected.weight_scale.raw_data())
 
         w = np.tile(np.array([0, -0.0, 0.5, -1, 16, -24, 256, -256], np.float32), 4).reshape(
             1, 32
         )
-        q, s = quantize_weight(w, TensorProto.FLOAT8E4M3FN, 32, scale_type=TensorProto.FLOAT8E8M0)
-        expected = export_mxfp8_weights(quantize_mxfp8_weights(tensor(w)))
+        q, s = quantization.quantize_weight(
+            w, TensorProto.FLOAT8E4M3FN, 32, scale_type=TensorProto.FLOAT8E8M0
+        )
+        expected = quantization.export_mxfp8_weights(
+            quantization.quantize_mxfp8_weights(tensor(w))
+        )
         self.assertEqual(q.raw_data, expected.weight.raw_data())
         self.assertEqual(s.raw_data, expected.weight_scale.raw_data())
 
         w = (levels * 896).reshape(1, 16)
-        q, s, g = quantize_weight(
+        q, s, g = quantization.quantize_weight(
             w, TensorProto.FLOAT4E2M1, 16, scale_type=TensorProto.FLOAT8E4M3FN, global_scale=True
         )
-        expected = export_nvfp4_weights(
-            quantize_nvfp4_weights(
+        expected = quantization.export_nvfp4_weights(
+            quantization.quantize_nvfp4_weights(
                 tensor(w),
                 tensor(onh.to_array(s).astype(np.float32)),
                 1.0 / float(onh.to_array(g)),
@@ -186,7 +186,7 @@ class TestBlockQuantizer(unittest.TestCase):
 
     def test_rewriting_materializes_packed_weights_without_scale_search(self):
         w = np.linspace(-3, 5, 64, dtype=np.float32).reshape(2, 32)
-        quantizer = make_block_quantizer_model(TensorProto.INT4, 16, portable=True)
+        quantizer = quantization.make_block_quantizer_model(TensorProto.INT4, 16, portable=True)
         packed, params = ReferenceEvaluator(quantizer).run(None, {"W": w})
         b, scales = onh.from_array(packed, name="B"), onh.from_array(params, name="scales")
         vi = oh.make_tensor_value_info

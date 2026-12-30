@@ -202,6 +202,7 @@ def _scale_function(inputs, outputs, attrs):
 
     def refine(scale, zp):
         q = centered_codes(scale, zp)
+        centers = None
         if not attrs["symmetric"]:
             q = op("Add", q, zp)
             mass = reduce("ReduceSum", weight, 2)
@@ -209,11 +210,13 @@ def _scale_function(inputs, outputs, attrs):
             q_avg = op("Div", reduce("ReduceSum", op("Mul", weight, q), 2), mass)
             w_avg = op("Div", reduce("ReduceSum", op("Mul", weight, normalized), 2), mass)
             q = op("Sub", q, q_avg)
+            centers = q_avg, w_avg
         area = reduce("ReduceSum", op("Mul", weight, op("Mul", q, normalized)), 2)
         norm = reduce("ReduceSum", op("Mul", weight, op("Mul", q, q)), 2)
         valid = op("And", f.positive(area), f.positive(norm))
         ratio = op("Div", op("Where", valid, area, one), op("Where", valid, norm, one))
-        if not attrs["symmetric"]:
+        if centers is not None:
+            q_avg, w_avg = centers
             intercept = op("Sub", q_avg, op("Div", w_avg, ratio))
             candidate_zp = f.round_code(intercept, max_code)
             zp = op("Where", valid, candidate_zp, zp)

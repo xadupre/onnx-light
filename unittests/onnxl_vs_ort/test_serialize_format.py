@@ -398,7 +398,12 @@ class TestSerializeFormat(ExtTestCase):
         self.assertEqual([node.op_type for node in parsed.graph.node], ["Constant", "Add"])
         self.assertEqual(len(parsed.graph.initializer), 0)
         x = np.array([3, 5], dtype=np.float32)
-        self.assert_ort_model(model.SerializeToString(sopts), x, x + values)
+        try:
+            self.assert_ort_model(model.SerializeToString(sopts), x, x + values)
+        except onnxruntime.capi.onnxruntime_pybind11_state.NotImplemented as e:
+            if "Constant" not in str(e):
+                raise
+            self.skipTest(f"this onnxruntime has no Constant kernel for ORT format: {e}")
 
     def test_ort_flatbuffers_subgraph_capture(self) -> None:
         then_branch = oh.make_graph(

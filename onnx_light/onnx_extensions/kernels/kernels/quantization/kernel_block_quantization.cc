@@ -340,41 +340,40 @@ struct BlockSearch {
       size_t sample;
       size_t code;
       int step;
-      bool operator>(const Event &other) const {
+      bool operator<(const Event &other) const {
         if (scale != other.scale)
-          return scale > other.scale;
-        return sample > other.sample;
+          return scale < other.scale;
+        return sample < other.sample;
       }
     };
-    std::priority_queue<Event, std::vector<Event>, std::greater<Event>> events;
+    std::priority_queue<Event> events;
     Real a = 0, b = 0;
     const auto add_event = [&](size_t i, size_t index, int step) {
-      if (codes[index] != 0) {
-        const Real boundary = (Real{codes[index]} + codes[index + step]) / 2;
+      const auto next = index + step;
+      if (next < codes.size()) {
+        const Real boundary = (Real{codes[index]} + codes[next]) / 2;
         const auto &sample = samples[i];
         const Real estimate = sign * sample.value / boundary;
-        const Real scale = o.bits ? estimate : FloatTransition(sample, codes[index], estimate);
+        const Real scale = o.bits ? estimate : FloatTransition(sample, codes[next], estimate);
         events.push({scale, i, index, step});
       }
     };
+    const auto zero_index =
+        static_cast<size_t>(std::lower_bound(codes.begin(), codes.end(), 0.0) - codes.begin());
+    // Sweep from zero toward saturation so the quadratic coefficients only grow.
     for (size_t i = 0; i < samples.size(); ++i) {
       const auto &s = samples[i];
       if (s.weight == 0 || s.value == 0)
         continue;
-      const bool positive = sign * s.value > 0;
-      const size_t index = positive ? codes.size() - 1 : 0;
-      const Real q = codes[index];
-      a += s.weight * q * q;
-      b += s.weight * q * s.value * sign;
-      add_event(i, index, positive ? -1 : 1);
+      add_event(i, zero_index, sign * s.value > 0 ? 1 : -1);
     }
 
     // On each interval the improvement over zero reconstruction is 2*b*s - a*s*s.
     // Only the two encodings bracketing the clamped minimizer can win.
     Candidate candidate = best;
-    Real best_gain = 0, low = 0;
-    while (!events.empty()) {
-      const Real high = events.top().scale;
+    Real best_gain = 0, high = std::numeric_limits<Real>::infinity();
+    for (;;) {
+      const Real low = events.empty() ? 0 : events.top().scale;
       if (a > 0 && high >= low) {
         const Real scale = std::clamp(b / a, low, high);
         const auto code = Make(scale, zero, sign).code;
@@ -390,6 +389,8 @@ struct BlockSearch {
           }
         }
       }
+      if (events.empty())
+        break;
       do {
         const auto event = events.top();
         events.pop();
@@ -399,8 +400,8 @@ struct BlockSearch {
         a += s.weight * (q1 - q0) * (q1 + q0);
         b += s.weight * (q1 - q0) * s.value * sign;
         add_event(event.sample, next, event.step);
-      } while (!events.empty() && events.top().scale == high);
-      low = high;
+      } while (!events.empty() && events.top().scale == low);
+      high = low;
     }
     Consider(candidate);
   }

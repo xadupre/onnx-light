@@ -28,6 +28,14 @@
       "licenses": [{"license": {"id": "BSD-3-Clause"}}]
     },
     {
+      "type": "library",
+      "name": "robin-map",
+      "bom-ref": "robin-map",
+      "description": "Header-only hash map compiled into nanobind",
+      "externalReferences": [{"type": "vcs", "url": "https://github.com/Tessil/robin-map.git"}],
+      "licenses": [{"license": {"id": "MIT"}}]
+    },
+    {
       "type": "data",
       "name": "ggml-iq-codebooks",
       "version": "da8e2a54b919557b816b1c2beb432ccb766f7ce0",
@@ -48,7 +56,8 @@
       "ref": "onnx-light",
       "dependsOn": ["nanobind", "ggml-iq-codebooks"]
     },
-    {"ref": "nanobind"},
+    {"ref": "nanobind", "dependsOn": ["robin-map"]},
+    {"ref": "robin-map"},
     {"ref": "ggml-iq-codebooks"}
   ]
 }

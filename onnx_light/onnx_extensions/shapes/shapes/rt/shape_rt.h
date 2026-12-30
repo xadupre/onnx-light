@@ -89,6 +89,7 @@ void ComputeShapeDelayedInitializer(ShapesContext &ctx, const NodeProto &node);
 
 /** Infers the requested structured storage type of Quantize. */
 void ComputeShapeQuantize(ShapesContext &ctx, const NodeProto &node);
+void ComputeShapeBlockQuantization(ShapesContext &ctx, const NodeProto &node);
 
 /** Infers Dequantize's dtype and, when available, the encoded input's logical shape. */
 void ComputeShapeDequantize(ShapesContext &ctx, const NodeProto &node);

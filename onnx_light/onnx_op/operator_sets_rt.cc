@@ -97,6 +97,56 @@ LightOpSchema MakeQuantizeSchema() {
         AttributeType::STRING, false, std::monostate{}}});
 }
 
+LightOpSchema MakeBlockQuantizationSchema(bool pack) {
+  const std::vector<TensorType> weights = {TensorType::kFloat, TensorType::kDouble,
+                                           TensorType::kFloat16, TensorType::kBfloat16};
+  const std::vector<TensorType> scales = {TensorType::kFloat, TensorType::kFloat16,
+                                          TensorType::kBfloat16, TensorType::kFloat8e4m3fn,
+                                          TensorType::kFloat8e8m0};
+  const AttributeParam element_type{"element_type", "Quantized weight element type.",
+                                    AttributeType::INT, true, std::monostate{}};
+  const AttributeParam block_size{"block_size", "Number of weights in a block.", AttributeType::INT,
+                                  true, std::monostate{}};
+  if (pack)
+    return LightOpSchema(
+        "PackMatMulNBits", kAiRtDomain, 1, "Packs offline integer weights for ORT MatMulNBits.",
+        {{"W", "Rank-2 weights in [N,K] order.", "T"},
+         {"scales", "Block scales in [N,ceil(K/block_size)] order.", "S"},
+         {"zero_points", "Optional unpacked zero points.", "U"}},
+        {{"B", "LSB-first packed weights, with zero padding codes.", "U"},
+         {"packed_zero_points", "Optional LSB-first packed zero points.", "U"}},
+        {{"T", weights, ""},
+         {"S", {TensorType::kFloat, TensorType::kFloat16, TensorType::kBfloat16}, ""},
+         {"U", {TensorType::kUint8}, ""}},
+        {element_type, block_size});
+  return LightOpSchema(
+      "BlockQuantizationScales", kAiRtDomain, 1,
+      "Searches block reconstruction parameters offline, independently of weight packing.",
+      {{"W", "Rank-2 weights in [N,K] order.", "T"},
+       {"importance", "Optional nonnegative error weights with the same shape as W.", "I"}},
+      {{"scales", "Block scales in [N,ceil(K/block_size)] order.", "S"},
+       {"zero_points", "Optional unpacked zero points for asymmetric integers.", "U"},
+       {"global_scale", "Optional FLOAT scalar for two-level NVFP4 scaling.", "F"}},
+      {{"T", weights, ""},
+       {"I", weights, ""},
+       {"S", scales, ""},
+       {"U", {TensorType::kUint8}, ""},
+       {"F", {TensorType::kFloat}, ""}},
+      {element_type,
+       block_size,
+       {"scale_type", "Block scale element type.", AttributeType::INT, false, int64_t{1}},
+       {"symmetric", "Uses implicit midpoint zero points for integers.", AttributeType::INT, false,
+        int64_t{1}},
+       {"method", "BlockQuantizationScaleMethod enum value.", AttributeType::INT, false,
+        int64_t{0}},
+       {"iterations", "Number of alternating refinements.", AttributeType::INT, false, int64_t{4}},
+       {"grid_size", "Number of grid search candidates.", AttributeType::INT, false, int64_t{16}},
+       {"grid_min_ratio", "Minimum grid scale relative to ABSMAX.", AttributeType::FLOAT, false,
+        0.5f},
+       {"global_scale", "Computes a second-level scalar NVFP4 scale.", AttributeType::INT, false,
+        int64_t{0}}});
+}
+
 LightOpSchema MakeDequantizeSchema() {
   return LightOpSchema(
       "Dequantize", kAiRtDomain, 1,
@@ -182,6 +232,10 @@ std::vector<LightOpSchema> GetAllOnnxOpRtSchemasWithHistory(const std::string &o
       {"DelayedInitializer",
        [] { return std::vector<LightOpSchema>{MakeDelayedInitializerSchema()}; }},
       {"Quantize", [] { return std::vector<LightOpSchema>{MakeQuantizeSchema()}; }},
+      {"BlockQuantizationScales",
+       [] { return std::vector<LightOpSchema>{MakeBlockQuantizationSchema(false)}; }},
+      {"PackMatMulNBits",
+       [] { return std::vector<LightOpSchema>{MakeBlockQuantizationSchema(true)}; }},
       {"Dequantize", [] { return std::vector<LightOpSchema>{MakeDequantizeSchema()}; }},
       {"PagedAttention", [] { return std::vector<LightOpSchema>{MakePagedAttentionSchema()}; }},
       {"QuantizePagedCache",

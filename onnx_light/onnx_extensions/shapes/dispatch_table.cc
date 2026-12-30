@@ -73,6 +73,8 @@ const std::unordered_map<std::string, ComputeShapeFn> &BuiltinShapeFunctions() {
       {"ai.onnx:Pack", tensor::ComputeShapePack},
       {"ai.onnx:Unpack", tensor::ComputeShapeUnpack},
       {"ai.rt:Quantize", rt::ComputeShapeQuantize},
+      {"ai.rt:BlockQuantizationScales", rt::ComputeShapeBlockQuantization},
+      {"ai.rt:PackMatMulNBits", rt::ComputeShapeBlockQuantization},
       {"ai.rt:Dequantize", rt::ComputeShapeDequantize},
       {"ai.rt:PagedAttention", nn::ComputeShapePagedAttention},
       {"ai.rt:QuantizePagedCache", nn::ComputeShapeQuantizePagedCache},

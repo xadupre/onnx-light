@@ -2523,6 +2523,79 @@ Only this native consumer is implemented: the descriptor is not an automatically
 executable ONNX ``FunctionProto`` decoder, and tensor-only operators cannot consume
 it without explicit dequantization or a matching custom kernel.
 
+.. _l-offline-block-quantization:
+
+Offline block quantizer models
+------------------------------
+
+:func:`~onnx_light.onnx_core.quantization.make_block_quantizer_model` builds an
+ONNX model that computes quantized weight initializers at export time. Run it
+once per weight, not as part of inference. The same model accepts different
+weight shapes ``[N, K]``; blocks are taken along ``K``. An optional
+``importance`` input of the same shape gives nonnegative weights for the squared
+reconstruction error. Omitting it weights every real element equally. No
+calibration data is needed.
+
+.. code-block:: python
+
+    import numpy as np
+    from onnx_light.onnx import TensorProto
+    from onnx_light.onnx_core.quantization import (
+        BlockQuantizationScaleMethod,
+        make_block_quantizer_model,
+        quantize_weight,
+    )
+
+    weight = np.linspace(-1, 1, 70, dtype=np.float32).reshape(2, 35)
+    method = BlockQuantizationScaleMethod.ALTERNATING
+    quantizer = make_block_quantizer_model(TensorProto.INT4, 16, method)
+    inputs = quantize_weight(weight, TensorProto.INT4, 16, method)
+    # Store inputs.weights, inputs.scales and optional inputs.zero_points
+    # as initializers for com.microsoft::MatMulNBits.
+
+The ``ai.rt::BlockQuantizationScales`` node (opset 1) returns scales of shape
+``[N, ceil(K / block_size)]``. It can also return unpacked UINT8 zero points
+(``symmetric=False`` for integers), or a FLOAT scalar global scale for NVFP4
+(``global_scale=True``). Use :doc:`use_custom_kernel` to replace the scale
+search on a native quantizer model; the new kernel must return the same
+types, shapes, and output slots. Packing does not depend on the search
+method. All-zero blocks use one, except MX blocks, which use ``2**-127``.
+
+``ABSMAX`` uses the block maximum magnitude (or the affine min/max range for
+asymmetric integers). ``ABSMAX_FULL_RANGE`` uses the extra negative integer
+code and may produce negative scales. ``LEAST_SQUARES`` refines the ABSMAX
+codes once; ``ALTERNATING`` repeats that refinement (default four steps);
+``GRID`` tries scales from ABSMAX down to ``grid_min_ratio * ABSMAX`` and
+refines them (defaults: 16 candidates and ratio 0.5). ``EXACT`` searches all
+code intervals and chooses the best representable scale. For asymmetric
+integers it also searches the integer zero points. With E8M0 scales, every
+method searches the discrete power-of-two scale set.
+``portable=True`` includes standard ONNX function bodies for all methods
+except ``EXACT``. These can be inlined for runtimes that support their
+standard operators and tensor types. Native models omit the function bodies
+to allow the scale kernel to be replaced directly.
+
+* **INT2/4/8 and UINT2/4/8** use the same unsigned ORT storage layout:
+  ``ai.rt::PackMatMulNBits`` packs ``B`` and optional zero points least
+  significant bits first, with zero padding codes. ``quantize_weight``
+  returns a ``MatMulNBitsInputs`` object. Choose a scale type compatible with
+  the target execution provider and activation type.
+* **FP8 and FP4** return ``(W_q, scales)`` or ``(W_q, scales, global_scale)``.
+  The graph divides each block by its effective scale and uses saturating
+  ONNX ``Cast`` to produce the native FP tensor. The last block can be
+  partial: ``W_q`` retains the original shape. Use ``DequantizeLinear`` with
+  ``axis=1`` and the matching block size, multiply by the global scale for
+  NVFP4, then transpose as needed for ``MatMul``. MX uses E8M0 scales with
+  block size 32; NVFP4 uses E4M3FN scales with block size 16. The offline
+  quantizer returns an NVFP4 global **multiplier**; the legacy
+  ``quantize_nvfp4_weights`` codec takes its reciprocal (a divisor).
+
+Export quantized initializers by default. To keep the float model and store
+quantization as a rewriting instead, store the computed scales and optional
+zero points in the rewrite and use an attribute-free ``QuantW`` function in
+``initializer_calls`` for the fixed packing step. Applying the rewriting
+materializes the packed initializers once and removes the float weight.
+
 .. _l-ort-matmulnbits-inputs:
 .. _l-ort-matmulnbits-inputs-python:
 

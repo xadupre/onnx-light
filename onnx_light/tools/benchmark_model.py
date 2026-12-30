@@ -281,6 +281,8 @@ def _model_info(path):
             if tensor.elem_type not in float_types or len(tensor.shape.dim) != 3:
                 raise ValueError(f"{name} must be a rank-three floating-point tensor.")
             # Text-only benchmark: no image rows.
+            if tensor.shape.dim[2].dim_value <= 0:
+                raise ValueError(f"{name} must have a static positive hidden size.")
             constants[name] = ((1, 0, tensor.shape.dim[2].dim_value), tensor.elem_type)
             continue
         match = _CACHE_INPUT.fullmatch(name)

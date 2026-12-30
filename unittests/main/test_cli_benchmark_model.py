@@ -94,6 +94,18 @@ def _make_model(path, dtype=numpy.float32, *, weights="weights.bin", token_shift
 
 
 class TestBenchmarkModel(unittest.TestCase):
+    def test_model_info_accepts_image_features(self):
+        with TemporaryDirectory() as workdir:
+            model = Path(workdir) / "model.onnx"
+            _make_model(model)
+            proto = load(str(model))
+            proto.graph.input.append(
+                oh.make_tensor_value_info("image_features", TensorProto.FLOAT, [1, "images", 8])
+            )
+            save(proto, str(model))
+            info = _model_info(model)
+            self.assertEqual(info.constants, {"image_features": ((1, 0, 8), TensorProto.FLOAT)})
+
     def test_profile_gallery_does_not_run_on_spawn_reimport(self):
         source = (
             Path(__file__).resolve().parents[2]

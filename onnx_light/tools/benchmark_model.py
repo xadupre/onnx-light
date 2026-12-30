@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain, groupby
 import json
@@ -30,6 +30,8 @@ from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
+# Inputs produced by an earlier pipeline stage and constant for a sequence.
+_CONSTANT_INPUTS = {"image_features"}
 _ARENA_RETENTION_POLICIES = ("unbounded", "shrink_after_run", "run_peak", "frozen")
 # Seeds the second prompt so that it differs from the first one.
 _SECOND_PROMPT_SEED = 43
@@ -51,6 +53,7 @@ class _ModelInfo:
     heads: int
     external_data: tuple[str, ...]
     opset: int
+    constants: dict[str, tuple[tuple[int, ...], int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -269,8 +272,16 @@ def _model_info(path):
 
     caches = {}
     layers = {}
+    constants = {}
     for name, value in inputs.items():
         if name in token_inputs:
+            continue
+        if name in _CONSTANT_INPUTS:
+            tensor = value.tensor_type
+            if tensor.elem_type not in float_types or len(tensor.shape.dim) != 3:
+                raise ValueError(f"{name} must be a rank-three floating-point tensor.")
+            # Text-only benchmark: no image rows.
+            constants[name] = ((1, 0, tensor.shape.dim[2].dim_value), tensor.elem_type)
             continue
         match = _CACHE_INPUT.fullmatch(name)
         if match is None:
@@ -317,6 +328,7 @@ def _model_info(path):
         heads,
         tuple(sorted(external_data)),
         opset,
+        constants,
     )
 
 
@@ -327,6 +339,16 @@ def _empty_caches(info):
     return {
         name: numpy.empty(cache.shape, dtype=oh.tensor_dtype_to_np_dtype(cache.dtype))
         for name, cache in info.caches.items()
+    }
+
+
+def _constant_inputs(info):
+    import numpy
+    import onnx_light.onnx.helper as oh
+
+    return {
+        name: numpy.empty(shape, dtype=oh.tensor_dtype_to_np_dtype(dtype))
+        for name, (shape, dtype) in info.constants.items()
     }
 
 
@@ -520,6 +542,7 @@ class _GenerationRunner:
                 str(pipeline_path), self.evaluator._ctx, self.evaluator._session_options
             )
         self.runtime = runtime
+        self.info = info
         self.caches = _empty_caches(info)
         self.state = None
         self.prompt = None
@@ -537,7 +560,7 @@ class _GenerationRunner:
             self.state.reset()
         else:
             evaluator = self.evaluator
-            feeds = {"input_ids": prompt, **self.caches}
+            feeds = {"input_ids": prompt, **self.caches, **_constant_inputs(self.info)}
             options = self.runtime.GenerationOptions()
             options.max_new_tokens = steps
             if self.pipeline is None:
@@ -593,7 +616,7 @@ class _StepRunner:
             if suffix is not None and index == steps:
                 tokens = numpy.concatenate([tokens, suffix], axis=1)
             length = tokens.shape[1]
-            feeds = {"input_ids": tokens}
+            feeds = {"input_ids": tokens, **_constant_inputs(self.info)}
             if "attention_mask" in self.info.token_inputs:
                 feeds["attention_mask"] = numpy.ones((1, past + length), dtype=numpy.int64)
             if "position_ids" in self.info.token_inputs:
@@ -673,6 +696,10 @@ class _CudaStepRunner:
             TensorProto.BFLOAT16: torch.bfloat16,
         }
         with torch.cuda.stream(stream):
+            self.constants = {
+                name: torch.empty(shape, dtype=dtypes[dtype], device=self.device)
+                for name, (shape, dtype) in info.constants.items()
+            }
             self.caches = {
                 name: torch.empty(cache.shape, dtype=dtypes[cache.dtype], device=self.device)
                 for name, cache in info.caches.items()
@@ -706,7 +733,7 @@ class _CudaStepRunner:
                 if suffix is not None and index == steps:
                     tokens = torch.cat([tokens, suffix], dim=1)
                 length = tokens.shape[1]
-                feeds = {"input_ids": tokens}
+                feeds = {"input_ids": tokens, **self.constants}
                 if "attention_mask" in self.info.token_inputs:
                     feeds["attention_mask"] = torch.ones(
                         (1, past + length), dtype=torch.int64, device=self.device
@@ -1272,6 +1299,8 @@ def _input_shapes(info: _ModelInfo, tokens: int, past: int) -> dict[str, tuple[i
     for name, cache in info.caches.items():
         batch, heads, _, width = cache.shape
         shapes[name] = (batch, heads, past, width)
+    for name, (shape, _) in info.constants.items():
+        shapes[name] = shape
     return shapes
 
 

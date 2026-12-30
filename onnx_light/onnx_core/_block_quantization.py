@@ -88,6 +88,17 @@ class _FunctionBody:
             value = self.cast(value, TensorProto.FLOAT)
         return self.cast(value, TensorProto.DOUBLE)
 
+    def nvfp4_divisor(self, global_scale):
+        return self.op("Div", self.constant(1.0, np.float32), global_scale)
+
+    def nvfp4_effective_scale(self, local, divisor):
+        return self.op("Div", self.cast(local, TensorProto.FLOAT), divisor)
+
+    def nvfp4_normalize(self, w, effective, weight_type):
+        if weight_type == TensorProto.DOUBLE:
+            return self.op("Div", w, self.cast(effective, TensorProto.DOUBLE))
+        return self.op("Div", self.cast(w, TensorProto.FLOAT), effective)
+
     def round_scale(self, value, scale_type):
         lower, upper = (self.constant(bound, np.float64) for bound in _SCALE_BOUNDS[scale_type])
         clipped = self.op("Clip", value, lower, upper)
@@ -125,7 +136,7 @@ class _FunctionBody:
         )
 
 
-def _scale_function(inputs, outputs, attrs):
+def _scale_function(inputs, outputs, attrs, weight_type):
     f = _FunctionBody()
     op, cast, c, reduce = f.op, f.cast, f.constant, f.reduce
     _, _, _, pads, dims = f.geometry(attrs["block_size"])
@@ -148,33 +159,41 @@ def _scale_function(inputs, outputs, attrs):
     weight_max = reduce("ReduceMax", importance, 2)
     weight = op("Div", importance, op("Where", f.positive(weight_max), weight_max, one))
     normalized = op("Div", w, peak_safe)
-    global_scale = one
+    divisor = None
+    per_block = peak_safe
     if attrs["global_scale"]:
         peak_flat = op("Reshape", peak, c([-1]))
         max_weight = op(
             "ReduceMax", op("Concat", peak_flat, c([0.0], np.float64), axis=0), keepdims=0
         )
         global_scale = op("Div", max_weight, c(6.0 * 448, np.float64))
-        global_scale = op(
-            "Where", f.positive(max_weight), f.round_scale(global_scale, TensorProto.FLOAT), one
-        )
-        op("Cast", global_scale, to=TensorProto.FLOAT, name="global_scale")
+        global_scale = op("Clip", global_scale, c(2.0**-127, np.float64), c(2.0**119, np.float64))
+        global_scale = op("Where", f.positive(max_weight), global_scale, one)
+        global_scale = op("Cast", global_scale, to=TensorProto.FLOAT, name="global_scale")
+        divisor = f.nvfp4_divisor(global_scale)
+        per_block = op("Mul", peak_safe, cast(divisor, TensorProto.DOUBLE))
         op("Constant", name="unused_zero_points", value=onh.from_array(np.array(0, np.uint8)))
-    per_block = op("Div", peak_safe, global_scale)
 
     def round_scale(scale):
         local = f.round_scale(op("Mul", op("Abs", scale), per_block), scale_type)
         return op("Mul", op("Div", local, per_block), op("Sign", scale))
 
-    def centered_codes(scale, zp):
-        divided = op("Div", normalized, scale)
+    def codes_and_scale(scale, zp):
+        if divisor is None:
+            divided = op("Div", normalized, scale)
+        else:
+            effective = f.nvfp4_effective_scale(op("Mul", scale, per_block), divisor)
+            divided = f.nvfp4_normalize(w, effective, weight_type)
+            scale = op("Div", cast(effective, TensorProto.DOUBLE), peak_safe)
         if bits:
             code = f.round_code(op("Add", divided, zp), max_code)
-            return op("Sub", code, zp)
-        return f.to_double(f.low_cast(divided, attrs["element_type"]), attrs["element_type"])
+            return op("Sub", code, zp), scale
+        code = f.to_double(f.low_cast(divided, attrs["element_type"]), attrs["element_type"])
+        return code, scale
 
     def error(scale, zp):
-        diff = op("Sub", normalized, op("Mul", scale, centered_codes(scale, zp)))
+        code, effective = codes_and_scale(scale, zp)
+        diff = op("Sub", normalized, op("Mul", effective, code))
         return reduce("ReduceSum", op("Mul", weight, op("Mul", diff, diff)), 2)
 
     if attrs["symmetric"]:
@@ -201,7 +220,7 @@ def _scale_function(inputs, outputs, attrs):
     initial = round_scale(initial)
 
     def refine(scale, zp):
-        q = centered_codes(scale, zp)
+        q, _ = codes_and_scale(scale, zp)
         centers = None
         if not attrs["symmetric"]:
             q = op("Add", q, zp)
@@ -400,7 +419,7 @@ def make_model(
     functions = []
     if portable:
         formals = [name or "unused_zero_points" for name in scale_outputs]
-        functions.append(_scale_function(input_names, formals, attrs))
+        functions.append(_scale_function(input_names, formals, attrs, weight_type))
     outputs = [vi("scales", scale_type, ["N", groups])]
     if bits:
         pack_inputs = ["W", "scales"] + ([] if symmetric else ["zero_points"])
@@ -429,8 +448,10 @@ def make_model(
         w = f.blocks(f.cast("W", TensorProto.DOUBLE), pads, dims)
         scales = f.unsqueeze(f.to_double("scales", scale_type), 2)
         if global_scale:
-            scales = f.op("Mul", scales, f.cast("global_scale", TensorProto.DOUBLE))
-        normalized = f.op("Div", w, scales)
+            scales = f.nvfp4_effective_scale(scales, f.nvfp4_divisor("global_scale"))
+            normalized = f.nvfp4_normalize(w, scales, weight_type)
+        else:
+            normalized = f.op("Div", w, scales)
         padded_k = f.op("Mul", blocks, f.constant([block_size]))
         flat = f.op("Reshape", normalized, f.op("Concat", n, padded_k, axis=0), allowzero=1)
         unpadded = f.op("Slice", flat, f.constant([0]), k, f.constant([1]))

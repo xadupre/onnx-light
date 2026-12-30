@@ -12,7 +12,9 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <limits>
+#include <mutex>
 #include <queue>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
@@ -20,6 +22,23 @@ namespace {
 
 using Method = BlockQuantizationScaleMethod;
 using Real = long double;
+
+template <typename Fn> void ParallelBlocks(int64_t count, Fn run) {
+  std::exception_ptr failure;
+  std::mutex failure_lock;
+  ParallelFor(count, 1, [&](int64_t begin, int64_t end) {
+    try {
+      run(begin, end);
+    } catch (...) {
+      // The standalone pool does not propagate exceptions from worker callbacks.
+      std::lock_guard lock(failure_lock);
+      if (!failure)
+        failure = std::current_exception();
+    }
+  });
+  if (failure)
+    std::rethrow_exception(failure);
+}
 
 template <typename T> T Load(const Tensor &tensor, int64_t i) {
   T value;
@@ -181,6 +200,7 @@ struct ScaleEncoding {
 struct Sample {
   Real value;
   Real weight;
+  double raw;
 };
 
 struct Candidate {
@@ -195,7 +215,8 @@ struct BlockSearch {
   const std::vector<double> &float_codes;
   std::vector<Sample> samples;
   Real magnitude;
-  Real global;
+  float global_divisor;
+  bool double_source;
   Real peak;
   Real lo;
   Real hi;
@@ -204,8 +225,19 @@ struct BlockSearch {
   Candidate best{};
   Real best_error = std::numeric_limits<Real>::infinity();
 
-  Real NormalizedScale(Candidate c) const {
-    return (Real{encoding.Decode(c.code)} * global / magnitude) * c.sign;
+  double EffectiveScale(Candidate c) const {
+    const double local = encoding.Decode(c.code);
+    return o.global_scale ? static_cast<float>(local) / global_divisor : local;
+  }
+
+  Real NormalizedScale(Candidate c) const { return (Real{EffectiveScale(c)} / magnitude) * c.sign; }
+
+  double SampleCode(const Sample &sample, int zero, Real scale, float effective) const {
+    if (!o.global_scale)
+      return Code(sample.value / scale, zero);
+    const float ratio = double_source ? static_cast<float>(sample.raw / effective)
+                                      : static_cast<float>(sample.raw) / effective;
+    return Float4E2M1NibbleToFloat(FloatRoundToFloat4E2M1Nibble(ratio));
   }
 
   double Code(Real normalized, int zero) const {
@@ -225,10 +257,11 @@ struct BlockSearch {
   }
 
   Real Error(Candidate c) const {
-    const Real scale = NormalizedScale(c);
+    const double effective = EffectiveScale(c);
+    const Real scale = (Real{effective} / magnitude) * c.sign;
     Real sum = 0;
     for (const auto &sample : samples) {
-      const Real code = Code(sample.value / scale, c.zero);
+      const Real code = SampleCode(sample, c.zero, scale, static_cast<float>(effective));
       const Real error = code == 0 ? sample.value : sample.value - scale * code;
       sum += sample.weight * error * error;
     }
@@ -245,14 +278,16 @@ struct BlockSearch {
   }
 
   Candidate Make(Real normalized, int zero, int sign = 1) const {
-    return {encoding.Encode(normalized * magnitude / global), zero, sign};
+    return {encoding.Encode(normalized * magnitude * global_divisor), zero, sign};
   }
 
   Candidate Refine(Candidate c) {
-    const Real scale = NormalizedScale(c);
+    const double effective = EffectiveScale(c);
+    const Real scale = (Real{effective} / magnitude) * c.sign;
     Real sum_w = 0, sum_q = 0, sum_x = 0, sum_wq = 0, sum_qq = 0;
     for (const auto &sample : samples) {
-      const Real q = Code(sample.value / scale, c.zero) + (o.symmetric ? 0 : c.zero);
+      const Real q = SampleCode(sample, c.zero, scale, static_cast<float>(effective)) +
+                     (o.symmetric ? 0 : c.zero);
       sum_w += sample.weight;
       sum_q += sample.weight * q;
       sum_x += sample.weight * sample.value;
@@ -390,7 +425,10 @@ struct BlockSearch {
       }
     }
     if (o.method == Method::kExact) {
-      if (o.bits) {
+      if (o.global_scale) {
+        for (auto code = encoding.Min(); code <= encoding.Max(); ++code)
+          Consider({code, 0});
+      } else if (o.bits) {
         std::vector<double> codes(maximum + 1);
         for (int zero = o.symmetric ? midpoint : 0; zero <= (o.symmetric ? midpoint : maximum);
              ++zero) {
@@ -440,10 +478,10 @@ void BlockQuantizationScales::Run(RuntimeContext &rt) {
     for (int64_t i = 0; i < elements; ++i)
       mag = std::max(mag, Real{std::abs(Read(w, i))});
     if (mag > 0)
-      global = static_cast<float>(std::clamp(mag / (6 * 448),
-                                             Real{std::numeric_limits<float>::denorm_min()},
-                                             Real{std::numeric_limits<float>::max()}));
+      global = static_cast<float>(std::clamp(mag / (6 * 448), Real{0x1p-127f}, Real{0x1p119f}));
   }
+  // Keep the FLOAT reciprocal and every legal effective E4M3 scale finite and nonzero.
+  const float global_divisor = 1.f / global;
   auto scales =
       rt.MakeOutputTensor(0, o.scale_type, {n, groups}, PackedByteSize(o.scale_type, count));
   Tensor zero_points;
@@ -451,11 +489,13 @@ void BlockQuantizationScales::Run(RuntimeContext &rt) {
     zero_points = rt.MakeOutputTensor(1, TensorProto::UINT8, {n, groups},
                                       PackedByteSize(TensorProto::UINT8, count));
   const auto codes = o.bits ? std::vector<double>{} : FloatCodes(o.element_type);
-  ParallelFor(count, 1, [&](int64_t begin, int64_t end) {
+  ParallelBlocks(count, [&](int64_t begin, int64_t end) {
     for (int64_t i = begin; i < end; ++i) {
       const int64_t col = (i % groups) * o.block_size, start = (i / groups) * k + col;
       const int64_t length = std::min(o.block_size, k - col);
-      BlockSearch search{o, {o.scale_type}, codes, {}, 0, global, 0, 0, 0};
+      BlockSearch search{
+          o, {o.scale_type}, codes, {}, 0, global_divisor, w.data_type == TensorProto::DOUBLE, 0, 0,
+          0};
       search.samples.reserve(length);
       Real max_weight = 0;
       for (int64_t j = 0; j < length; ++j) {
@@ -471,7 +511,7 @@ void BlockQuantizationScales::Run(RuntimeContext &rt) {
         max_weight = std::max(max_weight, Real{weight});
         search.lo = std::min(search.lo, Real{value});
         search.hi = std::max(search.hi, Real{value});
-        search.samples.push_back({value, weight});
+        search.samples.push_back({value, weight, value});
       }
       if (search.magnitude > 0) {
         search.lo /= search.magnitude;
@@ -526,7 +566,7 @@ void PackMatMulNBits::Run(RuntimeContext &rt) {
   const auto count = Product(n, groups);
   auto b = rt.MakeOutputTensor(0, TensorProto::UINT8, {n, groups, bytes_per_block},
                                PackedByteSize(TensorProto::UINT8, Product(count, bytes_per_block)));
-  ParallelFor(count, 1, [&](int64_t begin, int64_t end) {
+  ParallelBlocks(count, [&](int64_t begin, int64_t end) {
     for (int64_t i = begin; i < end; ++i) {
       const double scale = Read(scales, i);
       const int zero = zeros ? Load<uint8_t>(*zeros, i) : (maximum + 1) / 2;

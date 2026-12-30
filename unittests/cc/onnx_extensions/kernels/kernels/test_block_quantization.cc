@@ -141,8 +141,22 @@ TEST(BlockQuantization, MatchesOrtPackingWithAsymmetricTailAndChecksInvalidInput
   EXPECT_EQ(std::vector<uint8_t>(b.bytes(), b.bytes() + b.size_bytes()),
             (std::vector<uint8_t>{0xe4, 0x55, 0x55, 0x55, 3, 0, 0, 0}));
   EXPECT_EQ(rt.Get("packed_zp").bytes()[0], 9);
-  rt.Put("zp", Tensor::FromUint8({1, 2}, {4, 2}));
+  rt.Put("zp", Tensor::FromUint8({1, 2}, {1, 4}));
   EXPECT_THROW(pack.Run(rt), std::invalid_argument);
+}
+
+TEST(BlockQuantization, RejectsInvalidImportanceInParallelBlock) {
+  const KernelContext ctx{DefaultOpset(24)};
+  const auto node = MakeNode("BlockQuantizationScales", TensorProto::INT4, 16);
+  BlockQuantizationScales kernel(ctx);
+  kernel.set_node(node);
+  RuntimeContext rt(ctx);
+  rt.Set("W", Tensor::FromFloat({2, 32}, std::vector<float>(64, 1)));
+  std::vector<float> importance(64, 1);
+  importance.back() = -1;
+  rt.Set("importance", Tensor::FromFloat({2, 32}, importance));
+  EXPECT_THROW(kernel.Run(rt), std::invalid_argument);
+  EXPECT_FALSE(rt.Has("scales"));
 }
 
 TEST(BlockQuantization, ExactMatchesExhaustiveNvfp4ScaleSearch) {
@@ -153,23 +167,32 @@ TEST(BlockQuantization, ExactMatchesExhaustiveNvfp4ScaleSearch) {
   AddAttribute<int64_t>(node, "scale_type", TensorProto::FLOAT8E4M3FN);
   AddAttribute<int64_t>(node, "method", 5);
   BlockQuantizationScales kernel(ctx);
-  kernel.set_node(node);
   RuntimeContext rt(ctx);
   rt.Set("W", Tensor::FromFloat({1, 12}, w));
   rt.Set("importance", Tensor::FromFloat({1, 12}, std::vector<float>(w.size(), 1)));
-  kernel.Run(rt);
-  const auto error = [&w](uint8_t code) {
-    const double scale = Float8E4M3FNBitsToFloat(code);
-    double error = 0;
-    for (double value : w) {
-      const auto q = FloatCode(static_cast<float>(value / scale), TensorProto::FLOAT4E2M1);
-      error += (value - q * scale) * (value - q * scale);
-    }
-    return error;
+  const auto check = [&](bool global_scale) {
+    kernel.set_node(node);
+    kernel.Run(rt);
+    const float divisor = global_scale ? 1.f / rt.Get("global_scale").AsFloat()[0] : 1.f;
+    const auto error = [&](uint8_t code) {
+      const float scale = Float8E4M3FNBitsToFloat(code) / divisor;
+      double error = 0;
+      for (float value : w) {
+        const auto q = FloatCode(value / scale, TensorProto::FLOAT4E2M1);
+        const double residual = value - double(q) * scale;
+        error += residual * residual;
+      }
+      return error;
+    };
+    const double actual = error(rt.Get("scales").bytes()[0]);
+    for (uint8_t code = 1; code <= 126; ++code)
+      EXPECT_LE(actual, error(code) + 1e-10);
   };
-  const double actual = error(rt.Get("scales").bytes()[0]);
-  for (uint8_t code = 1; code <= 126; ++code)
-    EXPECT_LE(actual, error(code) + 1e-10);
+  check(false);
+  AddAttribute<int64_t>(node, "global_scale", 1);
+  node.add_output("");
+  node.add_output("global_scale");
+  check(true);
 }
 
 } // namespace

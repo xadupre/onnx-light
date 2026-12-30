@@ -22,6 +22,14 @@ quantization = import_module("onnx_light.onnx_core.quantization")
 
 
 class TestBlockQuantizer(unittest.TestCase):
+    def test_graph_builder_accepts_single_output_for_symmetric_operators(self):
+        model = quantization.make_block_quantizer_model(TensorProto.INT2, 16)
+        input_shape = model.graph.input[0].type.tensor_type.shape
+        input_shape.dim[0].dim_value = 2
+        input_shape.dim[1].dim_value = 17
+        rebuilt = GraphBuilder(model).to_onnx()
+        self.assertEqual([[*node.output] for node in rebuilt.graph.node], [["scales"], ["B"]])
+
     def test_shape_inference_recovers_partial_block_geometry(self):
         model = quantization.make_block_quantizer_model(TensorProto.INT2, 16, symmetric=False)
         input_shape = model.graph.input[0].type.tensor_type.shape
@@ -170,19 +178,29 @@ class TestBlockQuantizer(unittest.TestCase):
         self.assertEqual(q.raw_data, expected.weight.raw_data())
         self.assertEqual(s.raw_data, expected.weight_scale.raw_data())
 
-        w = (levels * 896).reshape(1, 16)
-        q, s, g = quantization.quantize_weight(
-            w, TensorProto.FLOAT4E2M1, 16, scale_type=TensorProto.FLOAT8E4M3FN, global_scale=True
-        )
-        expected = quantization.export_nvfp4_weights(
-            quantization.quantize_nvfp4_weights(
-                tensor(w),
-                tensor(onh.to_array(s).astype(np.float32)),
-                1.0 / float(onh.to_array(g)),
-            )
-        )
-        self.assertEqual(q.raw_data, expected.weight_packed.raw_data())
-        self.assertEqual(s.raw_data, expected.weight_scale.raw_data())
+        boundary = np.zeros((1, 16), dtype=np.float32)
+        boundary[0, :2] = [0.3, 0.0375]
+        for w, first_byte in (((levels * 896).reshape(1, 16), 0x10), (boundary, 0x17)):
+            for portable in (False, True):
+                with self.subTest(first_byte=first_byte, portable=portable):
+                    q, s, g = quantization.quantize_weight(
+                        w,
+                        TensorProto.FLOAT4E2M1,
+                        16,
+                        scale_type=TensorProto.FLOAT8E4M3FN,
+                        global_scale=True,
+                        portable=portable,
+                    )
+                    expected = quantization.export_nvfp4_weights(
+                        quantization.quantize_nvfp4_weights(
+                            tensor(w),
+                            tensor(onh.to_array(s).astype(np.float32)),
+                            1.0 / float(onh.to_array(g)),
+                        )
+                    )
+                    self.assertEqual(q.raw_data[0], first_byte)
+                    self.assertEqual(q.raw_data, expected.weight_packed.raw_data())
+                    self.assertEqual(s.raw_data, expected.weight_scale.raw_data())
 
     def test_rewriting_materializes_packed_weights_without_scale_search(self):
         w = np.linspace(-3, 5, 64, dtype=np.float32).reshape(2, 32)

@@ -272,7 +272,7 @@ def _model_info(path):
 
     caches = {}
     layers = {}
-    constants = {}
+    constants: dict[str, tuple[tuple[int, ...], int]] = {}
     for name, value in inputs.items():
         if name in token_inputs:
             continue

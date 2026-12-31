@@ -29,10 +29,6 @@ Last generated: |today|
     :target: https://github.com/xadupre/onnx-light/actions/workflows/docs.yml
     :alt: Documentation
 
-.. image:: https://github.com/xadupre/onnx-light/actions/workflows/doc_cpp.yml/badge.svg
-    :target: https://github.com/xadupre/onnx-light/actions/workflows/doc_cpp.yml
-    :alt: Doxygen
-
 .. image:: https://github.com/xadupre/onnx-light/actions/workflows/style.yml/badge.svg
     :target: https://github.com/xadupre/onnx-light/actions/workflows/style.yml
     :alt: Style

@@ -87,12 +87,9 @@ class _FunctionBody:
         # sign of the residual decides the rounding without double-rounding errors.
         tie = op("Mul", op("Sub", op("Add", low, c(0.5, np.float64)), zero), scale)
         side = op("Mul", op("Sign", op("Sub", w, tie)), op("Sign", scale))
+        side = self.cast(side, TensorProto.INT64)
         odd = op("Equal", op("Mod", self.cast(low, TensorProto.INT64), c(2)), c(1))
-        up = op(
-            "Or",
-            op("Greater", side, c(0.0, np.float64)),
-            op("And", op("Equal", side, c(0.0, np.float64)), odd),
-        )
+        up = op("Or", op("Greater", side, c(0)), op("And", op("Equal", side, c(0)), odd))
         code = op("Add", low, self.cast(up, TensorProto.DOUBLE))
         return op("Clip", code, c(0.0, np.float64), c(float(maximum), np.float64))
 

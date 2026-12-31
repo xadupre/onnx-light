@@ -78,6 +78,24 @@ class _FunctionBody:
         up = op("Greater", op("Add", op("Mul", sign, c(2)), odd), c(0))
         return op("Add", low, self.cast(up, TensorProto.DOUBLE))
 
+    def exact_round_code(self, w, scale, zero, maximum):
+        """Rounds the exact real ``w / scale + zero`` half to even, then clips it."""
+        op, c = self.op, self.constant
+        approx = op("Add", op("Div", w, scale), zero)
+        low = op("Floor", op("Clip", approx, c(-1.0, np.float64), c(maximum + 1.0, np.float64)))
+        # Scales have at most 24 significant bits, so the tie product is exact and the
+        # sign of the residual decides the rounding without double-rounding errors.
+        tie = op("Mul", op("Sub", op("Add", low, c(0.5, np.float64)), zero), scale)
+        side = op("Mul", op("Sign", op("Sub", w, tie)), op("Sign", scale))
+        odd = op("Equal", op("Mod", self.cast(low, TensorProto.INT64), c(2)), c(1))
+        up = op(
+            "Or",
+            op("Greater", side, c(0.0, np.float64)),
+            op("And", op("Equal", side, c(0.0, np.float64)), odd),
+        )
+        code = op("Add", low, self.cast(up, TensorProto.DOUBLE))
+        return op("Clip", code, c(0.0, np.float64), c(float(maximum), np.float64))
+
     def low_cast(self, value, dtype, name=None):
         if dtype in _FLOAT_MAX or dtype == TensorProto.FLOAT8E8M0:
             value = self.cast(value, TensorProto.FLOAT)
@@ -193,13 +211,18 @@ def _scale_function(inputs, outputs, attrs, weight_type):
         return code, effective
 
     if scale_type == TensorProto.FLOAT8E8M0 or method in (2, 3, 4):
-        # Bound squared residuals even when W is subnormal and its rounded scale is not.
-        loss_unit = op("Max", peak_safe, c(2.0**-160, np.float64))
+        # Normalize by the values that contribute to the loss so an ignored outlier cannot
+        # underflow every residual, and bound them when W is subnormal but its scale is not.
+        contributes = f.positive(weight)
+        loss_peak = reduce("ReduceMax", op("Where", contributes, abs_w, zero), 2)
+        loss_unit = op("Max", loss_peak, c(2.0**-160, np.float64))
         loss_weights = op("Div", w, loss_unit)
 
     def error(scale, zp):
         code, effective = codes_and_scale(scale, zp)
         diff = op("Sub", loss_weights, op("Mul", op("Div", effective, loss_unit), code))
+        # Ignored residuals may overflow when squared; 0 * inf would poison the sum.
+        diff = op("Where", contributes, diff, zero)
         return reduce("ReduceSum", op("Mul", weight, op("Mul", diff, diff)), 2)
 
     if attrs["symmetric"]:
@@ -313,7 +336,7 @@ def _pack_function(inputs, outputs, attrs):
         if len(inputs) == 3
         else c(float(1 << (bits - 1)), np.float64)
     )
-    code = f.round_code(op("Add", op("Div", w, scales), zp), (1 << bits) - 1)
+    code = f.exact_round_code(w, scales, zp, (1 << bits) - 1)
     valid = op("Expand", c(True, np.bool_), op("Shape", "W"))
     code = op("Where", f.blocks(valid, pads, dims), cast(code, TensorProto.INT64), c(0))
     multipliers = c([1 << (slot * bits) for slot in range(per_byte)])

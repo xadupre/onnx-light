@@ -22,7 +22,7 @@ quantization = import_module("onnx_light.onnx_core.quantization")
 
 
 class TestBlockQuantizer(unittest.TestCase):
-    def _quantize_portable(self, w, element_type, block_size, method, **options):
+    def _quantize_portable(self, w, element_type, block_size, method, importance=None, **options):
         # quantize_weight(portable=True) keeps local functions, and built-in kernels take
         # precedence over them, so inline the bodies to exercise the standard ONNX path.
         model = quantization.make_block_quantizer_model(
@@ -30,12 +30,16 @@ class TestBlockQuantizer(unittest.TestCase):
             block_size,
             method,
             weight_type=oh.np_dtype_to_tensor_dtype(w.dtype),
+            importance_type=(
+                None if importance is None else oh.np_dtype_to_tensor_dtype(importance.dtype)
+            ),
             portable=True,
             **options,
         )
         model = inline_local_functions(model)
         self.assertFalse(any(node.domain == "ai.rt" for node in model.graph.node))
-        values = ReferenceEvaluator(model).run(None, {"W": w})
+        feeds = {"W": w} if importance is None else {"W": w, "importance": importance}
+        values = ReferenceEvaluator(model).run(None, feeds)
         return tuple(
             onh.from_array(value, name=info.name)
             for value, info in zip(values, model.graph.output)
@@ -68,6 +72,33 @@ class TestBlockQuantizer(unittest.TestCase):
                     q, s = quantization.quantize_weight(w, TensorProto.FLOAT4E2M1, 16, method)
                 np.testing.assert_array_equal(onh.to_array(s), np.array([[1]], np.float32))
                 self.assertEqual(q.raw_data, b"\x07" + bytes(7))
+
+    def test_mxfp4_search_ignores_zero_importance_outliers(self):
+        w = np.zeros((1, 32), dtype=np.float64)
+        w[0, :2] = [1e200, 1]
+        importance = np.zeros((1, 32), dtype=np.float64)
+        importance[0, 1] = 1
+        method = quantization.BlockQuantizationScaleMethod.ABSMAX
+        options = dict(scale_type=TensorProto.FLOAT8E8M0, importance=importance)
+        for portable in (False, True):
+            with self.subTest(portable=portable):
+                quantize = self._quantize_portable if portable else quantization.quantize_weight
+                q, s = quantize(w, TensorProto.FLOAT4E2M1, 32, method, **options)
+                # Scale 0.25 reconstructs the only important value exactly as code 4.
+                self.assertEqual(s.raw_data, b"\x7d")
+                self.assertEqual(q.raw_data, b"\x67" + bytes(15))
+
+    def test_double_weights_pack_exact_quotient_at_a_rounding_tie(self):
+        # In DOUBLE, -0.35000000521540636 / 0.1f + 8 rounds to the tie 4.5, but the
+        # exact quotient lies just above it and must round to code 5.
+        w = np.zeros((1, 16), dtype=np.float64)
+        w[0, :2] = [-0.35000000521540636, 0.7000000104308128]
+        method = quantization.BlockQuantizationScaleMethod.ABSMAX
+        native = quantization.quantize_weight(w, TensorProto.INT4, 16, method)
+        b, s = self._quantize_portable(w, TensorProto.INT4, 16, method)
+        for weights, scales in ((native.weights, native.scales), (b, s)):
+            np.testing.assert_array_equal(onh.to_array(scales), np.array([[0.1]], np.float32))
+            self.assertEqual(weights.raw_data[:1], b"\xf5")
 
     def test_graph_builder_accepts_single_output_for_symmetric_operators(self):
         model = quantization.make_block_quantizer_model(TensorProto.INT2, 16)

@@ -74,6 +74,19 @@ int RoundCode(Real value, int maximum) {
   return low + (v - low > 0.5 || (v - low == 0.5 && low % 2));
 }
 
+// Rounds the exact real value / scale + zero half to even, then clamps it. Scales have at most
+// 24 significant bits, so the tie product is exact and the residual sign decides the rounding
+// on every platform, independently of long double precision.
+int ExactRoundCode(double value, double scale, int zero, int maximum) {
+  const double approx = std::clamp(value / scale + zero, -1.0, maximum + 1.0);
+  const double low = std::floor(approx);
+  const double residual = value - (low + 0.5 - zero) * scale;
+  const double side = scale > 0 ? residual : -residual;
+  const bool odd = static_cast<int64_t>(low) % 2 != 0;
+  const int code = static_cast<int>(low) + (side > 0 || (side == 0 && odd));
+  return std::clamp(code, 0, maximum);
+}
+
 std::vector<double> FloatCodes(int32_t type) {
   std::vector<double> codes{0};
   const int end = type == TensorProto::FLOAT4E2M1 ? 8 : 128;
@@ -232,6 +245,8 @@ struct BlockSearch {
   const int midpoint = o.bits ? (1 << (o.bits - 1)) : 0;
   Candidate best{};
   Real best_error = std::numeric_limits<Real>::infinity();
+  // Largest weighted normalized magnitude: an ignored outlier must not underflow the loss.
+  Real loss_unit = 1;
 
   double EffectiveScale(Candidate c) const {
     const double local = encoding.Decode(c.code);
@@ -293,8 +308,10 @@ struct BlockSearch {
     const Real scale = (Real{effective} / magnitude) * c.sign;
     Real sum = 0;
     for (const auto &sample : samples) {
+      if (sample.weight == 0)
+        continue;
       const Real code = SampleCode(sample, c.zero, scale, static_cast<float>(effective));
-      const Real error = code == 0 ? sample.value : sample.value - scale * code;
+      const Real error = (code == 0 ? sample.value : sample.value - scale * code) / loss_unit;
       sum += sample.weight * error * error;
     }
     return sum;
@@ -560,11 +577,16 @@ void BlockQuantizationScales::Run(RuntimeContext &rt) {
       if (search.magnitude > 0) {
         search.lo /= search.magnitude;
         search.hi /= search.magnitude;
+        Real loss_unit = 0;
         for (auto &sample : search.samples) {
           sample.value /= search.magnitude;
           if (max_weight > 0)
             sample.weight /= max_weight;
+          if (sample.weight > 0)
+            loss_unit = std::max(loss_unit, std::abs(sample.value));
         }
+        if (loss_unit > 0)
+          search.loss_unit = loss_unit;
       }
       const auto best = search.Run();
       search.encoding.Write(scales, i, best.code, best.sign);
@@ -634,7 +656,7 @@ void PackMatMulNBits::Run(RuntimeContext &rt) {
           if (offset >= length)
             break;
           const auto value = Read(w, start + offset);
-          byte |= RoundCode(Real{value} / scale + zero, maximum) << (o.bits * slot);
+          byte |= ExactRoundCode(value, scale, zero, maximum) << (o.bits * slot);
         }
         out[j] = static_cast<uint8_t>(byte);
       }

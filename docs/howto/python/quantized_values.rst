@@ -2569,7 +2569,8 @@ codes once; ``ALTERNATING`` repeats that refinement (default four steps);
 refines them (defaults: 16 candidates and ratio 0.5). ``EXACT`` searches all
 code intervals and chooses the best representable scale. For asymmetric
 integers it also searches the integer zero points. With E8M0 scales, every
-method searches the discrete power-of-two scale set.
+method searches the discrete power-of-two scale set. Values with zero
+importance do not contribute to the search loss.
 ``portable=True`` includes standard ONNX function bodies for all methods
 except ``EXACT``. These can be inlined for runtimes that support their
 standard operators and tensor types. Native models omit the function bodies
@@ -2577,7 +2578,10 @@ to allow the scale kernel to be replaced directly.
 
 * **INT2/4/8 and UINT2/4/8** use the same unsigned ORT storage layout:
   ``ai.rt::PackMatMulNBits`` packs ``B`` and optional zero points least
-  significant bits first, with zero padding codes. ``quantize_weight``
+  significant bits first, with zero padding codes. Codes round the exact
+  quotient ``W / scale + zero_point`` half to even, without intermediate
+  rounding, so DOUBLE weights pack identically on every platform and through
+  the portable function. ``quantize_weight``
   returns a ``MatMulNBitsInputs`` object. Choose a scale type compatible with
   the target execution provider and activation type.
 * **FP8 and FP4** return ``(W_q, scales)`` or ``(W_q, scales, global_scale)``.

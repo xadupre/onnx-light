@@ -110,7 +110,8 @@ LightOpSchema MakeBlockQuantizationSchema(bool pack) {
   if (pack)
     return LightOpSchema(
                "PackMatMulNBits", kAiRtDomain, 1,
-               "Packs offline integer weights for ORT MatMulNBits.",
+               "Packs offline integer weights for ORT MatMulNBits. Codes round the exact "
+               "quotient W / scales + zero_points half to even.",
                {{"W", "Rank-2 weights in [N,K] order.", "T"},
                 {"scales", "Block scales in [N,ceil(K/block_size)] order.", "S"},
                 {"zero_points", "Optional unpacked zero points.", "U"}},

@@ -22,6 +22,25 @@ quantization = import_module("onnx_light.onnx_core.quantization")
 
 
 class TestBlockQuantizer(unittest.TestCase):
+    def _quantize_portable(self, w, element_type, block_size, method, **options):
+        # quantize_weight(portable=True) keeps local functions, and built-in kernels take
+        # precedence over them, so inline the bodies to exercise the standard ONNX path.
+        model = quantization.make_block_quantizer_model(
+            element_type,
+            block_size,
+            method,
+            weight_type=oh.np_dtype_to_tensor_dtype(w.dtype),
+            portable=True,
+            **options,
+        )
+        model = inline_local_functions(model)
+        self.assertFalse(any(node.domain == "ai.rt" for node in model.graph.node))
+        values = ReferenceEvaluator(model).run(None, {"W": w})
+        return tuple(
+            onh.from_array(value, name=info.name)
+            for value, info in zip(values, model.graph.output)
+        )
+
     def test_portable_fp4_keeps_finite_scale_for_subnormal_double_weights(self):
         w = np.zeros((1, 16), dtype=np.float64)
         method = quantization.BlockQuantizationScaleMethod
@@ -31,13 +50,8 @@ class TestBlockQuantizer(unittest.TestCase):
         ):
             with self.subTest(value=value, search=search):
                 w[0, 0] = value
-                q, s = quantization.quantize_weight(
-                    w,
-                    TensorProto.FLOAT4E2M1,
-                    16,
-                    search,
-                    scale_type=TensorProto.FLOAT16,
-                    portable=True,
+                q, s = self._quantize_portable(
+                    w, TensorProto.FLOAT4E2M1, 16, search, scale_type=TensorProto.FLOAT16
                 )
                 np.testing.assert_array_equal(onh.to_array(s), np.array([[2.0**-24]], np.float16))
                 self.assertEqual(q.raw_data, bytes(8))
@@ -45,15 +59,13 @@ class TestBlockQuantizer(unittest.TestCase):
     def test_fp4_least_squares_uses_the_exported_codes_at_a_rounding_tie(self):
         w = np.zeros((1, 16), dtype=np.float64)
         w[0, :2] = [6, 0.25000001]
+        method = quantization.BlockQuantizationScaleMethod.LEAST_SQUARES
         for portable in (False, True):
             with self.subTest(portable=portable):
-                q, s = quantization.quantize_weight(
-                    w,
-                    TensorProto.FLOAT4E2M1,
-                    16,
-                    quantization.BlockQuantizationScaleMethod.LEAST_SQUARES,
-                    portable=portable,
-                )
+                if portable:
+                    q, s = self._quantize_portable(w, TensorProto.FLOAT4E2M1, 16, method)
+                else:
+                    q, s = quantization.quantize_weight(w, TensorProto.FLOAT4E2M1, 16, method)
                 np.testing.assert_array_equal(onh.to_array(s), np.array([[1]], np.float32))
                 self.assertEqual(q.raw_data, b"\x07" + bytes(7))
 
@@ -218,13 +230,16 @@ class TestBlockQuantizer(unittest.TestCase):
         for w, first_byte in (((levels * 896).reshape(1, 16), 0x10), (boundary, 0x17)):
             for portable in (False, True):
                 with self.subTest(first_byte=first_byte, portable=portable):
-                    q, s, g = quantization.quantize_weight(
+                    quantize = (
+                        self._quantize_portable if portable else quantization.quantize_weight
+                    )
+                    q, s, g = quantize(
                         w,
                         TensorProto.FLOAT4E2M1,
                         16,
+                        quantization.BlockQuantizationScaleMethod.ABSMAX,
                         scale_type=TensorProto.FLOAT8E4M3FN,
                         global_scale=True,
-                        portable=portable,
                     )
                     expected = quantization.export_nvfp4_weights(
                         quantization.quantize_nvfp4_weights(

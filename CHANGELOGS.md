@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.3.1] – Unreleased
 
+### New Features
+
+- `make_block_quantizer_model` and `quantize_weight` (`onnx_light.onnx_core.quantization`) build and run reusable ONNX models that quantize weights offline to integer, FP8, FP4, MX and NVFP4 block formats, with an optional `importance` input. The new `ai.rt::BlockQuantizationScales` operator offers six scale searches (`ABSMAX`, `ABSMAX_FULL_RANGE`, `LEAST_SQUARES`, `ALTERNATING`, `GRID`, `EXACT`) and can be replaced by a custom kernel; `ai.rt::PackMatMulNBits` packs integer codes for `com.microsoft::MatMulNBits`. `portable=True` adds standard ONNX function bodies for every method except `EXACT` ([#6388](https://github.com/xadupre/onnx-light/pull/6388)).
+- `python -m onnx_light benchmark` accepts decoders with an `image_features` input, such as the Gemma3 text decoder, and runs them in text-only mode with an empty tensor ([#6387](https://github.com/xadupre/onnx-light/pull/6387)).
+
 ### Changed
 
 - `SerializeToString` now checks that it wrote exactly the predicted size.
@@ -12,7 +17,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `SerializeToString` and `ParseFromIstream` ask Linux for transparent huge pages on buffers of 32 MiB or more before filling them, cutting first-touch page faults by 100× (640 MiB model: 0.36 s → 0.13–0.30 s depending on available huge pages) ([#6372](https://github.com/xadupre/onnx-light/issues/6372)).
 - Parsing copies weights faster on Linux: tensor buffers of 4 MiB or more are 2 MiB-aligned and use transparent huge pages, and `MmapFileStream` prefaults the mapped source (`MADV_POPULATE_READ`) before copying 1 MiB or more. Parsing a 640 MiB model with `MmapFileStream` in copy mode goes from 0.51 s to 0.23 s, `FileStream` from 0.27 s to 0.19 s and `ParseFromString` from 0.24 s to 0.13 s.
 
-## [0.3.0] – Unreleased
+### Bug Fixes
+
+- Peak-memory analysis of `LinearAttention`, packed `Attention` and `RMSNormalization` returns a usable bound inside model-local functions when attributes such as head counts, `update_rule` or `axis` refer to function attributes, instead of an unknown bound or a literal reading of the reference ([#6381](https://github.com/xadupre/onnx-light/pull/6381)).
+
+### Documentation & CI
+
+- Python wheels exclude the C++ implementation files the installed package never reads; headers, native libraries and the sources used by `onnx_light.tools.kernel_inventory` are kept ([#6384](https://github.com/xadupre/onnx-light/pull/6384)).
+- Wheels and C++ SDK archives include the license notices of bundled dependencies and ported code ([#6386](https://github.com/xadupre/onnx-light/pull/6386)).
+- manylinux wheels are built with `gcc-toolset-15`, avoiding false-positive `-Warray-bounds` errors ([#6369](https://github.com/xadupre/onnx-light/pull/6369)).
+- The arena design page is completed and compares the arenas with onnxruntime's `BFCArena` ([#6366](https://github.com/xadupre/onnx-light/pull/6366)).
+- Fixed Doxygen and Sphinx warnings in the published documentation ([#6383](https://github.com/xadupre/onnx-light/pull/6383)).
+
+## [0.3.0] – 2026-12-25
 
 ### New Features
 
@@ -76,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Reduced C++ rebuild work by trimming transitive header dependencies and splitting large binding and test translation units. Release C++ test optimization is configurable through `ONNX_LIGHT_TEST_OPTIMIZATION`, without changing library optimization ([#6211](https://github.com/xadupre/onnx-light/pull/6211), [#6224](https://github.com/xadupre/onnx-light/pull/6224), [#6229](https://github.com/xadupre/onnx-light/pull/6229), [#6230](https://github.com/xadupre/onnx-light/pull/6230)).
 - Reused C++ compilations across Linux wheel builds and expanded structured fuzz coverage for native ONNX kernels ([#6201](https://github.com/xadupre/onnx-light/pull/6201), [#6248](https://github.com/xadupre/onnx-light/pull/6248)).
 
-## [0.2.15] – Unreleased
+## [0.2.15] – 2026-12-17
 
 ### New Features
 
@@ -99,7 +116,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Updated the README with current Python and C++ build requirements, documented the exported C++ libraries and reduced build option, and fixed the CMake install example ([#6196](https://github.com/xadupre/onnx-light/pull/6196)).
 - Reduced unnecessary work in local Python and C++ builds and sped up uncached C++ core builds with precompiled headers ([#6192](https://github.com/xadupre/onnx-light/pull/6192), [#6194](https://github.com/xadupre/onnx-light/pull/6194)).
 
-## [0.2.14] – Unreleased
+## [0.2.14] – 2026-12-15
 
 ### New Features
 
@@ -130,21 +147,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Fixed the Sphinx release build, added native kernel fuzz coverage, and documented a proposal for proving graph rewrites in Lean 4 ([#6095](https://github.com/xadupre/onnx-light/pull/6095), [#6091](https://github.com/xadupre/onnx-light/pull/6091), [#6134](https://github.com/xadupre/onnx-light/pull/6134)).
 
-## [0.2.13] – Unreleased
+## [0.2.13] – 2026-12-07
 
 ### New Features
 
 - Added `--tag-nodes` to `partition layer` and `partition mincut` to annotate repeated layers or partition groups without extracting local functions ([#6077](https://github.com/xadupre/onnx-light/pull/6077)).
 
-## [0.2.12] – Unreleased
+## [0.2.12] – 2026-12-06
 
-## [0.2.11] – Unreleased
+## [0.2.11] – 2026-12-05
 
 ### New Features
 
 - Added the non-standard `TIMESTAMP` and `DURATION` tensor types, stored as signed 64-bit nanoseconds, and `ai.time` arithmetic, `Cast`, and reduction operators. Durations can be scaled by INT64, FLOAT, or DOUBLE; duration division also supports dimensionless ratios. These extension types are not portable to standard ONNX implementations without support for them ([#6071](https://github.com/xadupre/onnx-light/pull/6071)).
 
-## [0.2.10] – Unreleased
+## [0.2.10] – 2026-12-04
 
 ### New Features
 
@@ -170,7 +187,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Expanded native fuzz coverage for ONNX utilities and shape inference, including repeated inference and generated nested control-flow graphs ([#6047](https://github.com/xadupre/onnx-light/pull/6047), [#6050](https://github.com/xadupre/onnx-light/pull/6050), [#6057](https://github.com/xadupre/onnx-light/pull/6057)).
 - Made the version-header rebuild test portable on macOS ([#6060](https://github.com/xadupre/onnx-light/pull/6060)).
 
-## [0.2.9] – Unreleased
+## [0.2.9] – 2026-12-03
 
 ### New Features
 
@@ -218,7 +235,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Scheduled Scorecard weekly and grouped Dependabot updates monthly ([#6012](https://github.com/xadupre/onnx-light/pull/6012), [#5974](https://github.com/xadupre/onnx-light/pull/5974)).
 - Disabled unused CMake C++ module scanning, which added `-fmodules-ts` to every compilation with GCC 14+ and prevented sccache from caching CI builds ([#6025](https://github.com/xadupre/onnx-light/pull/6025)).
 
-## [0.2.8] – Unreleased
+## [0.2.8] – 2026-11-15
 
 ### New Features
 
@@ -265,7 +282,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Shipped `NOTICE` in Python and native packages alongside the new packed-weight decoder ([#5941](https://github.com/xadupre/onnx-light/pull/5941)).
 - Updated Ruff from `0.17.3` to `0.17.4`, pyrefly from `1.4.0` to `1.4.1`, and clang-format from `23.1.3` to `23.1.5` ([#5914](https://github.com/xadupre/onnx-light/pull/5914), [#5912](https://github.com/xadupre/onnx-light/pull/5912), [#5913](https://github.com/xadupre/onnx-light/pull/5913)).
 
-## [0.2.7] – Unreleased
+## [0.2.7] – 2026-11-09
 
 ### New Features
 
@@ -309,7 +326,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Made sccache installation optional in cache-enabled core and clang-tidy CI jobs, warning and clearing compiler launchers when setup fails while keeping compilation, tests and analysis mandatory ([#5858](https://github.com/xadupre/onnx-light/pull/5858)).
 - Updated mypy from `2.4.0` to `2.4.1` and `prefix-dev/setup-pixi` from `0.11.2` to `0.11.3` ([#5808](https://github.com/xadupre/onnx-light/pull/5808), [#5807](https://github.com/xadupre/onnx-light/pull/5807)).
 
-## [0.2.6] – Unreleased
+## [0.2.6] – 2026-11-03
 
 ### Improvements
 
@@ -319,7 +336,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Recognized dotted symbolic names in expression variable extraction and renaming, allowing qualified dimensions such as `component.model.past_sequence_len` to be replaced inside arithmetic expressions without changing division or function-call handling ([#5797](https://github.com/xadupre/onnx-light/pull/5797)).
 
-## [0.2.5] – Unreleased
+## [0.2.5] – 2026-11-03
 
 ### New Features
 
@@ -338,13 +355,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Installed and verified Ninja explicitly before Windows x64 and x86 core builds ([#5770](https://github.com/xadupre/onnx-light/pull/5770)).
 
-## [0.2.4.1] – Unreleased
+## [0.2.4.1] – 2026-11-02
 
 ### Documentation & CI
 
 - Removed stale native build directories before each Linux release wheel build to prevent disk exhaustion.
 
-## [0.2.4] – Unreleased
+## [0.2.4] – 2026-11-02
 
 ### New Features
 
@@ -404,7 +421,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Added external-data fuzzing for overlapping writes and save/load round trips, and ported upstream schema-registry checks ([#5710](https://github.com/xadupre/onnx-light/pull/5710), [#5708](https://github.com/xadupre/onnx-light/pull/5708)).
 - Displayed the package version on the documentation homepage ([#5705](https://github.com/xadupre/onnx-light/pull/5705)).
 
-## [0.2.2] – Unreleased
+## [0.2.2] – 2026-10-29
 
 ### New Features
 
@@ -435,7 +452,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Raised the minimum supported CMake version to `4.0` across builds, packaging, examples, and CI, removing CMake 3 coverage ([#5672](https://github.com/xadupre/onnx-light/pull/5672)).
 - Shared the shape-inference test harness across operator, data-propagation, and function-inference suites without changing their comparison policies ([#5663](https://github.com/xadupre/onnx-light/pull/5663)).
 
-## [0.2.1] – Unreleased
+## [0.2.1] – 2026-10-27
 
 ### New Features
 

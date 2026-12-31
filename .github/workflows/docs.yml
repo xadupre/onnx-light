@@ -2,6 +2,8 @@ name: Documentation
 
 on:
   schedule:
+    # Run weekly on Monday at 05:17 UTC. The check_recent_commit job below skips
+    # the build if no new commit landed on the default branch since the last run.
     - cron: "17 5 * * 1"
   workflow_dispatch:
 
@@ -13,9 +15,43 @@ permissions:
   contents: read
 
 jobs:
-  docs:
+  check_recent_commit:
+    name: check recent commit
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_run: ${{ steps.decide.outputs.should_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: decide
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "Trigger is ${{ github.event_name }}; running unconditionally."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Scheduled runs can start several hours late, so the window is one day
+          # longer than the weekly period to avoid missing commits between runs.
+          recent=$(git log -1 --since='8 days ago' --format=%H)
+          if [ -n "$recent" ]; then
+            echo "Recent commit found: $recent"
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No commit in the last 8 days; skipping the documentation build."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  docs:
+    needs: check_recent_commit
+    if: needs.check_recent_commit.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
     env:
       UNITTEST_GOING: "1"
     permissions:
@@ -75,11 +111,12 @@ jobs:
           operator_warning = re.compile(r"(?:^|.*/)docs/operators/[^:]+:\d+: (?:WARNING|ERROR):")
           cpp_api_warning = re.compile(r"(?:^|.*/)docs/api/cpp/[^:]+:\d+: (?:WARNING|ERROR):")
           with warnings_path.open(encoding="utf-8", errors="replace") as f:
-              warning_lines = [
-                  line.rstrip()
-                  for line in f
-                  if warning_pattern.search(line)
-              ]
+              lines = [line.rstrip() for line in f]
+          # This warning has no source location, so the pattern above misses it.
+          if any("[doxygen] exited with code" in line for line in lines):
+              print("Doxygen failed; treating the failure as blocking.")
+              sys.exit(1)
+          warning_lines = [line for line in lines if warning_pattern.search(line)]
           if not warning_lines:
               print("Sphinx failed without emitting warning lines; treating the failure as blocking.")
               sys.exit(1)

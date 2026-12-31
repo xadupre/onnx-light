@@ -62,6 +62,8 @@ sphinxcontrib-mermaid = "*"
 
 [feature.docs.pypi-dependencies]
 onnxscript = ">=0.7.2"
+sphinx-datatables = "*"
+sphinx-runpython = "*"
 
 [feature.docs-local-runtime.dependencies]
 onnxruntime = "*"

@@ -12,33 +12,13 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
-#include <exception>
 #include <limits>
-#include <mutex>
-#include <queue>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 namespace {
 
 using Method = BlockQuantizationScaleMethod;
 using Real = long double;
-
-template <typename Fn> void ParallelBlocks(int64_t count, Fn run) {
-  std::exception_ptr failure;
-  std::mutex failure_lock;
-  ParallelFor(count, 1, [&](int64_t begin, int64_t end) {
-    try {
-      run(begin, end);
-    } catch (...) {
-      // The standalone pool does not propagate exceptions from worker callbacks.
-      std::lock_guard lock(failure_lock);
-      if (!failure)
-        failure = std::current_exception();
-    }
-  });
-  if (failure)
-    std::rethrow_exception(failure);
-}
 
 template <typename T> T Load(const Tensor &tensor, int64_t i) {
   T value;
@@ -203,6 +183,32 @@ struct Sample {
   double raw;
 };
 
+struct SweepEvent {
+  Real scale;
+  size_t sample;
+  size_t code;
+  int step;
+  bool operator<(const SweepEvent &other) const {
+    if (scale != other.scale)
+      return scale < other.scale;
+    return sample < other.sample;
+  }
+};
+
+// Per-chunk buffers reserved before the block loop so the search never allocates.
+struct BlockScratch {
+  std::vector<Sample> samples;
+  std::vector<SweepEvent> events;
+  std::vector<double> codes;
+
+  BlockScratch(int64_t block_length, size_t code_count) {
+    samples.reserve(block_length);
+    // Each popped event pushes at most one successor, so the heap never exceeds the samples.
+    events.reserve(block_length);
+    codes.reserve(code_count);
+  }
+};
+
 struct Candidate {
   uint32_t code;
   int zero;
@@ -213,7 +219,9 @@ struct BlockSearch {
   const BlockQuantizationOptions &o;
   const ScaleEncoding encoding;
   const std::vector<double> &float_codes;
-  std::vector<Sample> samples;
+  std::vector<Sample> &samples;
+  std::vector<SweepEvent> &events;
+  std::vector<double> &code_buffer;
   Real magnitude;
   float global_divisor;
   bool double_source;
@@ -335,18 +343,7 @@ struct BlockSearch {
   }
 
   void Sweep(const std::vector<double> &codes, int zero, int sign) {
-    struct Event {
-      Real scale;
-      size_t sample;
-      size_t code;
-      int step;
-      bool operator<(const Event &other) const {
-        if (scale != other.scale)
-          return scale < other.scale;
-        return sample < other.sample;
-      }
-    };
-    std::priority_queue<Event> events;
+    events.clear();
     Real a = 0, b = 0;
     const auto add_event = [&](size_t i, size_t index, int step) {
       const auto next = index + step;
@@ -355,7 +352,8 @@ struct BlockSearch {
         const auto &sample = samples[i];
         const Real estimate = sign * sample.value / boundary;
         const Real scale = o.bits ? estimate : FloatTransition(sample, codes[next], estimate);
-        events.push({scale, i, index, step});
+        events.push_back({scale, i, index, step});
+        std::push_heap(events.begin(), events.end());
       }
     };
     const auto zero_index =
@@ -373,7 +371,7 @@ struct BlockSearch {
     Candidate candidate = best;
     Real best_gain = 0, high = std::numeric_limits<Real>::infinity();
     for (;;) {
-      const Real low = events.empty() ? 0 : events.top().scale;
+      const Real low = events.empty() ? 0 : events.front().scale;
       if (a > 0 && high >= low) {
         const Real scale = std::clamp(b / a, low, high);
         const auto code = Make(scale, zero, sign).code;
@@ -392,15 +390,16 @@ struct BlockSearch {
       if (events.empty())
         break;
       do {
-        const auto event = events.top();
-        events.pop();
+        std::pop_heap(events.begin(), events.end());
+        const auto event = events.back();
+        events.pop_back();
         const auto &s = samples[event.sample];
         const auto next = event.code + event.step;
         const Real q0 = codes[event.code], q1 = codes[next];
         a += s.weight * (q1 - q0) * (q1 + q0);
         b += s.weight * (q1 - q0) * s.value * sign;
         add_event(event.sample, next, event.step);
-      } while (!events.empty() && events.top().scale == low);
+      } while (!events.empty() && events.front().scale == low);
       high = low;
     }
     Consider(candidate);
@@ -457,7 +456,8 @@ struct BlockSearch {
         for (auto code = encoding.Min(); code <= encoding.Max(); ++code)
           Consider({code, 0});
       } else if (o.bits) {
-        std::vector<double> codes(maximum + 1);
+        auto &codes = code_buffer;
+        codes.resize(maximum + 1);
         for (int zero = o.symmetric ? midpoint : 0; zero <= (o.symmetric ? midpoint : maximum);
              ++zero) {
           for (int i = 0; i <= maximum; ++i)
@@ -467,7 +467,8 @@ struct BlockSearch {
             Sweep(codes, zero, -1);
         }
       } else {
-        std::vector<double> codes;
+        auto &codes = code_buffer;
+        codes.clear();
         for (auto it = float_codes.rbegin(); it != float_codes.rend() - 1; ++it)
           codes.push_back(-*it);
         codes.insert(codes.end(), float_codes.begin(), float_codes.end());
@@ -501,10 +502,16 @@ void BlockQuantizationScales::Run(RuntimeContext &rt) {
   const auto count = Product(n, groups);
   const auto elements = Product(n, k);
   float global = 1;
+  Real mag = 0;
+  // Validate serially: ParallelFor callbacks must not throw.
+  for (int64_t i = 0; i < elements; ++i) {
+    const double value = Read(w, i);
+    const double weight = importance ? Read(*importance, i) : 1;
+    EXT_ENFORCE_INVALID(std::isfinite(value) && std::isfinite(weight) && weight >= 0,
+                        "Block quantization expects finite weights and nonnegative importance.");
+    mag = std::max(mag, Real{std::abs(value)});
+  }
   if (o.global_scale) {
-    Real mag = 0;
-    for (int64_t i = 0; i < elements; ++i)
-      mag = std::max(mag, Real{std::abs(Read(w, i))});
     if (mag > 0)
       global = static_cast<float>(std::clamp(mag / (6 * 448), Real{0x1p-127f}, Real{0x1p119f}));
   }
@@ -517,21 +524,30 @@ void BlockQuantizationScales::Run(RuntimeContext &rt) {
     zero_points = rt.MakeOutputTensor(1, TensorProto::UINT8, {n, groups},
                                       PackedByteSize(TensorProto::UINT8, count));
   const auto codes = o.bits ? std::vector<double>{} : FloatCodes(o.element_type);
-  ParallelBlocks(count, [&](int64_t begin, int64_t end) {
+  const int64_t block_length = std::min(o.block_size, k);
+  const size_t code_count = o.bits ? (size_t{1} << o.bits) : 2 * codes.size() - 1;
+  ParallelFor(count, 1, [&](int64_t begin, int64_t end) {
+    BlockScratch scratch(block_length, code_count);
     for (int64_t i = begin; i < end; ++i) {
       const int64_t col = (i % groups) * o.block_size, start = (i / groups) * k + col;
       const int64_t length = std::min(o.block_size, k - col);
-      BlockSearch search{
-          o, {o.scale_type}, codes, {}, 0, global_divisor, w.data_type == TensorProto::DOUBLE, 0, 0,
-          0};
-      search.samples.reserve(length);
+      scratch.samples.clear();
+      BlockSearch search{o,
+                         {o.scale_type},
+                         codes,
+                         scratch.samples,
+                         scratch.events,
+                         scratch.codes,
+                         0,
+                         global_divisor,
+                         w.data_type == TensorProto::DOUBLE,
+                         0,
+                         0,
+                         0};
       Real max_weight = 0;
       for (int64_t j = 0; j < length; ++j) {
         const double value = Read(w, start + j);
         const double weight = importance ? Read(*importance, start + j) : 1;
-        EXT_ENFORCE_INVALID(
-            std::isfinite(value) && std::isfinite(weight) && weight >= 0,
-            "Block quantization expects finite weights and nonnegative importance.");
         if (std::abs(value) > search.magnitude) {
           search.magnitude = std::abs(value);
           search.peak = value;
@@ -594,12 +610,20 @@ void PackMatMulNBits::Run(RuntimeContext &rt) {
   const auto count = Product(n, groups);
   auto b = rt.MakeOutputTensor(0, TensorProto::UINT8, {n, groups, bytes_per_block},
                                PackedByteSize(TensorProto::UINT8, Product(count, bytes_per_block)));
-  ParallelBlocks(count, [&](int64_t begin, int64_t end) {
+  // Validate serially: ParallelFor callbacks must not throw.
+  for (int64_t i = 0; i < count; ++i) {
+    const double scale = Read(scales, i);
+    EXT_ENFORCE_INVALID(std::isfinite(scale) && scale != 0 &&
+                            (!zeros || Load<uint8_t>(*zeros, i) <= maximum),
+                        "Invalid MatMulNBits scale or zero point.");
+  }
+  const auto elements = Product(n, k);
+  for (int64_t i = 0; i < elements; ++i)
+    EXT_ENFORCE_INVALID(std::isfinite(Read(w, i)), "MatMulNBits weights must be finite.");
+  ParallelFor(count, 1, [&](int64_t begin, int64_t end) {
     for (int64_t i = begin; i < end; ++i) {
       const double scale = Read(scales, i);
       const int zero = zeros ? Load<uint8_t>(*zeros, i) : (maximum + 1) / 2;
-      EXT_ENFORCE_INVALID(std::isfinite(scale) && scale != 0 && zero <= maximum,
-                          "Invalid MatMulNBits scale or zero point.");
       const int64_t col = (i % groups) * o.block_size, start = (i / groups) * k + col;
       const int64_t length = std::min(o.block_size, k - col);
       auto *out = b.mutable_bytes() + i * bytes_per_block;
@@ -610,7 +634,6 @@ void PackMatMulNBits::Run(RuntimeContext &rt) {
           if (offset >= length)
             break;
           const auto value = Read(w, start + offset);
-          EXT_ENFORCE_INVALID(std::isfinite(value), "MatMulNBits weights must be finite.");
           byte |= RoundCode(Real{value} / scale + zero, maximum) << (o.bits * slot);
         }
         out[j] = static_cast<uint8_t>(byte);

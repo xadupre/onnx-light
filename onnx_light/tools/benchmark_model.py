@@ -29,6 +29,8 @@ from ._profile_report import chart_path, workbook_path, write_profile_report
 from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
+_CROSS_INPUT = re.compile(r"cross_key_values\.(\d+)\.(key|value)")
+_WHISPER_ENCODER_FRAMES = 1500
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
 # Inputs produced by an earlier pipeline stage and constant for a sequence.
 _CONSTANT_INPUTS = {"image_features"}
@@ -285,6 +287,22 @@ def _model_info(path):
                 raise ValueError(f"{name} must have a static positive hidden size.")
             constants[name] = ((1, 0, tensor.shape.dim[2].dim_value), tensor.elem_type)
             continue
+        cross = _CROSS_INPUT.fullmatch(name)
+        if cross is not None:
+            # Constant per-sequence input produced by the encoder stage (Whisper).
+            tensor = value.tensor_type
+            if tensor.elem_type not in float_types or len(tensor.shape.dim) != 4:
+                raise ValueError(f"{name} must be a rank-four floating-point tensor.")
+            # dim_value is None for a symbolic dimension; an explicit zero is kept.
+            _, cross_heads, frames, width = (dim.dim_value for dim in tensor.shape.dim)
+            if cross_heads is None or width is None or min(cross_heads, width) <= 0:
+                raise ValueError(f"{name} must have a static positive head count and size.")
+            if frames is None:
+                frames = _WHISPER_ENCODER_FRAMES
+            elif frames < 0:
+                raise ValueError(f"{name} must not have a negative number of encoder frames.")
+            constants[name] = ((1, cross_heads, frames, width), tensor.elem_type)
+            continue
         match = _CACHE_INPUT.fullmatch(name)
         if match is None:
             raise ValueError(f"Unsupported model input: {name}")
@@ -345,11 +363,12 @@ def _empty_caches(info):
 
 
 def _constant_inputs(info):
+    """Returns zero-filled placeholders, so that results are finite and reproducible."""
     import numpy
     import onnx_light.onnx.helper as oh
 
     return {
-        name: numpy.empty(shape, dtype=oh.tensor_dtype_to_np_dtype(dtype))
+        name: numpy.zeros(shape, dtype=oh.tensor_dtype_to_np_dtype(dtype))
         for name, (shape, dtype) in info.constants.items()
     }
 
@@ -604,6 +623,7 @@ class _StepRunner:
         self.info = info
         self.step = step
         self.arena_contexts = arena_contexts
+        self.constants = _constant_inputs(info)
         self.caches = _empty_caches(info)
 
     def run(self, prompt, steps, *, suffix=None, verbose=0):
@@ -618,7 +638,7 @@ class _StepRunner:
             if suffix is not None and index == steps:
                 tokens = numpy.concatenate([tokens, suffix], axis=1)
             length = tokens.shape[1]
-            feeds = {"input_ids": tokens, **_constant_inputs(self.info)}
+            feeds = {"input_ids": tokens, **self.constants}
             if "attention_mask" in self.info.token_inputs:
                 feeds["attention_mask"] = numpy.ones((1, past + length), dtype=numpy.int64)
             if "position_ids" in self.info.token_inputs:
@@ -699,7 +719,7 @@ class _CudaStepRunner:
         }
         with torch.cuda.stream(stream):
             self.constants = {
-                name: torch.empty(shape, dtype=dtypes[dtype], device=self.device)
+                name: torch.zeros(shape, dtype=dtypes[dtype], device=self.device)
                 for name, (shape, dtype) in info.constants.items()
             }
             self.caches = {

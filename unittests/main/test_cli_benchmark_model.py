@@ -37,6 +37,7 @@ from onnx_light.tools._profile_report import (
 from onnx_light.tools.benchmark_model import (
     _GenerationRunner,
     _Profile,
+    _StepRunner,
     _Variant,
     _cuda_pipeline_runner,
     _genai_directory,
@@ -105,6 +106,58 @@ class TestBenchmarkModel(unittest.TestCase):
             save(proto, str(model))
             info = _model_info(model)
             self.assertEqual(info.constants, {"image_features": ((1, 0, 8), TensorProto.FLOAT)})
+
+    def _cross_attention_info(self, shape, dtype=TensorProto.FLOAT):
+        with TemporaryDirectory() as workdir:
+            model = Path(workdir) / "model.onnx"
+            _make_model(model)
+            proto = load(str(model))
+            for kind in ("key", "value"):
+                proto.graph.input.append(
+                    oh.make_tensor_value_info(f"cross_key_values.0.{kind}", dtype, shape)
+                )
+            save(proto, str(model))
+            return _model_info(model)
+
+    def test_model_info_accepts_cross_key_values(self):
+        for frames, expected in (("frames", 1500), (7, 7), (0, 0)):
+            with self.subTest(frames=frames):
+                info = self._cross_attention_info([1, 2, frames, 4])
+                constant = ((1, 2, expected, 4), TensorProto.FLOAT)
+                self.assertEqual(
+                    info.constants,
+                    {"cross_key_values.0.key": constant, "cross_key_values.0.value": constant},
+                )
+
+    def test_model_info_rejects_invalid_cross_key_values(self):
+        for shape, dtype, message in (
+            ([1, 2, 4], TensorProto.FLOAT, "rank-four floating-point"),
+            ([1, 2, "frames", 4], TensorProto.INT64, "rank-four floating-point"),
+            ([1, "heads", "frames", 4], TensorProto.FLOAT, "static positive head"),
+            ([1, 2, "frames", 0], TensorProto.FLOAT, "static positive head"),
+            ([1, 2, -1, 4], TensorProto.FLOAT, "negative number of encoder frames"),
+        ):
+            with (
+                self.subTest(shape=shape, dtype=dtype),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                self._cross_attention_info(shape, dtype)
+
+    def test_step_runner_reuses_zero_constants(self):
+        info = self._cross_attention_info([1, 2, "frames", 4])
+        seen = []
+
+        def step(feeds, cache):
+            seen.append({name: feeds[name] for name in info.constants})
+            logits = numpy.zeros((1, feeds["input_ids"].shape[1], 4), dtype=numpy.float32)
+            return [logits, *(numpy.zeros((1, 1, 1, 4)) for _ in info.caches)]
+
+        _StepRunner(info, step).run(numpy.array([[1, 2]], dtype=numpy.int64), 3)
+        self.assertEqual(len(seen), 3)
+        for name in info.constants:
+            self.assertEqual(seen[0][name].shape, (1, 2, 1500, 4))
+            self.assertFalse(seen[0][name].any())
+            self.assertTrue(all(feeds[name] is seen[0][name] for feeds in seen))
 
     def test_profile_gallery_does_not_run_on_spawn_reimport(self):
         source = (

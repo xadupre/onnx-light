@@ -29,6 +29,8 @@ from ._profile_report import chart_path, workbook_path, write_profile_report
 from ._tabular_report import CellValue, append_excel_rows, write_csv
 
 _CACHE_INPUT = re.compile(r"past_key_values\.(\d+)\.(key|value)")
+_CROSS_INPUT = re.compile(r"cross_key_values\.(\d+)\.(key|value)")
+_WHISPER_ENCODER_FRAMES = 1500
 _TOKEN_INPUTS = {"input_ids", "attention_mask", "position_ids"}
 # Inputs produced by an earlier pipeline stage and constant for a sequence.
 _CONSTANT_INPUTS = {"image_features"}
@@ -284,6 +286,23 @@ def _model_info(path):
             if tensor.shape.dim[2].dim_value <= 0:
                 raise ValueError(f"{name} must have a static positive hidden size.")
             constants[name] = ((1, 0, tensor.shape.dim[2].dim_value), tensor.elem_type)
+            continue
+        cross = _CROSS_INPUT.fullmatch(name)
+        if cross is not None:
+            # Constant per-sequence input produced by the encoder stage (Whisper).
+            tensor = value.tensor_type
+            shape = tensor.shape.dim
+            if (
+                tensor.elem_type not in float_types
+                or len(shape) != 4
+                or min(shape[1].dim_value, shape[3].dim_value) <= 0
+            ):
+                raise ValueError(f"{name} must be a rank-four floating-point tensor.")
+            frames = shape[2].dim_value or _WHISPER_ENCODER_FRAMES
+            constants[name] = (
+                (1, shape[1].dim_value, frames, shape[3].dim_value),
+                tensor.elem_type,
+            )
             continue
         match = _CACHE_INPUT.fullmatch(name)
         if match is None:

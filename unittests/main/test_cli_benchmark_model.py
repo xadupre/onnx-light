@@ -106,6 +106,24 @@ class TestBenchmarkModel(unittest.TestCase):
             info = _model_info(model)
             self.assertEqual(info.constants, {"image_features": ((1, 0, 8), TensorProto.FLOAT)})
 
+    def test_model_info_accepts_cross_key_values(self):
+        with TemporaryDirectory() as workdir:
+            model = Path(workdir) / "model.onnx"
+            _make_model(model)
+            proto = load(str(model))
+            for kind in ("key", "value"):
+                proto.graph.input.append(
+                    oh.make_tensor_value_info(
+                        f"cross_key_values.0.{kind}", TensorProto.FLOAT, [1, 2, "frames", 4]
+                    )
+                )
+            save(proto, str(model))
+            info = _model_info(model)
+            self.assertEqual(
+                info.constants["cross_key_values.0.key"], ((1, 2, 1500, 4), TensorProto.FLOAT)
+            )
+            self.assertEqual(len(info.constants), 2)
+
     def test_profile_gallery_does_not_run_on_spawn_reimport(self):
         source = (
             Path(__file__).resolve().parents[2]

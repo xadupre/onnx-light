@@ -50,6 +50,24 @@ public:
   static constexpr bool CanRunInPlace() noexcept { return false; }
 };
 
+/** Searches independently reconstructible blocks in an offline quantizer model. */
+class BlockQuantizationScales : public KernelBase {
+public:
+  static constexpr const char *name = "onnx_kernels:CPU:ai.rt:BlockQuantizationScales";
+  using KernelBase::KernelBase;
+  void Run(RuntimeContext &rt) override;
+  static constexpr bool CanRunInPlace() noexcept { return false; }
+};
+
+/** Packs precomputed affine quantization parameters in the ORT MatMulNBits layout. */
+class PackMatMulNBits : public KernelBase {
+public:
+  static constexpr const char *name = "onnx_kernels:CPU:ai.rt:PackMatMulNBits";
+  using KernelBase::KernelBase;
+  void Run(RuntimeContext &rt) override;
+  static constexpr bool CanRunInPlace() noexcept { return false; }
+};
+
 /** Decodes an encoded value directly into the requested floating-point tensor dtype. */
 class Dequantize : public KernelBase {
 public:

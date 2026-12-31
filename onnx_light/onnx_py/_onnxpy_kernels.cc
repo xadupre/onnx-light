@@ -1420,6 +1420,14 @@ void AddOnnxPyRuntime(nb::module_ &m) {
       nb::arg("max_output_bytes") = core::runtime::kTensorStatisticsMaxOutputBytes,
       "Computes tensor statistics in C++; see onnx_light.onnx_core.tensor_statistics.");
 
+  using BlockScaleMethod = core::runtime::BlockQuantizationScaleMethod;
+  nb::enum_<BlockScaleMethod>(rt_mod, "BlockQuantizationScaleMethod")
+      .value("ABSMAX", BlockScaleMethod::kAbsmax)
+      .value("ABSMAX_FULL_RANGE", BlockScaleMethod::kAbsmaxFullRange)
+      .value("LEAST_SQUARES", BlockScaleMethod::kLeastSquares)
+      .value("ALTERNATING", BlockScaleMethod::kAlternating)
+      .value("GRID", BlockScaleMethod::kGrid)
+      .value("EXACT", BlockScaleMethod::kExact);
   nb::enum_<core::runtime::QuantizationMethod>(rt_mod, "QuantizationMethod")
       .value("AFFINE", core::runtime::QuantizationMethod::kAffine)
       .value("CODEBOOK", core::runtime::QuantizationMethod::kCodebook)
@@ -1600,6 +1608,10 @@ void AddOnnxPyRuntime(nb::module_ &m) {
              nb::arg("format").noconvert(), nb::arg("k"), nb::arg("n"), nb::arg("block_size") = 128,
              "Creates an ORT-compatible MatMulNBits input-packing plan for [K,N] weights.");
   nb::class_<core::runtime::MatMulNBitsInputs>(rt_mod, "MatMulNBitsInputs")
+      .def(nb::init<uint64_t, uint64_t, uint64_t, uint32_t, TensorProto, TensorProto,
+                    std::optional<TensorProto>>(),
+           nb::arg("k"), nb::arg("n"), nb::arg("block_size"), nb::arg("bits"), nb::arg("weights"),
+           nb::arg("scales"), nb::arg("zero_points").none() = nb::none())
       .def_ro("k", &core::runtime::MatMulNBitsInputs::k)
       .def_ro("n", &core::runtime::MatMulNBitsInputs::n)
       .def_ro("bits", &core::runtime::MatMulNBitsInputs::bits)

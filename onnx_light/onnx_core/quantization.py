@@ -15,9 +15,12 @@ ORT_MATMULNBITS_INT2/INT4/INT8 produce ONNX Runtime operator inputs, not interna
 kernel prepacking. No profile performs calibration. See :doc:`/howto/python/quantized_values`.
 """
 
+from ..onnx import TensorProto
 from ..onnx_py._onnxpykernels import runtime  # type: ignore[missing-import]
+from . import _block_quantization
 
 QuantizationMethod = runtime.QuantizationMethod
+BlockQuantizationScaleMethod = runtime.BlockQuantizationScaleMethod
 Shape = runtime.Shape
 QuantizationFormat = runtime.QuantizationFormat
 QuantizationBlockLayout = runtime.QuantizationBlockLayout
@@ -57,6 +60,62 @@ SharedQuantizedValue = runtime.SharedQuantizedValue
 materialize_quantized_value = runtime.materialize_quantized_value
 make_shared_quantization_type = runtime.make_shared_quantization_type
 quantize_tensor_shared = runtime.quantize_tensor_shared
+
+
+def make_block_quantizer_model(
+    element_type,
+    block_size,
+    method=BlockQuantizationScaleMethod.ABSMAX,
+    *,
+    scale_type=TensorProto.FLOAT,
+    weight_type=TensorProto.FLOAT,
+    importance_type=None,
+    symmetric=True,
+    iterations=4,
+    grid_size=16,
+    grid_min_ratio=0.5,
+    global_scale=False,
+    portable=False,
+):
+    """Builds an offline quantizer with symbolic ``[N, K]`` weights.
+
+    ``weight_type`` and ``importance_type`` specify the ONNX input types. The
+    optional ``importance_type`` adds an input of that type. ``portable=True``
+    embeds standard ONNX function bodies for every method except ``EXACT``.
+    """
+    if not isinstance(method, BlockQuantizationScaleMethod):
+        raise TypeError("method must be a BlockQuantizationScaleMethod.")
+    return _block_quantization.make_model(
+        element_type,
+        block_size,
+        method.value,
+        scale_type=scale_type,
+        weight_type=weight_type,
+        importance_type=importance_type,
+        symmetric=symmetric,
+        iterations=iterations,
+        grid_size=grid_size,
+        grid_min_ratio=grid_min_ratio,
+        global_scale=global_scale,
+        portable=portable,
+    )
+
+
+def quantize_weight(
+    weight,
+    element_type,
+    block_size,
+    method=BlockQuantizationScaleMethod.ABSMAX,
+    *,
+    importance=None,
+    **options,
+):
+    """Returns ORT MatMulNBits inputs or ``(W_q, scales[, global_scale])`` initializers."""
+    if not isinstance(method, BlockQuantizationScaleMethod):
+        raise TypeError("method must be a BlockQuantizationScaleMethod.")
+    return _block_quantization.run_quantizer(
+        weight, element_type, block_size, method.value, importance, options
+    )
 
 
 def add_quantization_parameters(
@@ -134,6 +193,7 @@ def add_quantization_parameters(
 
 
 __all__ = [
+    "BlockQuantizationScaleMethod",
     "MatMulNBitsInputs",
     "Mxfp4Weights",
     "Mxfp6E2m3Weights",
@@ -160,6 +220,7 @@ __all__ = [
     "import_mxfp8_weights",
     "import_nvfp4_weights",
     "is_gguf_quantization_format",
+    "make_block_quantizer_model",
     "make_matmul_nbits_plan",
     "make_quantization_plan",
     "make_quantization_type",
@@ -175,4 +236,5 @@ __all__ = [
     "quantize_tensor",
     "quantize_tensor_proto",
     "quantize_tensor_shared",
+    "quantize_weight",
 ]

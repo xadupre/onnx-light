@@ -82,6 +82,7 @@ def run_model_backend(model: onnxl.ModelProto, *inputs: np.ndarray) -> list[np.n
             int(onnxl.TensorProto.BFLOAT16),
             int(onnxl.TensorProto.FLOAT6E2M3),
             int(onnxl.TensorProto.FLOAT6E3M2),
+            int(onnxl.TensorProto.FLOAT8E4M3FN),
             int(onnxl.TensorProto.FLOAT8E8M0),
             int(onnxl.TensorProto.STRING),
         }:

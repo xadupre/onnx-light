@@ -113,6 +113,54 @@ void ComputeShapeQuantize(ShapesContext &ctx, const NodeProto &node) {
   }
 }
 
+void ComputeShapeBlockQuantization(ShapesContext &ctx, const NodeProto &node) {
+  using core::runtime::BlockCount;
+  const bool pack = node.op_type() == "PackMatMulNBits";
+  CheckNodeOpAndOutput(node, pack ? "PackMatMulNBits" : "BlockQuantizationScales",
+                       "ComputeShapeBlockQuantization");
+  EXT_ENFORCE_INVALID(node.input_size() >= (pack ? 2 : 1) && node.input_size() <= (pack ? 3 : 2) &&
+                          node.output_size() <= (pack ? 2 : 3) && !node.output(0).empty(),
+                      "Invalid block quantization inputs or outputs.");
+  const auto o = core::runtime::ParseBlockQuantizationOptions(node);
+  const auto present = [&node](int i) { return node.output_size() > i && !node.output(i).empty(); };
+  EXT_ENFORCE_INVALID(
+      (!present(1) || (pack ? node.input_size() == 3 && !node.input(2).empty() : !o.symmetric)) &&
+          (!present(2) || o.global_scale),
+      "Invalid optional block quantization output.");
+  const auto ceil_div = [](const SymDim &dim, int64_t divisor) -> SymDim {
+    if (dim.IsInt())
+      return SymDim(BlockCount(dim.AsInt(), divisor));
+    if (dim.AsExpr().empty() || divisor == 1)
+      return dim;
+    return SymDim("(" + dim.AsExpr() + "+" + std::to_string(divisor - 1) + ")//" +
+                  std::to_string(divisor));
+  };
+  SymDim n(""), k("");
+  if (ctx.HasShape(node.input(0))) {
+    const auto &shape = ctx.Get(node.input(0)).Shape();
+    EXT_ENFORCE_INVALID(shape.Rank() == 2, "Block quantization requires rank-2 W.");
+    n = shape[0];
+    k = shape[1];
+  }
+  const SymDim groups = ceil_div(k, o.block_size);
+  if (pack) {
+    ctx.Set(node.output(0), SymTensor(nullptr, TensorType::kUint8,
+                                      SymShape{n, groups, SymDim(o.block_size / (8 / o.bits))}));
+    if (present(1))
+      ctx.Set(node.output(1),
+              SymTensor(nullptr, TensorType::kUint8, SymShape{n, ceil_div(groups, 8 / o.bits)}));
+  } else {
+    ctx.Set(node.output(0),
+            SymTensor(nullptr,
+                      DataTypeToTensorType(static_cast<TensorProto::DataType>(o.scale_type)),
+                      SymShape{n, groups}));
+    if (present(1))
+      ctx.Set(node.output(1), SymTensor(nullptr, TensorType::kUint8, SymShape{n, groups}));
+    if (present(2))
+      ctx.Set(node.output(2), SymTensor(nullptr, TensorType::kFloat, SymShape{}));
+  }
+}
+
 void ComputeShapeDequantize(ShapesContext &ctx, const NodeProto &node) {
   CheckNodeOpAndOutput(node, "Dequantize", "ComputeShapeDequantize");
   EXT_ENFORCE_INVALID(node.input_size() == 1 && node.output_size() == 1,

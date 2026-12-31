@@ -14,6 +14,33 @@ namespace ONNX_LIGHT_NAMESPACE::core::runtime {
 /** Selects the numerical reconstruction of an independently encoded block. */
 enum class QuantizationMethod { kAffine = 0, kCodebook = 1, kCast = 2 };
 
+/** Selects the offline search used by ai.rt::BlockQuantizationScales. */
+enum class BlockQuantizationScaleMethod {
+  kAbsmax = 0,
+  kAbsmaxFullRange = 1,
+  kLeastSquares = 2,
+  kAlternating = 3,
+  kGrid = 4,
+  kExact = 5,
+};
+
+struct BlockQuantizationOptions {
+  int32_t element_type;
+  int32_t scale_type;
+  int64_t block_size;
+  int bits;
+  bool symmetric;
+  bool global_scale;
+  BlockQuantizationScaleMethod method;
+  int64_t iterations;
+  int64_t grid_size;
+  float grid_min_ratio;
+};
+
+BlockQuantizationOptions ParseBlockQuantizationOptions(const NodeProto &node);
+bool IsBlockQuantizationInput(int32_t dtype);
+int64_t BlockCount(int64_t length, int64_t block_size);
+
 /** Selects a quantization format, including native GGML and ORT-compatible storage. */
 enum class QuantizationFormat {
   kInt8,

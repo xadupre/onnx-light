@@ -572,4 +572,41 @@ TEST(CApi, AcceptsEmptyTensorsWhateverTheZeroAxis) {
   }
 }
 
+TEST(CApi, RejectsDimensionsOutsideDeclaredRanges) {
+  ModelProto model;
+  model.set_ir_version(9);
+  model.add_opset_import()->set_version(18);
+  GraphProto &graph = *model.mutable_graph();
+  graph.set_name("ranged");
+  *graph.add_input() = TensorValue("X", TensorProto::FLOAT, {"N"});
+  *graph.add_output() = TensorValue("Y", TensorProto::FLOAT, {"N"});
+  AddNode(graph, "Identity", {"X"}, {"Y"});
+  SetDimRange(graph, "N", 1, 4);
+  SessionPtr session = Create(Serialize(model));
+  ASSERT_NE(session, nullptr);
+
+  const std::vector<float> x = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f};
+  for (const int64_t n : {int64_t{5}, int64_t{0}}) {
+    SCOPED_TRACE(n);
+    const int64_t dims[1] = {n};
+    const OnnxLightTensor input = {
+        "X", ONNX_LIGHT_DTYPE_FLOAT, dims, 1, x.data(), static_cast<size_t>(n) * sizeof(float)};
+    RunOutcome outcome = RunSession(session.get(), &input, 1);
+    EXPECT_EQ(outcome.status, ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
+    EXPECT_NE(std::string(onnx_light_error_message(outcome.error.get())).find("range"),
+              std::string::npos);
+  }
+
+  const int64_t dims[1] = {4};
+  const OnnxLightTensor input = {"X", ONNX_LIGHT_DTYPE_FLOAT, dims, 1, x.data(), 4 * sizeof(float)};
+  RunOutcome outcome = RunSession(session.get(), &input, 1);
+  ASSERT_EQ(outcome.status, ONNX_LIGHT_STATUS_OK) << onnx_light_error_message(outcome.error.get());
+}
+
+TEST(CApi, RejectsDefaultsOutsideDeclaredRanges) {
+  ModelProto model = BuildAddWithDefault({1.0f, 2.0f, 3.0f});
+  SetDimRange(*model.mutable_graph(), "N", 1, 2);
+  EXPECT_EQ(CreateStatus(Serialize(model)), ONNX_LIGHT_STATUS_INVALID_MODEL);
+}
+
 } // namespace

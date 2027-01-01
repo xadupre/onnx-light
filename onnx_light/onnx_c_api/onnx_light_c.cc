@@ -4,6 +4,7 @@
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_session.h"
 #include "onnx_extensions/kernels/kernel_dispatch_table.h"
+#include "onnx_proto/onnx_helper.h"
 
 #include <climits>
 #include <cstdint>
@@ -22,6 +23,7 @@
 namespace {
 
 using ONNX_LIGHT_NAMESPACE::AttributeProto;
+using ONNX_LIGHT_NAMESPACE::DimRanges;
 using ONNX_LIGHT_NAMESPACE::EncodedValueProto;
 using ONNX_LIGHT_NAMESPACE::FunctionProto;
 using ONNX_LIGHT_NAMESPACE::GraphProto;
@@ -291,6 +293,7 @@ struct OnnxLightSession {
   std::unique_ptr<RuntimeContext> context;
   std::vector<DeclaredInput> inputs;
   std::vector<std::string> outputs;
+  DimRanges ranges;
   bool unusable = false;
 };
 
@@ -332,8 +335,8 @@ OnnxLightStatus Translate(OnnxLightError **error, OnnxLightStatus fallback) noex
 /// Checks dimensions against a declaration and binds its symbolic dimensions.
 /// ``what`` names the checked value in diagnostics, ``status`` is the failure status.
 void CheckDims(const std::string &what, const std::vector<int64_t> &dims,
-               const DeclaredInput &declared, std::unordered_map<std::string, int64_t> &symbols,
-               OnnxLightStatus status) {
+               const DeclaredInput &declared, const DimRanges &ranges,
+               std::unordered_map<std::string, int64_t> &symbols, OnnxLightStatus status) {
   for (size_t axis = 0; axis < dims.size(); ++axis)
     if (dims[axis] < 0)
       Fail(status, what + " has a negative dimension " + std::to_string(dims[axis]) + " at axis " +
@@ -356,11 +359,19 @@ void CheckDims(const std::string &what, const std::vector<int64_t> &dims,
         Fail(status, what + " binds symbolic dimension '" + expected.symbol + "' to " +
                          std::to_string(dim) + " but another input binds it to " +
                          std::to_string(found->second) + ".");
+      const auto range = ranges.find(expected.symbol);
+      if (range != ranges.end() &&
+          (dim < range->second.min || (range->second.max && dim > *range->second.max)))
+        Fail(status, what + " has dimension " + std::to_string(dim) + " at axis " +
+                         std::to_string(axis) + " outside the declared range [" +
+                         std::to_string(range->second.min) + ", " +
+                         (range->second.max ? std::to_string(*range->second.max) : "inf") +
+                         "] of '" + expected.symbol + "'.");
     }
   }
 }
 
-std::vector<DeclaredInput> CollectInputs(const GraphProto &graph) {
+std::vector<DeclaredInput> CollectInputs(const GraphProto &graph, const DimRanges &ranges) {
   std::unordered_map<std::string, const TensorProto *> dense;
   for (const auto &initializer : graph.initializer())
     dense.emplace(initializer.str_name(), &initializer);
@@ -426,7 +437,7 @@ std::vector<DeclaredInput> CollectInputs(const GraphProto &graph) {
       input.default_dims.assign(initializer.dims().begin(), initializer.dims().end());
       std::unordered_map<std::string, int64_t> symbols;
       CheckDims("The default value of graph input '" + input.name + "'", input.default_dims, input,
-                symbols, ONNX_LIGHT_STATUS_INVALID_MODEL);
+                ranges, symbols, ONNX_LIGHT_STATUS_INVALID_MODEL);
     }
     inputs.push_back(std::move(input));
   }
@@ -447,6 +458,7 @@ std::vector<std::string> CollectOutputs(const GraphProto &graph) {
 
 /// Validates one input against its declaration and returns its dimensions.
 std::vector<int64_t> ValidateInput(const OnnxLightTensor &input, const DeclaredInput &declared,
+                                   const DimRanges &ranges,
                                    std::unordered_map<std::string, int64_t> &symbols) {
   const std::string &name = declared.name;
   if (input.dtype != declared.dtype)
@@ -461,7 +473,8 @@ std::vector<int64_t> ValidateInput(const OnnxLightTensor &input, const DeclaredI
     Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT, "Input '" + name + "' has a null dims pointer.");
 
   std::vector<int64_t> dims(input.dims, input.dims + input.rank);
-  CheckDims("Input '" + name + "'", dims, declared, symbols, ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
+  CheckDims("Input '" + name + "'", dims, declared, ranges, symbols,
+            ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
   // A zero extent makes the tensor empty whatever the other dimensions are.
   uint64_t count = 1;
   for (const int64_t dim : dims)
@@ -519,10 +532,11 @@ ValidateInputs(const OnnxLightSession &session, const OnnxLightTensor *inputs, s
       if (declared.required)
         Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT, "Missing input '" + declared.name + "'.");
       CheckDims("The default value of input '" + declared.name + "'", declared.default_dims,
-                declared, symbols, ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
+                declared, session.ranges, symbols, ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
       continue;
     }
-    feeds.emplace_back(feed_of[i], ValidateInput(inputs[feed_of[i]], declared, symbols));
+    feeds.emplace_back(feed_of[i],
+                       ValidateInput(inputs[feed_of[i]], declared, session.ranges, symbols));
   }
   return feeds;
 }
@@ -609,7 +623,8 @@ OnnxLightStatus onnx_light_session_create(const void *model_bytes, size_t model_
       Fail(ONNX_LIGHT_STATUS_INVALID_MODEL, "The model has no graph.");
     if (ExternalDataFinder().Model(*state->model))
       Fail(ONNX_LIGHT_STATUS_UNSUPPORTED, "The model references external data.");
-    state->inputs = CollectInputs(state->model->graph());
+    state->ranges = ONNX_LIGHT_NAMESPACE::ReadDimRanges(state->model->graph());
+    state->inputs = CollectInputs(state->model->graph(), state->ranges);
     state->outputs = CollectOutputs(state->model->graph());
 
     ONNX_LIGHT_NAMESPACE::onnx_kernels::RegisterKernelFunctions();

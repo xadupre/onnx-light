@@ -25,8 +25,9 @@ Only a shared library is provided: it is built with hidden visibility and
 exports only the ``onnx_light_*`` functions, so a client never sees C++
 symbols. By default it depends on the shared onnx-light C++ libraries installed
 next to it. With ``-DONNX_LIGHT_BUILD_SHARED_LIBS=OFF`` the static onnx-light
-libraries are linked into it and, on ELF platforms, their symbols are hidden
-(``--exclude-libs,ALL``), which makes the library self-contained.
+libraries are linked into it and their symbols are hidden
+(``--exclude-libs,ALL`` on ELF platforms, an ``onnx_light_*`` export allowlist
+on macOS), which makes the library self-contained.
 
 Naming and versioning
 ---------------------

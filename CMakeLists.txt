@@ -714,7 +714,8 @@ endif() # ONNX_LIGHT_BUILD_KERNELS
 # client (or a future Rust ``-sys`` crate) only sees the C ABI. By default it
 # depends on the shared onnx-light libraries; with
 # ONNX_LIGHT_BUILD_SHARED_LIBS=OFF the static libraries linked into it are kept
-# local by ``--exclude-libs`` and the library is self-contained.
+# local (``--exclude-libs`` on ELF, an export allowlist on macOS) and the library
+# is self-contained.
 if(ONNX_LIGHT_BUILD_C_API)
   set(ONNX_C_API_SOURCES
       "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light/onnx_c_api/onnx_light_c.h"
@@ -731,7 +732,14 @@ if(ONNX_LIGHT_BUILD_C_API)
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/onnx_light>
   )
   target_link_libraries(lib_onnx_light_c PRIVATE lib_onnx_kernels)
-  if(NOT WIN32 AND NOT APPLE)
+  if(APPLE)
+    # ld64 has no --exclude-libs: the allowlist also hides the default-visible C++ symbols of the
+    # static archives linked with ONNX_LIGHT_BUILD_SHARED_LIBS=OFF.
+    set(_onnx_light_c_exports "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light/onnx_c_api/onnx_light_c.exports")
+    target_link_options(lib_onnx_light_c PRIVATE
+        "LINKER:-exported_symbols_list,${_onnx_light_c_exports}")
+    set_property(TARGET lib_onnx_light_c APPEND PROPERTY LINK_DEPENDS "${_onnx_light_c_exports}")
+  elseif(NOT WIN32)
     target_link_options(lib_onnx_light_c PRIVATE "LINKER:--exclude-libs,ALL")
   endif()
 endif()

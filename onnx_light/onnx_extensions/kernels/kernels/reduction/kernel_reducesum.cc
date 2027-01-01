@@ -24,9 +24,10 @@ namespace {
 
 constexpr uint32_t kTuningAbi = 1;
 constexpr int64_t kPortableParallelMinimum = core::runtime::kParallelForGrainSize;
-constexpr std::array<int32_t, 6> kSupportedTypes = {
+constexpr std::array<int32_t, 8> kSupportedTypes = {
     static_cast<int32_t>(DataType::FLOAT),   static_cast<int32_t>(DataType::DOUBLE),
-    static_cast<int32_t>(DataType::INT64),   static_cast<int32_t>(DataType::UINT32),
+    static_cast<int32_t>(DataType::INT32),   static_cast<int32_t>(DataType::INT64),
+    static_cast<int32_t>(DataType::UINT32),  static_cast<int32_t>(DataType::UINT64),
     static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)};
 
 // Resolves a possibly-negative axis (ONNX semantics: ``axis`` in
@@ -114,9 +115,10 @@ void SumReduceT(const Tensor &data, const Shape &is_reduced, const Shape &output
           ++out_dim;
         }
       }
-      if constexpr (std::is_same_v<T, int64_t>) {
-        py[out_offset] = std::bit_cast<int64_t>(std::bit_cast<uint64_t>(py[out_offset]) +
-                                                std::bit_cast<uint64_t>(px[i]));
+      if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
+        using U = std::make_unsigned_t<T>;
+        py[out_offset] =
+            static_cast<T>(static_cast<U>(static_cast<U>(py[out_offset]) + static_cast<U>(px[i])));
       } else {
         py[out_offset] += px[i];
       }
@@ -146,8 +148,12 @@ void SumReduce(const Tensor &data, const Shape &is_reduced, const Shape &output_
                                  minimum_elements);
   } else if (data.data_type == static_cast<int32_t>(DataType::DOUBLE)) {
     SumReduceT<double>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
+  } else if (data.data_type == static_cast<int32_t>(DataType::INT32)) {
+    SumReduceT<int32_t>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else if (data.data_type == static_cast<int32_t>(DataType::INT64)) {
     SumReduceT<int64_t>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
+  } else if (data.data_type == static_cast<int32_t>(DataType::UINT64)) {
+    SumReduceT<uint64_t>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else if (data.data_type == static_cast<int32_t>(DataType::UINT32)) {
     SumReduceT<uint32_t>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else {
@@ -156,10 +162,11 @@ void SumReduce(const Tensor &data, const Shape &is_reduced, const Shape &output_
 }
 
 void ValidateReduceSumType(const Tensor &t, const char *name) {
-  EXT_ENFORCE_INVALID(std::find(kSupportedTypes.begin(), kSupportedTypes.end(), t.data_type) !=
-                          kSupportedTypes.end(),
-                      "kernel::ReduceSum: ", name,
-                      " must be a FLOAT, FLOAT16, BFLOAT16, DOUBLE, INT64 or UINT32 tensor.");
+  EXT_ENFORCE_INVALID(
+      std::find(kSupportedTypes.begin(), kSupportedTypes.end(), t.data_type) !=
+          kSupportedTypes.end(),
+      "kernel::ReduceSum: ", name,
+      " must be a FLOAT, FLOAT16, BFLOAT16, DOUBLE, INT32, INT64, UINT32 or UINT64 tensor.");
 }
 
 } // namespace

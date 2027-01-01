@@ -406,8 +406,8 @@ TEST(KernelClass, ReduceSumRejectsBadInputs) {
   ReduceSum reduce_sum{ctx};
   Tensor data = Tensor::FromFloat({2}, {1.0f, 2.0f});
 
-  // Non-FLOAT data is rejected.
-  Tensor bad_data = Tensor::FromInt32({2}, {1, 2});
+  // Unsupported data types are rejected.
+  Tensor bad_data = Tensor::FromInt8({2}, {1, 2});
   EXPECT_THROW(reduce_sum(bad_data), std::invalid_argument);
 
   // Non-INT64 axes is rejected.
@@ -589,7 +589,7 @@ TEST(KernelClass, ReduceL2NoopWithEmptyAxesAppliesElementwiseAbs) {
 TEST(KernelClass, ReduceL1L2RejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL1 reduce_l1{ctx};
-  Tensor bad_data = Tensor::FromInt32({2}, {1, 2});
+  Tensor bad_data = Tensor::FromInt8({2}, {1, 2});
   EXPECT_THROW(reduce_l1(bad_data), std::invalid_argument);
 
   Tensor data = Tensor::FromFloat({2}, {1.0f, 2.0f});
@@ -863,9 +863,94 @@ TEST(KernelClass, ReduceProdSupportsInt64Data) {
 TEST(KernelClass, ReduceProdRejectsUnsupportedData) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data = Tensor(static_cast<int32_t>(core::runtime::DataType::INT32), {2},
-                       std::vector<uint8_t>(2 * sizeof(int32_t), 0u));
+  Tensor data = Tensor::FromInt8({2}, {0, 0});
   EXPECT_THROW(reduce_prod(data), std::invalid_argument);
+}
+
+TEST(KernelClass, ReduceProdSupportsAllSpecifiedNumericTypes) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceProd reduce_prod{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  const Tensor d = reduce_prod(Tensor::FromDouble({2, 2}, {1.5, 2.0, 3.0, 4.0}), axes, false);
+  EXPECT_EQ(d.AsDouble()[0], 3.0);
+  EXPECT_EQ(d.AsDouble()[1], 12.0);
+  const Tensor i32 = reduce_prod(Tensor::FromInt32({2, 2}, {-2, 3, 4, 5}), axes, false);
+  EXPECT_EQ(i32.As<int32_t>()[0], -6);
+  EXPECT_EQ(i32.As<int32_t>()[1], 20);
+  const Tensor u32 = reduce_prod(Tensor::FromUint32({2, 2}, {4000000000u, 1, 2, 3}), axes, false);
+  EXPECT_EQ(u32.As<uint32_t>()[0], 4000000000u);
+  EXPECT_EQ(u32.As<uint32_t>()[1], 6u);
+  const uint64_t big = uint64_t{1} << 63;
+  const Tensor u64 = reduce_prod(Tensor::FromUint64({1, 2}, {big, 1}), axes, false);
+  EXPECT_EQ(u64.As<uint64_t>()[0], big);
+}
+
+TEST(KernelClass, ReduceSumAndMeanSupportAllSpecifiedNumericTypes) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceSum sum{ctx};
+  const ReduceMean mean{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  const Tensor s32 = sum(Tensor::FromInt32({2, 2}, {2147483647, 1, -5, 2}), axes, false);
+  EXPECT_EQ(s32.data_type, static_cast<int32_t>(core::runtime::DataType::INT32));
+  EXPECT_EQ(s32.As<int32_t>()[1], -3);
+  const uint64_t big = uint64_t{1} << 63;
+  const Tensor s64 = sum(Tensor::FromUint64({1, 2}, {big, 5}), axes, false);
+  EXPECT_EQ(s64.As<uint64_t>()[0], big + 5);
+  const Tensor m32 = mean(Tensor::FromInt32({2, 2}, {2147483647, 2147483647, -5, 2}), axes, false);
+  EXPECT_EQ(m32.As<int32_t>()[0], 2147483647);
+  EXPECT_EQ(m32.As<int32_t>()[1], -1);
+  const Tensor m64 = mean(Tensor::FromInt64({1, 2}, {-7, 2}), axes, false);
+  EXPECT_EQ(m64.As<int64_t>()[0], -2);
+  const Tensor mu32 = mean(Tensor::FromUint32({1, 2}, {4000000000u, 4000000002u}), axes, false);
+  EXPECT_EQ(mu32.As<uint32_t>()[0], 4000000001u);
+  const Tensor mu64 = mean(Tensor::FromUint64({1, 2}, {big / 2, big / 2 + 2}), axes, false);
+  EXPECT_EQ(mu64.As<uint64_t>()[0], big / 2 + 1);
+}
+
+TEST(KernelClass, ReduceL1L2SupportAllSpecifiedNumericTypes) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL1 l1{ctx};
+  const ReduceL2 l2{ctx};
+  const ReduceSumSquare sumsq{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  const Tensor d1 = l1(Tensor::FromDouble({1, 2}, {-1e-20, 1.0}), axes, false);
+  EXPECT_EQ(d1.AsDouble()[0], 1.0 + 1e-20);
+  EXPECT_EQ(l2(Tensor::FromDouble({1, 2}, {3.0, 4.0}), axes, false).AsDouble()[0], 5.0);
+  EXPECT_EQ(l1(Tensor::FromInt32({1, 2}, {-3, 4}), axes, false).As<int32_t>()[0], 7);
+  EXPECT_EQ(l2(Tensor::FromInt32({1, 2}, {-3, 4}), axes, false).As<int32_t>()[0], 5);
+  EXPECT_EQ(l1(Tensor::FromInt64({1, 2}, {-3, 4}), axes, false).As<int64_t>()[0], 7);
+  EXPECT_EQ(l2(Tensor::FromInt64({1, 2}, {-3, 4}), axes, false).As<int64_t>()[0], 5);
+  EXPECT_EQ(l1(Tensor::FromUint32({1, 2}, {3, 4}), axes, false).As<uint32_t>()[0], 7u);
+  EXPECT_EQ(l2(Tensor::FromUint32({1, 2}, {3, 4}), axes, false).As<uint32_t>()[0], 5u);
+  EXPECT_EQ(l1(Tensor::FromUint64({1, 2}, {3, 4}), axes, false).As<uint64_t>()[0], 7u);
+  EXPECT_EQ(l2(Tensor::FromUint64({1, 2}, {3, 4}), axes, false).As<uint64_t>()[0], 5u);
+  EXPECT_EQ(sumsq(Tensor::FromInt32({1, 2}, {-3, 4}), axes, false).As<int32_t>()[0], 25);
+  const Tensor noop = l2(Tensor::FromInt32({2}, {-3, 4}), /*keepdims=*/true,
+                         /*noop_with_empty_axes=*/true);
+  EXPECT_EQ(noop.As<int32_t>()[0], 3);
+  EXPECT_EQ(noop.As<int32_t>()[1], 4);
+}
+
+TEST(KernelClass, ReduceL2HalfPrecisionAccumulatesInFloat) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL2 l2{ctx};
+  const ReduceSumSquare sumsq{ctx};
+  const std::vector<float> values(100, 100.0f);
+  for (const auto dtype : {core::runtime::DataType::FLOAT16, core::runtime::DataType::BFLOAT16}) {
+    const Tensor x = dtype == core::runtime::DataType::FLOAT16
+                         ? core::runtime::MakeFloat16Tensor({100}, values)
+                         : core::runtime::MakeBfloat16Tensor({100}, values);
+    const Tensor y = l2(x, /*keepdims=*/false);
+    const float got =
+        dtype == core::runtime::DataType::FLOAT16
+            ? core::runtime::Float16BitsToFloat(*reinterpret_cast<const uint16_t *>(y.bytes()))
+            : core::runtime::Bfloat16BitsToFloat(*reinterpret_cast<const uint16_t *>(y.bytes()));
+    EXPECT_NEAR(got, 1000.0f, 8.0f);
+  }
+  const Tensor small = core::runtime::MakeFloat16Tensor({2}, {3.0f, 4.0f});
+  const Tensor ss = sumsq(small, /*keepdims=*/false);
+  EXPECT_EQ(core::runtime::Float16BitsToFloat(*reinterpret_cast<const uint16_t *>(ss.bytes())),
+            25.0f);
 }
 
 // ── ReduceMean ────────────────────────────────────────────────────────────

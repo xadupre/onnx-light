@@ -136,7 +136,7 @@ public:
 
 namespace reduction_detail {
 
-enum class HalfReduction { Sum, L1, Product };
+enum class HalfReduction { Sum, L1, L2, SumSquare, Product };
 
 void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, Tensor &output,
                 int64_t minimum_elements);

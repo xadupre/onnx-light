@@ -16,6 +16,8 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -23,8 +25,10 @@ namespace {
 
 constexpr uint32_t kTuningAbi = 1;
 constexpr int64_t kPortableParallelMinimum = core::runtime::kParallelForGrainSize;
-constexpr std::array<int32_t, 4> kSupportedTypes = {
-    static_cast<int32_t>(DataType::FLOAT), static_cast<int32_t>(DataType::DOUBLE),
+constexpr std::array<int32_t, 8> kSupportedTypes = {
+    static_cast<int32_t>(DataType::FLOAT),   static_cast<int32_t>(DataType::DOUBLE),
+    static_cast<int32_t>(DataType::INT32),   static_cast<int32_t>(DataType::INT64),
+    static_cast<int32_t>(DataType::UINT32),  static_cast<int32_t>(DataType::UINT64),
     static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)};
 
 int64_t ResolveAxis(int64_t axis, int64_t rank) {
@@ -60,8 +64,59 @@ Shape RowMajorStrides(const Shape &shape) {
 
 void ValidateFloat(const Tensor &t, const char *name) {
   EXT_ENFORCE_INVALID(t.data_type == DataType::FLOAT || t.data_type == DataType::DOUBLE ||
+                          t.data_type == DataType::INT32 || t.data_type == DataType::INT64 ||
+                          t.data_type == DataType::UINT32 || t.data_type == DataType::UINT64 ||
                           core::runtime::IsHalfPrecision(t.data_type),
-                      "kernel::ReduceMean: ", name, " must be a floating-point tensor.");
+                      "kernel::ReduceMean: ", name,
+                      " must be a floating-point, INT32, INT64, UINT32 or UINT64 tensor.");
+}
+
+// Computes the mean of an integer tensor: elements are summed exactly in a
+// 64-bit accumulator (wrapping on overflow) and divided by the element count,
+// truncating toward zero. Empty reductions produce 0.
+template <typename T, typename Acc>
+void MeanReduceInteger(const Tensor &data, const Shape &is_reduced,
+                       const Shape &output_shape_noreduce, Tensor &output) {
+  using U = std::make_unsigned_t<Acc>;
+  const Shape out_strides = RowMajorStrides(output_shape_noreduce);
+  const int64_t out_count = output.element_count();
+  std::vector<Acc> sums(static_cast<size_t>(out_count), 0);
+  int64_t reduced_count = 1;
+  for (size_t d = 0; d < data.shape.size(); ++d) {
+    if (is_reduced[d]) {
+      reduced_count *= data.shape[d];
+    }
+  }
+  const T *px = data.As<T>();
+  const int64_t rank = static_cast<int64_t>(data.shape.size());
+  const int64_t total = data.element_count();
+  Shape idx;
+  idx.assign(static_cast<size_t>(rank), 0);
+  for (int64_t i = 0; i < total; ++i) {
+    int64_t out_offset = 0;
+    size_t out_dim = 0;
+    for (int64_t d = 0; d < rank; ++d) {
+      if (!is_reduced[static_cast<size_t>(d)]) {
+        out_offset += idx[static_cast<size_t>(d)] * out_strides[out_dim];
+        ++out_dim;
+      }
+    }
+    Acc &sum = sums[static_cast<size_t>(out_offset)];
+    sum = static_cast<Acc>(static_cast<U>(sum) + static_cast<U>(px[i]));
+    for (int64_t d = rank - 1; d >= 0; --d) {
+      ++idx[static_cast<size_t>(d)];
+      if (idx[static_cast<size_t>(d)] < data.shape[static_cast<size_t>(d)]) {
+        break;
+      }
+      idx[static_cast<size_t>(d)] = 0;
+    }
+  }
+  T *py = output.As<T>();
+  for (int64_t i = 0; i < out_count; ++i) {
+    py[i] = reduced_count > 0
+                ? static_cast<T>(sums[static_cast<size_t>(i)] / static_cast<Acc>(reduced_count))
+                : static_cast<T>(0);
+  }
 }
 
 // Computes the arithmetic mean of elements of ``data`` along the reduced
@@ -214,6 +269,14 @@ void MeanReduce(const Tensor &data, const Shape &is_reduced, const Shape &output
     if (output.size_bytes() > 0) {
       std::memcpy(output.mutable_bytes(), demoted.bytes(), output.size_bytes());
     }
+  } else if (data.data_type == DataType::INT32) {
+    MeanReduceInteger<int32_t, int64_t>(data, is_reduced, output_shape_noreduce, output);
+  } else if (data.data_type == DataType::INT64) {
+    MeanReduceInteger<int64_t, int64_t>(data, is_reduced, output_shape_noreduce, output);
+  } else if (data.data_type == DataType::UINT32) {
+    MeanReduceInteger<uint32_t, uint64_t>(data, is_reduced, output_shape_noreduce, output);
+  } else if (data.data_type == DataType::UINT64) {
+    MeanReduceInteger<uint64_t, uint64_t>(data, is_reduced, output_shape_noreduce, output);
   } else if (data.data_type == DataType::DOUBLE) {
     MeanReduceTyped<double>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else {

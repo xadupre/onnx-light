@@ -51,7 +51,7 @@ jobs:
     needs: check_recent_commit
     if: needs.check_recent_commit.outputs.should_run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     env:
       UNITTEST_GOING: "1"
     permissions:

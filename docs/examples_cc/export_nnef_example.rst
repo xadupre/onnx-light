@@ -23,8 +23,8 @@ builtin op converters for ``Conv``, ``BatchNormalization``,
 Step 1 – Install the C++ library
 ---------------------------------
 
-From the *onnx-light* repository root, build and install the static library
-and its public headers. The Python extension is not required:
+From the *onnx-light* repository root, build and install the libraries
+and their public headers. The Python extension is not required:
 
 .. code-block:: bash
 

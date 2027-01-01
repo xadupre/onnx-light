@@ -240,7 +240,7 @@ print(model.ir_version)
 
 ### Installing the C++ library
 
-Build and install the static libraries and headers to a local prefix
+Build and install the shared libraries and headers to a local prefix
 (Python extension not required):
 
 ```bash
@@ -253,10 +253,12 @@ cmake --install build-install
 ```
 
 This installs:
-- Static libraries under `<prefix>/lib` (or the platform's configured library directory)
+- Shared libraries under `<prefix>/lib` (or the platform's configured library
+  directory; DLLs go to `<prefix>/bin` on Windows)
 - Public C++ headers under `<prefix>/include`
 - CMake package config files under `<prefix>/lib/cmake`
 
+Add `-DONNX_LIGHT_BUILD_SHARED_LIBS=OFF` to build static libraries instead.
 Add `-DONNX_LIGHT_BUILD_KERNELS=OFF` to omit the runtime kernels, backend
 tests, and gradient libraries while retaining the proto, schema, shape, and
 optimization libraries.

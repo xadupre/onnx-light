@@ -21,10 +21,12 @@ library ``lib_onnx_light_c``, installed and exported as
     find_package(onnx_light REQUIRED)
     target_link_libraries(my_app PRIVATE onnx_light::lib_onnx_light_c)
 
-Only a shared library is provided: it is built with hidden visibility, exports
-only the ``onnx_light_*`` functions and, on ELF platforms, hides the symbols of
-the static onnx-light archives linked into it (``--exclude-libs,ALL``) so a
-client never sees C++ symbols.
+Only a shared library is provided: it is built with hidden visibility and
+exports only the ``onnx_light_*`` functions, so a client never sees C++
+symbols. By default it depends on the shared onnx-light C++ libraries installed
+next to it. With ``-DONNX_LIGHT_BUILD_SHARED_LIBS=OFF`` the static onnx-light
+libraries are linked into it and, on ELF platforms, their symbols are hidden
+(``--exclude-libs,ALL``), which makes the library self-contained.
 
 Naming and versioning
 ---------------------

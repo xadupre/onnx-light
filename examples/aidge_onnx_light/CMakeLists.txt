@@ -95,3 +95,12 @@ else()
           "code path. Install Eclipse Aidge and re-run CMake to enable the "
           "Aidge integration.")
 endif()
+
+# onnx-light installs shared libraries by default. Windows has no rpath, so
+# copy the DLLs next to the built binary to make it runnable in place.
+if(WIN32)
+  add_custom_command(TARGET aidge_onnx_light POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:aidge_onnx_light>
+            $<TARGET_RUNTIME_DLLS:aidge_onnx_light>
+    COMMAND_EXPAND_LISTS)
+endif()

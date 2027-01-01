@@ -37,3 +37,12 @@ add_executable(run_add_node_test main.cc)
 # onnx_light::lib_onnx_backend_test is the exported CMake name of the
 # lib_onnx_backend_test target. It transitively pulls in onnx_proto.
 target_link_libraries(run_add_node_test PRIVATE onnx_light::lib_onnx_backend_test)
+
+# onnx-light installs shared libraries by default. Windows has no rpath, so
+# copy the DLLs next to the built binary to make it runnable in place.
+if(WIN32)
+  add_custom_command(TARGET run_add_node_test POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:run_add_node_test>
+            $<TARGET_RUNTIME_DLLS:run_add_node_test>
+    COMMAND_EXPAND_LISTS)
+endif()

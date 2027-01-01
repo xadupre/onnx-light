@@ -47,6 +47,17 @@ option(ONNX_LIGHT_BUILD_C_API
 option(ONNX_LIGHT_PROVIDE_ONNX_TARGETS
     "Expose drop-in `onnx` and `onnx_proto` CMake targets (aliasing the onnx-light libraries) so onnx-light can be consumed as a replacement for upstream onnx, e.g. via FetchContent from onnxruntime. When ON the aggregate `onnx` target bundles the schema / checker / shape-inference libraries and `onnx_proto` aliases lib_onnx_proto."
     OFF)
+# Drop-in replacements for upstream onnx (ONNX_LIGHT_PROVIDE_ONNX_TARGETS=ON,
+# e.g. FetchContent from onnxruntime) keep upstream onnx's static default
+# unless the Python extensions require shared libraries.
+if(ONNX_LIGHT_PROVIDE_ONNX_TARGETS AND NOT ONNX_LIGHT_BUILD_PYTHON)
+  set(_onnx_light_shared_libs_default OFF)
+else()
+  set(_onnx_light_shared_libs_default ON)
+endif()
+option(ONNX_LIGHT_BUILD_SHARED_LIBS
+    "Build the onnx-light C++ libraries (lib_onnx_proto, lib_onnx_threads, lib_onnx_core, lib_onnx_kernels, ...) as shared libraries. Turn OFF to build static libraries for pure C++ consumers; the Python extensions (ONNX_LIGHT_BUILD_PYTHON=ON) require ON. Defaults to OFF only when ONNX_LIGHT_PROVIDE_ONNX_TARGETS=ON without Python."
+    ${_onnx_light_shared_libs_default})
 option(ONNX_ML "Enable ai.onnx.ml support." ON)
 option(ONNX_LIGHT_WERROR
     "Treat C/C++ compiler warnings as errors (/WX on MSVC, -Werror on GCC/Clang). Turn OFF when building with a toolchain emitting warnings onnx-light does not control."
@@ -59,6 +70,12 @@ https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Gu
 
 if(ONNX_LIGHT_BUILD_C_API AND NOT ONNX_LIGHT_BUILD_KERNELS)
   message(FATAL_ERROR "ONNX_LIGHT_BUILD_C_API=ON requires ONNX_LIGHT_BUILD_KERNELS=ON.")
+endif()
+
+if(ONNX_LIGHT_BUILD_PYTHON AND NOT ONNX_LIGHT_BUILD_SHARED_LIBS)
+  message(FATAL_ERROR
+      "ONNX_LIGHT_BUILD_PYTHON=ON requires ONNX_LIGHT_BUILD_SHARED_LIBS=ON: every Python "
+      "extension must share one copy of the onnx-light libraries.")
 endif()
 
 set(_onnx_light_test_opt_flags "")
@@ -413,30 +430,22 @@ set(ONNX_LIGHT_LIB_ALL_SOURCES
     ${ONNX_VERSION_CONVERTER_SOURCES}
 )
 
-# Build the core C++ libraries (lib_onnx_proto / lib_onnx_lib / lib_onnx_op /
-# lib_onnx_shape / lib_onnx_patterns / lib_onnx_kernels /
-# lib_onnx_backend_test) as SHARED when
-# ONNX_LIGHT_BUILD_PYTHON=ON so that all Python extensions (_onnxpyprotoop,
-# _onnxpyprotolib, _onnxpycore, _onnxpykernels and _onnxpybackend) share a
-# single copy of every library's compiled code (vtables, typeid, out-of-line
-# member functions, kernel registries, ...) at runtime. This avoids
-# duplicating tens of megabytes of compiled code across the five Python
-# extension .so/.pyd files and makes it safe for the extensions to exchange
-# objects (e.g. ModelProto, TestCase) by pointer.
+# Build the core C++ libraries (lib_onnx_proto / lib_onnx_threads / lib_onnx_core /
+# lib_onnx_lib / lib_onnx_op / lib_onnx_shape / lib_onnx_patterns /
+# lib_onnx_kernels / lib_onnx_backend_test / lib_onnx_gradient) as SHARED by
+# default (ONNX_LIGHT_BUILD_SHARED_LIBS=ON). Every consumer in a process then
+# shares a single copy of every library's compiled code (vtables, typeid,
+# out-of-line member functions, kernel registries, ...). The Python extensions
+# (_onnxpyprotoop, _onnxpyprotolib, _onnxpycore, _onnxpykernels,
+# _onnxpybackend, ...) rely on it to exchange objects (e.g. ModelProto,
+# TestCase) by pointer without duplicating tens of megabytes of code.
 #
-# Pure C++ consumers (ONNX_LIGHT_BUILD_PYTHON=OFF) keep the lighter static
-# variant they used to ship.
-#
-# Every Python platform uses the same shared-library topology. This guarantees
-# that process-wide registries, RTTI, vtables, and out-of-line functions have
-# one identity across all extension modules. Pure C++ consumers keep the
-# lighter static variant.
-if(ONNX_LIGHT_BUILD_PYTHON)
-  set(_lib_onnx_proto_type SHARED)
+# ONNX_LIGHT_BUILD_SHARED_LIBS=OFF builds static libraries for pure C++
+# consumers that prefer a self-contained executable.
+if(ONNX_LIGHT_BUILD_SHARED_LIBS)
   set(_onnx_light_lib_type SHARED)
   set(ONNX_PROTO_BUILD_SHARED ON)
 else()
-  set(_lib_onnx_proto_type STATIC)
   set(_onnx_light_lib_type STATIC)
   set(ONNX_PROTO_BUILD_SHARED OFF)
 endif()
@@ -701,9 +710,11 @@ endif() # ONNX_LIGHT_BUILD_KERNELS
 
 # Builds the versioned C API (lib_onnx_light_c).
 # It is always a shared library exporting only the ``onnx_light_*`` symbols
-# declared in ``onnx_c_api/onnx_light_c.h``: C++ symbols stay hidden, and the
-# static internal libraries linked into it (ONNX_LIGHT_BUILD_PYTHON=OFF) are
-# kept local so a C client (or a future Rust ``-sys`` crate) only sees the C ABI.
+# declared in ``onnx_c_api/onnx_light_c.h``: C++ symbols stay hidden so a C
+# client (or a future Rust ``-sys`` crate) only sees the C ABI. By default it
+# depends on the shared onnx-light libraries; with
+# ONNX_LIGHT_BUILD_SHARED_LIBS=OFF the static libraries linked into it are kept
+# local by ``--exclude-libs`` and the library is self-contained.
 if(ONNX_LIGHT_BUILD_C_API)
   set(ONNX_C_API_SOURCES
       "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light/onnx_c_api/onnx_light_c.h"
@@ -747,6 +758,26 @@ set_property(TARGET lib_onnx_gradient PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_compile_features(lib_onnx_gradient PUBLIC cxx_std_20)
 target_link_libraries(lib_onnx_gradient PUBLIC lib_onnx_core)
 endif() # ONNX_LIGHT_BUILD_KERNELS (gradient)
+
+# Installed shared libraries locate their onnx-light dependencies in their own
+# directory: an executable's RUNPATH does not apply to transitive dependencies.
+if(ONNX_LIGHT_BUILD_SHARED_LIBS AND UNIX)
+  set(_onnx_light_shared_targets lib_onnx_core lib_onnx_manipulations lib_onnx_lib lib_onnx_op
+      lib_onnx_shape lib_onnx_patterns)
+  if(ONNX_LIGHT_BUILD_KERNELS)
+    list(APPEND _onnx_light_shared_targets lib_onnx_kernels lib_onnx_backend_test
+        lib_onnx_gradient)
+  endif()
+  if(ONNX_LIGHT_BUILD_C_API)
+    list(APPEND _onnx_light_shared_targets lib_onnx_light_c)
+  endif()
+  if(APPLE)
+    set_target_properties(${_onnx_light_shared_targets} PROPERTIES INSTALL_RPATH "@loader_path")
+  else()
+    set_target_properties(${_onnx_light_shared_targets} PROPERTIES INSTALL_RPATH "\$ORIGIN")
+  endif()
+endif()
+
 # When ONNX_LIGHT_PROVIDE_ONNX_TARGETS=ON, expose CMake targets named exactly
 # like the ones upstream onnx defines (`onnx`, `onnx_proto`) so a downstream
 # project (for example onnxruntime configured with -Donnxruntime_USE_ONNX_LIGHT=ON)
@@ -905,19 +936,12 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   # (which publicly depends on lib_onnx_kernels and lib_onnx_proto so that
   # ModelProto can be returned by reference to Python and resolved against the
   # single nb::class_<ModelProto> registered by _onnxpyprotoop).
-  # When the libraries are built SHARED (the default for Python builds), the
-  # cross-library references between ``lib_onnx_backend_test`` and
-  # ``lib_onnx_kernels`` are resolved through the dynamic linker so no
-  # special ordering is required; in the pure C++ STATIC variant we repeat
-  # ``lib_onnx_backend_test`` after ``lib_onnx_kernels`` to break the
-  # circular reference between the two static archives.
+  # The libraries are SHARED in Python builds, so the cross-library references
+  # between ``lib_onnx_backend_test`` and ``lib_onnx_kernels`` are resolved
+  # through the dynamic linker and need no special ordering.
   nanobind_add_module(_onnxpybackend ${_onnx_light_nanobind_abi} ${ONNX_PY_BACKEND_SOURCES})
   target_include_directories(_onnxpybackend PRIVATE "${ROOT_INCLUDE_PATH}" "${ONNX_PROTO_PATH}")
-  if(_onnx_light_lib_type STREQUAL "SHARED")
-    target_link_libraries(_onnxpybackend PRIVATE lib_onnx_backend_test lib_onnx_kernels)
-  else()
-    target_link_libraries(_onnxpybackend PRIVATE lib_onnx_backend_test lib_onnx_kernels lib_onnx_backend_test)
-  endif()
+  target_link_libraries(_onnxpybackend PRIVATE lib_onnx_backend_test lib_onnx_kernels)
   endif() # ONNX_LIGHT_BUILD_KERNELS
 
   # _onnxpygradient: gradient (automatic differentiation) bindings.
@@ -941,22 +965,16 @@ if(ONNX_LIGHT_BUILD_PYTHON)
   endif()
   add_custom_target(onnx_light_python)
   add_dependencies(onnx_light_python ${_onnxpy_modules})
-  set(_onnxpy_rpath_targets ${_onnxpy_modules})
-  if(_lib_onnx_proto_type STREQUAL "SHARED")
-    list(APPEND _onnxpy_rpath_targets lib_onnx_proto lib_onnx_threads)
+  set(_onnxpy_rpath_targets ${_onnxpy_modules} lib_onnx_proto lib_onnx_threads lib_onnx_core
+      lib_onnx_lib lib_onnx_manipulations lib_onnx_op lib_onnx_shape lib_onnx_patterns)
+  if(ONNX_LIGHT_BUILD_KERNELS)
+    list(APPEND _onnxpy_rpath_targets lib_onnx_kernels lib_onnx_backend_test lib_onnx_gradient)
   endif()
-  if(_onnx_light_lib_type STREQUAL "SHARED")
-    list(APPEND _onnxpy_rpath_targets lib_onnx_core lib_onnx_lib lib_onnx_manipulations lib_onnx_op
-        lib_onnx_shape lib_onnx_patterns)
-    if(ONNX_LIGHT_BUILD_KERNELS)
-      list(APPEND _onnxpy_rpath_targets lib_onnx_kernels lib_onnx_backend_test lib_onnx_gradient)
-    endif()
-  endif()
-  if((_onnx_light_lib_type STREQUAL "SHARED" OR _lib_onnx_proto_type STREQUAL "SHARED") AND (UNIX AND NOT APPLE))
+  if(UNIX AND NOT APPLE)
     set_target_properties(${_onnxpy_rpath_targets} PROPERTIES
         BUILD_RPATH "\$ORIGIN"
         INSTALL_RPATH "\$ORIGIN")
-  elseif((_onnx_light_lib_type STREQUAL "SHARED" OR _lib_onnx_proto_type STREQUAL "SHARED") AND APPLE)
+  elseif(APPLE)
     set_target_properties(${_onnxpy_rpath_targets} PROPERTIES
         BUILD_RPATH "@loader_path"
         INSTALL_RPATH "@loader_path")
@@ -1286,36 +1304,31 @@ if(ONNX_LIGHT_BUILD_PYTHON)
         DESTINATION onnx_light/onnx_threads
         FILES_MATCHING PATTERN "*.h")
   endif()
-  # Install the extensions into the package directory. When the core C++
-  # libraries are built SHARED (the default in Python builds), install them
-  # alongside so the $ORIGIN rpath above resolves them without
+  # Install the extensions into the package directory with the shared core C++
+  # libraries alongside, so the $ORIGIN rpath above resolves them without
   # LD_LIBRARY_PATH and the compiled code is shared across all extensions
   # instead of being duplicated inside each .so.
   install(TARGETS ${_onnxpy_modules}
       LIBRARY DESTINATION onnx_light/onnx_py)
-  if(_lib_onnx_proto_type STREQUAL "SHARED")
-    install(TARGETS lib_onnx_proto lib_onnx_threads
-        LIBRARY DESTINATION onnx_light/onnx_py
-        RUNTIME DESTINATION onnx_light/onnx_py)
-  endif()
-  if(_onnx_light_lib_type STREQUAL "SHARED")
+  install(TARGETS lib_onnx_proto lib_onnx_threads
+      LIBRARY DESTINATION onnx_light/onnx_py
+      RUNTIME DESTINATION onnx_light/onnx_py)
+  install(TARGETS
+      lib_onnx_core
+      lib_onnx_manipulations
+      lib_onnx_lib
+      lib_onnx_op
+      lib_onnx_shape
+      lib_onnx_patterns
+      LIBRARY DESTINATION onnx_light/onnx_py
+      RUNTIME DESTINATION onnx_light/onnx_py)
+  if(ONNX_LIGHT_BUILD_KERNELS)
     install(TARGETS
-        lib_onnx_core
-        lib_onnx_manipulations
-        lib_onnx_lib
-        lib_onnx_op
-        lib_onnx_shape
-        lib_onnx_patterns
+        lib_onnx_kernels
+        lib_onnx_backend_test
+        lib_onnx_gradient
         LIBRARY DESTINATION onnx_light/onnx_py
         RUNTIME DESTINATION onnx_light/onnx_py)
-    if(ONNX_LIGHT_BUILD_KERNELS)
-      install(TARGETS
-          lib_onnx_kernels
-          lib_onnx_backend_test
-          lib_onnx_gradient
-          LIBRARY DESTINATION onnx_light/onnx_py
-          RUNTIME DESTINATION onnx_light/onnx_py)
-    endif()
   endif()
 endif()
 

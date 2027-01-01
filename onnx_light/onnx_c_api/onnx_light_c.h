@@ -128,7 +128,9 @@ ONNX_LIGHT_C_API uint32_t onnx_light_c_api_version(void);
  * The bytes are copied; the caller may free them once the call returns.
  * External tensor data is rejected with ``ONNX_LIGHT_STATUS_UNSUPPORTED``
  * without resolving any path or opening any file. Every graph input and
- * output must be a ``FLOAT`` or ``INT64`` tensor.
+ * output must be a ``FLOAT`` or ``INT64`` tensor. A graph input backed by an
+ * initializer must use a dense tensor initializer matching its declaration;
+ * other initializer kinds are rejected with ``ONNX_LIGHT_STATUS_UNSUPPORTED``.
  *
  * @param model_bytes serialized ``ModelProto``
  * @param model_byte_length size of ``model_bytes``, at most ``INT32_MAX``
@@ -150,7 +152,8 @@ ONNX_LIGHT_C_API void onnx_light_session_destroy(OnnxLightSession *session);
  * Every graph input that is not an initializer must be provided exactly once;
  * an input backed by an initializer may be provided to override it. Inputs
  * are validated against the declared dtypes and shapes, symbolic dimensions
- * must bind consistently, and buffer lengths must match exactly.
+ * must bind consistently (including through the defaults of omitted inputs),
+ * and buffer lengths must match exactly.
  *
  * @param session session to run
  * @param inputs ``input_count`` input tensors, ``NULL`` when ``input_count`` is zero

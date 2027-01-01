@@ -43,7 +43,10 @@ Scope of version 1
   with ``ONNX_LIGHT_STATUS_UNSUPPORTED`` without opening any file.
 * Graph inputs and outputs must be ``FLOAT`` or ``INT64`` tensors. Inputs are
   validated (names, dtype, rank, declared fixed and symbolic dimensions,
-  byte length) before execution.
+  byte length) before execution. An omitted input falls back to its dense
+  initializer, whose dimensions also bind the symbolic dimensions; inputs
+  backed by sparse or extended initializers are rejected with
+  ``ONNX_LIGHT_STATUS_UNSUPPORTED``.
 * Outputs are copied into an owned result independent from the session.
 * A session is not thread-safe: callers serialize accesses.
 

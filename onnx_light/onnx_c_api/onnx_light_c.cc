@@ -26,11 +26,13 @@ using ONNX_LIGHT_NAMESPACE::EncodedValueProto;
 using ONNX_LIGHT_NAMESPACE::FunctionProto;
 using ONNX_LIGHT_NAMESPACE::GraphProto;
 using ONNX_LIGHT_NAMESPACE::ModelProto;
+using ONNX_LIGHT_NAMESPACE::RewritingProto;
 using ONNX_LIGHT_NAMESPACE::SparseTensorProto;
 using ONNX_LIGHT_NAMESPACE::StructTypeProto;
 using ONNX_LIGHT_NAMESPACE::TensorProto;
 using ONNX_LIGHT_NAMESPACE::TypeProto;
 using ONNX_LIGHT_NAMESPACE::ValueInfoProto;
+using ONNX_LIGHT_NAMESPACE::ViewBlockProto;
 using ONNX_LIGHT_NAMESPACE::ViewProto;
 using ONNX_LIGHT_NAMESPACE::core::runtime::BindValueSlot;
 using ONNX_LIGHT_NAMESPACE::core::runtime::RuntimeContext;
@@ -63,6 +65,8 @@ struct DeclaredInput {
   bool has_shape = false;
   std::vector<DeclaredDim> dims;
   bool required = true;
+  /// Dimensions of the dense initializer used when the input is omitted.
+  std::vector<int64_t> default_dims;
 };
 
 /// Output copied out of the runtime, independent from the session.
@@ -108,6 +112,19 @@ public:
     for (const auto &declaration : model.struct_types())
       if (Struct(declaration))
         return true;
+    for (const auto &entry : model.rewritings()) {
+      const RewritingProto &plan = entry.second;
+      for (const auto &rewrite : plan.rewrites()) {
+        for (const auto &tensor : rewrite.added_initializers())
+          if (Tensor(tensor))
+            return true;
+        if (Nodes(rewrite.added_nodes()) || Nodes(rewrite.initializer_calls()))
+          return true;
+      }
+      for (const auto &function : plan.added_functions())
+        if (Function(function))
+          return true;
+    }
     return false;
   }
 
@@ -120,21 +137,57 @@ private:
   }
 
   bool Encoded(const EncodedValueProto &value) {
-    return IsExternal(value) || (value.has_struct_type() && Struct(value.struct_type()));
+    if (IsExternal(value) || (value.has_struct_type() && Struct(value.struct_type())) ||
+        (value.has_logical_type() && Type(value.logical_type())))
+      return true;
+    if (!value.has_affine())
+      return false;
+    const auto &affine = value.affine();
+    return (affine.has_scale() && Tensor(affine.scale())) ||
+           (affine.has_zero_point() && Tensor(affine.zero_point()));
+  }
+
+  bool Block(const ViewBlockProto &block) {
+    return (block.has_type() && Type(block.type())) ||
+           (block.has_tensor() && Tensor(block.tensor())) ||
+           (block.has_encoded_value() && Encoded(block.encoded_value())) ||
+           (block.has_validity() && Tensor(block.validity())) ||
+           (block.has_dictionary() && Tensor(block.dictionary()));
+  }
+
+  template <typename BlockList> bool Blocks(const BlockList &blocks) {
+    for (const auto &block : blocks)
+      if (Block(block))
+        return true;
+    return false;
   }
 
   bool View(const ViewProto &view) {
-    for (const auto &block : view.blocks()) {
-      if ((block.has_tensor() && Tensor(block.tensor())) ||
-          (block.has_encoded_value() && Encoded(block.encoded_value())) ||
-          (block.has_validity() && Tensor(block.validity())) ||
-          (block.has_dictionary() && Tensor(block.dictionary())))
-        return true;
-    }
-    return view.has_column_index() && View(view.column_index());
+    return Blocks(view.blocks()) || (view.has_column_index() && View(view.column_index()));
   }
 
-  bool Type(const TypeProto &type) { return type.has_struct_type() && Struct(type.struct_type()); }
+  bool Type(const TypeProto &type) {
+    if (type.has_sequence_type())
+      return type.sequence_type().has_elem_type() && Type(type.sequence_type().elem_type());
+    if (type.has_optional_type())
+      return type.optional_type().has_elem_type() && Type(type.optional_type().elem_type());
+    if (type.has_map_type())
+      return type.map_type().has_value_type() && Type(type.map_type().value_type());
+    if (type.has_struct_type())
+      return Struct(type.struct_type());
+    if (type.has_view_type())
+      return Blocks(type.view_type().blocks());
+    if (type.has_chart_type())
+      return type.chart_type().has_view() && Blocks(type.chart_type().view().blocks());
+    return false;
+  }
+
+  template <typename ValueList> bool Values(const ValueList &values) {
+    for (const auto &value : values)
+      if (value.has_type() && Type(value.type()))
+        return true;
+    return false;
+  }
 
   bool Struct(const StructTypeProto &declaration) {
     if (declaration.has_structure())
@@ -181,7 +234,7 @@ private:
     for (const auto &attribute : function.attribute_proto())
       if (Attribute(attribute))
         return true;
-    return Nodes(function.node());
+    return Values(function.value_info()) || Nodes(function.node());
   }
 
   bool Graph(const GraphProto &graph) {
@@ -206,7 +259,8 @@ private:
       if (extended.has_chart() && extended.chart().has_view() && View(extended.chart().view()))
         return true;
     }
-    return Nodes(graph.node());
+    return Values(graph.input()) || Values(graph.output()) || Values(graph.value_info()) ||
+           Nodes(graph.node());
   }
 };
 
@@ -275,22 +329,56 @@ OnnxLightStatus Translate(OnnxLightError **error, OnnxLightStatus fallback) noex
   throw CApiError(status, message);
 }
 
+/// Checks dimensions against a declaration and binds its symbolic dimensions.
+/// ``what`` names the checked value in diagnostics, ``status`` is the failure status.
+void CheckDims(const std::string &what, const std::vector<int64_t> &dims,
+               const DeclaredInput &declared, std::unordered_map<std::string, int64_t> &symbols,
+               OnnxLightStatus status) {
+  for (size_t axis = 0; axis < dims.size(); ++axis)
+    if (dims[axis] < 0)
+      Fail(status, what + " has a negative dimension " + std::to_string(dims[axis]) + " at axis " +
+                       std::to_string(axis) + ".");
+  if (!declared.has_shape)
+    return;
+  if (declared.dims.size() != dims.size())
+    Fail(status, what + " has rank " + std::to_string(dims.size()) + " but rank " +
+                     std::to_string(declared.dims.size()) + " is declared.");
+  for (size_t axis = 0; axis < dims.size(); ++axis) {
+    const int64_t dim = dims[axis];
+    const DeclaredDim &expected = declared.dims[axis];
+    if (expected.value >= 0 && expected.value != dim)
+      Fail(status, what + " has dimension " + std::to_string(dim) + " at axis " +
+                       std::to_string(axis) + " but " + std::to_string(expected.value) +
+                       " is declared.");
+    if (!expected.symbol.empty()) {
+      const auto [found, inserted] = symbols.emplace(expected.symbol, dim);
+      if (!inserted && found->second != dim)
+        Fail(status, what + " binds symbolic dimension '" + expected.symbol + "' to " +
+                         std::to_string(dim) + " but another input binds it to " +
+                         std::to_string(found->second) + ".");
+    }
+  }
+}
+
 std::vector<DeclaredInput> CollectInputs(const GraphProto &graph) {
-  std::unordered_set<std::string> initializers;
+  std::unordered_map<std::string, const TensorProto *> dense;
   for (const auto &initializer : graph.initializer())
-    initializers.insert(initializer.str_name());
+    dense.emplace(initializer.str_name(), &initializer);
+  // The runtime seeds neither sparse initializers nor non-tensor extended initializers as tensor
+  // defaults the C API can validate, so inputs backed by them are rejected.
+  std::unordered_set<std::string> other_defaults;
   for (const auto &sparse : graph.sparse_initializer())
     if (sparse.has_values())
-      initializers.insert(sparse.values().str_name());
+      other_defaults.insert(sparse.values().str_name());
   for (const auto &extended : graph.extended_initializer()) {
     if (extended.has_encoded_value())
-      initializers.insert(extended.encoded_value().str_name());
+      other_defaults.insert(extended.encoded_value().str_name());
     if (extended.has_paged_cache())
-      initializers.insert(extended.paged_cache().str_name());
+      other_defaults.insert(extended.paged_cache().str_name());
     if (extended.has_view())
-      initializers.insert(extended.view().str_name());
+      other_defaults.insert(extended.view().str_name());
     if (extended.has_chart())
-      initializers.insert(extended.chart().str_name());
+      other_defaults.insert(extended.chart().str_name());
   }
 
   std::vector<DeclaredInput> inputs;
@@ -322,7 +410,24 @@ std::vector<DeclaredInput> CollectInputs(const GraphProto &graph) {
         input.dims.push_back(std::move(declared));
       }
     }
-    input.required = !initializers.contains(input.name);
+    if (other_defaults.contains(input.name))
+      Fail(ONNX_LIGHT_STATUS_UNSUPPORTED, "Graph input '" + input.name +
+                                              "' has a default value that is not a dense tensor "
+                                              "initializer.");
+    const auto found = dense.find(input.name);
+    if (found != dense.end()) {
+      const TensorProto &initializer = *found->second;
+      if (initializer.data_type() != input.dtype)
+        Fail(ONNX_LIGHT_STATUS_INVALID_MODEL,
+             "The default value of graph input '" + input.name + "' has dtype " +
+                 std::to_string(initializer.data_type()) + " but " + std::to_string(input.dtype) +
+                 " is declared.");
+      input.required = false;
+      input.default_dims.assign(initializer.dims().begin(), initializer.dims().end());
+      std::unordered_map<std::string, int64_t> symbols;
+      CheckDims("The default value of graph input '" + input.name + "'", input.default_dims, input,
+                symbols, ONNX_LIGHT_STATUS_INVALID_MODEL);
+    }
     inputs.push_back(std::move(input));
   }
   return inputs;
@@ -354,36 +459,17 @@ std::vector<int64_t> ValidateInput(const OnnxLightTensor &input, const DeclaredI
                                                  std::to_string(Shape::kMaxRank) + ".");
   if (input.rank > 0 && input.dims == nullptr)
     Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT, "Input '" + name + "' has a null dims pointer.");
-  if (declared.has_shape && declared.dims.size() != input.rank)
-    Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT,
-         "Input '" + name + "' has rank " + std::to_string(input.rank) + " but rank " +
-             std::to_string(declared.dims.size()) + " is declared.");
 
   std::vector<int64_t> dims(input.dims, input.dims + input.rank);
+  CheckDims("Input '" + name + "'", dims, declared, symbols, ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
+  // A zero extent makes the tensor empty whatever the other dimensions are.
   uint64_t count = 1;
-  for (size_t axis = 0; axis < dims.size(); ++axis) {
-    const int64_t dim = dims[axis];
-    if (dim < 0)
-      Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT, "Input '" + name + "' has a negative dimension " +
-                                                   std::to_string(dim) + " at axis " +
-                                                   std::to_string(axis) + ".");
-    if (declared.has_shape) {
-      const DeclaredDim &expected = declared.dims[axis];
-      if (expected.value >= 0 && expected.value != dim)
-        Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT,
-             "Input '" + name + "' has dimension " + std::to_string(dim) + " at axis " +
-                 std::to_string(axis) + " but " + std::to_string(expected.value) + " is declared.");
-      if (!expected.symbol.empty()) {
-        const auto [found, inserted] = symbols.emplace(expected.symbol, dim);
-        if (!inserted && found->second != dim)
-          Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT,
-               "Input '" + name + "' binds symbolic dimension '" + expected.symbol + "' to " +
-                   std::to_string(dim) + " but another input binds it to " +
-                   std::to_string(found->second) + ".");
-      }
-    }
-    const auto extent = static_cast<uint64_t>(dim);
-    if (extent != 0 && count > std::numeric_limits<uint64_t>::max() / extent)
+  for (const int64_t dim : dims)
+    if (dim == 0)
+      count = 0;
+  for (size_t axis = 0; count != 0 && axis < dims.size(); ++axis) {
+    const auto extent = static_cast<uint64_t>(dims[axis]);
+    if (count > std::numeric_limits<uint64_t>::max() / extent)
       Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT,
            "The element count of input '" + name + "' overflows.");
     count *= extent;
@@ -432,6 +518,8 @@ ValidateInputs(const OnnxLightSession &session, const OnnxLightTensor *inputs, s
     if (feed_of[i] == SIZE_MAX) {
       if (declared.required)
         Fail(ONNX_LIGHT_STATUS_INVALID_ARGUMENT, "Missing input '" + declared.name + "'.");
+      CheckDims("The default value of input '" + declared.name + "'", declared.default_dims,
+                declared, symbols, ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
       continue;
     }
     feeds.emplace_back(feed_of[i], ValidateInput(inputs[feed_of[i]], declared, symbols));

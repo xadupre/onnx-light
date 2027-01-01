@@ -375,11 +375,200 @@ TEST(CApi, RejectsExternalDataWithoutOpeningFiles) {
   *value->mutable_t() = ExternalTensor("c");
   models.push_back(std::move(function));
 
+  // A type whose structure declares an external constant.
+  TypeProto external_type;
+  *external_type.mutable_struct_type()->mutable_structure()->add_field()->mutable_constant() =
+      ExternalTensor("constant");
+  TypeProto nested_type;
+  auto *map_type = nested_type.mutable_sequence_type()->mutable_elem_type()->mutable_map_type();
+  map_type->set_key_type(TensorProto::INT64);
+  *map_type->mutable_value_type() = external_type;
+
+  ModelProto value_info = BuildModel();
+  ValueInfoProto &declared = *value_info.mutable_graph()->add_value_info();
+  declared.set_name("XW");
+  *declared.mutable_type() = nested_type;
+  models.push_back(std::move(value_info));
+
+  ModelProto function_value_info = BuildModel();
+  FunctionProto *typed = function_value_info.add_functions();
+  typed->set_name("G");
+  typed->set_domain("custom");
+  ValueInfoProto &typed_value = *typed->add_value_info();
+  typed_value.set_name("v");
+  *typed_value.mutable_type()->mutable_optional_type()->mutable_elem_type() = external_type;
+  models.push_back(std::move(function_value_info));
+
+  ModelProto affine = BuildModel();
+  EncodedValueProto &encoded =
+      *affine.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
+  encoded.set_name("E");
+  *encoded.mutable_affine()->mutable_scale() = ExternalTensor("scale");
+  models.push_back(std::move(affine));
+
+  ModelProto logical = BuildModel();
+  EncodedValueProto &logical_value =
+      *logical.mutable_graph()->add_extended_initializer()->mutable_encoded_value();
+  logical_value.set_name("L");
+  *logical_value.mutable_logical_type() = external_type;
+  models.push_back(std::move(logical));
+
+  ModelProto view = BuildModel();
+  ViewProto &view_value = *view.mutable_graph()->add_extended_initializer()->mutable_view();
+  view_value.set_name("V");
+  *view_value.add_blocks()->mutable_type() = external_type;
+  models.push_back(std::move(view));
+
+  ModelProto view_type = BuildModel();
+  ValueInfoProto &view_declared = *view_type.mutable_graph()->add_value_info();
+  view_declared.set_name("XW");
+  *view_declared.mutable_type()->mutable_view_type()->add_blocks()->mutable_tensor() =
+      ExternalTensor("block");
+  models.push_back(std::move(view_type));
+
+  ModelProto chart_type = BuildModel();
+  ValueInfoProto &chart_declared = *chart_type.mutable_graph()->add_value_info();
+  chart_declared.set_name("XW");
+  *chart_declared.mutable_type()
+       ->mutable_chart_type()
+       ->mutable_view()
+       ->add_blocks()
+       ->mutable_validity() = ExternalTensor("validity");
+  models.push_back(std::move(chart_type));
+
+  ModelProto rewriting = BuildModel();
+  *rewriting.ref_rewritings()["plan"].add_rewrites()->add_added_initializers() =
+      ExternalTensor("added");
+  models.push_back(std::move(rewriting));
+
+  ModelProto rewriting_function = BuildModel();
+  FunctionProto &added = *rewriting_function.ref_rewritings()["plan"].add_added_functions();
+  added.set_name("H");
+  added.set_domain("custom");
+  NodeProto &added_constant = *added.add_node();
+  added_constant.set_op_type("Constant");
+  added_constant.add_output("c");
+  auto *added_value = added_constant.add_attribute();
+  added_value->set_name("value");
+  added_value->set_type(AttributeProto::TENSOR);
+  *added_value->mutable_t() = ExternalTensor("c");
+  models.push_back(std::move(rewriting_function));
+
   for (size_t i = 0; i < models.size(); ++i) {
     SCOPED_TRACE(i);
     std::string message;
     EXPECT_EQ(CreateStatus(Serialize(models[i]), &message), ONNX_LIGHT_STATUS_UNSUPPORTED);
     EXPECT_NE(message.find("external data"), std::string::npos) << message;
+  }
+}
+
+TEST(CApi, RejectsInputsBackedBySparseInitializers) {
+  ModelProto model = BuildModel();
+  GraphProto &graph = *model.mutable_graph();
+  *graph.add_input() = TensorValue("W", TensorProto::FLOAT, {"3", "2"});
+  graph.mutable_initializer()->erase(graph.mutable_initializer()->begin());
+  SparseTensorProto &sparse = *graph.add_sparse_initializer();
+  sparse.add_dims(3);
+  sparse.add_dims(2);
+  TensorProto &values = *sparse.mutable_values();
+  values.set_name("W");
+  values.set_data_type(TensorProto::FLOAT);
+  values.add_dims(1);
+  values.add_float_data(1.0f);
+  TensorProto &indices = *sparse.mutable_indices();
+  indices.set_name("W_indices");
+  indices.set_data_type(TensorProto::INT64);
+  indices.add_dims(1);
+  indices.add_int64_data(0);
+  std::string message;
+  EXPECT_EQ(CreateStatus(Serialize(model), &message), ONNX_LIGHT_STATUS_UNSUPPORTED);
+  EXPECT_NE(message.find("'W'"), std::string::npos) << message;
+}
+
+/// Builds ``Y = X + W`` where ``X`` and ``W`` are both declared ``FLOAT[N]``.
+ModelProto BuildAddWithDefault(const std::vector<float> &w) {
+  ModelProto model;
+  model.set_ir_version(9);
+  model.add_opset_import()->set_version(18);
+  GraphProto &graph = *model.mutable_graph();
+  graph.set_name("default");
+  *graph.add_input() = TensorValue("X", TensorProto::FLOAT, {"N"});
+  *graph.add_input() = TensorValue("W", TensorProto::FLOAT, {"N"});
+  *graph.add_output() = TensorValue("Y", TensorProto::FLOAT, {"N"});
+  AddInitializer<float>(graph, "W", {static_cast<int64_t>(w.size())}, w);
+  AddNode(graph, "Add", {"X", "W"}, {"Y"});
+  return model;
+}
+
+TEST(CApi, OmittedDefaultsBindSymbolicDimensions) {
+  SessionPtr session = Create(Serialize(BuildAddWithDefault({0.5f})));
+  ASSERT_NE(session, nullptr);
+  const std::vector<float> x = {1.0f, 2.0f};
+  const int64_t two[1] = {2};
+  const OnnxLightTensor conflicting = {"X",      ONNX_LIGHT_DTYPE_FLOAT,  two, 1,
+                                       x.data(), x.size() * sizeof(float)};
+  RunOutcome rejected = RunSession(session.get(), &conflicting, 1);
+  EXPECT_EQ(rejected.status, ONNX_LIGHT_STATUS_INVALID_ARGUMENT);
+  EXPECT_NE(std::string(onnx_light_error_message(rejected.error.get())).find("'N'"),
+            std::string::npos);
+
+  const int64_t one[1] = {1};
+  const OnnxLightTensor matching = {"X", ONNX_LIGHT_DTYPE_FLOAT, one, 1, x.data(), sizeof(float)};
+  RunOutcome accepted = RunSession(session.get(), &matching, 1);
+  ASSERT_EQ(accepted.status, ONNX_LIGHT_STATUS_OK)
+      << onnx_light_error_message(accepted.error.get());
+  const std::vector<Output> outputs = Outputs(accepted.result.get());
+  ASSERT_EQ(outputs.size(), 1u);
+  float y = 0.0f;
+  std::memcpy(&y, outputs[0].data.data(), sizeof(float));
+  EXPECT_EQ(y, 1.5f);
+
+  const std::vector<float> w = {3.0f, 4.0f};
+  const OnnxLightTensor overrides[2] = {
+      conflicting, {"W", ONNX_LIGHT_DTYPE_FLOAT, two, 1, w.data(), w.size() * sizeof(float)}};
+  RunOutcome overridden = RunSession(session.get(), overrides, 2);
+  EXPECT_EQ(overridden.status, ONNX_LIGHT_STATUS_OK)
+      << onnx_light_error_message(overridden.error.get());
+}
+
+TEST(CApi, RejectsDefaultsContradictingTheirDeclaration) {
+  ModelProto wrong_dtype = BuildAddWithDefault({0.5f});
+  wrong_dtype.mutable_graph()
+      ->mutable_input(1)
+      ->mutable_type()
+      ->mutable_tensor_type()
+      ->set_elem_type(TensorProto::INT64);
+  EXPECT_EQ(CreateStatus(Serialize(wrong_dtype)), ONNX_LIGHT_STATUS_INVALID_MODEL);
+
+  ModelProto wrong_rank = BuildAddWithDefault({0.5f});
+  wrong_rank.mutable_graph()->mutable_initializer(0)->add_dims(1);
+  EXPECT_EQ(CreateStatus(Serialize(wrong_rank)), ONNX_LIGHT_STATUS_INVALID_MODEL);
+}
+
+TEST(CApi, AcceptsEmptyTensorsWhateverTheZeroAxis) {
+  ModelProto model;
+  model.set_ir_version(9);
+  model.add_opset_import()->set_version(18);
+  GraphProto &graph = *model.mutable_graph();
+  graph.set_name("identity");
+  *graph.add_input() = TensorValue("X", TensorProto::FLOAT, {"A", "B", "C"});
+  *graph.add_output() = TensorValue("Y", TensorProto::FLOAT, {"A", "B", "C"});
+  AddNode(graph, "Identity", {"X"}, {"Y"});
+  SessionPtr session = Create(Serialize(model));
+  ASSERT_NE(session, nullptr);
+
+  constexpr int64_t kLarge = int64_t{1} << 32;
+  const int64_t shapes[3][3] = {{0, kLarge, kLarge}, {kLarge, 0, kLarge}, {kLarge, kLarge, 0}};
+  for (const auto &dims : shapes) {
+    SCOPED_TRACE(dims[2]);
+    const OnnxLightTensor input = {"X", ONNX_LIGHT_DTYPE_FLOAT, dims, 3, nullptr, 0};
+    RunOutcome outcome = RunSession(session.get(), &input, 1);
+    ASSERT_EQ(outcome.status, ONNX_LIGHT_STATUS_OK)
+        << onnx_light_error_message(outcome.error.get());
+    const std::vector<Output> outputs = Outputs(outcome.result.get());
+    ASSERT_EQ(outputs.size(), 1u);
+    EXPECT_EQ(outputs[0].dims, std::vector<int64_t>(dims, dims + 3));
+    EXPECT_TRUE(outputs[0].data.empty());
   }
 }
 

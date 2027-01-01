@@ -9,6 +9,7 @@ headers via `Doxygen <https://www.doxygen.nl/>`_ and rendered by
     :maxdepth: 1
 
     aidge_onnx_light_example
+    c_api_run_model_example
     check_onnx_light_model_example
     build_save_load_onnx_proto_example
     contiguous_kv_decode_example

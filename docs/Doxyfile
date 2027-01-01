@@ -14,7 +14,8 @@ INPUT                  = ../onnx_proto/helpers/include \
                          ../onnx_light/onnx_extensions/kernels \
                          ../onnx_proto/include \
                          ../onnx_light/onnx_manipulations \
-                         ../onnx_light/onnx_lib
+                         ../onnx_light/onnx_lib \
+                         ../onnx_light/onnx_c_api
 FILE_PATTERNS          = *.h *.hpp
 RECURSIVE              = YES
 EXCLUDE_PATTERNS       = */stream_class_print.hpp \

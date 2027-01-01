@@ -41,6 +41,9 @@ option(ONNX_LIGHT_INSTALL "Install the C++ library and headers." ON)
 option(ONNX_LIGHT_BUILD_KERNELS
     "Build the operator-kernel runtime (lib_onnx_kernels) and the backend-test registry (lib_onnx_backend_test). Turn OFF to install only the schema / checker / shape-inference / version-converter libraries (useful for downstream projects that only need onnx_light::lib_onnx_lib or onnx_proto::lib_onnx_proto)."
     ON)
+option(ONNX_LIGHT_BUILD_C_API
+    "Build the versioned C API shared library lib_onnx_light_c (header onnx_c_api/onnx_light_c.h). Requires ONNX_LIGHT_BUILD_KERNELS=ON and works with ONNX_LIGHT_BUILD_PYTHON=OFF."
+    OFF)
 option(ONNX_LIGHT_PROVIDE_ONNX_TARGETS
     "Expose drop-in `onnx` and `onnx_proto` CMake targets (aliasing the onnx-light libraries) so onnx-light can be consumed as a replacement for upstream onnx, e.g. via FetchContent from onnxruntime. When ON the aggregate `onnx` target bundles the schema / checker / shape-inference libraries and `onnx_proto` aliases lib_onnx_proto."
     OFF)
@@ -53,6 +56,10 @@ option(ONNX_HARDENING
 See cmake/Hardening.cmake and \
 https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Guide-for-C-and-C++.html"
     OFF)
+
+if(ONNX_LIGHT_BUILD_C_API AND NOT ONNX_LIGHT_BUILD_KERNELS)
+  message(FATAL_ERROR "ONNX_LIGHT_BUILD_C_API=ON requires ONNX_LIGHT_BUILD_KERNELS=ON.")
+endif()
 
 set(_onnx_light_test_opt_flags "")
 if(ONNX_LIGHT_BUILD_TESTS AND NOT ONNX_LIGHT_TEST_OPTIMIZATION STREQUAL "DEFAULT")
@@ -692,6 +699,32 @@ onnx_light_target_precompile_headers(lib_onnx_backend_test PRIVATE
 )
 endif() # ONNX_LIGHT_BUILD_KERNELS
 
+# Builds the versioned C API (lib_onnx_light_c).
+# It is always a shared library exporting only the ``onnx_light_*`` symbols
+# declared in ``onnx_c_api/onnx_light_c.h``: C++ symbols stay hidden, and the
+# static internal libraries linked into it (ONNX_LIGHT_BUILD_PYTHON=OFF) are
+# kept local so a C client (or a future Rust ``-sys`` crate) only sees the C ABI.
+if(ONNX_LIGHT_BUILD_C_API)
+  set(ONNX_C_API_SOURCES
+      "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light/onnx_c_api/onnx_light_c.h"
+      "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light/onnx_c_api/onnx_light_c.cc")
+  add_library(lib_onnx_light_c SHARED ${ONNX_C_API_SOURCES})
+  source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light" PREFIX "Files" FILES ${ONNX_C_API_SOURCES})
+  set_target_properties(lib_onnx_light_c PROPERTIES
+      C_VISIBILITY_PRESET hidden
+      CXX_VISIBILITY_PRESET hidden
+      VISIBILITY_INLINES_HIDDEN ON)
+  target_compile_definitions(lib_onnx_light_c PRIVATE ONNX_LIGHT_C_API_BUILD)
+  target_include_directories(lib_onnx_light_c PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/onnx_light>
+      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/onnx_light>
+  )
+  target_link_libraries(lib_onnx_light_c PRIVATE lib_onnx_kernels)
+  if(NOT WIN32 AND NOT APPLE)
+    target_link_options(lib_onnx_light_c PRIVATE "LINKER:--exclude-libs,ALL")
+  endif()
+endif()
+
 # Builds onnx_gradient library.
 # This library provides reverse-mode automatic differentiation for ONNX graphs.
 # It is guarded by ONNX_LIGHT_BUILD_KERNELS (the "extended" build variant) so
@@ -1035,8 +1068,19 @@ if(ONNX_LIGHT_BUILD_TESTS)
   target_link_libraries(test_pattern_registry_core PRIVATE lib_onnx_core GTest::gtest_main)
   add_test(NAME test_pattern_registry_core COMMAND test_pattern_registry_core)
 
+  if(ONNX_LIGHT_BUILD_C_API)
+    # The C client compiled as C checks that the public header is valid C.
+    enable_language(C)
+    add_executable(test_onnx_light_c_api
+        "${CMAKE_CURRENT_SOURCE_DIR}/unittests/c_api/test_onnx_light_c_api.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/unittests/c_api/c_client.c")
+    target_link_libraries(test_onnx_light_c_api PRIVATE lib_onnx_light_c lib_onnx_kernels
+        GTest::gtest_main)
+    add_test(NAME test_onnx_light_c_api COMMAND test_onnx_light_c_api)
+  endif()
+
   if(_onnx_light_test_opt_flags)
-    foreach(_test_target IN ITEMS test_onnx_light test_kernel_registration
+    foreach(_test_target IN ITEMS test_onnx_light test_kernel_registration test_onnx_light_c_api
         test_pattern_registry_core test_onnx_proto test_stream_class_print
         test_onnx_dlpack test_onnx_light_helpers test_onnx_threads)
       if(TARGET ${_test_target})
@@ -1305,6 +1349,18 @@ if(ONNX_LIGHT_INSTALL)
     )
   endif()
 
+  if(ONNX_LIGHT_BUILD_C_API)
+    install(TARGETS lib_onnx_light_c
+      EXPORT onnx_lightTargets
+      ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+      LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+      RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/onnx_light/onnx_c_api/onnx_light_c.h"
+      DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/onnx_light/onnx_c_api"
+    )
+  endif()
+
   # Install the drop-in `onnx/*.h` / `google/protobuf/*.h` compatibility headers.
   # These back the INSTALL_INTERFACE include dir
   # (${CMAKE_INSTALL_INCLUDEDIR}/onnx_light/onnx_compat_include) referenced by
@@ -1451,6 +1507,9 @@ set(_onnx_light_hardening_targets
 )
 if(ONNX_LIGHT_BUILD_KERNELS)
   list(APPEND _onnx_light_hardening_targets lib_onnx_kernels lib_onnx_backend_test)
+endif()
+if(ONNX_LIGHT_BUILD_C_API)
+  list(APPEND _onnx_light_hardening_targets lib_onnx_light_c)
 endif()
 if(ONNX_LIGHT_BUILD_PYTHON)
   list(APPEND _onnx_light_hardening_targets

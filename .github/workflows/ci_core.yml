@@ -360,7 +360,7 @@ jobs:
       - name: Build and Install package (Linux)
         env:
           SCCACHE_GHA_ENABLED: ${{ steps.sccache.outcome == 'success' }}
-        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
+        run: pip install --no-build-isolation --no-deps -C build-dir=build -C cmake.build-type=Release -C cmake.define.ONNX_LIGHT_BUILD_TESTS=ON -C cmake.define.ONNX_LIGHT_BUILD_C_API=ON -C cmake.define.CMAKE_C_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -C cmake.define.CMAKE_CXX_COMPILER_LAUNCHER=${{ steps.sccache.outcome == 'success' && 'sccache' || '' }} -e . -v
 
       - name: Report installed lib_onnx_proto size
         # Includes the native ORT codec and persistent-binding allowances documented in

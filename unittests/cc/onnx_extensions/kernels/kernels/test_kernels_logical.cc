@@ -190,6 +190,15 @@ TEST(KernelClass, GreaterClassBroadcastsScalar) {
   EXPECT_EQ(z.data[3], 1);
 }
 
+TEST(KernelClass, GreaterFamilyKeepsDoublePrecision) {
+  const KernelContext ctx{DefaultOpset(13)};
+  const Tensor x = Tensor::FromDouble({1}, {1 + 1e-12});
+  const Tensor y = Tensor::FromDouble({1}, {1.0});
+  EXPECT_EQ(Greater{ctx}(x, y).data[0], 1);
+  EXPECT_EQ(GreaterOrEqual{ctx}(x, y).data[0], 1);
+  EXPECT_EQ(LessOrEqual{ctx}(x, y).data[0], 0);
+}
+
 TEST(KernelClass, GreaterInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};

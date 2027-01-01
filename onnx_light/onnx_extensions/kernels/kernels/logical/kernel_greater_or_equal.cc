@@ -17,13 +17,13 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
 namespace {
 constexpr const char *kGreaterOrEqualName = "kernel::GreaterOrEqual";
-constexpr std::array<int32_t, 11> kSupportedElementTypes = {
-    static_cast<int32_t>(DataType::FLOAT),    static_cast<int32_t>(DataType::FLOAT16),
-    static_cast<int32_t>(DataType::BFLOAT16), static_cast<int32_t>(DataType::INT8),
-    static_cast<int32_t>(DataType::INT16),    static_cast<int32_t>(DataType::INT32),
-    static_cast<int32_t>(DataType::INT64),    static_cast<int32_t>(DataType::UINT8),
-    static_cast<int32_t>(DataType::UINT16),   static_cast<int32_t>(DataType::UINT32),
-    static_cast<int32_t>(DataType::UINT64),
+constexpr std::array<int32_t, 12> kSupportedElementTypes = {
+    static_cast<int32_t>(DataType::DOUBLE),  static_cast<int32_t>(DataType::FLOAT),
+    static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16),
+    static_cast<int32_t>(DataType::INT8),    static_cast<int32_t>(DataType::INT16),
+    static_cast<int32_t>(DataType::INT32),   static_cast<int32_t>(DataType::INT64),
+    static_cast<int32_t>(DataType::UINT8),   static_cast<int32_t>(DataType::UINT16),
+    static_cast<int32_t>(DataType::UINT32),  static_cast<int32_t>(DataType::UINT64),
 };
 constexpr auto kGreaterOrEqualOp = [](auto a, auto b) -> uint8_t { return a >= b ? 1 : 0; };
 } // namespace

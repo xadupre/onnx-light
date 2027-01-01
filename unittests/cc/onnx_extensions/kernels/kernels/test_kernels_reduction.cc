@@ -719,14 +719,32 @@ TEST(KernelClass, ArgReduceInPlaceWritesToPreallocatedOutput) {
   EXPECT_EQ(po[1], 2);
 }
 
+TEST(KernelClass, ArgMaxSupportsDoubleAndLargeInt64) {
+  const KernelContext ctx{DefaultOpset(13)};
+  ArgMax argmax{ctx};
+  Tensor d = Tensor::FromDouble({3}, {1.0, 1.0 + 1e-12, 1.0});
+  EXPECT_EQ(argmax(d, 0, false, false).AsInt64()[0], 1);
+
+  const int64_t big = (int64_t{1} << 53) + 1;
+  Tensor i(static_cast<int32_t>(core::runtime::DataType::INT64), {3},
+           std::vector<uint8_t>(3 * sizeof(int64_t)));
+  int64_t *pi = reinterpret_cast<int64_t *>(i.mutable_bytes());
+  pi[0] = big - 1;
+  pi[1] = big;
+  pi[2] = big - 1;
+  EXPECT_EQ(argmax(i, 0, false, false).AsInt64()[0], 1);
+  ArgMin argmin{ctx};
+  EXPECT_EQ(argmin(i, 0, false, true).AsInt64()[0], 2);
+}
+
 TEST(KernelClass, ArgReduceRejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(13)};
   ArgMax argmax{ctx};
   Tensor data = Tensor::FromFloat({2, 3}, {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f});
 
   // Wrong data dtype.
-  Tensor bad_data(static_cast<int32_t>(core::runtime::DataType::INT32), {2, 3},
-                  std::vector<uint8_t>(6 * sizeof(int32_t)));
+  Tensor bad_data(static_cast<int32_t>(core::runtime::DataType::BOOL), {2, 3},
+                  std::vector<uint8_t>(6));
   EXPECT_THROW(argmax(bad_data, /*axis=*/0), std::invalid_argument);
 
   // Out-of-range axis.

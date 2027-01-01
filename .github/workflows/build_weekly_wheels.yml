@@ -58,7 +58,7 @@ jobs:
           echo "count=${count}" >> "$GITHUB_OUTPUT"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${count}"
       - name: Build wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           CIBW_BUILD: "cp312-* cp313-* cp314-*"
           CIBW_SKIP: "*-musllinux_*"
@@ -124,7 +124,7 @@ jobs:
           echo "count=${count}" >> "$GITHUB_OUTPUT"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${count}"
       - name: Build wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           CIBW_BUILD: "cp312-* cp313-* cp314-*"
           CIBW_ARCHS: ${{ matrix.arch }}
@@ -165,7 +165,7 @@ jobs:
           echo "count=${count}" >> "$GITHUB_OUTPUT"
           echo "CMAKE_BUILD_PARALLEL_LEVEL=${count}"
       - name: Build wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           CIBW_BUILD: "cp312-* cp313-* cp314-*"
           CIBW_ARCHS: universal2

@@ -28,13 +28,13 @@ onnx-light = "onnx_light.__main__:main"
 
 [project.optional-dependencies]
 style = [
-    "black==26.10.1",
-    "clang-format==23.1.5",
-    "ruff==0.17.6",
+    "black==26.12.0",
+    "clang-format==23.1.8",
+    "ruff==0.17.8",
 ]
 typing = [
-    "mypy==2.4.1",
-    "pyrefly==1.5.0",
+    "mypy==2.5.0",
+    "pyrefly==1.5.3",
 ]
 dev = [
     "onnx-light[style]",

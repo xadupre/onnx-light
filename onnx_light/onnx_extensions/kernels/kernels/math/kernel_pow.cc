@@ -20,15 +20,16 @@ namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
 namespace {
 constexpr const char *kPowName = "kernel::Pow";
-constexpr std::array<int32_t, 5> kSupportedElementTypes = {
-    static_cast<int32_t>(DataType::FLOAT), static_cast<int32_t>(DataType::FLOAT16),
+constexpr std::array<int32_t, 6> kSupportedElementTypes = {
+    static_cast<int32_t>(DataType::FLOAT),    static_cast<int32_t>(DataType::FLOAT16),
     static_cast<int32_t>(DataType::BFLOAT16), static_cast<int32_t>(DataType::INT32),
-    static_cast<int32_t>(DataType::INT64)};
+    static_cast<int32_t>(DataType::INT64),    static_cast<int32_t>(DataType::DOUBLE)};
 
 constexpr const char *kSupportedBaseTypesMsg =
-    " only supports FLOAT, FLOAT16, BFLOAT16, INT32 and INT64 base inputs.";
+    " only supports FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT32 and INT64 base inputs.";
 constexpr const char *kSupportedExponentTypesMsg =
-    " only supports FLOAT, FLOAT16, BFLOAT16, INT32, INT64, UINT32 and UINT64 exponent inputs.";
+    " only supports FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT32, INT64, UINT32 and UINT64 exponent "
+    "inputs.";
 
 // Evaluate ``base ^ exp`` honouring the output dtype semantics of ONNX Pow.
 //   * Floating-point base: use ``std::pow`` directly (with the exponent cast
@@ -212,6 +213,8 @@ void PowDispatchBase(const Tensor &x, const Tensor &y, Tensor &output,
   switch (y.data_type) {
   case DataType::FLOAT:
     return PowDispatchExp<TBase, float>(x, y, output, bi, grain);
+  case DataType::DOUBLE:
+    return PowDispatchExp<TBase, double>(x, y, output, bi, grain);
   case DataType::INT32:
     return PowDispatchExp<TBase, int32_t>(x, y, output, bi, grain);
   case DataType::INT64:
@@ -243,6 +246,8 @@ void PowDispatchHalfBase(const Tensor &x, const Tensor &y, Tensor &output,
   switch (y.data_type) {
   case DataType::FLOAT:
     return PowDispatchHalfExp<float>(x, y, output, bi, decode, encode, grain);
+  case DataType::DOUBLE:
+    return PowDispatchHalfExp<double>(x, y, output, bi, decode, encode, grain);
   case DataType::FLOAT16: {
     const int64_t ny = y.element_count();
     detail::TemporaryTypedBuffer<float> fy(static_cast<size_t>(ny), allocator, kPowName);
@@ -281,6 +286,8 @@ size_t BaseDtypeSize(int32_t dtype) {
   switch (dtype) {
   case DataType::FLOAT:
     return sizeof(float);
+  case DataType::DOUBLE:
+    return sizeof(double);
   case DataType::FLOAT16:
     return sizeof(uint16_t);
   case DataType::BFLOAT16:
@@ -298,6 +305,8 @@ const char *BaseDtypeName(int32_t dtype) {
   switch (dtype) {
   case DataType::FLOAT:
     return "FLOAT";
+  case DataType::DOUBLE:
+    return "DOUBLE";
   case DataType::FLOAT16:
     return "FLOAT16";
   case DataType::BFLOAT16:
@@ -316,6 +325,8 @@ void PowDispatch(const Tensor &x, const Tensor &y, Tensor &output, const detail:
   switch (x.data_type) {
   case DataType::FLOAT:
     return PowDispatchBase<float>(x, y, output, bi, grain);
+  case DataType::DOUBLE:
+    return PowDispatchBase<double>(x, y, output, bi, grain);
   case DataType::INT32:
     return PowDispatchBase<int32_t>(x, y, output, bi, grain);
   case DataType::INT64:

@@ -19,7 +19,7 @@ namespace {
 constexpr const char *kMinName = "kernel::Min";
 
 constexpr const char *kSupportedMinTypesMsg =
-    " only supports FLOAT, DOUBLE, FLOAT16, INT8, INT16, INT32, INT64, UINT8, UINT16, "
+    " only supports FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT8, INT16, INT32, INT64, UINT8, UINT16, "
     "UINT32 and UINT64 inputs.";
 
 // Computes the broadcast shape of every tensor in ``inputs``. ``inputs`` must
@@ -100,47 +100,56 @@ void MinInPlace(const char *dtype_name, int32_t dtype, const Tensors &inputs, Te
   MACRO(UINT32, uint32_t, "UINT32")                                                                \
   MACRO(UINT64, uint64_t, "UINT64")
 
-Tensor MinFloat16Alloc(const Tensors &inputs, RawBufferAllocator *allocator = nullptr) {
+Tensor MinHalfAlloc(const Tensors &inputs, RawBufferAllocator *allocator = nullptr) {
+  const int32_t dtype = inputs.empty() ? DataType::FLOAT16 : inputs[0].data_type;
+  const bool is_bf16 = dtype == DataType::BFLOAT16;
+  const char *dtype_name = is_bf16 ? "BFLOAT16" : "FLOAT16";
+  const detail::HalfDecodeFunc decode = is_bf16 ? Bfloat16BitsToFloat : Float16BitsToFloat;
+  const detail::HalfEncodeFunc encode = is_bf16 ? FloatToBfloat16Bits : FloatToFloat16Bits;
   EXT_ENFORCE_INVALID(!inputs.empty(), kMinName, " requires at least one input.");
   for (size_t i = 0; i < inputs.size(); ++i) {
-    EXT_ENFORCE_INVALID(inputs[i].data_type == DataType::FLOAT16, kMinName,
-                        " only supports FLOAT16 tensors.");
+    EXT_ENFORCE_INVALID(inputs[i].data_type == dtype, kMinName,
+                        " requires all inputs to share the same FLOAT16 or BFLOAT16 dtype.");
   }
   if (inputs.size() == 1) {
     const size_t z_n_bytes = inputs[0].data.size();
-    Tensor z = MakeOutputTensor(DataType::FLOAT16, inputs[0].shape, z_n_bytes, allocator);
+    Tensor z = MakeOutputTensor(dtype, inputs[0].shape, z_n_bytes, allocator);
     if (z_n_bytes > 0) {
       std::memcpy(z.mutable_bytes(), inputs[0].bytes(), z_n_bytes);
     }
     return z;
   }
-  Tensor z = detail::BinaryHalfElementwiseAlloc(kMinName, "FLOAT16", DataType::FLOAT16, inputs[0],
-                                                inputs[1], Float16BitsToFloat, FloatToFloat16Bits,
-                                                MinOf<float>, allocator);
+  Tensor z = detail::BinaryHalfElementwiseAlloc(kMinName, dtype_name, dtype, inputs[0], inputs[1],
+                                                decode, encode, MinOf<float>, allocator);
   for (size_t i = 2; i < inputs.size(); ++i) {
     Tensor partial = z;
-    detail::BinaryHalfElementwise(kMinName, "FLOAT16", DataType::FLOAT16, partial, inputs[i], z,
-                                  Float16BitsToFloat, FloatToFloat16Bits, MinOf<float>);
+    detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, partial, inputs[i], z, decode,
+                                  encode, MinOf<float>);
   }
   return z;
 }
 
-void MinFloat16InPlace(const Tensors &inputs, Tensor &output) {
+void MinHalfInPlace(const Tensors &inputs, Tensor &output) {
+  const int32_t dtype = inputs.empty() ? DataType::FLOAT16 : inputs[0].data_type;
+  const bool is_bf16 = dtype == DataType::BFLOAT16;
+  const char *dtype_name = is_bf16 ? "BFLOAT16" : "FLOAT16";
+  const detail::HalfDecodeFunc decode = is_bf16 ? Bfloat16BitsToFloat : Float16BitsToFloat;
+  const detail::HalfEncodeFunc encode = is_bf16 ? FloatToBfloat16Bits : FloatToFloat16Bits;
   EXT_ENFORCE_INVALID(!inputs.empty(), kMinName, " requires at least one input.");
   for (size_t i = 0; i < inputs.size(); ++i) {
-    EXT_ENFORCE_INVALID(inputs[i].data_type == DataType::FLOAT16, kMinName,
-                        " only supports FLOAT16 tensors.");
+    EXT_ENFORCE_INVALID(inputs[i].data_type == dtype, kMinName,
+                        " requires all inputs to share the same FLOAT16 or BFLOAT16 dtype.");
   }
   if (inputs.size() == 1) {
     std::memcpy(output.mutable_bytes(), inputs[0].bytes(), inputs[0].size_bytes());
     return;
   }
-  detail::BinaryHalfElementwise(kMinName, "FLOAT16", DataType::FLOAT16, inputs[0], inputs[1],
-                                output, Float16BitsToFloat, FloatToFloat16Bits, MinOf<float>);
+  detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, inputs[0], inputs[1], output, decode,
+                                encode, MinOf<float>);
   for (size_t i = 2; i < inputs.size(); ++i) {
     Tensor partial = output;
-    detail::BinaryHalfElementwise(kMinName, "FLOAT16", DataType::FLOAT16, partial, inputs[i],
-                                  output, Float16BitsToFloat, FloatToFloat16Bits, MinOf<float>);
+    detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, partial, inputs[i], output, decode,
+                                  encode, MinOf<float>);
   }
 }
 
@@ -164,7 +173,8 @@ Tensor Min::operator()(const Tensors &inputs, RuntimeContext *rt) const {
     ONNX_LIGHT_MIN_DISPATCH(ONNX_LIGHT_MIN_CASE_ALLOC)
 #undef ONNX_LIGHT_MIN_CASE_ALLOC
   case DataType::FLOAT16:
-    return MinFloat16Alloc(inputs, nullptr);
+  case DataType::BFLOAT16:
+    return MinHalfAlloc(inputs, nullptr);
   default:
     EXT_THROW_INVALID(kMinName, ": unsupported data type ", inputs[0].data_type,
                       kSupportedMinTypesMsg);
@@ -180,7 +190,8 @@ void Min::operator()(const Tensors &inputs, Tensor &output) const {
     ONNX_LIGHT_MIN_DISPATCH(ONNX_LIGHT_MIN_CASE_INPLACE)
 #undef ONNX_LIGHT_MIN_CASE_INPLACE
   case DataType::FLOAT16:
-    return MinFloat16InPlace(inputs, output);
+  case DataType::BFLOAT16:
+    return MinHalfInPlace(inputs, output);
   default:
     EXT_THROW_INVALID(kMinName, ": unsupported data type ", inputs[0].data_type,
                       kSupportedMinTypesMsg);

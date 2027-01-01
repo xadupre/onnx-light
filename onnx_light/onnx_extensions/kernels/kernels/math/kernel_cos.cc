@@ -21,9 +21,9 @@ constexpr const char *kName = "kernel::Cos";
 constexpr uint32_t kTuningAbi = 2;
 constexpr int64_t kPortableParallelMinimum = core::runtime::kParallelForGrainSize;
 
-constexpr std::array<int32_t, 3> kSupportedElementTypes = {
+constexpr std::array<int32_t, 4> kSupportedElementTypes = {
     static_cast<int32_t>(DataType::FLOAT), static_cast<int32_t>(DataType::FLOAT16),
-    static_cast<int32_t>(DataType::BFLOAT16)};
+    static_cast<int32_t>(DataType::BFLOAT16), static_cast<int32_t>(DataType::DOUBLE)};
 
 } // namespace
 
@@ -59,6 +59,16 @@ void Cos::operator()(const Tensor &x, Tensor &output) const {
     });
     return;
   }
+  case DataType::DOUBLE: {
+    const double *px = x.AsDouble();
+    double *py = output.AsDouble();
+    ParallelFor(n, tuning().parallel_minimum_elements, [px, py](int64_t begin, int64_t end) {
+      for (int64_t i = begin; i < end; ++i) {
+        py[static_cast<size_t>(i)] = std::cos(px[i]);
+      }
+    });
+    return;
+  }
   case DataType::FLOAT16:
     detail::UnaryHalfElementwise(x, output, Float16BitsToFloat, FloatToFloat16Bits,
                                  tuning().parallel_minimum_elements,
@@ -71,7 +81,7 @@ void Cos::operator()(const Tensor &x, Tensor &output) const {
     return;
   default:
     EXT_THROW_INVALID(kName, ": unsupported data type ", x.data_type,
-                      ", only supports FLOAT, FLOAT16, and BFLOAT16 tensors.");
+                      ", only supports FLOAT, DOUBLE, FLOAT16, and BFLOAT16 tensors.");
   }
 }
 

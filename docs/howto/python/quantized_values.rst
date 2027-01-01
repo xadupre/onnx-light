@@ -1254,7 +1254,7 @@ their names, schemas and payload decoding are unchanged.
 
 The reference is `compressed-tensors revision
 eb058d630f7344099459b6795b1e3eeffdda4b40
-<https://github.com/vllm-project/compressed-tensors/blob/eb058d630f7344099459b6795b1e3eeffdda4b40/src/compressed_tensors/compressors/mxfp6/base.py>`_,
+<https://github.com/vllm-project/compressed-tensors/blob/eb058d630f7344099459b6795b1e3eeffdda4b40/src/compressed_tensors/compressors/mxfp6/base.py>`__,
 including ``mxfp6/helpers.py``, ``quantization/utils/fp6_utils.py`` and
 ``quantization/utils/mxfp_utils.py``:
 
@@ -1336,7 +1336,7 @@ The existing ``fp8_e4m3`` contract is unchanged.
 
 The reference is `compressed-tensors revision
 eb058d630f7344099459b6795b1e3eeffdda4b40
-<https://github.com/vllm-project/compressed-tensors/blob/eb058d630f7344099459b6795b1e3eeffdda4b40/src/compressed_tensors/compressors/mxfp8/base.py>`_,
+<https://github.com/vllm-project/compressed-tensors/blob/eb058d630f7344099459b6795b1e3eeffdda4b40/src/compressed_tensors/compressors/mxfp8/base.py>`__,
 together with its ``quantization/utils/mxfp_utils.py`` scale-selection and
 ``compressors/mx_utils.py`` scale-storage helpers:
 
@@ -1420,7 +1420,7 @@ parameters and serialized decoder are unchanged.
 
 The numerical contract follows the group-size-32 MXFP4 convention at
 `compressed-tensors revision eb058d630f7344099459b6795b1e3eeffdda4b40
-<https://github.com/vllm-project/compressed-tensors/tree/eb058d630f7344099459b6795b1e3eeffdda4b40/src/compressed_tensors/compressors/mxfp4>`_,
+<https://github.com/vllm-project/compressed-tensors/tree/eb058d630f7344099459b6795b1e3eeffdda4b40/src/compressed_tensors/compressors/mxfp4>`__,
 including its MX scale helpers and E2M1 rounding. The complete contract is:
 
 * Input is a finite FLOAT matrix ``[N,K]``. Groups are consecutive columns on

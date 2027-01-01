@@ -25,7 +25,7 @@ constexpr std::array<int32_t, 12> kSupportedElementTypes = {
     static_cast<int32_t>(DataType::UINT8),   static_cast<int32_t>(DataType::UINT16),
     static_cast<int32_t>(DataType::UINT32),  static_cast<int32_t>(DataType::UINT64),
 };
-constexpr auto kGreaterOp = [](auto a, auto b) -> uint8_t { return a >= b ? 1 : 0; };
+constexpr auto kGreaterOp = [](auto a, auto b) -> uint8_t { return a > b ? 1 : 0; };
 } // namespace
 
 Greater::Greater(const KernelContext &ctx)

@@ -41,3 +41,12 @@ add_executable(register_custom_kernel main.cc)
 # RuntimeSession and the built-in KernelDispatchTable). It transitively pulls
 # in lib_onnx_core and lib_onnx_proto.
 target_link_libraries(register_custom_kernel PRIVATE onnx_light::lib_onnx_kernels)
+
+# onnx-light installs shared libraries by default. Windows has no rpath, so
+# copy the DLLs next to the built binary to make it runnable in place.
+if(WIN32)
+  add_custom_command(TARGET register_custom_kernel POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:register_custom_kernel>
+            $<TARGET_RUNTIME_DLLS:register_custom_kernel>
+    COMMAND_EXPAND_LISTS)
+endif()

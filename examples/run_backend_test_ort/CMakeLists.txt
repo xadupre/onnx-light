@@ -120,3 +120,12 @@ if(UNIX AND NOT APPLE)
     INSTALL_RPATH "${ONNXRUNTIME_ROOT_DIR}/lib"
     BUILD_RPATH   "${ONNXRUNTIME_ROOT_DIR}/lib")
 endif()
+
+# onnx-light installs shared libraries by default. Windows has no rpath, so
+# copy the DLLs next to the built binary to make it runnable in place.
+if(WIN32)
+  add_custom_command(TARGET run_backend_test_ort POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:run_backend_test_ort>
+            $<TARGET_RUNTIME_DLLS:run_backend_test_ort>
+    COMMAND_EXPAND_LISTS)
+endif()

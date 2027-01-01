@@ -1,7 +1,7 @@
 onnx_kernels
 ============
 
-This module documents the C++ static library ``lib_onnx_kernels`` that
+This module documents the C++ library ``lib_onnx_kernels`` that
 bundles the per-operator ONNX kernel implementations (``Add``, ``Conv``,
 ``Resize``, ...) for every standard domain. It only depends on
 ``lib_onnx_proto`` and ``lib_onnx_core``.

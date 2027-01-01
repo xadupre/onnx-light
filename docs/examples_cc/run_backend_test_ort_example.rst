@@ -43,8 +43,8 @@ archives directly.
 Step 1 -- Install the onnx_light C++ library
 ---------------------------------------------
 
-From the *onnx-light* repository root, build and install the static library
-and its public headers (the Python extension is not needed):
+From the *onnx-light* repository root, build and install the libraries
+and their public headers (the Python extension is not needed):
 
 .. code-block:: bash
 

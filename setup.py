@@ -291,6 +291,7 @@ except ModuleNotFoundError:
                     "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
                     "-DONNX_LIGHT_BUILD_BENCHMARKS=ON",
                     "-DONNX_LIGHT_BUILD_PYTHON=OFF",
+                    "-DONNX_LIGHT_BUILD_SHARED_LIBS=OFF",
                 ]
                 if gprof:
                     cmake_args.append("-DONNX_LIGHT_BENCH_GPROF=ON")
@@ -556,6 +557,7 @@ class BuildBenchmarks(Command):
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
             "-DONNX_LIGHT_BUILD_BENCHMARKS=ON",
             "-DONNX_LIGHT_BUILD_PYTHON=OFF",
+            "-DONNX_LIGHT_BUILD_SHARED_LIBS=OFF",
         ]
         if self.gprof:
             cmake_args.append("-DONNX_LIGHT_BENCH_GPROF=ON")

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -38,6 +39,24 @@ Shape ValidateAndBroadcastShape(const Tensors &inputs, const char *dtype_name,
   return shape;
 }
 
+// Folds ``inputs`` left to right with ``step``. Intermediate results use their
+// own broadcast shape so that only the last step writes into ``output``.
+template <typename Step>
+void FoldInto(int32_t dtype, size_t element_size, const Tensors &inputs, Tensor &output,
+              Step step) {
+  const Tensor *lhs = &inputs[0];
+  Tensor acc;
+  for (size_t i = 1; i + 1 < inputs.size(); ++i) {
+    const Shape shape = detail::BroadcastShape(kMinName, lhs->shape, inputs[i].shape);
+    Tensor next = MakeOutputTensor(dtype, shape,
+                                   static_cast<size_t>(shape.product()) * element_size, nullptr);
+    step(*lhs, inputs[i], next);
+    acc = std::move(next);
+    lhs = &acc;
+  }
+  step(*lhs, inputs.back(), output);
+}
+
 template <typename T> T MinOf(T a, T b) { return a < b ? a : b; }
 
 template <typename T>
@@ -55,11 +74,9 @@ Tensor MinAlloc(const char *dtype_name, int32_t dtype, const Tensors &inputs,
                 static_cast<size_t>(inputs[0].element_count()) * sizeof(T));
     return z;
   }
-  detail::BinaryElementwise<T, T>(kMinName, dtype_name, dtype, inputs[0], inputs[1], z, MinOf<T>);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = z;
-    detail::BinaryElementwise<T, T>(kMinName, dtype_name, dtype, partial, inputs[i], z, MinOf<T>);
-  }
+  FoldInto(dtype, sizeof(T), inputs, z, [&](const Tensor &a, const Tensor &b, Tensor &out) {
+    detail::BinaryElementwise<T, T>(kMinName, dtype_name, dtype, a, b, out, MinOf<T>);
+  });
   return z;
 }
 
@@ -79,13 +96,9 @@ void MinInPlace(const char *dtype_name, int32_t dtype, const Tensors &inputs, Te
                 static_cast<size_t>(inputs[0].element_count()) * sizeof(T));
     return;
   }
-  detail::BinaryElementwise<T, T>(kMinName, dtype_name, dtype, inputs[0], inputs[1], output,
-                                  MinOf<T>);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = output;
-    detail::BinaryElementwise<T, T>(kMinName, dtype_name, dtype, partial, inputs[i], output,
-                                    MinOf<T>);
-  }
+  FoldInto(dtype, sizeof(T), inputs, output, [&](const Tensor &a, const Tensor &b, Tensor &out) {
+    detail::BinaryElementwise<T, T>(kMinName, dtype_name, dtype, a, b, out, MinOf<T>);
+  });
 }
 
 #define ONNX_LIGHT_MIN_DISPATCH(MACRO)                                                             \
@@ -119,13 +132,16 @@ Tensor MinHalfAlloc(const Tensors &inputs, RawBufferAllocator *allocator = nullp
     }
     return z;
   }
-  Tensor z = detail::BinaryHalfElementwiseAlloc(kMinName, dtype_name, dtype, inputs[0], inputs[1],
-                                                decode, encode, MinOf<float>, allocator);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = z;
-    detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, partial, inputs[i], z, decode,
-                                  encode, MinOf<float>);
+  Shape out_shape = inputs[0].shape;
+  for (size_t i = 1; i < inputs.size(); ++i) {
+    out_shape = detail::BroadcastShape(kMinName, out_shape, inputs[i].shape);
   }
+  Tensor z = MakeOutputTensor(
+      dtype, out_shape, static_cast<size_t>(out_shape.product()) * sizeof(uint16_t), allocator);
+  FoldInto(dtype, sizeof(uint16_t), inputs, z, [&](const Tensor &a, const Tensor &b, Tensor &out) {
+    detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, a, b, out, decode, encode,
+                                  MinOf<float>);
+  });
   return z;
 }
 
@@ -144,13 +160,11 @@ void MinHalfInPlace(const Tensors &inputs, Tensor &output) {
     std::memcpy(output.mutable_bytes(), inputs[0].bytes(), inputs[0].size_bytes());
     return;
   }
-  detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, inputs[0], inputs[1], output, decode,
-                                encode, MinOf<float>);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = output;
-    detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, partial, inputs[i], output, decode,
-                                  encode, MinOf<float>);
-  }
+  FoldInto(dtype, sizeof(uint16_t), inputs, output,
+           [&](const Tensor &a, const Tensor &b, Tensor &out) {
+             detail::BinaryHalfElementwise(kMinName, dtype_name, dtype, a, b, out, decode, encode,
+                                           MinOf<float>);
+           });
 }
 
 } // namespace

@@ -18,12 +18,14 @@ ReferenceEvaluator = import_or_skip("onnx_light.onnx.reference", "ReferenceEvalu
 
 def _run(op_type, *inputs, **attributes):
     names = [f"X{i}" for i in range(len(inputs))]
-    dtype = oh.np_dtype_to_tensor_dtype(inputs[0].dtype)
     model = oh.make_model(
         oh.make_graph(
             [oh.make_node(op_type, names, ["Y"], **attributes)],
             "g",
-            [oh.make_tensor_value_info(n, dtype, None) for n in names],
+            [
+                oh.make_tensor_value_info(n, oh.np_dtype_to_tensor_dtype(x.dtype), None)
+                for n, x in zip(names, inputs)
+            ],
             [oh.make_tensor_value_info("Y", TensorProto.UNDEFINED, None)],
         ),
         opset_imports=[oh.make_opsetid("", 22)],
@@ -46,6 +48,15 @@ class TestElementwiseDtypes(ExtTestCase):
         self.assertEqualArray(x ** np.array([2.0, 0.5, 3.0]), y, atol=1e-15)
         y = _run("Pow", x, np.array([2, 3, 1], dtype=np.int64))
         self.assertEqualArray(x ** np.array([2, 3, 1]), y, atol=1e-15)
+
+    def test_pow_mixed_dtypes(self):
+        x = np.array([4.0, 9.0], dtype=np.float64)
+        y = _run("Pow", x, np.array([0.5, 0.5], dtype=np.float16))
+        self.assertEqual(y.dtype, np.float64)
+        self.assertEqualArray(np.array([2.0, 3.0]), y)
+        y = _run("Pow", np.array([-1.0], dtype=np.float32), np.array([16777217.0]))
+        self.assertEqual(y.dtype, np.float32)
+        self.assertEqualArray(np.array([-1.0], dtype=np.float32), y)
 
     def test_hardsigmoid(self):
         for dt in (np.float16, np.float64):

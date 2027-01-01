@@ -28,20 +28,21 @@ constexpr std::array<int32_t, 6> kSupportedElementTypes = {
 constexpr const char *kSupportedBaseTypesMsg =
     " only supports FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT32 and INT64 base inputs.";
 constexpr const char *kSupportedExponentTypesMsg =
-    " only supports FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT32, INT64, UINT32 and UINT64 exponent "
-    "inputs.";
+    " only supports FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT8, INT16, INT32, INT64, UINT8, UINT16, "
+    "UINT32 and UINT64 exponent inputs.";
 
 // Evaluate ``base ^ exp`` honouring the output dtype semantics of ONNX Pow.
-//   * Floating-point base: use ``std::pow`` directly (with the exponent cast
-//     to the base type) which correctly handles fractional exponents, ``NaN``
-//     and ``+/- inf``.
+//   * FLOAT or DOUBLE base with a FLOAT exponent: use ``std::pow`` in the base
+//     type, which correctly handles fractional exponents, ``NaN`` and ``+/- inf``.
+//   * Any other exponent dtype (DOUBLE or integer): compute in ``double`` so the
+//     exponent is never narrowed, then cast the result back to the base dtype.
 //   * Integer base: compute in ``double`` precision and cast back to the base
 //     dtype. This matches the reference outputs produced by the upstream
 //     ``onnx.backend.test.case.node.pow.Pow`` test cases (``test_pow_types_*``)
 //     for all observed base/exponent combinations and mirrors NumPy's
 //     ``numpy.power`` behaviour for non-negative integer exponents.
 template <typename TBase, typename TExp> TBase PowOne(TBase base, TExp exp) {
-  if constexpr (std::is_floating_point<TBase>::value) {
+  if constexpr (std::is_floating_point<TBase>::value && std::is_same<TExp, float>::value) {
     return static_cast<TBase>(std::pow(base, static_cast<TBase>(exp)));
   } else {
     return static_cast<TBase>(std::pow(static_cast<double>(base), static_cast<double>(exp)));
@@ -148,13 +149,24 @@ detail::BroadcastInfo BroadcastShape(const Tensor &x, const Tensor &y) {
   return bi;
 }
 
+// Computes ``base ^ exp`` for a half-precision base decoded to float. Only a
+// FLOAT exponent is evaluated in float; any other exponent dtype is evaluated
+// in double so that it is not narrowed before the final rounding.
+template <typename TExp> float PowHalfOne(float base, TExp exp) {
+  if constexpr (std::is_same<TExp, float>::value) {
+    return std::pow(base, exp);
+  } else {
+    return static_cast<float>(std::pow(static_cast<double>(base), static_cast<double>(exp)));
+  }
+}
+
 template <typename TExp>
 void PowHalfLoop(const detail::BroadcastInfo &bi, const uint16_t *px, const TExp *py, uint16_t *pz,
                  detail::HalfDecodeFunc decode, detail::HalfEncodeFunc encode, int64_t grain) {
   if (bi.shape_x == bi.shape_y) {
     ParallelFor(bi.element_count, grain, [px, py, pz, decode, encode](int64_t begin, int64_t end) {
       for (int64_t i = begin; i < end; ++i) {
-        pz[static_cast<size_t>(i)] = encode(std::pow(decode(px[i]), static_cast<float>(py[i])));
+        pz[static_cast<size_t>(i)] = encode(PowHalfOne<TExp>(decode(px[i]), py[i]));
       }
     });
     return;
@@ -164,8 +176,8 @@ void PowHalfLoop(const detail::BroadcastInfo &bi, const uint16_t *px, const TExp
                 [px, py, pz, decode, encode, nx = bi.nx, ny = bi.ny](int64_t begin, int64_t end) {
                   for (int64_t i = begin; i < end; ++i) {
                     const float a = nx == 1 ? decode(px[0]) : decode(px[i]);
-                    const float b = static_cast<float>(ny == 1 ? py[0] : py[i]);
-                    pz[static_cast<size_t>(i)] = encode(std::pow(a, b));
+                    const TExp b = ny == 1 ? py[0] : py[i];
+                    pz[static_cast<size_t>(i)] = encode(PowHalfOne<TExp>(a, b));
                   }
                 });
     return;
@@ -186,8 +198,7 @@ void PowHalfLoop(const detail::BroadcastInfo &bi, const uint16_t *px, const TExp
                     ox += idx[d] * bi.strides_x[d];
                     oy += idx[d] * bi.strides_y[d];
                   }
-                  pz[static_cast<size_t>(flat)] =
-                      encode(std::pow(decode(px[ox]), static_cast<float>(py[oy])));
+                  pz[static_cast<size_t>(flat)] = encode(PowHalfOne<TExp>(decode(px[ox]), py[oy]));
                   for (size_t d = rank; d-- > 0;) {
                     if (++idx[d] < bi.shape[d]) {
                       break;
@@ -207,14 +218,44 @@ void PowDispatchExp(const Tensor &x, const Tensor &y, Tensor &output,
   PowLoop<TBase, TExp>(bi, px, py, pz, grain);
 }
 
+// Decodes a FLOAT16 or BFLOAT16 exponent tensor into ``out``. The conversion
+// is exact, so the decoded exponent can be used by every base dtype.
+void DecodeHalfExponent(const Tensor &y, float *out) {
+  const detail::HalfDecodeFunc decode =
+      y.data_type == DataType::BFLOAT16 ? Bfloat16BitsToFloat : Float16BitsToFloat;
+  const int64_t ny = y.element_count();
+  const uint16_t *raw_py = reinterpret_cast<const uint16_t *>(y.bytes());
+  for (int64_t i = 0; i < ny; ++i) {
+    out[static_cast<size_t>(i)] = decode(raw_py[i]);
+  }
+}
+
 template <typename TBase>
 void PowDispatchBase(const Tensor &x, const Tensor &y, Tensor &output,
-                     const detail::BroadcastInfo &bi, int64_t grain) {
+                     const detail::BroadcastInfo &bi, RawBufferAllocator *allocator,
+                     int64_t grain) {
   switch (y.data_type) {
   case DataType::FLOAT:
     return PowDispatchExp<TBase, float>(x, y, output, bi, grain);
   case DataType::DOUBLE:
     return PowDispatchExp<TBase, double>(x, y, output, bi, grain);
+  case DataType::FLOAT16:
+  case DataType::BFLOAT16: {
+    detail::TemporaryTypedBuffer<float> fy(static_cast<size_t>(y.element_count()), allocator,
+                                           kPowName);
+    DecodeHalfExponent(y, fy.data());
+    PowLoop<TBase, float>(bi, reinterpret_cast<const TBase *>(x.bytes()), fy.data(),
+                          reinterpret_cast<TBase *>(output.mutable_bytes()), grain);
+    return;
+  }
+  case DataType::INT8:
+    return PowDispatchExp<TBase, int8_t>(x, y, output, bi, grain);
+  case DataType::INT16:
+    return PowDispatchExp<TBase, int16_t>(x, y, output, bi, grain);
+  case DataType::UINT8:
+    return PowDispatchExp<TBase, uint8_t>(x, y, output, bi, grain);
+  case DataType::UINT16:
+    return PowDispatchExp<TBase, uint16_t>(x, y, output, bi, grain);
   case DataType::INT32:
     return PowDispatchExp<TBase, int32_t>(x, y, output, bi, grain);
   case DataType::INT64:
@@ -248,26 +289,23 @@ void PowDispatchHalfBase(const Tensor &x, const Tensor &y, Tensor &output,
     return PowDispatchHalfExp<float>(x, y, output, bi, decode, encode, grain);
   case DataType::DOUBLE:
     return PowDispatchHalfExp<double>(x, y, output, bi, decode, encode, grain);
-  case DataType::FLOAT16: {
-    const int64_t ny = y.element_count();
-    detail::TemporaryTypedBuffer<float> fy(static_cast<size_t>(ny), allocator, kPowName);
-    const uint16_t *raw_py = reinterpret_cast<const uint16_t *>(y.bytes());
-    for (int64_t i = 0; i < ny; ++i)
-      fy.data()[static_cast<size_t>(i)] = Float16BitsToFloat(raw_py[i]);
-    const uint16_t *px = reinterpret_cast<const uint16_t *>(x.bytes());
-    uint16_t *pz = reinterpret_cast<uint16_t *>(output.mutable_bytes());
-    return PowHalfLoop<float>(bi, px, fy.data(), pz, decode, encode, grain);
-  }
+  case DataType::FLOAT16:
   case DataType::BFLOAT16: {
-    const int64_t ny = y.element_count();
-    detail::TemporaryTypedBuffer<float> fy(static_cast<size_t>(ny), allocator, kPowName);
-    const uint16_t *raw_py = reinterpret_cast<const uint16_t *>(y.bytes());
-    for (int64_t i = 0; i < ny; ++i)
-      fy.data()[static_cast<size_t>(i)] = Bfloat16BitsToFloat(raw_py[i]);
+    detail::TemporaryTypedBuffer<float> fy(static_cast<size_t>(y.element_count()), allocator,
+                                           kPowName);
+    DecodeHalfExponent(y, fy.data());
     const uint16_t *px = reinterpret_cast<const uint16_t *>(x.bytes());
     uint16_t *pz = reinterpret_cast<uint16_t *>(output.mutable_bytes());
     return PowHalfLoop<float>(bi, px, fy.data(), pz, decode, encode, grain);
   }
+  case DataType::INT8:
+    return PowDispatchHalfExp<int8_t>(x, y, output, bi, decode, encode, grain);
+  case DataType::INT16:
+    return PowDispatchHalfExp<int16_t>(x, y, output, bi, decode, encode, grain);
+  case DataType::UINT8:
+    return PowDispatchHalfExp<uint8_t>(x, y, output, bi, decode, encode, grain);
+  case DataType::UINT16:
+    return PowDispatchHalfExp<uint16_t>(x, y, output, bi, decode, encode, grain);
   case DataType::INT32:
     return PowDispatchHalfExp<int32_t>(x, y, output, bi, decode, encode, grain);
   case DataType::INT64:
@@ -324,13 +362,13 @@ void PowDispatch(const Tensor &x, const Tensor &y, Tensor &output, const detail:
                  RawBufferAllocator *allocator, int64_t grain) {
   switch (x.data_type) {
   case DataType::FLOAT:
-    return PowDispatchBase<float>(x, y, output, bi, grain);
+    return PowDispatchBase<float>(x, y, output, bi, allocator, grain);
   case DataType::DOUBLE:
-    return PowDispatchBase<double>(x, y, output, bi, grain);
+    return PowDispatchBase<double>(x, y, output, bi, allocator, grain);
   case DataType::INT32:
-    return PowDispatchBase<int32_t>(x, y, output, bi, grain);
+    return PowDispatchBase<int32_t>(x, y, output, bi, allocator, grain);
   case DataType::INT64:
-    return PowDispatchBase<int64_t>(x, y, output, bi, grain);
+    return PowDispatchBase<int64_t>(x, y, output, bi, allocator, grain);
   case DataType::FLOAT16:
     return PowDispatchHalfBase(x, y, output, bi, Float16BitsToFloat, FloatToFloat16Bits, allocator,
                                grain);

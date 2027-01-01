@@ -37,3 +37,12 @@ find_package(onnx_light REQUIRED)
 
 add_executable(print_proto_debug main.cc)
 target_link_libraries(print_proto_debug PRIVATE onnx_proto::lib_onnx_proto)
+
+# onnx-light installs shared libraries by default. Windows has no rpath, so
+# copy the DLLs next to the built binary to make it runnable in place.
+if(WIN32)
+  add_custom_command(TARGET print_proto_debug POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:print_proto_debug>
+            $<TARGET_RUNTIME_DLLS:print_proto_debug>
+    COMMAND_EXPAND_LISTS)
+endif()

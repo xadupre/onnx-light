@@ -45,3 +45,12 @@ add_executable(export_nnef
 # the example root, so expose this directory as a private include path.
 target_include_directories(export_nnef PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(export_nnef PRIVATE onnx_proto::lib_onnx_proto)
+
+# onnx-light installs shared libraries by default. Windows has no rpath, so
+# copy the DLLs next to the built binary to make it runnable in place.
+if(WIN32)
+  add_custom_command(TARGET export_nnef POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:export_nnef>
+            $<TARGET_RUNTIME_DLLS:export_nnef>
+    COMMAND_EXPAND_LISTS)
+endif()

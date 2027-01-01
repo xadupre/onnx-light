@@ -45,3 +45,12 @@ add_executable(check_onnx_light_model main.cc)
 # runs onnx_shapes shape inference on the loaded model.
 target_link_libraries(check_onnx_light_model
   PRIVATE onnx_light::lib_onnx_lib onnx_light::lib_onnx_shape)
+
+# onnx-light installs shared libraries by default. Windows has no rpath, so
+# copy the DLLs next to the built binary to make it runnable in place.
+if(WIN32)
+  add_custom_command(TARGET check_onnx_light_model POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:check_onnx_light_model>
+            $<TARGET_RUNTIME_DLLS:check_onnx_light_model>
+    COMMAND_EXPAND_LISTS)
+endif()

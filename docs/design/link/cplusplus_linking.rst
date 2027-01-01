@@ -11,7 +11,8 @@ dependency graph and :doc:`C++ onnx-light examples <../../examples_cc/index>` fo
 Install and consume the package
 -------------------------------
 
-Build a static, pure C++ installation:
+Build a pure C++ installation (shared libraries by default, add
+``-DONNX_LIGHT_BUILD_SHARED_LIBS=OFF`` for static libraries):
 
 .. code-block:: bash
 
@@ -64,8 +65,12 @@ Configure-time options
      - Effect
    * - ``ONNX_LIGHT_BUILD_PYTHON``
      - ``ON``
-     - Builds the nanobind modules and shared C++ libraries. ``OFF`` builds
-       static libraries for pure C++ consumers.
+     - Builds the nanobind modules. Requires shared C++ libraries.
+   * - ``ONNX_LIGHT_BUILD_SHARED_LIBS``
+     - ``ON``
+     - Builds shared C++ libraries. ``OFF`` builds static libraries for pure
+       C++ consumers and needs ``ONNX_LIGHT_BUILD_PYTHON=OFF``. Defaults to
+       ``OFF`` when ``ONNX_LIGHT_PROVIDE_ONNX_TARGETS=ON`` without Python.
    * - ``ONNX_LIGHT_PYTHON_STABLE_ABI``
      - ``ON``
      - Builds the Python extensions with CPython's stable ABI. Disable only

@@ -13,8 +13,8 @@ with a summary of the model.
 Step 1 – Install the C++ library
 ---------------------------------
 
-From the *onnx-light* repository root, build and install the static library
-and its public headers.  The Python extension is not required:
+From the *onnx-light* repository root, build and install the libraries
+and their public headers.  The Python extension is not required:
 
 .. code-block:: bash
 
@@ -27,7 +27,8 @@ and its public headers.  The Python extension is not required:
 
 The install step places:
 
-* ``liblib_onnx_proto.a`` and ``liblib_onnx_lib.a`` into ``<prefix>/lib``
+* the ``lib_onnx_proto`` and ``lib_onnx_lib`` shared libraries into
+  ``<prefix>/lib`` (DLLs into ``<prefix>/bin`` on Windows)
 * All public C++ headers under ``<prefix>/include/onnx_light``
 * CMake package config files under ``<prefix>/lib/cmake/onnx_light``
 

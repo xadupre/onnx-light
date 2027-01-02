@@ -1267,6 +1267,35 @@ TEST(KernelClass, ReduceMeanIntegerIsExactNearTypeBounds) {
             (std::vector<int64_t>{2, 3, 6, 7}));
 }
 
+TEST(KernelClass, ReduceEmptyTensorsWithHugeDimensionsDoNotOverflow) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL1 l1{ctx};
+  const ReduceL2 l2{ctx};
+  const ReduceMean mean{ctx};
+  constexpr int64_t kBig = int64_t{1} << 32;
+
+  // Empty output: the reduced dimensions multiply to 2^64.
+  const Tensor empty_out = l1(Tensor::FromFloat({0, kBig, kBig}, {}),
+                              Tensor::FromInt64({2}, {1, 2}), /*keepdims=*/false);
+  EXPECT_EQ(empty_out.shape, (Shape{0}));
+  const Tensor empty_mean = mean(Tensor::FromInt64({0, kBig, kBig}, {}),
+                                 Tensor::FromInt64({2}, {1, 2}), /*keepdims=*/false);
+  EXPECT_EQ(empty_mean.shape, (Shape{0}));
+
+  // Empty reduction: the leading dimensions multiply to 2^64 before the zero.
+  const Tensor mean_all = mean(Tensor::FromInt64({kBig, kBig, 0}, {}),
+                               Tensor::FromInt64({3}, {0, 1, 2}), /*keepdims=*/false);
+  ASSERT_EQ(mean_all.element_count(), 1);
+  EXPECT_EQ(mean_all.As<int64_t>()[0], 0);
+
+  // Empty reduction groups emit the initial accumulator for every output.
+  const Tensor norm = l2(Tensor::FromInt32({2, 0}, {}), Tensor::FromInt64({1}, {1}),
+                         /*keepdims=*/false);
+  ASSERT_EQ(norm.shape, (Shape{2}));
+  EXPECT_EQ(norm.As<int32_t>()[0], 0);
+  EXPECT_EQ(norm.As<int32_t>()[1], 0);
+}
+
 TEST(KernelClass, ReduceL2IntegerReturnsTruncatedExactNorm) {
   const KernelContext ctx{DefaultOpset(18)};
   const ReduceL1 l1{ctx};

@@ -80,6 +80,18 @@ void ValidateFloat(const Tensor &t, const char *name) {
 template <typename T>
 void MeanReduceInteger(const Tensor &data, const Shape &is_reduced, Tensor &output) {
   using Acc = std::conditional_t<std::is_signed_v<T>, int64_t, uint64_t>;
+  // Zero-sized dimensions are checked before multiplying: the other dimensions
+  // of an empty tensor may be large enough for their product to overflow.
+  T *py = output.As<T>();
+  for (size_t d = 0; d < data.shape.size(); ++d) {
+    if (data.shape[d] == 0) {
+      const int64_t out_count = output.element_count();
+      for (int64_t i = 0; i < out_count; ++i) {
+        py[i] = static_cast<T>(0);
+      }
+      return;
+    }
+  }
   int64_t reduced_count = 1;
   for (size_t d = 0; d < data.shape.size(); ++d) {
     if (is_reduced[d]) {
@@ -87,14 +99,6 @@ void MeanReduceInteger(const Tensor &data, const Shape &is_reduced, Tensor &outp
     }
   }
   const T *px = data.As<T>();
-  T *py = output.As<T>();
-  if (reduced_count == 0) {
-    const int64_t out_count = output.element_count();
-    for (int64_t i = 0; i < out_count; ++i) {
-      py[i] = static_cast<T>(0);
-    }
-    return;
-  }
   const Acc n = static_cast<Acc>(reduced_count);
   struct QuotientRemainder {
     Acc quotient;

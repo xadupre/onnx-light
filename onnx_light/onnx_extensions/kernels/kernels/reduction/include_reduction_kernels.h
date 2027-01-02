@@ -149,6 +149,34 @@ void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, T
 template <typename Init, typename Step, typename Emit>
 void ReduceByOutput(const Shape &shape, const Shape &is_reduced, Init init, Step step, Emit emit) {
   const size_t rank = shape.size();
+  // Zero-sized dimensions are handled before any product is computed: the
+  // other dimensions of an empty tensor may be arbitrarily large and their
+  // product could overflow.
+  bool kept_empty = false;
+  bool reduced_empty = false;
+  for (size_t d = 0; d < rank; ++d) {
+    if (shape[d] == 0) {
+      (is_reduced[d] ? reduced_empty : kept_empty) = true;
+    }
+  }
+  if (kept_empty) {
+    return;
+  }
+  if (reduced_empty) {
+    // The kept dimensions form the already allocated output.
+    int64_t out_count = 1;
+    for (size_t d = 0; d < rank; ++d) {
+      if (!is_reduced[d]) {
+        out_count *= shape[d];
+      }
+    }
+    for (int64_t o = 0; o < out_count; ++o) {
+      emit(o, init());
+    }
+    return;
+  }
+  // From here the input is not empty, so every product below is bounded by its
+  // element count.
   Shape strides;
   strides.assign(rank, 1);
   for (size_t i = rank; i-- > 1;) {

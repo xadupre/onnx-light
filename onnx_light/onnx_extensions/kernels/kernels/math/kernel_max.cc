@@ -12,6 +12,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -19,7 +20,7 @@ namespace {
 constexpr const char *kMaxName = "kernel::Max";
 
 constexpr const char *kSupportedMaxTypesMsg =
-    " only supports FLOAT, DOUBLE, FLOAT16, INT8, INT16, INT32, INT64, UINT8, UINT16, "
+    " only supports FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT8, INT16, INT32, INT64, UINT8, UINT16, "
     "UINT32 and UINT64 inputs.";
 
 // Computes the broadcast shape of every tensor in ``inputs``. ``inputs`` must
@@ -38,7 +39,27 @@ Shape ValidateAndBroadcastShape(const Tensors &inputs, const char *dtype_name,
   return shape;
 }
 
-template <typename T> T MaxOf(T a, T b) { return a > b ? a : b; }
+// Folds ``inputs`` left to right with ``step``. Intermediate results use their
+// own broadcast shape so that only the last step writes into ``output``.
+template <typename Step>
+void FoldInto(int32_t dtype, size_t element_size, const Tensors &inputs, Tensor &output,
+              Step step) {
+  const Tensor *lhs = &inputs[0];
+  Tensor acc;
+  for (size_t i = 1; i + 1 < inputs.size(); ++i) {
+    const Shape shape = detail::BroadcastShape(kMaxName, lhs->shape, inputs[i].shape);
+    Tensor next = MakeOutputTensor(dtype, shape,
+                                   static_cast<size_t>(shape.product()) * element_size, nullptr);
+    step(*lhs, inputs[i], next);
+    acc = std::move(next);
+    lhs = &acc;
+  }
+  step(*lhs, inputs.back(), output);
+}
+
+template <typename T> T MaxOf(T a, T b) {
+  return (a != a || b != b) ? (a != a ? a : b) : (a > b ? a : b);
+}
 
 template <typename T>
 Tensor MaxAlloc(const char *dtype_name, int32_t dtype, const Tensors &inputs,
@@ -55,11 +76,9 @@ Tensor MaxAlloc(const char *dtype_name, int32_t dtype, const Tensors &inputs,
                 static_cast<size_t>(inputs[0].element_count()) * sizeof(T));
     return z;
   }
-  detail::BinaryElementwise<T, T>(kMaxName, dtype_name, dtype, inputs[0], inputs[1], z, MaxOf<T>);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = z;
-    detail::BinaryElementwise<T, T>(kMaxName, dtype_name, dtype, partial, inputs[i], z, MaxOf<T>);
-  }
+  FoldInto(dtype, sizeof(T), inputs, z, [&](const Tensor &a, const Tensor &b, Tensor &out) {
+    detail::BinaryElementwise<T, T>(kMaxName, dtype_name, dtype, a, b, out, MaxOf<T>);
+  });
   return z;
 }
 
@@ -79,13 +98,9 @@ void MaxInPlace(const char *dtype_name, int32_t dtype, const Tensors &inputs, Te
                 static_cast<size_t>(inputs[0].element_count()) * sizeof(T));
     return;
   }
-  detail::BinaryElementwise<T, T>(kMaxName, dtype_name, dtype, inputs[0], inputs[1], output,
-                                  MaxOf<T>);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = output;
-    detail::BinaryElementwise<T, T>(kMaxName, dtype_name, dtype, partial, inputs[i], output,
-                                    MaxOf<T>);
-  }
+  FoldInto(dtype, sizeof(T), inputs, output, [&](const Tensor &a, const Tensor &b, Tensor &out) {
+    detail::BinaryElementwise<T, T>(kMaxName, dtype_name, dtype, a, b, out, MaxOf<T>);
+  });
 }
 
 #define ONNX_LIGHT_MAX_DISPATCH(MACRO)                                                             \
@@ -100,48 +115,62 @@ void MaxInPlace(const char *dtype_name, int32_t dtype, const Tensors &inputs, Te
   MACRO(UINT32, uint32_t, "UINT32")                                                                \
   MACRO(UINT64, uint64_t, "UINT64")
 
-Tensor MaxFloat16Alloc(const Tensors &inputs, RawBufferAllocator *allocator = nullptr) {
+Tensor MaxHalfAlloc(const Tensors &inputs, RawBufferAllocator *allocator = nullptr) {
+  const int32_t dtype = inputs.empty() ? DataType::FLOAT16 : inputs[0].data_type;
+  const bool is_bf16 = dtype == DataType::BFLOAT16;
+  const char *dtype_name = is_bf16 ? "BFLOAT16" : "FLOAT16";
+  const detail::HalfDecodeFunc decode = is_bf16 ? Bfloat16BitsToFloat : Float16BitsToFloat;
+  const detail::HalfEncodeFunc encode = is_bf16 ? FloatToBfloat16Bits : FloatToFloat16Bits;
   EXT_ENFORCE_INVALID(!inputs.empty(), kMaxName, " requires at least one input.");
   for (size_t i = 0; i < inputs.size(); ++i) {
-    EXT_ENFORCE_INVALID(inputs[i].data_type == DataType::FLOAT16, kMaxName,
-                        " only supports FLOAT16 tensors.");
+    EXT_ENFORCE_INVALID(inputs[i].data_type == dtype, kMaxName,
+                        " requires all inputs to share the same FLOAT16 or BFLOAT16 dtype.");
   }
   if (inputs.size() == 1) {
-    const size_t z_n_bytes = inputs[0].data.size();
-    Tensor z = MakeOutputTensor(DataType::FLOAT16, inputs[0].shape, z_n_bytes, allocator);
+    const size_t z_n_bytes = inputs[0].size_bytes();
+    Tensor z = MakeOutputTensor(dtype, inputs[0].shape, z_n_bytes, allocator);
     if (z_n_bytes > 0) {
       std::memcpy(z.mutable_bytes(), inputs[0].bytes(), z_n_bytes);
     }
     return z;
   }
-  Tensor z = detail::BinaryHalfElementwiseAlloc(kMaxName, "FLOAT16", DataType::FLOAT16, inputs[0],
-                                                inputs[1], Float16BitsToFloat, FloatToFloat16Bits,
-                                                MaxOf<float>, allocator);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = z;
-    detail::BinaryHalfElementwise(kMaxName, "FLOAT16", DataType::FLOAT16, partial, inputs[i], z,
-                                  Float16BitsToFloat, FloatToFloat16Bits, MaxOf<float>);
+  Shape out_shape = inputs[0].shape;
+  for (size_t i = 1; i < inputs.size(); ++i) {
+    out_shape = detail::BroadcastShape(kMaxName, out_shape, inputs[i].shape);
   }
+  Tensor z = MakeOutputTensor(
+      dtype, out_shape, static_cast<size_t>(out_shape.product()) * sizeof(uint16_t), allocator);
+  FoldInto(dtype, sizeof(uint16_t), inputs, z, [&](const Tensor &a, const Tensor &b, Tensor &out) {
+    detail::BinaryHalfElementwise(kMaxName, dtype_name, dtype, a, b, out, decode, encode,
+                                  MaxOf<float>);
+  });
   return z;
 }
 
-void MaxFloat16InPlace(const Tensors &inputs, Tensor &output) {
+void MaxHalfInPlace(const Tensors &inputs, Tensor &output) {
+  const int32_t dtype = inputs.empty() ? DataType::FLOAT16 : inputs[0].data_type;
+  const bool is_bf16 = dtype == DataType::BFLOAT16;
+  const char *dtype_name = is_bf16 ? "BFLOAT16" : "FLOAT16";
+  const detail::HalfDecodeFunc decode = is_bf16 ? Bfloat16BitsToFloat : Float16BitsToFloat;
+  const detail::HalfEncodeFunc encode = is_bf16 ? FloatToBfloat16Bits : FloatToFloat16Bits;
   EXT_ENFORCE_INVALID(!inputs.empty(), kMaxName, " requires at least one input.");
   for (size_t i = 0; i < inputs.size(); ++i) {
-    EXT_ENFORCE_INVALID(inputs[i].data_type == DataType::FLOAT16, kMaxName,
-                        " only supports FLOAT16 tensors.");
+    EXT_ENFORCE_INVALID(inputs[i].data_type == dtype, kMaxName,
+                        " requires all inputs to share the same FLOAT16 or BFLOAT16 dtype.");
   }
+  const Shape out_shape = ValidateAndBroadcastShape(inputs, dtype_name, dtype);
+  detail::CheckPreallocatedOutput(kMaxName, dtype_name, dtype, out_shape,
+                                  static_cast<size_t>(out_shape.product()) * sizeof(uint16_t),
+                                  output);
   if (inputs.size() == 1) {
     std::memcpy(output.mutable_bytes(), inputs[0].bytes(), inputs[0].size_bytes());
     return;
   }
-  detail::BinaryHalfElementwise(kMaxName, "FLOAT16", DataType::FLOAT16, inputs[0], inputs[1],
-                                output, Float16BitsToFloat, FloatToFloat16Bits, MaxOf<float>);
-  for (size_t i = 2; i < inputs.size(); ++i) {
-    Tensor partial = output;
-    detail::BinaryHalfElementwise(kMaxName, "FLOAT16", DataType::FLOAT16, partial, inputs[i],
-                                  output, Float16BitsToFloat, FloatToFloat16Bits, MaxOf<float>);
-  }
+  FoldInto(dtype, sizeof(uint16_t), inputs, output,
+           [&](const Tensor &a, const Tensor &b, Tensor &out) {
+             detail::BinaryHalfElementwise(kMaxName, dtype_name, dtype, a, b, out, decode, encode,
+                                           MaxOf<float>);
+           });
 }
 
 } // namespace
@@ -164,7 +193,8 @@ Tensor Max::operator()(const Tensors &inputs, RuntimeContext *rt) const {
     ONNX_LIGHT_MAX_DISPATCH(ONNX_LIGHT_MAX_CASE_ALLOC)
 #undef ONNX_LIGHT_MAX_CASE_ALLOC
   case DataType::FLOAT16:
-    return MaxFloat16Alloc(inputs, nullptr);
+  case DataType::BFLOAT16:
+    return MaxHalfAlloc(inputs, nullptr);
   default:
     EXT_THROW_INVALID(kMaxName, ": unsupported data type ", inputs[0].data_type,
                       kSupportedMaxTypesMsg);
@@ -180,7 +210,8 @@ void Max::operator()(const Tensors &inputs, Tensor &output) const {
     ONNX_LIGHT_MAX_DISPATCH(ONNX_LIGHT_MAX_CASE_INPLACE)
 #undef ONNX_LIGHT_MAX_CASE_INPLACE
   case DataType::FLOAT16:
-    return MaxFloat16InPlace(inputs, output);
+  case DataType::BFLOAT16:
+    return MaxHalfInPlace(inputs, output);
   default:
     EXT_THROW_INVALID(kMaxName, ": unsupported data type ", inputs[0].data_type,
                       kSupportedMaxTypesMsg);

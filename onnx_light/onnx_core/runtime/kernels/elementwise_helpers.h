@@ -521,6 +521,7 @@ Tensor BinaryComparisonAlloc(const char *op_name, const Tensor &x, const Tensor 
                                                        DataType::BOOL, x, y, op, allocator,        \
                                                        parallel_minimum_elements)
   switch (x.data_type) {
+    ONNX_LIGHT_COMPARE_CASE(DOUBLE, "DOUBLE", double);
     ONNX_LIGHT_COMPARE_CASE(FLOAT, "FLOAT", float);
     ONNX_LIGHT_COMPARE_CASE(INT8, "INT8", int8_t);
     ONNX_LIGHT_COMPARE_CASE(INT16, "INT16", int16_t);
@@ -540,8 +541,8 @@ Tensor BinaryComparisonAlloc(const char *op_name, const Tensor &x, const Tensor 
                                              parallel_minimum_elements);
   default:
     EXT_THROW_INVALID(op_name, ": unsupported data type ", x.data_type,
-                      ", only supports FLOAT, FLOAT16, BFLOAT16, INT8, INT16, INT32, "
-                      "INT64, UINT8, UINT16, UINT32 and UINT64 inputs.");
+                      ", only supports DOUBLE, FLOAT, FLOAT16, BFLOAT16, INT8, INT16, "
+                      "INT32, INT64, UINT8, UINT16, UINT32 and UINT64 inputs.");
   }
 #undef ONNX_LIGHT_COMPARE_CASE
 }
@@ -556,6 +557,7 @@ void BinaryComparison(const char *op_name, const Tensor &x, const Tensor &y, Ten
                                            x, y, output, op, parallel_minimum_elements);           \
     return
   switch (x.data_type) {
+    ONNX_LIGHT_COMPARE_CASE(DOUBLE, "DOUBLE", double);
     ONNX_LIGHT_COMPARE_CASE(FLOAT, "FLOAT", float);
     ONNX_LIGHT_COMPARE_CASE(INT8, "INT8", int8_t);
     ONNX_LIGHT_COMPARE_CASE(INT16, "INT16", int16_t);
@@ -575,8 +577,8 @@ void BinaryComparison(const char *op_name, const Tensor &x, const Tensor &y, Ten
     return;
   default:
     EXT_THROW_INVALID(op_name, ": unsupported data type ", x.data_type,
-                      ", only supports FLOAT, FLOAT16, BFLOAT16, INT8, INT16, INT32, "
-                      "INT64, UINT8, UINT16, UINT32 and UINT64 inputs.");
+                      ", only supports DOUBLE, FLOAT, FLOAT16, BFLOAT16, INT8, INT16, "
+                      "INT32, INT64, UINT8, UINT16, UINT32 and UINT64 inputs.");
   }
 #undef ONNX_LIGHT_COMPARE_CASE
 }

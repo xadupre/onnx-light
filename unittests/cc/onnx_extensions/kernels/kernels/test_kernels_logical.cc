@@ -190,6 +190,15 @@ TEST(KernelClass, GreaterClassBroadcastsScalar) {
   EXPECT_EQ(z.data[3], 1);
 }
 
+TEST(KernelClass, GreaterFamilyKeepsDoublePrecision) {
+  const KernelContext ctx{DefaultOpset(13)};
+  const Tensor x = Tensor::FromDouble({1}, {1 + 1e-12});
+  const Tensor y = Tensor::FromDouble({1}, {1.0});
+  EXPECT_EQ(Greater{ctx}(x, y).data[0], 1);
+  EXPECT_EQ(GreaterOrEqual{ctx}(x, y).data[0], 1);
+  EXPECT_EQ(LessOrEqual{ctx}(x, y).data[0], 0);
+}
+
 TEST(KernelClass, GreaterInPlaceWritesToPreallocatedOutput) {
   const KernelContext ctx{DefaultOpset(13)};
   Greater greater_kernel{ctx};
@@ -966,6 +975,28 @@ TEST(KernelClass, IsNaNBfloat16MatchesReference) {
   EXPECT_EQ(y.data[3], 0u);
   EXPECT_EQ(y.data[4], 0u);
   EXPECT_EQ(y.data[5], 0u);
+}
+
+TEST(KernelClass, IsInfBfloat16HonoursDetectionFlags) {
+  const KernelContext ctx{DefaultOpset(20)};
+  IsInf isinf_kernel{ctx};
+  const float nan_v = std::numeric_limits<float>::quiet_NaN();
+  const float inf_v = std::numeric_limits<float>::infinity();
+  const std::vector<float> vals = {-1.5f, inf_v, nan_v, -inf_v, 3.0e38f, 0.0f};
+  std::vector<uint8_t> raw(vals.size() * sizeof(uint16_t));
+  auto *dst = reinterpret_cast<uint16_t *>(raw.data());
+  for (size_t i = 0; i < vals.size(); ++i)
+    dst[i] = onnx_kernels::FloatToBfloat16Bits(vals[i]);
+  const Tensor x(static_cast<int32_t>(core::runtime::DataType::BFLOAT16), {6}, std::move(raw));
+  const auto run = [&](int64_t detect_positive, int64_t detect_negative) {
+    const Tensor y = isinf_kernel(x, detect_positive, detect_negative);
+    EXPECT_EQ(y.data_type, static_cast<int32_t>(core::runtime::DataType::BOOL));
+    return std::vector<uint8_t>(y.bytes(), y.bytes() + y.element_count());
+  };
+  EXPECT_EQ(run(1, 1), (std::vector<uint8_t>{0, 1, 0, 1, 0, 0}));
+  EXPECT_EQ(run(1, 0), (std::vector<uint8_t>{0, 1, 0, 0, 0, 0}));
+  EXPECT_EQ(run(0, 1), (std::vector<uint8_t>{0, 0, 0, 1, 0, 0}));
+  EXPECT_EQ(run(0, 0), (std::vector<uint8_t>{0, 0, 0, 0, 0, 0}));
 }
 
 TEST(KernelClass, IsInfRejectsNonFloatTensors) {

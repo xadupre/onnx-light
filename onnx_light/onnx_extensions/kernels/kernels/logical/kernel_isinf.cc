@@ -25,8 +25,8 @@ Tensor IsInf::operator()(const Tensor &x, int64_t detect_positive, int64_t detec
 void IsInf::operator()(const Tensor &x, int64_t detect_positive, int64_t detect_negative,
                        Tensor &output) const {
   EXT_ENFORCE_INVALID(x.data_type == DataType::FLOAT || x.data_type == DataType::DOUBLE ||
-                          x.data_type == DataType::FLOAT16,
-                      "kernel::IsInf only supports FLOAT, DOUBLE and FLOAT16 tensors.");
+                          x.data_type == DataType::FLOAT16 || x.data_type == DataType::BFLOAT16,
+                      "kernel::IsInf only supports FLOAT, DOUBLE, FLOAT16 and BFLOAT16 tensors.");
   EXT_ENFORCE_INVALID(output.data_type == DataType::BOOL,
                       "kernel::IsInf preallocated output must be a BOOL tensor.");
   EXT_ENFORCE_INVALID(output.shape == x.shape,
@@ -60,10 +60,11 @@ void IsInf::operator()(const Tensor &x, int64_t detect_positive, int64_t detect_
       py[static_cast<size_t>(i)] = r;
     }
   } else {
-    // FLOAT16 — decode to float first.
+    // FLOAT16 or BFLOAT16 — decode to float first.
+    const bool is_half = x.data_type == DataType::FLOAT16;
     const uint16_t *px = reinterpret_cast<const uint16_t *>(x.bytes());
     for (int64_t i = 0; i < n; ++i) {
-      const float v = Float16BitsToFloat(px[i]);
+      const float v = is_half ? Float16BitsToFloat(px[i]) : Bfloat16BitsToFloat(px[i]);
       uint8_t r = 0;
       if (std::isinf(v)) {
         r = (v > 0.0f) ? (report_pos ? 1u : 0u) : (report_neg ? 1u : 0u);

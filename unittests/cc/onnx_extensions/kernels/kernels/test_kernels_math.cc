@@ -896,6 +896,73 @@ TEST(KernelClass, MeanExpandingBroadcastPreservesNegativeZeroAndUsesOneAllocator
   EXPECT_FALSE(Mean::CanRunInPlace());
 }
 
+template <typename Kernel> void CheckMinMaxNaNPropagation(const Kernel &kernel, bool is_max) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  for (const auto dtype : {DataType::FLOAT, DataType::FLOAT16}) {
+    for (bool broadcast : {false, true}) {
+      for (bool reverse : {false, true}) {
+        for (bool variadic : {false, true}) {
+          for (bool preallocated : {false, true}) {
+            SCOPED_TRACE(::testing::Message()
+                         << "dtype=" << static_cast<int>(dtype) << " broadcast=" << broadcast
+                         << " reverse=" << reverse << " variadic=" << variadic
+                         << " preallocated=" << preallocated);
+            auto make_tensor = [dtype](const Shape &shape, const std::vector<float> &values) {
+              Tensor tensor = Tensor::FromFloat(shape, values);
+              return dtype == DataType::FLOAT16 ? core::runtime::DemoteFromFloat32(tensor, dtype)
+                                                : tensor;
+            };
+            const std::vector<float> left =
+                broadcast ? std::vector<float>{nan, 2} : std::vector<float>{nan, 2, 1, nan, 5, 6};
+            const std::vector<float> right = broadcast ? std::vector<float>{3, nan, 4}
+                                                       : std::vector<float>{3, nan, 4, 8, 7, nan};
+            const Shape output_shape{2, 3};
+            Tensor a = make_tensor(broadcast ? Shape{2, 1} : output_shape, left);
+            Tensor b = make_tensor(broadcast ? Shape{1, 3} : output_shape, right);
+            core::runtime::Tensors inputs =
+                reverse ? core::runtime::Tensors{b, a} : core::runtime::Tensors{a, b};
+            if (variadic) {
+              inputs.push_back(make_tensor({}, {0}));
+            }
+            Tensor result;
+            if (preallocated) {
+              result = make_tensor(output_shape, std::vector<float>(6, -99));
+              kernel(inputs, result);
+            } else {
+              result = kernel(inputs);
+            }
+            ASSERT_EQ(result.data_type, dtype);
+            ASSERT_EQ(result.shape, output_shape);
+            Tensor promoted =
+                dtype == DataType::FLOAT16 ? core::runtime::PromoteToFloat32(result) : result;
+            for (size_t i = 0; i < 6; ++i) {
+              const float x = left[broadcast ? i / 3 : i];
+              const float y = right[broadcast ? i % 3 : i];
+              if (std::isnan(x) || std::isnan(y)) {
+                EXPECT_TRUE(std::isnan(promoted.AsFloat()[i])) << "index=" << i;
+              } else {
+                float expected = is_max ? std::max(x, y) : std::min(x, y);
+                if (variadic) {
+                  expected = is_max ? std::max(expected, 0.0f) : std::min(expected, 0.0f);
+                }
+                EXPECT_FLOAT_EQ(promoted.AsFloat()[i], expected) << "index=" << i;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(KernelClass, MaxPropagatesNaNs) {
+  CheckMinMaxNaNPropagation(Max{KernelContext{DefaultOpset(13)}}, true);
+}
+
+TEST(KernelClass, MinPropagatesNaNs) {
+  CheckMinMaxNaNPropagation(Min{KernelContext{DefaultOpset(13)}}, false);
+}
+
 TEST(KernelClass, MinMaxMeanSumUseAllocatorWhenRuntimeContextHasOne) {
   const KernelContext ctx{DefaultOpset(13)};
   Min min_kernel{ctx};
@@ -3200,6 +3267,113 @@ TEST(KernelClass, GroupedMatMulTransposedWeightsValidation) {
                         Tensor::FromInt64({2, 1}, {0, 0}), nullptr, nullptr, transB),
                  std::invalid_argument);
   }
+}
+
+TEST(KernelClass, MaxMinVariadicFoldUsesIntermediateBroadcastShapes) {
+  const KernelContext ctx{DefaultOpset(13)};
+  const Max max_kernel{ctx};
+  const Min min_kernel{ctx};
+  for (const int32_t dtype :
+       {static_cast<int32_t>(DataType::FLOAT), static_cast<int32_t>(DataType::FLOAT16),
+        static_cast<int32_t>(DataType::BFLOAT16)}) {
+    SCOPED_TRACE(dtype);
+    const auto make = [dtype](const Shape &shape, const std::vector<float> &values) {
+      return dtype == DataType::FLOAT ? Tensor::FromFloat(shape, values)
+                                      : MakeHalfTensor(dtype, shape, values);
+    };
+    const auto decode = [dtype](const Tensor &t) {
+      return dtype == DataType::FLOAT ? std::vector<float>(t.AsFloat(), t.AsFloat() + 2)
+                                      : DecodeHalfTensor(t);
+    };
+    const Tensor a = make({1}, {1.0f});
+    const Tensor b = make({1}, {5.0f});
+    const Tensor c = make({2}, {3.0f, 7.0f});
+
+    const Tensor max_result = max_kernel({a, b, c});
+    ASSERT_EQ(max_result.shape, (Shape{2}));
+    EXPECT_EQ(decode(max_result), (std::vector<float>{5.0f, 7.0f}));
+    const Tensor min_result = min_kernel({a, b, c});
+    ASSERT_EQ(min_result.shape, (Shape{2}));
+    EXPECT_EQ(decode(min_result), (std::vector<float>{1.0f, 1.0f}));
+
+    Tensor max_output = make({2}, {0.0f, 0.0f});
+    max_kernel({a, b, c}, max_output);
+    EXPECT_EQ(decode(max_output), (std::vector<float>{5.0f, 7.0f}));
+    Tensor min_output = make({2}, {0.0f, 0.0f});
+    min_kernel({a, b, c}, min_output);
+    EXPECT_EQ(decode(min_output), (std::vector<float>{1.0f, 1.0f}));
+  }
+}
+
+TEST(KernelClass, MaxMinHalfSingleInputHandlesAllocatorStorageAndChecksOutput) {
+  const KernelContext ctx{DefaultOpset(13)};
+  const Max max_kernel{ctx};
+  const Min min_kernel{ctx};
+  for (const int32_t dtype :
+       {static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)}) {
+    SCOPED_TRACE(dtype);
+    const Tensor source = MakeHalfTensor(dtype, {3}, {1.0f, -2.0f, 4.0f});
+    SimpleRawBufferAllocator alloc(1);
+    Tensor input = MakeOutputTensor(dtype, {3}, source.size_bytes(), &alloc);
+    std::memcpy(input.mutable_bytes(), source.bytes(), source.size_bytes());
+    ASSERT_TRUE(input.data.empty());
+
+    EXPECT_EQ(DecodeHalfTensor(max_kernel({input})), (std::vector<float>{1.0f, -2.0f, 4.0f}));
+    EXPECT_EQ(DecodeHalfTensor(min_kernel({input})), (std::vector<float>{1.0f, -2.0f, 4.0f}));
+
+    Tensor too_small = MakeHalfTensor(dtype, {2}, {0.0f, 0.0f});
+    EXPECT_THROW(max_kernel({source}, too_small), std::invalid_argument);
+    EXPECT_THROW(min_kernel({source}, too_small), std::invalid_argument);
+    Tensor wrong_dtype = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
+    EXPECT_THROW(max_kernel({source}, wrong_dtype), std::invalid_argument);
+    EXPECT_THROW(min_kernel({source}, wrong_dtype), std::invalid_argument);
+  }
+}
+
+TEST(KernelClass, PowDoesNotNarrowNonFloatExponents) {
+  const KernelContext ctx{DefaultOpset(15)};
+  const Pow pow_kernel{ctx};
+  // 16777217 is odd but rounds to the even 16777216 once narrowed to float.
+  const Tensor double_exp = Tensor::FromDouble({1}, {16777217.0});
+  const Tensor int64_exp = Tensor::FromInt64({1}, {16777217});
+  for (const Tensor *exp : {&double_exp, &int64_exp}) {
+    SCOPED_TRACE(exp->data_type);
+    const Tensor float_result = pow_kernel(Tensor::FromFloat({1}, {-1.0f}), *exp);
+    EXPECT_EQ(float_result.AsFloat()[0], -1.0f);
+    for (const int32_t dtype :
+         {static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)}) {
+      SCOPED_TRACE(dtype);
+      const Tensor half_result = pow_kernel(MakeHalfTensor(dtype, {1}, {-1.0f}), *exp);
+      ASSERT_EQ(half_result.data_type, dtype);
+      EXPECT_EQ(DecodeHalfTensor(half_result), (std::vector<float>{-1.0f}));
+    }
+  }
+}
+
+TEST(KernelClass, PowSupportsEveryExponentDtypeForNonHalfBases) {
+  const KernelContext ctx{DefaultOpset(15)};
+  const Pow pow_kernel{ctx};
+  const Tensor x = Tensor::FromDouble({1}, {4.0});
+  for (const int32_t dtype :
+       {static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)}) {
+    SCOPED_TRACE(dtype);
+    const Tensor z = pow_kernel(x, MakeHalfTensor(dtype, {1}, {0.5f}));
+    ASSERT_EQ(z.data_type, DataType::DOUBLE);
+    EXPECT_EQ(z.AsDouble()[0], 2.0);
+    const Tensor zf =
+        pow_kernel(Tensor::FromFloat({1}, {4.0f}), MakeHalfTensor(dtype, {1}, {0.5f}));
+    EXPECT_EQ(zf.AsFloat()[0], 2.0f);
+  }
+  EXPECT_EQ(pow_kernel(x, Tensor::FromInt8({1}, {-2})).AsDouble()[0], 0.0625);
+  EXPECT_EQ(pow_kernel(x, Tensor::FromInt16({1}, {3})).AsDouble()[0], 64.0);
+  EXPECT_EQ(pow_kernel(x, Tensor::FromUint8({1}, {2})).AsDouble()[0], 16.0);
+  EXPECT_EQ(pow_kernel(x, Tensor::FromUint16({1}, {1})).AsDouble()[0], 4.0);
+  Tensor output = Tensor::FromDouble({1}, {0.0});
+  pow_kernel(x, Tensor::FromInt8({1}, {2}), output);
+  EXPECT_EQ(output.AsDouble()[0], 16.0);
+  const Tensor half = MakeHalfTensor(DataType::FLOAT16, {1}, {4.0f});
+  EXPECT_EQ(DecodeHalfTensor(pow_kernel(half, Tensor::FromUint8({1}, {2}))),
+            (std::vector<float>{16.0f}));
 }
 
 } // namespace Test

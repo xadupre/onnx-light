@@ -17,23 +17,31 @@ adapters
     cast_9_8
     cast_28_27
     clip_10_11
+    clip_11_10
     compatible
     dropout_11_12
     extend_supported_types
+    gather_11_10
     gemm_6_7
+    gemm_11_10
     gemm_29_28
     gemm_7_6
     gridsample_19_20
+    gridsample_20_19
     group_normalization_20_21
     group_normalization_21_20
+    if_11_10
     maxpool_8_7
     mean_variance_normalization_29_28
     nd_indices_29_28
     no_previous_version
+    onehot_11_10
     optional_ops
     pad_10_11
+    pad_11_10
     pad_18_17
     pad_19_18
+    q_dq_13_12
     q_dq_21_20
     reduce_log_sum_27_28
     remove_consumed_inputs
@@ -43,11 +51,14 @@ adapters
     resize_11_10
     resize_12_13
     resize_18_17
+    scan_11_10
     scan_8_9
     scan_9_8
     scatter_10_11
     scatter_16_15
     scatter_18_17
+    slice_10_9
+    slice_11_10
     slice_9_10
     softmax_12_13
     softmax_13_12

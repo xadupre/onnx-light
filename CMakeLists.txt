@@ -133,6 +133,12 @@ if(NOT MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>)
   if(ONNX_LIGHT_WERROR)
     add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-Werror>)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15)
+      # GCC 14 reports false-positive -Warray-bounds on inlined std::string
+      # concatenations at -O3 (e.g. the musllinux wheel image, which cannot
+      # switch to gcc-toolset-15); keep the warning but do not fail on it.
+      add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-Wno-error=array-bounds>)
+    endif()
   endif()
 endif()
 

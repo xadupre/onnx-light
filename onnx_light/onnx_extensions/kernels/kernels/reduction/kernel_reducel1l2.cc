@@ -4,6 +4,7 @@
 
 #include "onnx_extensions/kernels/kernels/reduction/include_reduction_kernels.h"
 
+#include "onnx_core/runtime/kernels/cast_helper.h"
 #include "onnx_core/runtime/kernels/float16_promote.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_core/runtime/runtime_context.h"
@@ -14,6 +15,8 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -41,79 +44,122 @@ Shape ComputeOutputShape(const Shape &input_shape, const Shape &is_reduced, bool
   return out_shape;
 }
 
-Shape RowMajorStrides(const Shape &shape) {
-  Shape strides;
-  strides.assign(shape.size(), 1);
-  for (size_t i = shape.size(); i-- > 1;) {
-    strides[i - 1] = strides[i] * shape[i];
-  }
-  return strides;
+void ValidateType(const Tensor &t, ReduceL1L2::Mode mode, const char *name) {
+  static_cast<void>(mode);
+  EXT_ENFORCE_INVALID(t.data_type == DataType::FLOAT || t.data_type == DataType::DOUBLE ||
+                          t.data_type == DataType::INT32 || t.data_type == DataType::INT64 ||
+                          t.data_type == DataType::UINT32 || t.data_type == DataType::UINT64 ||
+                          core::runtime::IsHalfPrecision(t.data_type),
+                      "kernel::ReduceL1L2: ", name,
+                      " must be a FLOAT, FLOAT16, BFLOAT16, DOUBLE, INT32, INT64, UINT32 or "
+                      "UINT64 tensor.");
 }
 
-void ValidateType(const Tensor &t, ReduceL1L2::Mode mode, const char *name) {
-  if (mode == ReduceL1L2::Mode::kL1) {
-    EXT_ENFORCE_INVALID(
-        t.data_type == DataType::FLOAT || core::runtime::IsHalfPrecision(t.data_type),
-        "kernel::ReduceL1: ", name, " must be a FLOAT, FLOAT16 or BFLOAT16 tensor.");
+// Accumulator type: floating-point types accumulate in their own precision,
+// integer types accumulate exactly in a 64-bit unsigned integer (wrapping).
+template <typename T>
+using AccumulatorType = std::conditional_t<std::is_floating_point_v<T>, T, uint64_t>;
+
+// Returns |v| for L1 or v*v for L2 / SumSquare in the accumulator type.
+template <typename T> AccumulatorType<T> Contribution(T v, bool absolute) {
+  using Acc = AccumulatorType<T>;
+  if constexpr (std::is_floating_point_v<T>) {
+    return absolute ? std::fabs(v) : v * v;
+  } else {
+    Acc u = static_cast<Acc>(v);
+    if (absolute) {
+      if constexpr (std::is_signed_v<T>) {
+        if (v < 0) {
+          u = Acc(0) - u;
+        }
+      }
+      return u;
+    }
+    return u * u;
+  }
+}
+
+// Returns floor(sqrt(value)) computed exactly with integer arithmetic.
+uint64_t IntegerSqrt(uint64_t value) {
+  // The double estimate is within one of the exact result. Clamping it to
+  // 2^32 - 1 keeps ``root * root`` within uint64_t, so a single multiplication
+  // check corrects it without any division.
+  constexpr uint64_t kMaxRoot = 0xFFFFFFFFu;
+  uint64_t root = static_cast<uint64_t>(std::sqrt(static_cast<double>(value)));
+  if (root > kMaxRoot) {
+    root = kMaxRoot;
+  }
+  if (root * root > value) {
+    --root;
+  } else if (root < kMaxRoot && (root + 1) * (root + 1) <= value) {
+    ++root;
+  }
+  return root;
+}
+
+// Computes |x| (L1), x*x (SumSquare) or sqrt(sum(x*x)) (L2) per output
+// element, accumulating in a local variable so no output-sized scratch buffer
+// is needed. Integer L2 returns the truncated exact norm.
+template <typename T>
+void L1L2ReduceT(const Tensor &data, const Shape &is_reduced, ReduceL1L2::Mode mode,
+                 Tensor &output) {
+  using Acc = AccumulatorType<T>;
+  const T *px = data.As<T>();
+  T *py = output.As<T>();
+  const bool absolute = mode == ReduceL1L2::Mode::kL1;
+  reduction_detail::ReduceByOutput(
+      data.shape, is_reduced, [] { return Acc(0); },
+      [px, absolute](Acc &acc, int64_t offset) { acc += Contribution<T>(px[offset], absolute); },
+      [py, mode](int64_t out, Acc sum) {
+        if (mode != ReduceL1L2::Mode::kL2) {
+          py[out] = static_cast<T>(sum);
+        } else if constexpr (std::is_floating_point_v<T>) {
+          py[out] = std::sqrt(sum);
+        } else {
+          py[out] = static_cast<T>(IntegerSqrt(sum));
+        }
+      });
+}
+
+void ReduceNorm(const Tensor &data, const Shape &is_reduced, ReduceL1L2::Mode mode,
+                Tensor &output) {
+  if (core::runtime::IsHalfPrecision(data.data_type)) {
+    const auto op = mode == ReduceL1L2::Mode::kL1   ? reduction_detail::HalfReduction::L1
+                    : mode == ReduceL1L2::Mode::kL2 ? reduction_detail::HalfReduction::L2
+                                                    : reduction_detail::HalfReduction::SumSquare;
+    reduction_detail::ReduceHalf(data, is_reduced, op, output, std::numeric_limits<int64_t>::max());
     return;
   }
-  EXT_ENFORCE_INVALID(t.data_type == static_cast<int32_t>(DataType::FLOAT),
-                      "kernel::ReduceL1L2: ", name, " must be a FLOAT tensor.");
+  switch (data.data_type) {
+  case DataType::DOUBLE:
+    L1L2ReduceT<double>(data, is_reduced, mode, output);
+    break;
+  case DataType::INT32:
+    L1L2ReduceT<int32_t>(data, is_reduced, mode, output);
+    break;
+  case DataType::INT64:
+    L1L2ReduceT<int64_t>(data, is_reduced, mode, output);
+    break;
+  case DataType::UINT32:
+    L1L2ReduceT<uint32_t>(data, is_reduced, mode, output);
+    break;
+  case DataType::UINT64:
+    L1L2ReduceT<uint64_t>(data, is_reduced, mode, output);
+    break;
+  default:
+    L1L2ReduceT<float>(data, is_reduced, mode, output);
+    break;
+  }
 }
 
-// Accumulates either |x| (L1) or x*x (L2) into the output buffer, then for L2
-// applies sqrt(.) to every element. The output layout used by the inner loop
-// is the "no-keepdims" shape; callers that pass a ``keepdims`` output share
-// the same byte buffer because element count and row-major layout match.
-void L1L2Reduce(const Tensor &data, const Shape &is_reduced, const Shape &output_shape_noreduce,
-                ReduceL1L2::Mode mode, Tensor &output) {
-  const Shape out_strides = RowMajorStrides(output_shape_noreduce);
-  if (output.size_bytes() != 0) {
-    std::memset(output.mutable_bytes(), 0, output.size_bytes());
-  }
-
-  const float *px = data.AsFloat();
-  float *py = output.AsFloat();
-  const int64_t rank = static_cast<int64_t>(data.shape.size());
-  Shape idx;
-  idx.assign(static_cast<size_t>(rank), 0);
+template <typename T>
+void L1L2NoopElementwiseT(const Tensor &data, ReduceL1L2::Mode mode, Tensor &output) {
+  const T *px = data.As<T>();
+  T *py = output.As<T>();
   const int64_t total = data.element_count();
+  const bool absolute = mode != ReduceL1L2::Mode::kSumSquare;
   for (int64_t i = 0; i < total; ++i) {
-    int64_t out_offset = 0;
-    size_t out_dim = 0;
-    for (int64_t d = 0; d < rank; ++d) {
-      if (!is_reduced[static_cast<size_t>(d)]) {
-        out_offset += idx[static_cast<size_t>(d)] * out_strides[out_dim];
-        ++out_dim;
-      }
-    }
-    const float v = px[i];
-    py[out_offset] += mode == ReduceL1L2::Mode::kL1 ? std::fabs(v) : v * v;
-
-    for (int64_t d = rank - 1; d >= 0; --d) {
-      ++idx[static_cast<size_t>(d)];
-      if (idx[static_cast<size_t>(d)] < data.shape[static_cast<size_t>(d)]) {
-        break;
-      }
-      idx[static_cast<size_t>(d)] = 0;
-    }
-  }
-
-  if (mode == ReduceL1L2::Mode::kL2) {
-    const int64_t out_count = output.element_count();
-    for (int64_t i = 0; i < out_count; ++i) {
-      py[i] = std::sqrt(py[i]);
-    }
-  }
-}
-
-void ReduceNorm(const Tensor &data, const Shape &is_reduced, const Shape &out_shape_noreduce,
-                ReduceL1L2::Mode mode, Tensor &output) {
-  if (core::runtime::IsHalfPrecision(data.data_type)) {
-    reduction_detail::ReduceHalf(data, is_reduced, reduction_detail::HalfReduction::L1, output,
-                                 std::numeric_limits<int64_t>::max());
-  } else {
-    L1L2Reduce(data, is_reduced, out_shape_noreduce, mode, output);
+    py[i] = static_cast<T>(Contribution<T>(px[i], absolute));
   }
 }
 
@@ -127,31 +173,42 @@ void L1L2NoopElementwise(const Tensor &data, ReduceL1L2::Mode mode, Tensor &outp
   EXT_ENFORCE_INVALID(data.size_bytes() == output.size_bytes(),
                       "kernel::ReduceL1L2: input buffer size mismatch.");
   if (core::runtime::IsHalfPrecision(data.data_type)) {
-    // FLOAT16 and BFLOAT16 both store the sign in the high bit.
     const auto *px = reinterpret_cast<const uint16_t *>(data.bytes());
     auto *py = reinterpret_cast<uint16_t *>(output.mutable_bytes());
     const int64_t count = data.element_count();
+    if (mode == ReduceL1L2::Mode::kSumSquare) {
+      const bool fp16 = data.data_type == DataType::FLOAT16;
+      for (int64_t i = 0; i < count; ++i) {
+        const float v = fp16 ? Float16BitsToFloat(px[i]) : Bfloat16BitsToFloat(px[i]);
+        py[i] = fp16 ? FloatToFloat16Bits(v * v) : FloatToBfloat16Bits(v * v);
+      }
+      return;
+    }
+    // FLOAT16 and BFLOAT16 both store the sign in the high bit.
     for (int64_t i = 0; i < count; ++i) {
       py[i] = px[i] & 0x7fff;
     }
     return;
   }
-  const float *px = data.AsFloat();
-  float *py = output.AsFloat();
-  const int64_t total = data.element_count();
-  for (int64_t i = 0; i < total; ++i) {
-    const float v = px[i];
-    switch (mode) {
-    case ReduceL1L2::Mode::kL1:
-      py[i] = std::fabs(v);
-      break;
-    case ReduceL1L2::Mode::kSumSquare:
-      py[i] = v * v;
-      break;
-    case ReduceL1L2::Mode::kL2:
-      py[i] = std::fabs(v);
-      break;
-    }
+  switch (data.data_type) {
+  case DataType::DOUBLE:
+    L1L2NoopElementwiseT<double>(data, mode, output);
+    break;
+  case DataType::INT32:
+    L1L2NoopElementwiseT<int32_t>(data, mode, output);
+    break;
+  case DataType::INT64:
+    L1L2NoopElementwiseT<int64_t>(data, mode, output);
+    break;
+  case DataType::UINT32:
+    L1L2NoopElementwiseT<uint32_t>(data, mode, output);
+    break;
+  case DataType::UINT64:
+    L1L2NoopElementwiseT<uint64_t>(data, mode, output);
+    break;
+  default:
+    L1L2NoopElementwiseT<float>(data, mode, output);
+    break;
   }
 }
 
@@ -202,8 +259,7 @@ void ReduceL1L2::operator()(const Tensor &data, bool keepdims, bool noop_with_em
     L1L2NoopElementwise(data, mode_, output);
     return;
   }
-  const Shape out_shape_noreduce = ComputeOutputShape(data.shape, is_reduced, /*keepdims=*/false);
-  ReduceNorm(data, is_reduced, out_shape_noreduce, mode_, output);
+  ReduceNorm(data, is_reduced, mode_, output);
 }
 
 Tensor ReduceL1L2::operator()(const Tensor &data, const Tensor &axes, bool keepdims,
@@ -274,8 +330,7 @@ void ReduceL1L2::operator()(const Tensor &data, const Tensor &axes, bool keepdim
     L1L2NoopElementwise(data, mode_, output);
     return;
   }
-  const Shape out_shape_noreduce = ComputeOutputShape(data.shape, is_reduced, /*keepdims=*/false);
-  ReduceNorm(data, is_reduced, out_shape_noreduce, mode_, output);
+  ReduceNorm(data, is_reduced, mode_, output);
 }
 
 void ReduceL1::Run(RuntimeContext &rt) {

@@ -53,19 +53,24 @@ Shape RowMajorStrides(const Shape &shape) {
 
 void ValidateDataType(const Tensor &t, const char *name) {
   EXT_ENFORCE_INVALID(t.data_type == static_cast<int32_t>(DataType::FLOAT) ||
+                          t.data_type == static_cast<int32_t>(DataType::DOUBLE) ||
+                          t.data_type == static_cast<int32_t>(DataType::INT32) ||
                           t.data_type == static_cast<int32_t>(DataType::INT64) ||
+                          t.data_type == static_cast<int32_t>(DataType::UINT32) ||
+                          t.data_type == static_cast<int32_t>(DataType::UINT64) ||
                           core::runtime::IsHalfPrecision(t.data_type),
                       "kernel::ReduceProd: ", name,
-                      " must be a FLOAT, FLOAT16, BFLOAT16 or INT64 tensor.");
+                      " must be a FLOAT, FLOAT16, BFLOAT16, DOUBLE, INT32, INT64, UINT32 or UINT64 "
+                      "tensor.");
 }
 
 // Multiplies elements of ``data`` into the output buffer. The empty-set
 // identity for ``prod`` is ``1`` so the output buffer is initialized to
 // ``1`` before the reduction loop.
 template <typename T> T Multiply(T lhs, T rhs) {
-  if constexpr (std::is_same_v<T, int64_t>) {
-    return std::bit_cast<int64_t>(std::bit_cast<std::uint64_t>(lhs) *
-                                  std::bit_cast<std::uint64_t>(rhs));
+  if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
+    using U = std::make_unsigned_t<T>;
+    return static_cast<T>(static_cast<U>(static_cast<U>(lhs) * static_cast<U>(rhs)));
   } else {
     return lhs * rhs;
   }
@@ -111,8 +116,16 @@ void ReduceProduct(const Tensor &data, const Shape &is_reduced, const Shape &out
   if (core::runtime::IsHalfPrecision(data.data_type)) {
     reduction_detail::ReduceHalf(data, is_reduced, reduction_detail::HalfReduction::Product, output,
                                  std::numeric_limits<int64_t>::max());
+  } else if (data.data_type == DataType::DOUBLE) {
+    ProdReduce<double>(data, is_reduced, out_shape_noreduce, output);
+  } else if (data.data_type == DataType::INT32) {
+    ProdReduce<int32_t>(data, is_reduced, out_shape_noreduce, output);
   } else if (data.data_type == DataType::INT64) {
     ProdReduce<int64_t>(data, is_reduced, out_shape_noreduce, output);
+  } else if (data.data_type == DataType::UINT32) {
+    ProdReduce<uint32_t>(data, is_reduced, out_shape_noreduce, output);
+  } else if (data.data_type == DataType::UINT64) {
+    ProdReduce<uint64_t>(data, is_reduced, out_shape_noreduce, output);
   } else {
     ProdReduce<float>(data, is_reduced, out_shape_noreduce, output);
   }

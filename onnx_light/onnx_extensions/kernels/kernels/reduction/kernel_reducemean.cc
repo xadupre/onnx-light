@@ -16,6 +16,8 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -23,8 +25,10 @@ namespace {
 
 constexpr uint32_t kTuningAbi = 1;
 constexpr int64_t kPortableParallelMinimum = core::runtime::kParallelForGrainSize;
-constexpr std::array<int32_t, 4> kSupportedTypes = {
-    static_cast<int32_t>(DataType::FLOAT), static_cast<int32_t>(DataType::DOUBLE),
+constexpr std::array<int32_t, 8> kSupportedTypes = {
+    static_cast<int32_t>(DataType::FLOAT),   static_cast<int32_t>(DataType::DOUBLE),
+    static_cast<int32_t>(DataType::INT32),   static_cast<int32_t>(DataType::INT64),
+    static_cast<int32_t>(DataType::UINT32),  static_cast<int32_t>(DataType::UINT64),
     static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)};
 
 int64_t ResolveAxis(int64_t axis, int64_t rank) {
@@ -60,8 +64,81 @@ Shape RowMajorStrides(const Shape &shape) {
 
 void ValidateFloat(const Tensor &t, const char *name) {
   EXT_ENFORCE_INVALID(t.data_type == DataType::FLOAT || t.data_type == DataType::DOUBLE ||
+                          t.data_type == DataType::INT32 || t.data_type == DataType::INT64 ||
+                          t.data_type == DataType::UINT32 || t.data_type == DataType::UINT64 ||
                           core::runtime::IsHalfPrecision(t.data_type),
-                      "kernel::ReduceMean: ", name, " must be a floating-point tensor.");
+                      "kernel::ReduceMean: ", name,
+                      " must be a floating-point, INT32, INT64, UINT32 or UINT64 tensor.");
+}
+
+// Computes the mean of an integer tensor, truncating toward zero. Each output
+// element keeps ``sum = quotient * n + remainder`` with ``0 <= remainder < n``
+// so the exact mean is produced without overflow even when the raw sum does
+// not fit in 64 bits (for example two INT64_MAX values average to INT64_MAX).
+// Accumulation happens in local variables so no output-sized scratch buffer is
+// needed. Empty reductions produce 0.
+template <typename T>
+void MeanReduceInteger(const Tensor &data, const Shape &is_reduced, Tensor &output) {
+  using Acc = std::conditional_t<std::is_signed_v<T>, int64_t, uint64_t>;
+  // Zero-sized dimensions are checked before multiplying: the other dimensions
+  // of an empty tensor may be large enough for their product to overflow.
+  static_cast<void>(data.shape.product(0, data.shape.size(), "kernel::ReduceMean"));
+  T *py = output.As<T>();
+  for (size_t d = 0; d < data.shape.size(); ++d) {
+    if (data.shape[d] == 0) {
+      const int64_t out_count = output.element_count();
+      for (int64_t i = 0; i < out_count; ++i) {
+        py[i] = static_cast<T>(0);
+      }
+      return;
+    }
+  }
+  int64_t reduced_count = 1;
+  for (size_t d = 0; d < data.shape.size(); ++d) {
+    if (is_reduced[d]) {
+      reduced_count *= data.shape[d];
+    }
+  }
+  const T *px = data.As<T>();
+  const Acc n = static_cast<Acc>(reduced_count);
+  struct QuotientRemainder {
+    Acc quotient;
+    Acc remainder;
+  };
+  reduction_detail::ReduceByOutput(
+      data.shape, is_reduced, [] { return QuotientRemainder{0, 0}; },
+      [px, n](QuotientRemainder &acc, int64_t offset) {
+        const Acc value = static_cast<Acc>(px[offset]);
+        // Floor division so that the remainder is always in [0, n).
+        Acc q = value / n;
+        Acc r = value % n;
+        if constexpr (std::is_signed_v<Acc>) {
+          if (r < 0) {
+            r += n;
+            --q;
+          }
+        }
+        // Both remainders are below n, so subtracting first avoids overflow.
+        // The carry is folded into ``q`` before updating the quotient so the
+        // running quotient never leaves the range of the final result.
+        if (acc.remainder >= n - r) {
+          acc.remainder -= n - r;
+          ++q;
+        } else {
+          acc.remainder += r;
+        }
+        acc.quotient += q;
+      },
+      [py](int64_t out, const QuotientRemainder &acc) {
+        Acc mean = acc.quotient;
+        if constexpr (std::is_signed_v<Acc>) {
+          // Converts the floor result into truncation toward zero.
+          if (mean < 0 && acc.remainder != 0) {
+            ++mean;
+          }
+        }
+        py[out] = static_cast<T>(mean);
+      });
 }
 
 // Computes the arithmetic mean of elements of ``data`` along the reduced
@@ -214,6 +291,14 @@ void MeanReduce(const Tensor &data, const Shape &is_reduced, const Shape &output
     if (output.size_bytes() > 0) {
       std::memcpy(output.mutable_bytes(), demoted.bytes(), output.size_bytes());
     }
+  } else if (data.data_type == DataType::INT32) {
+    MeanReduceInteger<int32_t>(data, is_reduced, output);
+  } else if (data.data_type == DataType::INT64) {
+    MeanReduceInteger<int64_t>(data, is_reduced, output);
+  } else if (data.data_type == DataType::UINT32) {
+    MeanReduceInteger<uint32_t>(data, is_reduced, output);
+  } else if (data.data_type == DataType::UINT64) {
+    MeanReduceInteger<uint64_t>(data, is_reduced, output);
   } else if (data.data_type == DataType::DOUBLE) {
     MeanReduceTyped<double>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else {

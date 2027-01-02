@@ -406,8 +406,8 @@ TEST(KernelClass, ReduceSumRejectsBadInputs) {
   ReduceSum reduce_sum{ctx};
   Tensor data = Tensor::FromFloat({2}, {1.0f, 2.0f});
 
-  // Non-FLOAT data is rejected.
-  Tensor bad_data = Tensor::FromInt32({2}, {1, 2});
+  // Unsupported data types are rejected.
+  Tensor bad_data = Tensor::FromInt8({2}, {1, 2});
   EXPECT_THROW(reduce_sum(bad_data), std::invalid_argument);
 
   // Non-INT64 axes is rejected.
@@ -589,7 +589,7 @@ TEST(KernelClass, ReduceL2NoopWithEmptyAxesAppliesElementwiseAbs) {
 TEST(KernelClass, ReduceL1L2RejectsBadInputs) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceL1 reduce_l1{ctx};
-  Tensor bad_data = Tensor::FromInt32({2}, {1, 2});
+  Tensor bad_data = Tensor::FromInt8({2}, {1, 2});
   EXPECT_THROW(reduce_l1(bad_data), std::invalid_argument);
 
   Tensor data = Tensor::FromFloat({2}, {1.0f, 2.0f});
@@ -881,9 +881,94 @@ TEST(KernelClass, ReduceProdSupportsInt64Data) {
 TEST(KernelClass, ReduceProdRejectsUnsupportedData) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceProd reduce_prod{ctx};
-  Tensor data = Tensor(static_cast<int32_t>(core::runtime::DataType::INT32), {2},
-                       std::vector<uint8_t>(2 * sizeof(int32_t), 0u));
+  Tensor data = Tensor::FromInt8({2}, {0, 0});
   EXPECT_THROW(reduce_prod(data), std::invalid_argument);
+}
+
+TEST(KernelClass, ReduceProdSupportsAllSpecifiedNumericTypes) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceProd reduce_prod{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  const Tensor d = reduce_prod(Tensor::FromDouble({2, 2}, {1.5, 2.0, 3.0, 4.0}), axes, false);
+  EXPECT_EQ(d.AsDouble()[0], 3.0);
+  EXPECT_EQ(d.AsDouble()[1], 12.0);
+  const Tensor i32 = reduce_prod(Tensor::FromInt32({2, 2}, {-2, 3, 4, 5}), axes, false);
+  EXPECT_EQ(i32.As<int32_t>()[0], -6);
+  EXPECT_EQ(i32.As<int32_t>()[1], 20);
+  const Tensor u32 = reduce_prod(Tensor::FromUint32({2, 2}, {4000000000u, 1, 2, 3}), axes, false);
+  EXPECT_EQ(u32.As<uint32_t>()[0], 4000000000u);
+  EXPECT_EQ(u32.As<uint32_t>()[1], 6u);
+  const uint64_t big = uint64_t{1} << 63;
+  const Tensor u64 = reduce_prod(Tensor::FromUint64({1, 2}, {big, 1}), axes, false);
+  EXPECT_EQ(u64.As<uint64_t>()[0], big);
+}
+
+TEST(KernelClass, ReduceSumAndMeanSupportAllSpecifiedNumericTypes) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceSum sum{ctx};
+  const ReduceMean mean{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  const Tensor s32 = sum(Tensor::FromInt32({2, 2}, {2147483647, 1, -5, 2}), axes, false);
+  EXPECT_EQ(s32.data_type, static_cast<int32_t>(core::runtime::DataType::INT32));
+  EXPECT_EQ(s32.As<int32_t>()[1], -3);
+  const uint64_t big = uint64_t{1} << 63;
+  const Tensor s64 = sum(Tensor::FromUint64({1, 2}, {big, 5}), axes, false);
+  EXPECT_EQ(s64.As<uint64_t>()[0], big + 5);
+  const Tensor m32 = mean(Tensor::FromInt32({2, 2}, {2147483647, 2147483647, -5, 2}), axes, false);
+  EXPECT_EQ(m32.As<int32_t>()[0], 2147483647);
+  EXPECT_EQ(m32.As<int32_t>()[1], -1);
+  const Tensor m64 = mean(Tensor::FromInt64({1, 2}, {-7, 2}), axes, false);
+  EXPECT_EQ(m64.As<int64_t>()[0], -2);
+  const Tensor mu32 = mean(Tensor::FromUint32({1, 2}, {4000000000u, 4000000002u}), axes, false);
+  EXPECT_EQ(mu32.As<uint32_t>()[0], 4000000001u);
+  const Tensor mu64 = mean(Tensor::FromUint64({1, 2}, {big / 2, big / 2 + 2}), axes, false);
+  EXPECT_EQ(mu64.As<uint64_t>()[0], big / 2 + 1);
+}
+
+TEST(KernelClass, ReduceL1L2SupportAllSpecifiedNumericTypes) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL1 l1{ctx};
+  const ReduceL2 l2{ctx};
+  const ReduceSumSquare sumsq{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  const Tensor d1 = l1(Tensor::FromDouble({1, 2}, {-1e-20, 1.0}), axes, false);
+  EXPECT_EQ(d1.AsDouble()[0], 1.0 + 1e-20);
+  EXPECT_EQ(l2(Tensor::FromDouble({1, 2}, {3.0, 4.0}), axes, false).AsDouble()[0], 5.0);
+  EXPECT_EQ(l1(Tensor::FromInt32({1, 2}, {-3, 4}), axes, false).As<int32_t>()[0], 7);
+  EXPECT_EQ(l2(Tensor::FromInt32({1, 2}, {-3, 4}), axes, false).As<int32_t>()[0], 5);
+  EXPECT_EQ(l1(Tensor::FromInt64({1, 2}, {-3, 4}), axes, false).As<int64_t>()[0], 7);
+  EXPECT_EQ(l2(Tensor::FromInt64({1, 2}, {-3, 4}), axes, false).As<int64_t>()[0], 5);
+  EXPECT_EQ(l1(Tensor::FromUint32({1, 2}, {3, 4}), axes, false).As<uint32_t>()[0], 7u);
+  EXPECT_EQ(l2(Tensor::FromUint32({1, 2}, {3, 4}), axes, false).As<uint32_t>()[0], 5u);
+  EXPECT_EQ(l1(Tensor::FromUint64({1, 2}, {3, 4}), axes, false).As<uint64_t>()[0], 7u);
+  EXPECT_EQ(l2(Tensor::FromUint64({1, 2}, {3, 4}), axes, false).As<uint64_t>()[0], 5u);
+  EXPECT_EQ(sumsq(Tensor::FromInt32({1, 2}, {-3, 4}), axes, false).As<int32_t>()[0], 25);
+  const Tensor noop = l2(Tensor::FromInt32({2}, {-3, 4}), /*keepdims=*/true,
+                         /*noop_with_empty_axes=*/true);
+  EXPECT_EQ(noop.As<int32_t>()[0], 3);
+  EXPECT_EQ(noop.As<int32_t>()[1], 4);
+}
+
+TEST(KernelClass, ReduceL2HalfPrecisionAccumulatesInFloat) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL2 l2{ctx};
+  const ReduceSumSquare sumsq{ctx};
+  const std::vector<float> values(100, 100.0f);
+  for (const auto dtype : {core::runtime::DataType::FLOAT16, core::runtime::DataType::BFLOAT16}) {
+    const Tensor x = dtype == core::runtime::DataType::FLOAT16
+                         ? core::runtime::MakeFloat16Tensor({100}, values)
+                         : core::runtime::MakeBfloat16Tensor({100}, values);
+    const Tensor y = l2(x, /*keepdims=*/false);
+    const float got =
+        dtype == core::runtime::DataType::FLOAT16
+            ? core::runtime::Float16BitsToFloat(*reinterpret_cast<const uint16_t *>(y.bytes()))
+            : core::runtime::Bfloat16BitsToFloat(*reinterpret_cast<const uint16_t *>(y.bytes()));
+    EXPECT_NEAR(got, 1000.0f, 8.0f);
+  }
+  const Tensor small = core::runtime::MakeFloat16Tensor({2}, {3.0f, 4.0f});
+  const Tensor ss = sumsq(small, /*keepdims=*/false);
+  EXPECT_EQ(core::runtime::Float16BitsToFloat(*reinterpret_cast<const uint16_t *>(ss.bytes())),
+            25.0f);
 }
 
 // ── ReduceMean ────────────────────────────────────────────────────────────
@@ -1169,11 +1254,87 @@ TEST(KernelClass, ReduceMeanNoopWithEmptyAxesIsIdentity) {
   EXPECT_EQ(y.data, data.data);
 }
 
-TEST(KernelClass, ReduceMeanRejectsNonFloatData) {
+TEST(KernelClass, ReduceMeanRejectsUnsupportedData) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMean reduce_mean{ctx};
-  Tensor data = Tensor::FromInt64({2}, {1, 2});
+  Tensor data = Tensor::FromInt8({2}, {1, 2});
   EXPECT_THROW(reduce_mean(data), std::invalid_argument);
+}
+
+TEST(KernelClass, ReduceMeanIntegerIsExactNearTypeBounds) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceMean mean{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+  constexpr uint64_t kUMax = std::numeric_limits<uint64_t>::max();
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 2}, {kMax, kMax}), axes, false).As<int64_t>()[0], kMax);
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 3}, {kMin, kMin, kMin}), axes, false).As<int64_t>()[0],
+            kMin);
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 2}, {kMax, kMin}), axes, false).As<int64_t>()[0], 0);
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 3}, {kMin, kMin, 1}), axes, false).As<int64_t>()[0],
+            int64_t{-6148914691236517205});
+  EXPECT_EQ(mean(Tensor::FromUint64({1, 2}, {kUMax, kUMax}), axes, false).As<uint64_t>()[0], kUMax);
+  EXPECT_EQ(mean(Tensor::FromInt32({1, 3}, {-7, -1, 0}), axes, false).As<int32_t>()[0], -2);
+
+  // Reducing a middle axis keeps the row-major order of the kept dimensions.
+  const Tensor data = Tensor::FromInt64({2, 2, 2}, {1, 2, 3, 4, 5, 6, 7, 8});
+  const Tensor y = mean(data, axes, /*keepdims=*/true);
+  ASSERT_EQ(y.shape, (Shape{2, 1, 2}));
+  EXPECT_EQ(std::vector<int64_t>(y.As<int64_t>(), y.As<int64_t>() + 4),
+            (std::vector<int64_t>{2, 3, 6, 7}));
+}
+
+TEST(KernelClass, ReduceEmptyTensorsWithHugeDimensionsDoNotOverflow) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL1 l1{ctx};
+  const ReduceL2 l2{ctx};
+  const ReduceMean mean{ctx};
+  constexpr int64_t kBig = int64_t{1} << 32;
+
+  // Empty output: the reduced dimensions multiply to 2^64.
+  const Tensor empty_out = l1(Tensor::FromFloat({0, kBig, kBig}, {}),
+                              Tensor::FromInt64({2}, {1, 2}), /*keepdims=*/false);
+  EXPECT_EQ(empty_out.shape, (Shape{0}));
+  const Tensor empty_mean = mean(Tensor::FromInt64({0, kBig, kBig}, {}),
+                                 Tensor::FromInt64({2}, {1, 2}), /*keepdims=*/false);
+  EXPECT_EQ(empty_mean.shape, (Shape{0}));
+
+  // Empty reduction: the leading dimensions multiply to 2^64 before the zero.
+  const Tensor mean_all = mean(Tensor::FromInt64({kBig, kBig, 0}, {}),
+                               Tensor::FromInt64({3}, {0, 1, 2}), /*keepdims=*/false);
+  ASSERT_EQ(mean_all.element_count(), 1);
+  EXPECT_EQ(mean_all.As<int64_t>()[0], 0);
+
+  // Empty reduction groups emit the initial accumulator for every output.
+  const Tensor norm = l2(Tensor::FromInt32({2, 0}, {}), Tensor::FromInt64({1}, {1}),
+                         /*keepdims=*/false);
+  ASSERT_EQ(norm.shape, (Shape{2}));
+  EXPECT_EQ(norm.As<int32_t>()[0], 0);
+  EXPECT_EQ(norm.As<int32_t>()[1], 0);
+}
+
+TEST(KernelClass, ReduceL2IntegerReturnsTruncatedExactNorm) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL1 l1{ctx};
+  const ReduceL2 l2{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  // sqrt(2 * 543339720^2) = 768398400.99..., which rounds up through double.
+  EXPECT_EQ(l2(Tensor::FromInt32({1, 2}, {543339720, 543339720}), axes, false).As<int32_t>()[0],
+            768398400);
+  EXPECT_EQ(l2(Tensor::FromInt64({1, 2}, {543339720, 543339720}), axes, false).As<int64_t>()[0],
+            768398400);
+  // The norm of INT32_MIN is 2^31 which wraps to INT32_MIN instead of being undefined.
+  constexpr int32_t kMin32 = std::numeric_limits<int32_t>::min();
+  EXPECT_EQ(l2(Tensor::FromInt32({1, 1}, {kMin32}), axes, false).As<int32_t>()[0], kMin32);
+  constexpr uint32_t kUMax32 = std::numeric_limits<uint32_t>::max();
+  EXPECT_EQ(l2(Tensor::FromUint32({1, 1}, {kUMax32}), axes, false).As<uint32_t>()[0], kUMax32);
+
+  const Tensor data = Tensor::FromInt32({2, 2, 2}, {1, -2, 3, 4, -5, 6, 7, -8});
+  const Tensor y = l1(data, axes, /*keepdims=*/false);
+  ASSERT_EQ(y.shape, (Shape{2, 2}));
+  EXPECT_EQ(std::vector<int32_t>(y.As<int32_t>(), y.As<int32_t>() + 4),
+            (std::vector<int32_t>{4, 6, 12, 14}));
 }
 
 } // namespace Test

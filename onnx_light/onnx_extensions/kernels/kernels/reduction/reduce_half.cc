@@ -60,8 +60,12 @@ void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, T
             const float value = decode(src[offset]);
             if (op == HalfReduction::Product)
               acc *= value;
+            else if (op == HalfReduction::L1)
+              acc += std::fabs(value);
+            else if (op == HalfReduction::L2 || op == HalfReduction::SumSquare)
+              acc += value * value;
             else
-              acc += op == HalfReduction::L1 ? std::fabs(value) : value;
+              acc += value;
             for (size_t d = rank; d-- > 0;) {
               if (!is_reduced[d])
                 continue;
@@ -73,7 +77,7 @@ void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, T
               pos[d] = 0;
             }
           }
-          dst[out] = encode(acc);
+          dst[out] = encode(op == HalfReduction::L2 ? std::sqrt(acc) : acc);
         }
       },
       "ReduceHalf");

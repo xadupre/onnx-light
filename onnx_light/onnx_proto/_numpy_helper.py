@@ -82,11 +82,8 @@ def _unpack_4bit(data: npt.NDArray[np.uint8], dims: Sequence[int]) -> npt.NDArra
         A numpy array of int8/uint8 reshaped to dims.
     """
     result = np.empty([data.size * 2], dtype=data.dtype)
-    array_low = data & np.uint8(0x0F)
-    array_high = data & np.uint8(0xF0)
-    array_high >>= np.uint8(4)
-    result[0::2] = array_low
-    result[1::2] = array_high
+    result[0::2] = data & np.uint8(0x0F)
+    result[1::2] = data >> np.uint8(4)
     expected_elements = math.prod(dims)
     if result.size == expected_elements + 1:
         # handle single-element padding due to odd number of elements
@@ -338,7 +335,9 @@ def to_array(tensor: TensorProto, base_dir: str | None = None) -> np.ndarray:  #
     if tensor.data_type == TensorProto.STRING:
         utf8_strings = getattr(tensor, storage_field)
         ss = [s.decode("utf-8") if isinstance(s, bytes) else str(s) for s in utf8_strings]
-        return _reshape_or_raise(np.asarray(ss).astype(np_dtype), dims, tensor)
+        # Build the object array directly: NumPy's fixed-width string dtype drops
+        # trailing null characters.
+        return _reshape_or_raise(np.array(ss, dtype=np_dtype), dims, tensor)
 
     # Read external bytes without changing the tensor's storage or metadata.
     external_raw_data = None
@@ -464,7 +463,7 @@ def from_array(array: np.ndarray, /, name: str | None = None) -> TensorProto:
     tensor.dims.extend(array.shape)
     if name:
         tensor.name = name
-    if array.dtype == object or np.issubdtype(array.dtype, np.str_):
+    if array.dtype.kind in "OSU":
         # Special care for strings.
         tensor.data_type = TensorProto.STRING
         flat_array = array.flatten()
@@ -601,10 +600,21 @@ def to_dict(map_proto: MapProto, base_dir: str | None = None) -> dict[Any, Any]:
     return dict(zip(key_list, value_list, strict=False))
 
 
-def _map_key_dtype(key: Any) -> np.dtype:
+def _map_key_type(key: Any) -> int:
+    """Classifies a map key explicitly as an ONNX tensor element type."""
     if isinstance(key, (str, bytes)):
-        return np.dtype(object)
-    return np.result_type(key)
+        return int(TensorProto.STRING)
+    # bool is a subclass of int and np.timedelta64 is a subclass of np.integer,
+    # but neither is a valid map key type.
+    if isinstance(key, (bool, np.timedelta64)) or not isinstance(key, (int, np.integer)):
+        raise TypeError(
+            f"Unsupported map key type: {type(key).__name__} (key {key!r}). "
+            "Map keys must be integers, str or bytes."
+        )
+    # Python ints have no fixed width; store them as INT64 on every platform.
+    if isinstance(key, int):
+        return int(TensorProto.INT64)
+    return int(helper.np_dtype_to_tensor_dtype(np.result_type(key)))
 
 
 def from_dict(dict_: dict[Any, Any], name: str | None = None) -> MapProto:
@@ -623,8 +633,7 @@ def from_dict(dict_: dict[Any, Any], name: str | None = None) -> MapProto:
     if not dict_:
         raise ValueError("Cannot convert an empty dictionary to MapProto.")
     keys = list(dict_)
-    raw_key_type = _map_key_dtype(keys[0])
-    key_type = helper.np_dtype_to_tensor_dtype(raw_key_type)
+    key_type = _map_key_type(keys[0])
 
     valid_key_int_types = {
         TensorProto.INT8,
@@ -637,7 +646,7 @@ def from_dict(dict_: dict[Any, Any], name: str | None = None) -> MapProto:
         TensorProto.UINT64,
     }
 
-    if not (all(_map_key_dtype(key) == raw_key_type for key in keys)):
+    if not all(_map_key_type(key) == key_type for key in keys):
         raise TypeError(
             "The key type in the input dictionary is not the same "
             "for all keys and therefore is not valid as a map."
@@ -645,7 +654,14 @@ def from_dict(dict_: dict[Any, Any], name: str | None = None) -> MapProto:
 
     values = list(dict_.values())
     raw_value_type = np.result_type(values[0])
-    if not all(np.result_type(val) == raw_value_type for val in values):
+    # Unicode storage widths differ in NumPy, but all use ONNX STRING.
+    if not all(
+        np.result_type(val) == raw_value_type
+        or (
+            np.issubdtype(raw_value_type, np.str_) and np.issubdtype(np.result_type(val), np.str_)
+        )
+        for val in values
+    ):
         raise TypeError(
             "The value type in the input dictionary is not the same "
             "for all values and therefore is not valid as a map."

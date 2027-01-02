@@ -256,6 +256,30 @@ class TestNumpyHelper(ExtTestCase):
         with self.assertRaises(ValueError):
             onh.from_dict({})
 
+    def test_from_dict_rejects_unsupported_key_types(self) -> None:
+        for key in (True, 1.5, np.timedelta64(1, "s")):
+            with self.assertRaises(TypeError):
+                onh.from_dict({key: np.array(0.1)})
+
+    def test_from_dict_python_int_keys_are_int64(self) -> None:
+        map_proto = onh.from_dict({1: np.array(0.1), 2: np.array(0.2)})
+        self.assertEqual(int(map_proto.key_type), int(onnxl.TensorProto.INT64))
+
+    def test_from_dict_unicode_values_with_different_widths(self) -> None:
+        map_proto = onh.from_dict({1: np.array("a"), 2: np.array("bcd")})
+        self.assertEqual(len(map_proto.values.tensor_values), 2)
+
+    def test_to_array_keeps_trailing_null_characters(self) -> None:
+        tensor = onh.from_array(np.array(["a\x00", "b"], dtype=object))
+        result = onh.to_array(tensor)
+        self.assertEqual(result.dtype, np.dtype(object))
+        self.assertEqual(list(result), ["a\x00", "b"])
+
+    def test_from_array_bytes_dtype(self) -> None:
+        tensor = onh.from_array(np.array([b"ab", b"c"], dtype="S2"))
+        self.assertEqual(int(tensor.data_type), int(onnxl.TensorProto.STRING))
+        self.assertEqual(list(onh.to_array(tensor)), ["ab", "c"])
+
     def test_to_optional_tensor(self) -> None:
         optional = onnxl.OptionalProto()
         optional.elem_type = onnxl.OptionalProto.TENSOR

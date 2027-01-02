@@ -9,6 +9,7 @@
 #include "onnx_core/runtime/runtime_context.h"
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace ONNX_LIGHT_NAMESPACE::onnx_kernels::kernel {
 
@@ -31,6 +32,8 @@ Tensor NonZero::operator()(const Tensor &x, RuntimeContext *rt) const {
   switch (static_cast<DataType>(x.data_type)) {
   case DataType::FLOAT:
   case DataType::DOUBLE:
+  case DataType::FLOAT16:
+  case DataType::BFLOAT16:
   case DataType::INT8:
   case DataType::UINT8:
   case DataType::INT16:
@@ -59,8 +62,17 @@ Tensor NonZero::operator()(const Tensor &x, RuntimeContext *rt) const {
       rt != nullptr ? rt->execution_allocator() : ctx_.allocator, "kernel::NonZero");
   int64_t *nz_indices = nz_indices_buf.data();
   std::size_t nnz_count = 0;
+  const bool is_half_float = x.data_type == DataType::FLOAT16 || x.data_type == DataType::BFLOAT16;
   for (int64_t i = 0; i < total; ++i) {
-    if (IsElementNonZero(x.bytes() + static_cast<std::size_t>(i) * elem_size, elem_size)) {
+    const uint8_t *element = x.bytes() + static_cast<std::size_t>(i) * elem_size;
+    if (is_half_float) {
+      // Ignores the sign bit so that negative zero is treated as zero.
+      uint16_t bits;
+      std::memcpy(&bits, element, sizeof(bits));
+      if ((bits & 0x7fffu) != 0) {
+        nz_indices[nnz_count++] = i;
+      }
+    } else if (IsElementNonZero(element, elem_size)) {
       nz_indices[nnz_count++] = i;
     }
   }

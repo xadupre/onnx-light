@@ -179,6 +179,37 @@ TEST(RunNodes, RunNodeSingleAdd) {
   EXPECT_FLOAT_EQ(got[2], 33.0f);
 }
 
+TEST(RunNodes, RunNodeSplitRejectsNumOutputsAboveDeclaredOutputs) {
+  const auto make_split = [](int64_t num_outputs) {
+    NodeProto node = MakeNode("Split", {"x"}, {"y0", "y1"});
+    AttributeProto *attr = node.add_attribute();
+    attr->set_name("num_outputs");
+    attr->set_type(AttributeProto::AttributeType::INT);
+    attr->set_i(num_outputs);
+    return node;
+  };
+
+  // A zero-length split axis lets any num_outputs through the kernel, so only
+  // the check performed before allocating the outputs reports this error.
+  RuntimeContext rt(KernelContext(DefaultOpset(18)));
+  rt.Put("x", Tensor::FromFloat({0}, {}));
+  try {
+    RunNode(make_split(1000000), rt);
+    FAIL() << "expected RunNode to reject num_outputs above the declared outputs";
+  } catch (const std::invalid_argument &e) {
+    const std::string msg = e.what();
+    EXPECT_NE(msg.find("has num_outputs (1000000) larger than the number of node outputs (2)"),
+              std::string::npos)
+        << msg;
+  }
+
+  RunNode(make_split(2), rt);
+  ASSERT_TRUE(rt.Has("y0"));
+  ASSERT_TRUE(rt.Has("y1"));
+  EXPECT_EQ(rt.Get("y0").shape, std::vector<int64_t>({0}));
+  EXPECT_EQ(rt.Get("y1").shape, std::vector<int64_t>({0}));
+}
+
 TEST(RunNodes, RunNodeNonCpuDeviceWithoutKernelThrows) {
   // Add has no device-agnostic registration and must not run the CPU kernel.
   const core::symbolic::Device gpu = core::symbolic::MakeGPUDevice(0);

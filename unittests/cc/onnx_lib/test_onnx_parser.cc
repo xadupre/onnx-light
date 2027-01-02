@@ -1542,12 +1542,26 @@ TEST(onnx_defs, Parser_GraphAndTensorAttributeWithQuotedOrEmptyName) {
   ParseIt(node, R"ONNX(
     Y = CustomOp <
       quoted_body: graph = "sub-graph/0" (float[1] a) => (float[1] b) { b = Identity (a) },
-      quoted_tensor: tensor = float[1] "my-tensor" {1.5}
+      quoted_tensor: tensor = float[1] "my-tensor" {1.5},
+      empty_body: graph = "" () => () {}
     > (X)
   )ONNX");
-  ASSERT_EQ(node.ref_attribute().size(), 2u);
-  EXPECT_EQ(node.ref_attribute()[0].ref_g().ref_name(), "sub-graph/0");
-  EXPECT_EQ(node.ref_attribute()[1].ref_t().ref_name(), "my-tensor");
+  const auto check = [](const NodeProto &parsed) {
+    ASSERT_EQ(parsed.ref_attribute().size(), 3u);
+    EXPECT_EQ(parsed.ref_attribute()[0].ref_type(), AttributeProto::AttributeType::GRAPH);
+    EXPECT_EQ(parsed.ref_attribute()[0].ref_g().ref_name(), "sub-graph/0");
+    EXPECT_EQ(parsed.ref_attribute()[1].ref_type(), AttributeProto::AttributeType::TENSOR);
+    EXPECT_EQ(parsed.ref_attribute()[1].ref_t().ref_name(), "my-tensor");
+    EXPECT_EQ(parsed.ref_attribute()[2].ref_type(), AttributeProto::AttributeType::GRAPH);
+    EXPECT_EQ(parsed.ref_attribute()[2].ref_g().ref_name(), "");
+  };
+  check(node);
+
+  std::ostringstream text;
+  text << node;
+  NodeProto reparsed;
+  ParseIt(reparsed, text.str());
+  check(reparsed);
 }
 
 TEST(onnx_defs, Parser_FunctionProto_ValueInfo) {

@@ -3313,7 +3313,8 @@ TEST(KernelClass, MaxMinHalfSingleInputHandlesAllocatorStorageAndChecksOutput) {
        {static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)}) {
     SCOPED_TRACE(dtype);
     const Tensor source = MakeHalfTensor(dtype, {3}, {1.0f, -2.0f, 4.0f});
-    SimpleRawBufferAllocator alloc(1);
+    // Two slots: ``{input}`` deep-copies ``input`` into a second allocator slot.
+    SimpleRawBufferAllocator alloc(2);
     Tensor input = MakeOutputTensor(dtype, {3}, source.size_bytes(), &alloc);
     std::memcpy(input.mutable_bytes(), source.bytes(), source.size_bytes());
     ASSERT_TRUE(input.data.empty());

@@ -5,6 +5,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [0.3.2] – Unreleased
 
+### New Features
+
+- The `Greater`, `GreaterOrEqual` and `LessOrEqual` kernels accept `double` inputs, and `ArgMax`/`ArgMin` accept double, float16, bfloat16 and all 8- to 64-bit integer types in addition to float ([#6410](https://github.com/xadupre/onnx-light/pull/6410)).
+- More kernels accept dtypes that the ONNX spec allows:
+  - `Cos`, `Sin` and `Pow` accept double.
+  - `HardSigmoid` accepts double, float16 and bfloat16, and its output now has the input dtype.
+  - `IsInf`, `Max` and `Min` accept bfloat16.
+  - `NonZero` accepts float16 and bfloat16.
+
+  Double is computed in double; float16 and bfloat16 are computed in float ([#6411](https://github.com/xadupre/onnx-light/pull/6411)).
+- `python -m onnx_light benchmark` accepts decoders with `cross_key_values.<i>.key|value` inputs, as in Whisper. They are treated as constant per-sequence inputs, and a symbolic encoder length defaults to 1500 frames. This is the first step towards benchmarking Whisper ([#6390](https://github.com/xadupre/onnx-light/pull/6390)).
+
+### Changed
+
+- The C++ libraries are built as shared libraries by default, including pure C++ builds. The new CMake option `ONNX_LIGHT_BUILD_SHARED_LIBS=OFF` builds static libraries. It is off by default only for `ONNX_LIGHT_PROVIDE_ONNX_TARGETS=ON` without Python, and Python builds cannot use it. Installed shared libraries find their dependencies through an `$ORIGIN`/`@loader_path` rpath ([#6404](https://github.com/xadupre/onnx-light/pull/6404)).
+
+### Bug Fixes
+
+- `Max` and `Min` return NaN when either operand is NaN, whatever its position. Previously `Max([nan, 1], [1, nan])` returned `[1, nan]` ([#6409](https://github.com/xadupre/onnx-light/pull/6409)).
+- `Pow` no longer narrows double or int64 exponents to float, so an odd exponent such as 16777217 keeps its parity. Variadic `Max`/`Min` fold their inputs through intermediates with the right broadcast shape ([#6411](https://github.com/xadupre/onnx-light/pull/6411)).
+
+### Documentation & CI
+
+- The Doxygen workflow is merged into the weekly documentation workflow, which now fails on Doxygen errors and skips scheduled runs when there is no recent commit ([#6392](https://github.com/xadupre/onnx-light/pull/6392)).
+- Fixed documentation build failures: the pixi `docs` environment now installs `sphinx-datatables` and `sphinx-runpython`, duplicate link targets in `quantized_values.rst` are removed, and the build timeout is raised to 60 minutes ([#6394](https://github.com/xadupre/onnx-light/pull/6394), [#6400](https://github.com/xadupre/onnx-light/pull/6400), [#6403](https://github.com/xadupre/onnx-light/pull/6403)).
+
 ## [0.3.1]
 
 ### New Features

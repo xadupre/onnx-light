@@ -765,13 +765,20 @@ bool OnnxParser::NextIsType(bool allow_undefined_name) {
 Common::Status OnnxParser::ParseSingleAttributeValue(AttributeProto &attr,
                                                      AttributeProto::AttributeType expected) {
   // Parse a single value
-  auto next = NextChar();
-  if (IsAlpha(next) || next == '_') {
+  if (Matches('@')) {
+    std::string name;
+    CHECK_PARSER_STATUS(ParseQuotableIdentifier(name));
+    attr.set_ref_attr_name(name);
+  } else if (expected == AttributeProto::AttributeType::GRAPH) {
+    // An expected graph attribute may have a quoted or empty name.
+    attr.set_type(AttributeProto::AttributeType::GRAPH);
+    PARSE(attr.ref_g());
+  } else if (auto next = NextChar(); IsAlpha(next) || next == '_') {
     if (NextIsType()) {
       TypeProto typeProto;
       CHECK_PARSER_STATUS(Parse(typeProto));
       next = NextChar();
-      if ((next == '{') || (next == '=') || (NextIsIdentifier())) {
+      if ((next == '{') || (next == '=') || (next == '"') || (NextIsIdentifier())) {
         attr.set_type(AttributeProto::AttributeType::TENSOR);
         auto &tensorProto = attr.ref_t();
         std::string tensor_name;
@@ -794,10 +801,6 @@ Common::Status OnnxParser::ParseSingleAttributeValue(AttributeProto &attr,
         PARSE(attr.ref_g());
       }
     }
-  } else if (Matches('@')) {
-    std::string name;
-    CHECK_PARSER_STATUS(ParseQuotableIdentifier(name));
-    attr.set_ref_attr_name(name);
   } else {
     Literal literal;
     PARSE_TOKEN(literal);
@@ -916,8 +919,20 @@ Common::Status OnnxParser::Parse(AttributeProto &attr, std::string &name) {
           *attr.add_strings() = nextval.ref_s();
           attr.set_type(AttributeProto::AttributeType::STRINGS);
           break;
-        default:
+        case AttributeProto::AttributeType::TENSOR:
+          attr.set_type(AttributeProto::AttributeType::TENSORS);
+          *attr.add_tensors() = std::move(nextval.ref_t());
           break;
+        case AttributeProto::AttributeType::GRAPH:
+          attr.set_type(AttributeProto::AttributeType::GRAPHS);
+          *attr.add_graphs() = std::move(nextval.ref_g());
+          break;
+        case AttributeProto::AttributeType::TYPE_PROTO:
+          attr.set_type(AttributeProto::AttributeType::TYPE_PROTOS);
+          *attr.add_type_protos() = std::move(nextval.ref_tp());
+          break;
+        default:
+          return ParseError("Unsupported value in list attribute.");
         }
       } while (Matches(','));
     } else {

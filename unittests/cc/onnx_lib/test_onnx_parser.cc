@@ -1498,6 +1498,58 @@ TEST(onnx_defs, Parser_FunctionProto_AttributeDefault) {
   EXPECT_EQ(attr.ref_i(), int64_t{1});
 }
 
+TEST(onnx_defs, Parser_FunctionProto_AttributeDefaultRoundTrip) {
+  FunctionProto fn;
+  ParseIt(fn, "f <required, a: int = 1> () => () {}");
+  std::stringstream ss;
+  ss << fn;
+  const std::string text = ss.str();
+  EXPECT_NE(text.find("<required,a: int = 1>"), std::string::npos) << text;
+  FunctionProto reparsed;
+  ParseIt(reparsed, text);
+  ASSERT_EQ(reparsed.ref_attribute().size(), 1u);
+  EXPECT_EQ(reparsed.ref_attribute()[0], "required");
+  ASSERT_EQ(reparsed.ref_attribute_proto().size(), 1u);
+  EXPECT_EQ(reparsed.ref_attribute_proto()[0].ref_name(), "a");
+  EXPECT_EQ(reparsed.ref_attribute_proto()[0].ref_i(), int64_t{1});
+}
+
+TEST(onnx_defs, Parser_ListAttributeOfTensorsGraphsAndTypes) {
+  NodeProto node;
+  ParseIt(node, R"ONNX(
+    y = custom_domain.Foo <
+      tensors = [float[1] {1.0}, int64[2] {2, 3}],
+      graphs: graphs = [g (float[1] a) => (float[1] b) { b = Identity (a) }],
+      types = [float[2], int64]
+    > ()
+  )ONNX");
+  ASSERT_EQ(node.ref_attribute().size(), 3u);
+  const auto &tensors = node.ref_attribute()[0];
+  EXPECT_EQ(tensors.ref_type(), AttributeProto::AttributeType::TENSORS);
+  ASSERT_EQ(tensors.ref_tensors().size(), 2u);
+  EXPECT_EQ(tensors.ref_tensors()[1].ref_int64_data().size(), 2u);
+  const auto &graphs = node.ref_attribute()[1];
+  EXPECT_EQ(graphs.ref_type(), AttributeProto::AttributeType::GRAPHS);
+  ASSERT_EQ(graphs.ref_graphs().size(), 1u);
+  EXPECT_EQ(graphs.ref_graphs()[0].ref_name(), "g");
+  const auto &types = node.ref_attribute()[2];
+  EXPECT_EQ(types.ref_type(), AttributeProto::AttributeType::TYPE_PROTOS);
+  EXPECT_EQ(types.ref_type_protos().size(), 2u);
+}
+
+TEST(onnx_defs, Parser_GraphAndTensorAttributeWithQuotedOrEmptyName) {
+  NodeProto node;
+  ParseIt(node, R"ONNX(
+    Y = CustomOp <
+      quoted_body: graph = "sub-graph/0" (float[1] a) => (float[1] b) { b = Identity (a) },
+      quoted_tensor: tensor = float[1] "my-tensor" {1.5}
+    > (X)
+  )ONNX");
+  ASSERT_EQ(node.ref_attribute().size(), 2u);
+  EXPECT_EQ(node.ref_attribute()[0].ref_g().ref_name(), "sub-graph/0");
+  EXPECT_EQ(node.ref_attribute()[1].ref_t().ref_name(), "my-tensor");
+}
+
 TEST(onnx_defs, Parser_FunctionProto_ValueInfo) {
   const char *code = R"ONNX(
 <

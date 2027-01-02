@@ -1798,7 +1798,7 @@ ONNX_OPERATOR_SET_SCHEMA(
                 *std::max_element(ngram_indexes.cbegin(), ngram_indexes.cend());
             if (max_index == std::numeric_limits<int64_t>::max()) {
               fail_shape_inference(
-                  "ngram_indexes would produce an output dimension exceeding int64");
+                  "ngram_indexes value overflows int64 when computing output dimension");
             }
             const int64_t max_last_axis = max_index + 1;
 

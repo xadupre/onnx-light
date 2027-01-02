@@ -139,6 +139,10 @@ void Split::Run(RuntimeContext &rt) {
     num_outputs = static_cast<int64_t>(node.output_size());
   }
 
+  // Bound the allocation by the declared outputs instead of a model-controlled value.
+  EXT_ENFORCE_INVALID(num_outputs <= node.output_size(), "RunNode: op 'Split' has num_outputs (",
+                      std::to_string(num_outputs), ") larger than the number of node outputs (",
+                      node.output_size(), ").");
   onnx_kernels::kernel::Split k(rt.kernel_ctx());
   Tensors outputs = k(input, axis, split, num_outputs);
   EXT_ENFORCE_INVALID(!(static_cast<int>(outputs.size()) != node.output_size()),

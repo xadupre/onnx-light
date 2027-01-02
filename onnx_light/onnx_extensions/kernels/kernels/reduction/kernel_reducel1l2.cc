@@ -81,12 +81,17 @@ template <typename T> AccumulatorType<T> Contribution(T v, bool absolute) {
 
 // Returns floor(sqrt(value)) computed exactly with integer arithmetic.
 uint64_t IntegerSqrt(uint64_t value) {
-  // sqrt(UINT64_MAX) < 2^32, so the estimate always fits in uint64_t.
+  // The double estimate is within one of the exact result. Clamping it to
+  // 2^32 - 1 keeps ``root * root`` within uint64_t, so a single multiplication
+  // check corrects it without any division.
+  constexpr uint64_t kMaxRoot = 0xFFFFFFFFu;
   uint64_t root = static_cast<uint64_t>(std::sqrt(static_cast<double>(value)));
-  while (root > 0 && root > value / root) {
-    --root;
+  if (root > kMaxRoot) {
+    root = kMaxRoot;
   }
-  while (root + 1 <= value / (root + 1)) {
+  if (root * root > value) {
+    --root;
+  } else if (root < kMaxRoot && (root + 1) * (root + 1) <= value) {
     ++root;
   }
   return root;

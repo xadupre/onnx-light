@@ -3238,6 +3238,31 @@ TEST(KernelClass, MaxMinVariadicFoldUsesIntermediateBroadcastShapes) {
   }
 }
 
+TEST(KernelClass, MaxMinHalfSingleInputHandlesAllocatorStorageAndChecksOutput) {
+  const KernelContext ctx{DefaultOpset(13)};
+  const Max max_kernel{ctx};
+  const Min min_kernel{ctx};
+  for (const int32_t dtype :
+       {static_cast<int32_t>(DataType::FLOAT16), static_cast<int32_t>(DataType::BFLOAT16)}) {
+    SCOPED_TRACE(dtype);
+    const Tensor source = MakeHalfTensor(dtype, {3}, {1.0f, -2.0f, 4.0f});
+    SimpleRawBufferAllocator alloc(1);
+    Tensor input = MakeOutputTensor(dtype, {3}, source.size_bytes(), &alloc);
+    std::memcpy(input.mutable_bytes(), source.bytes(), source.size_bytes());
+    ASSERT_TRUE(input.data.empty());
+
+    EXPECT_EQ(DecodeHalfTensor(max_kernel({input})), (std::vector<float>{1.0f, -2.0f, 4.0f}));
+    EXPECT_EQ(DecodeHalfTensor(min_kernel({input})), (std::vector<float>{1.0f, -2.0f, 4.0f}));
+
+    Tensor too_small = MakeHalfTensor(dtype, {2}, {0.0f, 0.0f});
+    EXPECT_THROW(max_kernel({source}, too_small), std::invalid_argument);
+    EXPECT_THROW(min_kernel({source}, too_small), std::invalid_argument);
+    Tensor wrong_dtype = Tensor::FromFloat({3}, {0.0f, 0.0f, 0.0f});
+    EXPECT_THROW(max_kernel({source}, wrong_dtype), std::invalid_argument);
+    EXPECT_THROW(min_kernel({source}, wrong_dtype), std::invalid_argument);
+  }
+}
+
 TEST(KernelClass, PowDoesNotNarrowNonFloatExponents) {
   const KernelContext ctx{DefaultOpset(15)};
   const Pow pow_kernel{ctx};

@@ -58,13 +58,21 @@ class TestElementwiseDtypes(ExtTestCase):
         self.assertEqual(y.dtype, np.float32)
         self.assertEqualArray(np.array([-1.0], dtype=np.float32), y)
 
-    def test_hardsigmoid(self):
-        for dt in (np.float16, np.float64):
-            x = np.array([-10, -1, 0.1, 1, 10], dtype=dt)
-            y = _run("HardSigmoid", x)
-            self.assertEqual(y.dtype, dt)
-            expected = np.clip(0.2 * x.astype(np.float64) + 0.5, 0, 1).astype(dt)
-            self.assertEqualArray(expected, y, atol=1e-3)
+    def test_hardsigmoid_float16(self):
+        x = np.array([-10, -1, 0.1, 1, 10], dtype=np.float16)
+        y = _run("HardSigmoid", x)
+        self.assertEqual(y.dtype, np.float16)
+        expected = np.clip(0.2 * x.astype(np.float64) + 0.5, 0, 1).astype(np.float16)
+        self.assertEqualArray(expected, y, atol=1e-3)
+
+    def test_hardsigmoid_double(self):
+        # ONNX stores alpha as a float32 attribute; the kernel promotes it to double.
+        alpha = float(np.float32(0.2))
+        x = np.array([-10, -1, 0.1, 1.2345678901234567, 10], dtype=np.float64)
+        y = _run("HardSigmoid", x)
+        self.assertEqual(y.dtype, np.float64)
+        expected = np.clip(alpha * x + 0.5, 0, 1)
+        self.assertEqualArray(expected, y, atol=1e-15)
 
     def test_nonzero_float16(self):
         x = np.array([[0, 1], [-0.0, 2]], dtype=np.float16)

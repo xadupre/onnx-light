@@ -125,7 +125,7 @@ Tensor MinHalfAlloc(const Tensors &inputs, RawBufferAllocator *allocator = nullp
                         " requires all inputs to share the same FLOAT16 or BFLOAT16 dtype.");
   }
   if (inputs.size() == 1) {
-    const size_t z_n_bytes = inputs[0].data.size();
+    const size_t z_n_bytes = inputs[0].size_bytes();
     Tensor z = MakeOutputTensor(dtype, inputs[0].shape, z_n_bytes, allocator);
     if (z_n_bytes > 0) {
       std::memcpy(z.mutable_bytes(), inputs[0].bytes(), z_n_bytes);
@@ -156,6 +156,10 @@ void MinHalfInPlace(const Tensors &inputs, Tensor &output) {
     EXT_ENFORCE_INVALID(inputs[i].data_type == dtype, kMinName,
                         " requires all inputs to share the same FLOAT16 or BFLOAT16 dtype.");
   }
+  const Shape out_shape = ValidateAndBroadcastShape(inputs, dtype_name, dtype);
+  detail::CheckPreallocatedOutput(kMinName, dtype_name, dtype, out_shape,
+                                  static_cast<size_t>(out_shape.product()) * sizeof(uint16_t),
+                                  output);
   if (inputs.size() == 1) {
     std::memcpy(output.mutable_bytes(), inputs[0].bytes(), inputs[0].size_bytes());
     return;

@@ -231,8 +231,8 @@ private:
     Value *zero = int64Constant(graph, node, {}, {0});
 
     Value *is_negative = addNode(graph, node, kLess, {indices, zero}, kBool);
-    Value *shifted = addNode(graph, node, kAdd, {indices, depth}, kInt64);
-    Value *wrapped = addNode(graph, node, where, {is_negative, shifted, indices}, kInt64);
+    Value *offset = addNode(graph, node, where, {is_negative, depth, zero}, kInt64);
+    Value *wrapped = addNode(graph, node, kAdd, {indices, offset}, kInt64);
     // Indices below -depth are still negative; opset 10 requires non-negative
     // indices, so send them to depth, which is also out of range.
     Value *still_negative = addNode(graph, node, kLess, {wrapped, zero}, kBool);

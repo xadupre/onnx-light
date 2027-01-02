@@ -57,7 +57,9 @@ void FoldInto(int32_t dtype, size_t element_size, const Tensors &inputs, Tensor 
   step(*lhs, inputs.back(), output);
 }
 
-template <typename T> T MinOf(T a, T b) { return a < b ? a : b; }
+template <typename T> T MinOf(T a, T b) {
+  return (a != a || b != b) ? (a != a ? a : b) : (a < b ? a : b);
+}
 
 template <typename T>
 Tensor MinAlloc(const char *dtype_name, int32_t dtype, const Tensors &inputs,

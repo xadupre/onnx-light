@@ -82,6 +82,7 @@ void MeanReduceInteger(const Tensor &data, const Shape &is_reduced, Tensor &outp
   using Acc = std::conditional_t<std::is_signed_v<T>, int64_t, uint64_t>;
   // Zero-sized dimensions are checked before multiplying: the other dimensions
   // of an empty tensor may be large enough for their product to overflow.
+  static_cast<void>(data.shape.product(0, data.shape.size(), "kernel::ReduceMean"));
   T *py = output.As<T>();
   for (size_t d = 0; d < data.shape.size(); ++d) {
     if (data.shape[d] == 0) {

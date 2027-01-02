@@ -1,0 +1,2 @@
+# Mach-O export allowlist of lib_onnx_light_c: only the C entry points.
+_onnx_light_*

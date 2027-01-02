@@ -8,6 +8,7 @@ headers via :epkg:`Doxygen` and rendered by :epkg:`Breathe`.
     :maxdepth: 1
 
     common/index
+    onnx_c_api/index
     onnx/index
     onnx_defs/index
     onnx_manipulations/index

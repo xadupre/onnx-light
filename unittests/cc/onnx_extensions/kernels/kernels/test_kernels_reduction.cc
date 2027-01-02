@@ -1236,11 +1236,58 @@ TEST(KernelClass, ReduceMeanNoopWithEmptyAxesIsIdentity) {
   EXPECT_EQ(y.data, data.data);
 }
 
-TEST(KernelClass, ReduceMeanRejectsNonFloatData) {
+TEST(KernelClass, ReduceMeanRejectsUnsupportedData) {
   const KernelContext ctx{DefaultOpset(18)};
   ReduceMean reduce_mean{ctx};
-  Tensor data = Tensor::FromInt64({2}, {1, 2});
+  Tensor data = Tensor::FromInt8({2}, {1, 2});
   EXPECT_THROW(reduce_mean(data), std::invalid_argument);
+}
+
+TEST(KernelClass, ReduceMeanIntegerIsExactNearTypeBounds) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceMean mean{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+  constexpr uint64_t kUMax = std::numeric_limits<uint64_t>::max();
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 2}, {kMax, kMax}), axes, false).As<int64_t>()[0], kMax);
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 3}, {kMin, kMin, kMin}), axes, false).As<int64_t>()[0],
+            kMin);
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 2}, {kMax, kMin}), axes, false).As<int64_t>()[0], 0);
+  EXPECT_EQ(mean(Tensor::FromInt64({1, 3}, {kMin, kMin, 1}), axes, false).As<int64_t>()[0],
+            int64_t{-6148914691236517205});
+  EXPECT_EQ(mean(Tensor::FromUint64({1, 2}, {kUMax, kUMax}), axes, false).As<uint64_t>()[0], kUMax);
+  EXPECT_EQ(mean(Tensor::FromInt32({1, 3}, {-7, -1, 0}), axes, false).As<int32_t>()[0], -2);
+
+  // Reducing a middle axis keeps the row-major order of the kept dimensions.
+  const Tensor data = Tensor::FromInt64({2, 2, 2}, {1, 2, 3, 4, 5, 6, 7, 8});
+  const Tensor y = mean(data, axes, /*keepdims=*/true);
+  ASSERT_EQ(y.shape, (Shape{2, 1, 2}));
+  EXPECT_EQ(std::vector<int64_t>(y.As<int64_t>(), y.As<int64_t>() + 4),
+            (std::vector<int64_t>{2, 3, 6, 7}));
+}
+
+TEST(KernelClass, ReduceL2IntegerReturnsTruncatedExactNorm) {
+  const KernelContext ctx{DefaultOpset(18)};
+  const ReduceL1 l1{ctx};
+  const ReduceL2 l2{ctx};
+  const Tensor axes = Tensor::FromInt64({1}, {1});
+  // sqrt(2 * 543339720^2) = 768398400.99..., which rounds up through double.
+  EXPECT_EQ(l2(Tensor::FromInt32({1, 2}, {543339720, 543339720}), axes, false).As<int32_t>()[0],
+            768398400);
+  EXPECT_EQ(l2(Tensor::FromInt64({1, 2}, {543339720, 543339720}), axes, false).As<int64_t>()[0],
+            768398400);
+  // The norm of INT32_MIN is 2^31 which wraps to INT32_MIN instead of being undefined.
+  constexpr int32_t kMin32 = std::numeric_limits<int32_t>::min();
+  EXPECT_EQ(l2(Tensor::FromInt32({1, 1}, {kMin32}), axes, false).As<int32_t>()[0], kMin32);
+  constexpr uint32_t kUMax32 = std::numeric_limits<uint32_t>::max();
+  EXPECT_EQ(l2(Tensor::FromUint32({1, 1}, {kUMax32}), axes, false).As<uint32_t>()[0], kUMax32);
+
+  const Tensor data = Tensor::FromInt32({2, 2, 2}, {1, -2, 3, 4, -5, 6, 7, -8});
+  const Tensor y = l1(data, axes, /*keepdims=*/false);
+  ASSERT_EQ(y.shape, (Shape{2, 2}));
+  EXPECT_EQ(std::vector<int32_t>(y.As<int32_t>(), y.As<int32_t>() + 4),
+            (std::vector<int32_t>{4, 6, 12, 14}));
 }
 
 } // namespace Test

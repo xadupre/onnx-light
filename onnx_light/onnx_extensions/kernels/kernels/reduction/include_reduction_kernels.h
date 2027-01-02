@@ -141,6 +141,63 @@ enum class HalfReduction { Sum, L1, L2, SumSquare, Product };
 void ReduceHalf(const Tensor &data, const Shape &is_reduced, HalfReduction op, Tensor &output,
                 int64_t minimum_elements);
 
+/// Reduces ``shape`` one output element at a time without any output-sized
+/// scratch buffer. For every output element (row-major over the kept
+/// dimensions, matching the ``keepdims=0`` layout), ``init()`` creates an
+/// accumulator, ``step(acc, offset)`` is called for every reduced input flat
+/// offset in row-major order, and ``emit(out_index, acc)`` stores the result.
+template <typename Init, typename Step, typename Emit>
+void ReduceByOutput(const Shape &shape, const Shape &is_reduced, Init init, Step step, Emit emit) {
+  const size_t rank = shape.size();
+  Shape strides;
+  strides.assign(rank, 1);
+  for (size_t i = rank; i-- > 1;) {
+    strides[i - 1] = strides[i] * shape[i];
+  }
+  Shape kept, reduced;
+  int64_t out_count = 1;
+  int64_t reduced_count = 1;
+  for (size_t d = 0; d < rank; ++d) {
+    if (is_reduced[d]) {
+      reduced.push_back(static_cast<int64_t>(d));
+      reduced_count *= shape[d];
+    } else {
+      kept.push_back(static_cast<int64_t>(d));
+      out_count *= shape[d];
+    }
+  }
+  Shape kept_idx, reduced_idx;
+  kept_idx.assign(kept.size(), 0);
+  reduced_idx.assign(reduced.size(), 0);
+  for (int64_t o = 0; o < out_count; ++o) {
+    int64_t base = 0;
+    for (size_t k = 0; k < kept.size(); ++k) {
+      base += kept_idx[k] * strides[static_cast<size_t>(kept[k])];
+    }
+    auto acc = init();
+    int64_t offset = base;
+    for (int64_t r = 0; r < reduced_count; ++r) {
+      step(acc, offset);
+      for (size_t k = reduced.size(); k-- > 0;) {
+        const size_t d = static_cast<size_t>(reduced[k]);
+        offset += strides[d];
+        if (++reduced_idx[k] < shape[d]) {
+          break;
+        }
+        offset -= reduced_idx[k] * strides[d];
+        reduced_idx[k] = 0;
+      }
+    }
+    emit(o, acc);
+    for (size_t k = kept.size(); k-- > 0;) {
+      if (++kept_idx[k] < shape[static_cast<size_t>(kept[k])]) {
+        break;
+      }
+      kept_idx[k] = 0;
+    }
+  }
+}
+
 } // namespace reduction_detail
 
 /// Preserves numeric/BOOL input types for ``ReduceMax`` and ``ReduceMin``.

@@ -71,16 +71,15 @@ void ValidateFloat(const Tensor &t, const char *name) {
                       " must be a floating-point, INT32, INT64, UINT32 or UINT64 tensor.");
 }
 
-// Computes the mean of an integer tensor: elements are summed exactly in a
-// 64-bit accumulator (wrapping on overflow) and divided by the element count,
-// truncating toward zero. Empty reductions produce 0.
-template <typename T, typename Acc>
-void MeanReduceInteger(const Tensor &data, const Shape &is_reduced,
-                       const Shape &output_shape_noreduce, Tensor &output) {
-  using U = std::make_unsigned_t<Acc>;
-  const Shape out_strides = RowMajorStrides(output_shape_noreduce);
-  const int64_t out_count = output.element_count();
-  std::vector<Acc> sums(static_cast<size_t>(out_count), 0);
+// Computes the mean of an integer tensor, truncating toward zero. Each output
+// element keeps ``sum = quotient * n + remainder`` with ``0 <= remainder < n``
+// so the exact mean is produced without overflow even when the raw sum does
+// not fit in 64 bits (for example two INT64_MAX values average to INT64_MAX).
+// Accumulation happens in local variables so no output-sized scratch buffer is
+// needed. Empty reductions produce 0.
+template <typename T>
+void MeanReduceInteger(const Tensor &data, const Shape &is_reduced, Tensor &output) {
+  using Acc = std::conditional_t<std::is_signed_v<T>, int64_t, uint64_t>;
   int64_t reduced_count = 1;
   for (size_t d = 0; d < data.shape.size(); ++d) {
     if (is_reduced[d]) {
@@ -88,35 +87,53 @@ void MeanReduceInteger(const Tensor &data, const Shape &is_reduced,
     }
   }
   const T *px = data.As<T>();
-  const int64_t rank = static_cast<int64_t>(data.shape.size());
-  const int64_t total = data.element_count();
-  Shape idx;
-  idx.assign(static_cast<size_t>(rank), 0);
-  for (int64_t i = 0; i < total; ++i) {
-    int64_t out_offset = 0;
-    size_t out_dim = 0;
-    for (int64_t d = 0; d < rank; ++d) {
-      if (!is_reduced[static_cast<size_t>(d)]) {
-        out_offset += idx[static_cast<size_t>(d)] * out_strides[out_dim];
-        ++out_dim;
-      }
-    }
-    Acc &sum = sums[static_cast<size_t>(out_offset)];
-    sum = static_cast<Acc>(static_cast<U>(sum) + static_cast<U>(px[i]));
-    for (int64_t d = rank - 1; d >= 0; --d) {
-      ++idx[static_cast<size_t>(d)];
-      if (idx[static_cast<size_t>(d)] < data.shape[static_cast<size_t>(d)]) {
-        break;
-      }
-      idx[static_cast<size_t>(d)] = 0;
-    }
-  }
   T *py = output.As<T>();
-  for (int64_t i = 0; i < out_count; ++i) {
-    py[i] = reduced_count > 0
-                ? static_cast<T>(sums[static_cast<size_t>(i)] / static_cast<Acc>(reduced_count))
-                : static_cast<T>(0);
+  if (reduced_count == 0) {
+    const int64_t out_count = output.element_count();
+    for (int64_t i = 0; i < out_count; ++i) {
+      py[i] = static_cast<T>(0);
+    }
+    return;
   }
+  const Acc n = static_cast<Acc>(reduced_count);
+  struct QuotientRemainder {
+    Acc quotient;
+    Acc remainder;
+  };
+  reduction_detail::ReduceByOutput(
+      data.shape, is_reduced, [] { return QuotientRemainder{0, 0}; },
+      [px, n](QuotientRemainder &acc, int64_t offset) {
+        const Acc value = static_cast<Acc>(px[offset]);
+        // Floor division so that the remainder is always in [0, n).
+        Acc q = value / n;
+        Acc r = value % n;
+        if constexpr (std::is_signed_v<Acc>) {
+          if (r < 0) {
+            r += n;
+            --q;
+          }
+        }
+        // Both remainders are below n, so subtracting first avoids overflow.
+        // The carry is folded into ``q`` before updating the quotient so the
+        // running quotient never leaves the range of the final result.
+        if (acc.remainder >= n - r) {
+          acc.remainder -= n - r;
+          ++q;
+        } else {
+          acc.remainder += r;
+        }
+        acc.quotient += q;
+      },
+      [py](int64_t out, const QuotientRemainder &acc) {
+        Acc mean = acc.quotient;
+        if constexpr (std::is_signed_v<Acc>) {
+          // Converts the floor result into truncation toward zero.
+          if (mean < 0 && acc.remainder != 0) {
+            ++mean;
+          }
+        }
+        py[out] = static_cast<T>(mean);
+      });
 }
 
 // Computes the arithmetic mean of elements of ``data`` along the reduced
@@ -270,13 +287,13 @@ void MeanReduce(const Tensor &data, const Shape &is_reduced, const Shape &output
       std::memcpy(output.mutable_bytes(), demoted.bytes(), output.size_bytes());
     }
   } else if (data.data_type == DataType::INT32) {
-    MeanReduceInteger<int32_t, int64_t>(data, is_reduced, output_shape_noreduce, output);
+    MeanReduceInteger<int32_t>(data, is_reduced, output);
   } else if (data.data_type == DataType::INT64) {
-    MeanReduceInteger<int64_t, int64_t>(data, is_reduced, output_shape_noreduce, output);
+    MeanReduceInteger<int64_t>(data, is_reduced, output);
   } else if (data.data_type == DataType::UINT32) {
-    MeanReduceInteger<uint32_t, uint64_t>(data, is_reduced, output_shape_noreduce, output);
+    MeanReduceInteger<uint32_t>(data, is_reduced, output);
   } else if (data.data_type == DataType::UINT64) {
-    MeanReduceInteger<uint64_t, uint64_t>(data, is_reduced, output_shape_noreduce, output);
+    MeanReduceInteger<uint64_t>(data, is_reduced, output);
   } else if (data.data_type == DataType::DOUBLE) {
     MeanReduceTyped<double>(data, is_reduced, output_shape_noreduce, output, minimum_elements);
   } else {

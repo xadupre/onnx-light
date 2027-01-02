@@ -896,6 +896,73 @@ TEST(KernelClass, MeanExpandingBroadcastPreservesNegativeZeroAndUsesOneAllocator
   EXPECT_FALSE(Mean::CanRunInPlace());
 }
 
+template <typename Kernel> void CheckMinMaxNaNPropagation(const Kernel &kernel, bool is_max) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  for (const auto dtype : {DataType::FLOAT, DataType::FLOAT16}) {
+    for (bool broadcast : {false, true}) {
+      for (bool reverse : {false, true}) {
+        for (bool variadic : {false, true}) {
+          for (bool preallocated : {false, true}) {
+            SCOPED_TRACE(::testing::Message()
+                         << "dtype=" << static_cast<int>(dtype) << " broadcast=" << broadcast
+                         << " reverse=" << reverse << " variadic=" << variadic
+                         << " preallocated=" << preallocated);
+            auto make_tensor = [dtype](const Shape &shape, const std::vector<float> &values) {
+              Tensor tensor = Tensor::FromFloat(shape, values);
+              return dtype == DataType::FLOAT16 ? core::runtime::DemoteFromFloat32(tensor, dtype)
+                                                : tensor;
+            };
+            const std::vector<float> left =
+                broadcast ? std::vector<float>{nan, 2} : std::vector<float>{nan, 2, 1, nan, 5, 6};
+            const std::vector<float> right = broadcast ? std::vector<float>{3, nan, 4}
+                                                       : std::vector<float>{3, nan, 4, 8, 7, nan};
+            const Shape output_shape{2, 3};
+            Tensor a = make_tensor(broadcast ? Shape{2, 1} : output_shape, left);
+            Tensor b = make_tensor(broadcast ? Shape{1, 3} : output_shape, right);
+            core::runtime::Tensors inputs =
+                reverse ? core::runtime::Tensors{b, a} : core::runtime::Tensors{a, b};
+            if (variadic) {
+              inputs.push_back(make_tensor({}, {0}));
+            }
+            Tensor result;
+            if (preallocated) {
+              result = make_tensor(output_shape, std::vector<float>(6, -99));
+              kernel(inputs, result);
+            } else {
+              result = kernel(inputs);
+            }
+            ASSERT_EQ(result.data_type, dtype);
+            ASSERT_EQ(result.shape, output_shape);
+            Tensor promoted =
+                dtype == DataType::FLOAT16 ? core::runtime::PromoteToFloat32(result) : result;
+            for (size_t i = 0; i < 6; ++i) {
+              const float x = left[broadcast ? i / 3 : i];
+              const float y = right[broadcast ? i % 3 : i];
+              if (std::isnan(x) || std::isnan(y)) {
+                EXPECT_TRUE(std::isnan(promoted.AsFloat()[i])) << "index=" << i;
+              } else {
+                float expected = is_max ? std::max(x, y) : std::min(x, y);
+                if (variadic) {
+                  expected = is_max ? std::max(expected, 0.0f) : std::min(expected, 0.0f);
+                }
+                EXPECT_FLOAT_EQ(promoted.AsFloat()[i], expected) << "index=" << i;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(KernelClass, MaxPropagatesNaNs) {
+  CheckMinMaxNaNPropagation(Max{KernelContext{DefaultOpset(13)}}, true);
+}
+
+TEST(KernelClass, MinPropagatesNaNs) {
+  CheckMinMaxNaNPropagation(Min{KernelContext{DefaultOpset(13)}}, false);
+}
+
 TEST(KernelClass, MinMaxMeanSumUseAllocatorWhenRuntimeContextHasOne) {
   const KernelContext ctx{DefaultOpset(13)};
   Min min_kernel{ctx};
